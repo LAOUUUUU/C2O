@@ -1,0 +1,40 @@
+<!--
+title: Panic report | C2O
+description: Read a C2O kernel panic report from the QR code it draws. The report is decoded in your browser and never sent anywhere.
+-->
+<div class="wrap intro">
+<h1>Panic report</h1>
+<p class="lead">When the C2O kernel panics, it draws a QR code on the console. Scan it, and this page reads the report out of the link: the message, the registers and the last lines of the log.</p>
+</div>
+
+<div class="wrap" id="_panic">
+<div class="panic-nojs notice">
+<p class="notice-title">Reading a report needs JavaScript</p>
+<p>The report is decoded in the browser, so this page needs scripts on. Without them, the kernel's source tree has a decoder you can run: <code>python3 tools/panic-decode.py 'LINK'</code>.</p>
+</div>
+<div id="_panic-report" class="panic-report" aria-live="polite"></div>
+<div class="panic-paste">
+<label for="_panic-input">Or paste a panic link, or the digits after <code>#</code></label>
+<textarea id="_panic-input" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" placeholder="https://getc2o.com/panic#1.0789&hellip;"></textarea>
+</div>
+</div>
+
+<section class="band">
+<div class="wrap">
+<div class="band-head">
+<h2>Private by design</h2>
+<p>The whole report sits after the <code>#</code> in the link. Browsers never send that part to a server.</p>
+</div>
+<div class="columns">
+<ul class="plain-list">
+<li>This page decodes the report on your device, with its own code.</li>
+<li>It makes no requests with the report, keeps no history and runs no analytics.</li>
+<li>Once the page is open, reading a report needs no network.</li>
+</ul>
+<ul class="plain-list">
+<li>The link holds a compressed record: message, build, CPU, thread, uptime, the registers of a fault and as many log lines as fit.</li>
+<li>Anyone can make a link, so treat a report you were sent like any other text from a stranger.</li>
+</ul>
+</div>
+</div>
+</section>

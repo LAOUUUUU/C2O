@@ -18,7 +18,7 @@ afterAll(async () => {
 });
 
 describe("routing", () => {
-	it.each(["/", "/hub", "/download", "/compatibility", "/roadmap", "/docs/", "/docs/roadmap"])(
+	it.each(["/", "/hub", "/download", "/compatibility", "/roadmap", "/panic", "/docs/", "/docs/roadmap"])(
 		"serves %s",
 		async (path) => {
 			const res = await server.fetch(path, NAVIGATE);
@@ -31,7 +31,7 @@ describe("routing", () => {
 
 	// "no-transform" tells Cloudflare not to add scripts to the pages
 	// (https://developers.cloudflare.com/web-analytics/get-started/).
-	it.each(["/", "/hub", "/download", "/docs/state", "/nope"])("forbids changing %s on the way", async (path) => {
+	it.each(["/", "/hub", "/download", "/panic", "/docs/state", "/nope"])("forbids changing %s on the way", async (path) => {
 		const res = await server.fetch(path, NAVIGATE);
 		expect(res.headers.get("cache-control")).toContain("no-transform");
 	});
@@ -73,6 +73,7 @@ describe("routing", () => {
 		["/assets/apple-touch-icon.png", "image/png"],
 		["/assets/site.js", "javascript"],
 		["/assets/search.mjs", "javascript"],
+		["/assets/panic.mjs", "javascript"],
 		["/search.json", "application/json"],
 	])("serves %s", async (path, type) => {
 		const res = await server.fetch(path);

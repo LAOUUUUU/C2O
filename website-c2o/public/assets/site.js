@@ -1,6 +1,6 @@
 // getc2o.com: the site's only script. Every page reads fully without it; it
 // adds the search dialog, copy buttons on code, the docs menu button on small
-// screens and the "On this page" highlight. Loaded in <head> so the "js" class
+// screens, the "On this page" highlight and, on /panic, the report decoder. Loaded in <head> so the "js" class
 // is set before the first paint; the rest waits for the DOM.
 // The CSP allows scripts and fetches from this site only (src/http.ts).
 document.documentElement.classList.add("js");
@@ -185,11 +185,24 @@ document.documentElement.classList.add("js");
 		update();
 	}
 
+	// /panic: the decoder runs only on that page (panic.mjs never sends anything).
+	function panicPage() {
+		if (!document.getElementById("_panic")) return;
+		import("/assets/panic.mjs").then(
+			(panic) => panic.start(document, window),
+			() => {
+				const target = document.getElementById("_panic-report");
+				if (target) target.textContent = "The decoder could not load. Reload the page to try again.";
+			},
+		);
+	}
+
 	const start = () => {
 		search();
 		copyButtons();
 		docsMenu();
 		contentsHighlight();
+		panicPage();
 	};
 	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
 	else start();
