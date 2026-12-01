@@ -8,6 +8,12 @@ Decided by Lao on 2026-11-30: start fresh (no code from the old MacxOS repo),
 Mac `.app` and Windows `.exe` before Linux, ARM64-native programs before the
 x86-64 translator.
 
+## Targets (Lao, 2026-12-01)
+- The end goal is a desktop: C2O boots to a GUI.
+- The OS image stays **under 700 MB**, and the base system runs in
+  **under 200 MB of RAM**. Every milestone reports what it costs, and
+  anything foreign stays in Hub packs, off the base image.
+
 ## Key design choices
 - **Everything is delivered from getc2o.com** (Lao, 2026-11-30). A
   Cloudflare Worker serves the website, the downloads and the Hub's package
