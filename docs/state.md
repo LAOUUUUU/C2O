@@ -32,14 +32,17 @@
   the DTB (/memory, /memreserve/, /reserved-memory, kernel, DTB), boot
   self-test. See docs/modules/memory.md.
 
+- **K3b** (2026-12-01): MMU on, kernel at 0xffff000040200000, W^X sections,
+  RAM linear map, device window with ioremap, null guard (TTBR0 off), stack
+  guard page. 14 boot cases; 6 HVF boots on the M3. Decision 002.
+
 ## In progress
-- K3b: MMU (W^X, kernel in the high half, null guard, guard page under the
-  boot stack). Not started: left for a fresh usage window.
+- K3b review (Sonnet) and mutation checks.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- K3b, then K4 (threads, scheduler, SMP).
+- K4: kernel threads, scheduler, SMP (per-CPU stacks, locks, GIC per CPU).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -53,10 +56,11 @@
 ## Tech debt
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Only the boot CPU runs; others stay off until K4.
-- Built with -mstrict-align until the MMU is on (K3).
 - SMP (K4): GIC redistributor, PPI enable, timer counters and the console
   ring are boot-CPU only; IROUTER always targets the boot CPU.
-- Kernel stack has no guard page yet (K3).
+- Exceptions share the boot stack: an overflow into the guard page faults
+  again in the handler (per-CPU exception stacks in K4).
+- DTB and kernel must be in RAM 1-2 GiB at boot (boot tables).
 - PAuth stays off (HCR_EL2.API/APK not set); turn on with -mbranch-protection later.
 - fdt_find_compatible restarts from the top each call (fine at DTB sizes).
 - fdt_reg ignores `ranges` and /memreserve/: needed in K2/K3.
