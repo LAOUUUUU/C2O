@@ -17,6 +17,8 @@
 #include "vm.h"
 #include "xbuild.h"
 
+#define EXEC_FILE_MAX (256ull << 20)   /* a program file, read into the view window */
+
 #define PAGE 0x1000ull
 #define STACK_GUARD 0x10000ull           /* unmapped for good under every stack */
 #define EXTRA_IMAGES 8                   /* exec_load_image calls per build */
@@ -97,10 +99,38 @@ static int map_image(struct uvm *vm, const uint8_t *file, const struct exec_imag
     return 0;
 }
 
-/* Read a program file whole (part a: up to kmalloc_max). */
+/* Read a program file whole into fresh pages of the view window (part b:
+ * no 4 MiB heap block; up to EXEC_FILE_MAX). free_file gives them back. */
 static int read_file(const char *cwd, const char *path, void **file, size_t *len) {
-    int r = vfs_read_file(cwd, path, strlen(path), kmalloc_max(), file, len);
-    return r == C2O_EINVAL ? C2O_ENOEXEC : r;   /* a device */
+    struct file *f;
+    int r = vfs_open(cwd, path, strlen(path), C2O_O_READ, &f);
+    if (r) return r;
+    struct c2o_stat st;
+    vfs_fstat(f, &st);
+    uint64_t size = st.size, view = 0;
+    if (st.type == C2O_T_DIR) r = C2O_EISDIR;
+    else if (st.type != C2O_T_FILE) r = C2O_ENOEXEC;   /* a device */
+    else if (size > EXEC_FILE_MAX) r = C2O_E2BIG;
+    else if (!(view = vm_view_alloc(page_up(size ? size : 1)))) r = C2O_ENOMEM;
+    uint64_t done = 0;
+    while (!r && done < size) {
+        struct iobuf io = IOBUF_KERNEL((uint8_t *)(uintptr_t)view + done);
+        long got = vfs_pread(f, done, &io, size - done);
+        if (got <= 0) break;   /* it got shorter meanwhile: the rest reads as zeros */
+        done += (uint64_t)got;
+    }
+    vfs_close(f);
+    if (r) {
+        if (view) vm_view_free(view, page_up(size ? size : 1));
+        return r;
+    }
+    *file = (void *)(uintptr_t)view;
+    *len = (size_t)size;
+    return 0;
+}
+
+static void free_file(void *file, size_t len) {
+    if (file) vm_view_free((uint64_t)(uintptr_t)file, page_up(len ? len : 1));
 }
 
 /* Load a file into img through its format, which is returned held (the
@@ -205,7 +235,7 @@ int exec_load_image(struct exec_ctx *x, const char *path, uint64_t hint, struct 
     if (fmt) binfmt_put(fmt);
     if (!r) *out = (struct exec_loaded){ img->entry + slide, slide, lo + slide, hi + slide };
     kfree(img);
-    kfree(file);
+    free_file(file, len);
     return r;
 }
 
@@ -310,7 +340,7 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
     stage(b, XB_FIXUP);
     if (!r) r = place(b, b->file, b->len, req->path, b->img, fmt, b->img->slide, 1, &x->slide);
     if (fmt) binfmt_put(fmt);
-    kfree(b->file);
+    free_file(b->file, b->len);
     b->file = 0;
     if (r) return r;
 
@@ -320,10 +350,9 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
     uint64_t def = EXEC_STACK_DEFAULT;
     if (!(ops && ops->build_stack) && native_need(x) + 0x4000 > def) def = (native_need(x) + 0x4000 + 0xffff) & ~0xffffull;
     x->stack_size = b->img->stack_size ? b->img->stack_size : def;
-    /* Part a commits the stack at exec: by default at most 1 MiB of it,
-     * the rest reserved (part b's demand paging fills it in). */
-    x->stack_commit = b->img->stack_commit ? b->img->stack_commit
-                    : x->stack_size < EXEC_COMMIT_DEFAULT_MAX ? x->stack_size : EXEC_COMMIT_DEFAULT_MAX;
+    /* Committed stack pages appear on first touch (part b), so the
+     * default commits all of it; the rest of a bigger size stays reserved. */
+    x->stack_commit = b->img->stack_commit ? b->img->stack_commit : x->stack_size;
     if (x->stack_commit > x->stack_size) x->stack_commit = x->stack_size;
 
     stage(b, XB_SETUP);
@@ -362,7 +391,7 @@ void exec_build_end(struct exec_build *b, int ok) {
         x->pers = 0;
     }
     b->magic = 0;
-    kfree(b->file);
+    free_file(b->file, b->len);
     kfree(b->img);
     b->file = 0;
     b->img = 0;

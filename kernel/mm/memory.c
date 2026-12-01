@@ -84,6 +84,20 @@ int memory_init(const struct fdt *f, const void *dtb, uint32_t dtb_size) {
             add(res, &nres, a, s, "reserved");
             if (no_map) add(nomap, &nnomap, a, s, "no-map");   /* not even in the linear map */
         }
+        /* No translation (firmware that leaves out /reserved-memory's
+         * required empty "ranges"): its children's addresses are then CPU
+         * addresses in practice, so reserve them untranslated (reserving
+         * too much is safe). A no-map region we can't place for sure might
+         * be secure memory we'd map cacheable: refuse to boot instead. */
+        if (!got && fdt_reg_raw(f, c, 0, &a, &s) == 0) {
+            if (no_map) {
+                kprintf("c2o: memory: reserved-memory/%s is no-map but can't be translated (no ranges): "
+                        "refusing to boot\n", fdt_node_name(f, c));
+                return -1;
+            }
+            for (int r = 0; fdt_reg_raw(f, c, r, &a, &s) == 0; r++, got++) add(res, &nres, a, s, "reserved");
+            kprintf("c2o: memory: reserved-memory/%s: no ranges, reserved untranslated\n", fdt_node_name(f, c));
+        }
         /* A region with no readable reg (dynamic, or cells we can't read)
          * can't be honoured; say so instead of silently using its memory. */
         if (!got) kprintf("c2o: memory: ignoring reserved-memory/%s (no usable reg)\n",

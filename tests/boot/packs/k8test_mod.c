@@ -16,7 +16,8 @@
  * thread_exit: counts; armed by call 10, it kills the process again.
  * exit: logs why, frees the data.
  * Calls (x16): 2 exit(value), 3 getpid, 4 count (per-process counter in
- *   the private data), 6 cpu, 9 evil (sets every SPSR bit it may not), and
+ *   the private data), 6 cpu, 9 evil (sets every SPSR bit it may not),
+ *   11-14 vm_map / vm_query / vm_protect / vm_unmap (part b), and
  *   100 + n: native call n through svc_native, the result in carry style.
  *   Anything else kills the process with C2O_STATUS_BADSYS (-130). */
 #include "c2o_abi.h"
@@ -151,6 +152,22 @@ static void dispatch(struct trap_frame *f) {
         if (d) d->kill_in_thread_exit = 1;
         S->svc_result(f, 0);
         return;
+    case 11:   /* part b: vm_map through the service table */
+        if (S->size < __builtin_offsetof(struct c2o_services, vm_query) + sizeof S->vm_query) {
+            S->svc_result(f, C2O_ENOSYS);
+            return;
+        }
+        S->svc_result(f, S->vm_map(f->x[0], f->x[1], (unsigned)f->x[2], (unsigned)f->x[3], (long)f->x[4], f->x[5]));
+        return;
+    case 12: { /* vm_query(va, user struct c2o_vminfo *) */
+        struct c2o_vminfo in;
+        long r = S->vm_query(f->x[0], &in);
+        if (!r && S->copy_to_user(f->x[1], &in, sizeof in)) r = C2O_EFAULT;
+        S->svc_result(f, r);
+        return;
+    }
+    case 13: S->svc_result(f, S->vm_protect(f->x[0], f->x[1], (unsigned)f->x[2])); return;
+    case 14: S->svc_result(f, S->vm_unmap(f->x[0], f->x[1])); return;
     case 9:
         /* EL1h, DAIF masked, single step, PAN, IL: none may survive; C may. */
         f->spsr |= 0x3c5 | (1ull << 21) | (1ull << 22) | (1ull << 20) | (1ull << 29);
