@@ -9,6 +9,14 @@ Mac `.app` and Windows `.exe` before Linux, ARM64-native programs before the
 x86-64 translator.
 
 ## Key design choices
+- **Everything is delivered from getc2o.com** (Lao, 2026-11-30). A
+  Cloudflare Worker serves the website, the downloads and the Hub's package
+  API; the files live in Cloudflare R2 (object storage). That is why the base
+  image stays small: OS images per device (QEMU/UTM, Apple Silicon Macs,
+  other laptops later), Hub packs (`.c2pack`), drivers and firmware, and
+  their signed index all come from there. The Hub and the installer fetch the
+  signed index, pick what fits the machine, verify each file's Ed25519
+  signature and hash, then install. R2 layout and API are decided in phase 10.
 - **A light base and a Hub** (Lao, 2026-11-30). The base system has no
   foreign support built in. The Hub app installs signed support packs:
   Windows Support, Mac Support, Linux Support, the x86-64 translator,
@@ -78,7 +86,9 @@ virtio-gpu, then our own 2D/3D API. Later, D3D9/11 and Metal translated onto it.
 ### 9. Bare-metal Apple Silicon
 M1/M2 first: our own first-stage loader, ADT parsing, AIC, DART, NVMe (ANS), display, keyboard/trackpad. Asahi docs for facts only.
 
-### 10. getc2o.com
+### 10. getc2o.com (Cloudflare Worker + R2)
+- Worker: the site, `/dl/...` downloads streamed from R2, and the Hub API (signed pack index, per-device image list).
+- R2 bucket: OS images per device, `.c2pack` packs, driver/firmware packs, signed indexes.
 Plain, hand-written static site:
 - home, download (tester builds), screenshots, compatibility list (what runs, per format/app type), docs (built from `~/C2O/docs`), changelog
 - logo from phase 1, SEO basics
