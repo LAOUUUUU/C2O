@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K4)
+**Updated:** 2026-12-01 (K5)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -50,13 +50,44 @@
   smp-lock, lock-order, stack-overflow, threads from EL2); HVF on the M3
   with 4 and 8 CPUs, EL1/EL2, 4 GiB. See docs/modules/smp.md, decision 003.
 
+- **K5** (2026-12-01): user processes at EL0, one thread each, own TTBR0
+  tables with an 8-bit ASID (TTBR0 walks off for kernel threads, `TLBI
+  ASIDE1IS` before reuse); ELF64 static loader through a binary-format
+  registry (`struct binfmt`, format-neutral `exec_image`); personalities
+  picked at exec from an ELF note, gate immediate checked (a mismatch kills
+  the process): native `svc #0xC2` (exit, write, yield, sleep_ms, getpid,
+  spawn, wait, clock_ms) and a test personality (`svc #0x7E`, x16); user
+  pointers checked against the process's tables and copied through the
+  linear map (`EFAULT`, never a kernel fault); W^X user pages, NX stack with
+  a guard; FP/SIMD + TPIDR_EL0 switched eagerly; user faults reported and
+  only that process killed; I-cache synced after loading code. Test
+  programs in `user/`, embedded in the image. Host: ELF/binfmt/personality
+  tests + 300,000-input fuzz under ASan, uaccess, user page tables. 39 boot
+  cases (15 new: user-hello, -syscalls, -gate, -fault (12 kinds), -badptr,
+  -fp (4 and 1 CPU), -two, -pers, -repeat, -preempt-1cpu, -regs-1cpu,
+  -limit, -all at EL2 and on -cpu max), each checking every page comes
+  back. Sonnet review fixes: CNTKCTL_EL1/PMUSERENR_EL0 cleared (EL0 could
+  have stopped the tick), spawn/reap race (`spawned` flag), 256 MiB segment
+  cap, exit codes masked to 0-255, `nr_reg` used, canonical check in
+  `pt_translate`, one I-cache invalidate per program; new tests for memory
+  isolation, zeroed FP at start, the EL0 register frame, the process limit. 36 mutation checks (scratch copies on the box): 34 caught, among them a
+  missing I-cache sync, caught only under HVF (5 of 5 boots ran stale
+  code; TCG can't see it), and x18 not restored, caught after the regs test
+  got per-process values. Two survive by design: not reserving the EL0
+  frame (equivalent today: `user_start` never returns) and not clearing
+  CNTKCTL_EL1 (QEMU and HVF reset it to 0; the clear is for hardware).
+  HVF on the M3: `c2o.test=user-all` passed 14 times: EL1 with 4 CPUs
+  (7), EL2 (2), 8 CPUs with 4 GiB (2), 8 CPUs at EL2, 1 CPU (2). See
+  docs/modules/processes.md, decision 004.
+
 ## In progress
 - Nothing.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- K5: EL0 processes, personality table, native syscalls, ELF loading.
+- K6: VFS, RAM disk, console input, a shell (programs move out of the
+  kernel image).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -68,6 +99,11 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- K5: one thread per process; no fork/exec/signals/kill-from-outside; the
+  console is the only file. PAN is off (all user access goes through
+  uaccess.c, but nothing enforces it). The binfmt and personality
+  registries have no lock (boot-time registration only until K7). An ELF
+  without a C2O note is refused. User programs live in the kernel image.
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Device interrupts (SPIs) all go to CPU 0; no balancing.
 - One global run queue and lock; no tickless idle (idle CPUs tick at
