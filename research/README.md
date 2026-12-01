@@ -8,5 +8,6 @@ Research briefs written before each phase of the [roadmap](../docs/roadmap.md), 
 | [mac-linux-layers](mac-linux-layers/RESEARCH.md) | Mach-O, Darwin syscalls, Linux personality, bare-metal Apple Silicon |
 | [kernel-foundation](kernel-foundation/RESEARCH.md) | boot, toolchain, personalities, binfmt, K1-K6 |
 | [windows-track](windows-track/RESEARCH.md) | Windows track plan (phase 4, approved 2026-12-01): PE for ARM64, NT personality, kernel32/CRT/registry, user32/gdi32, .msi; milestones W0-W9 |
+| [ci-security](ci-security/RESEARCH.md) | GitHub CI and security for the public repo: leak scanning, runners, CodeQL, Scorecard, pinned actions; [SETTINGS.md](ci-security/SETTINGS.md) is the proposed (not applied) repository settings and ruleset |
 | [file-formats](file-formats/RESEARCH.md) | formats, patents, packages, plugin design |
 | [k7-modules-packs](k7-modules-packs/RESEARCH.md) | K7: module format (ELF `ET_REL`, AArch64 relocations), `.c2pack` container, Ed25519 signing, trust model, anti-rollback |

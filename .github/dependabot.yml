@@ -1,0 +1,34 @@
+# Dependency updates as pull requests. Actions stay pinned to full commit
+# SHAs (Dependabot updates the SHA and the "# vX.Y.Z" comment together).
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7 # let a new release settle before it is proposed
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: "ci"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: npm
+    directory: "/website-c2o"
+    schedule:
+      interval: weekly
+      day: monday
+    cooldown:
+      default-days: 7
+    groups:
+      website-dev-tools:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "website"
+    open-pull-requests-limit: 5

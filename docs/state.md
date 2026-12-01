@@ -6,6 +6,8 @@
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
   rules, lessons from the old MacxOS code.
 
+- **CI and leak checks** (2026-12-01, branch `claude/ci-security-8c678e`, not merged, not pushed, nothing switched on at GitHub): workflows for leaks (gitleaks + `tools/ci/check-private.sh`, full history), build (host, K7 and boot suites on ARM64 runners), website (no deploy), CodeQL, Scorecard; Dependabot; `SECURITY.md`; local pre-commit/commit-msg hooks; settings proposal in `research/ci-security/SETTINGS.md`. Checked locally: the checker over all published history (clean) and 67 planted-leak cases, gitleaks 8.30.1 and actionlint 1.7.12 clean, website typecheck and tests. Not run: the workflows themselves (first run may need fixes: see docs/modules/ci.md). See decision 011.
+
 ## Parked
 - Phase 1 (parked by Lao 2026-11-30, "logo later"): Lao picked direction 1, Twin hex, from brand/logo-directions.png. Still to do: final mark (white C inside the dark overlap of the two hexagons; draw the overlap as its own path, not a multiply blend, so SVG exports match), wordmark lockup, 16 px check, exported sizes.
 

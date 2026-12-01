@@ -12,4 +12,5 @@ One page per kernel module: how the code works, the files and tests that belong 
 | [modules-packs.md](modules-packs.md) | K7 part 1. The module loader, `.c2pack` checker, signature blocks, SHA-512 and Ed25519, `tools/mkpack.py`; how a pack is checked and a module linked; tests incl. the ld.lld oracle; traps. |
 | [smp.md](smp.md) | K4. Threads, the scheduler, ticket spinlocks and lock ranks, PSCI CPU bring-up, per-CPU data, exception stacks; tests. |
 | [pe.md](pe.md) | W0. The PE32+ parser shared by the Windows pack's kernel module and ntdll (its rules and walkers), the ARM64 PE test kit, tests against `llvm-readobj` and the fuzzer. |
+| [ci.md](ci.md) | CI. The GitHub workflows (leaks, build, website, CodeQL, Scorecard), Dependabot, `tools/ci/` (the private-values checker, wrangler and workflow lints, the local hooks), how to run them, first-run risks. |
 | [files.md](files.md) | K6. The kernel heap, wait queues and sleeping locks, the VFS, ramfs, devfs and the initfs archive, the console terminal and line discipline, spawn/exec by path with arguments, the new system calls, `/bin/sh` as init; tests. |

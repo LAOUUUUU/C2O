@@ -69,6 +69,20 @@ nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
 nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, about 1.5 minutes)
 ```
 
+## CI and security checks
+The public repository is checked on GitHub (workflows in `.github/`) and locally (`tools/ci/`); see [docs/modules/ci.md](docs/modules/ci.md).
+
+- **Leaks:** gitleaks and a C2O pattern check (home paths, Tailscale addresses and names, e-mail addresses, key and environment files, commit identities) scan the **full history**. Run the second one yourself:
+  ```sh
+  tools/ci/check-private.sh                 # history of every local ref + the working tree
+  tools/ci/check-private.sh --history --rev origin/main --rev origin/dev   # only what is published
+  tools/ci/test-check-private.sh            # the checker's own tests
+  ```
+- **Local hooks** (recommended): `tools/ci/install-hooks.sh` installs `pre-commit`, `pre-merge-commit`, `commit-msg` and `pre-push` hooks that run the same check on what you are about to commit, merge or push. Extra private checks of your own (the real box address, account names) go outside the repo: patterns in `~/.config/c2o/private-patterns.txt`, scripts in `~/.config/c2o/hooks.d/`.
+- **Build and tests** run on ARM64 Linux runners with the same `make` targets as above; the website job runs `npm test`, the type check and `npm audit`. There is no deploy job: deploys stay manual.
+- **CodeQL** and **OpenSSF Scorecard** run weekly and on pushes; **Dependabot** proposes dependency updates. Every workflow has a read-only token, no secrets and SHA-pinned actions.
+- Report a security problem privately: see [SECURITY.md](SECURITY.md).
+
 ## Layout
 | Folder | What's in it |
 |---|---|
@@ -81,6 +95,7 @@ nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, abo
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
 | `packs/` | sources of the Hub support packs (not in the base image): the Windows pack's PE parser so far |
+| `.github/` | CI workflows (leaks, build, website, CodeQL, Scorecard), the toolchain setup action, Dependabot |
 | `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit and PE parser test) |
 
 ## What runs today
@@ -110,6 +125,8 @@ builds Windows test programs with no Microsoft files
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
 - [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit).
+- [SECURITY.md](SECURITY.md): how to report a vulnerability privately.
+- [.github/](.github/README.md): CI workflows, the toolchain action, Dependabot.
 - [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit).
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
