@@ -16,7 +16,7 @@ static uint64_t alloc_table(void) { return pmm_alloc(0); }
 int main(void) {
     uint8_t *arena = aligned_alloc(4 * MiB, 16 * MiB);
     struct mem_range ram[] = { { (uint64_t)(uintptr_t)arena, 16 * MiB } };
-    CHECK(pmm_init(ram, 1, NULL, 0, 0) == 0);
+    CHECK(pmm_init(ram, 1, NULL, 0, 0, ~0ull) == 0);
     uint64_t start_free = pmm_free_pages();
 
     struct pgtable pt;
@@ -67,6 +67,27 @@ int main(void) {
 
     /* A page inside an existing block can't be mapped differently. */
     CHECK(pt_map(&pt, lin + 4 * MiB, 0x70000000, 0x1000, PT_R) == -1);
+
+    /* Blocks where VA and PA differ modulo 1 GiB translate correctly. */
+    CHECK(pt_map(&pt, 0xffff800000200000ull, 0x09200000, 2 * MiB, PT_R | PT_W | PT_DEVICE | PT_BLOCKS) == 0);
+    CHECK(pt_translate(&pt, 0xffff800000234560ull, &pa, &f) == 0 && pa == 0x09234560);
+
+    /* Raw descriptors against values worked out by hand from the Arm ARM. */
+    uint64_t d;
+    int lvl;
+    CHECK(pt_descriptor(&pt, KVA, &d, &lvl) == 0 && lvl == 3);
+    CHECK(d == (0x40200000ull | 0x0040000000000787ull));          /* RX: UXN, AP RO */
+    CHECK(pt_descriptor(&pt, KVA + 0x4000, &d, &lvl) == 0);
+    CHECK(d == (0x40204000ull | 0x0060000000000707ull));          /* RW: PXN UXN */
+    CHECK(pt_descriptor(&pt, 0xffff800009000000ull, &d, &lvl) == 0);
+    CHECK(d == (0x09000000ull | 0x0060000000000403ull));          /* device */
+    CHECK(pt_descriptor(&pt, lin + 2 * MiB, &d, &lvl) == 0 && lvl == 2);
+    CHECK(d == (0x60200000ull | 0x0060000000000705ull));          /* RW block */
+
+    /* Non-canonical VAs and PAs beyond 48 bits are refused. */
+    CHECK(pt_map(&pt, 0x0001000000000000ull, 0x1000, 0x1000, PT_R) == -1);
+    CHECK(pt_map(&pt, 0xfffe000000000000ull, 0x1000, 0x1000, PT_R) == -1);
+    CHECK(pt_map(&pt, 0xffff000000001000ull, 0x0001000000000000ull, 0x1000, PT_R) == -1);
 
     /* Out of table memory: fails cleanly, and translation still works. */
     while (pmm_alloc(0)) {}

@@ -179,3 +179,23 @@ irq_frame_selftest:
     ldp     x29, x30, [sp, #80]
     add     sp, sp, #96
     ret
+
+/* vm_switch_ttbr1(root): called at its physical (identity-mapped) address
+ * with interrupts masked. Turns TTBR1 walks off (TCR_EL1.EPD1), empties the
+ * TLB, installs the new TTBR1 and turns walks back on, so old and new
+ * kernel mappings never meet in the TLB. Touches no memory: the stack is a
+ * TTBR1 address. Returns to the caller's (high) address. */
+.globl vm_switch_ttbr1
+vm_switch_ttbr1:
+    mrs     x1, tcr_el1
+    orr     x2, x1, #(1 << 23)          /* EPD1 */
+    msr     tcr_el1, x2
+    isb
+    tlbi    vmalle1
+    dsb     nsh
+    isb
+    msr     ttbr1_el1, x0
+    isb
+    msr     tcr_el1, x1
+    isb
+    ret

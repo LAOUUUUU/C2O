@@ -11,8 +11,10 @@
 
 extern char __kernel_start[], __kernel_end[];
 
-static struct mem_range ram[MAX_RANGES], res[MAX_RANGES];
-static int nram, nres;
+static struct mem_range ram[MAX_RANGES], res[MAX_RANGES], nomap[MAX_RANGES];
+static int nram, nres, nnomap;
+
+#define BOOT_RAM_END 0x80000000ull   /* the boot tables map RAM below this */
 
 static void add(struct mem_range *list, int *n, uint64_t base, uint64_t size, const char *what) {
     if (!size) return;
@@ -39,7 +41,7 @@ static int disabled(const struct fdt *f, int node) {
 
 int memory_init(const struct fdt *f, const void *dtb, uint32_t dtb_size) {
     uint64_t a, s;
-    nram = nres = 0;
+    nram = nres = nnomap = 0;
     for (int i = 0, c; (c = fdt_child(f, 0, i)) >= 0; i++) {
         const char *name = fdt_node_name(f, c);
         uint32_t len;
@@ -52,6 +54,23 @@ int memory_init(const struct fdt *f, const void *dtb, uint32_t dtb_size) {
     }
     if (!nram) return -1;
 
+    /* Sort the RAM ranges and merge overlapping or touching ones. */
+    for (int i = 1; i < nram; i++)
+        for (int j = i; j > 0 && ram[j].base < ram[j - 1].base; j--) {
+            struct mem_range t = ram[j]; ram[j] = ram[j - 1]; ram[j - 1] = t;
+        }
+    int m = 0;
+    for (int i = 1; i < nram; i++) {
+        uint64_t end = ram[m].base + ram[m].size;
+        if (ram[i].base <= end) {
+            uint64_t e2 = ram[i].base + ram[i].size;
+            if (e2 > end) ram[m].size = e2 - ram[m].base;
+        } else {
+            ram[++m] = ram[i];
+        }
+    }
+    nram = m + 1;
+
     add(res, &nres, virt_to_phys((uint64_t)__kernel_start),
         (uint64_t)(__kernel_end - __kernel_start), "reserved");
     add(res, &nres, virt_to_phys((uint64_t)dtb), dtb_size, "reserved");
@@ -59,14 +78,21 @@ int memory_init(const struct fdt *f, const void *dtb, uint32_t dtb_size) {
     int rm = fdt_find_path(f, "/reserved-memory");
     for (int i = 0, c; rm >= 0 && (c = fdt_child(f, rm, i)) >= 0; i++) {
         int got = 0;
-        for (int r = 0; fdt_reg(f, c, r, &a, &s) == 0; r++, got++) add(res, &nres, a, s, "reserved");
+        uint32_t nlen;
+        int no_map = fdt_prop(f, c, "no-map", &nlen) != 0;
+        for (int r = 0; fdt_reg(f, c, r, &a, &s) == 0; r++, got++) {
+            add(res, &nres, a, s, "reserved");
+            if (no_map) add(nomap, &nnomap, a, s, "no-map");   /* not even in the linear map */
+        }
         /* A region with no readable reg (dynamic, or cells we can't read)
          * can't be honoured; say so instead of silently using its memory. */
         if (!got) kprintf("c2o: memory: ignoring reserved-memory/%s (no usable reg)\n",
                           fdt_node_name(f, c));
     }
 
-    if (pmm_init(ram, nram, res, nres, KERNEL_VBASE) != 0) {
+    /* Only RAM the boot tables map can be touched yet; the rest is held
+     * back until vm_init has built the full linear map. */
+    if (pmm_init(ram, nram, res, nres, KERNEL_VBASE, BOOT_RAM_END) != 0) {
         kprintf("c2o: memory: page allocator found no room (RAM banks too far apart, or all reserved)\n");
         return -1;
     }
@@ -105,4 +131,17 @@ int memory_selftest(void) {
 int memory_ram_ranges(const struct mem_range **out) {
     *out = ram;
     return nram;
+}
+
+int memory_nomap_ranges(const struct mem_range **out) {
+    *out = nomap;
+    return nnomap;
+}
+
+void memory_finish(void) {
+    uint64_t added = pmm_release_held();
+    if (added)
+        kprintf("c2o: memory: added %lu MiB above the boot map, %lu MiB free\n",
+                (unsigned long)(added * PAGE_SIZE >> 20),
+                (unsigned long)(pmm_free_pages() * PAGE_SIZE >> 20));
 }

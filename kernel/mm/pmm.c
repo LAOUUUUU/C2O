@@ -6,12 +6,13 @@
 #define META_ALLOC    0x40   /* | order: head of an allocated block */
 #define META_FREE     0x80   /* | order: head of a free block */
 #define META_UNUSABLE 0xff   /* not RAM, reserved, or metadata */
+#define META_HELD     0xfe   /* usable, but held back until pmm_release_held */
 #define BLOCK_PAGES_MAX (1ull << PMM_MAX_ORDER)
 
 struct node { struct node *next, *prev; };   /* lives in the free page */
 
 static uint8_t *meta;
-static uint64_t lo, npages, meta_bytes, free_pages, usable_pages, ram_pages, va_off;
+static uint64_t lo, npages, meta_bytes, free_pages, usable_pages, ram_pages, va_off, held;
 static struct node *lists[PMM_MAX_ORDER + 1];
 
 static inline struct node *node_at(uint64_t page) {
@@ -76,8 +77,9 @@ static int is_free_ram(uint64_t addr, const struct mem_range *ram, int nram,
 }
 
 int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res, int nres,
-             uint64_t va_offset) {
+             uint64_t va_offset, uint64_t usable_below) {
     va_off = va_offset;
+    held = 0;
     for (unsigned k = 0; k <= PMM_MAX_ORDER; k++) lists[k] = 0;
     free_pages = usable_pages = ram_pages = 0;
     meta = 0;
@@ -98,7 +100,7 @@ int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res,
     /* Metadata goes in the first run of free pages big enough for it. */
     uint64_t run = 0, at = 0;
     for (uint64_t a = lo; a < last && run * PAGE_SIZE < meta_bytes; a += PAGE_SIZE) {
-        if (is_free_ram(a, ram, nram, res, nres)) {
+        if (is_free_ram(a, ram, nram, res, nres) && a < usable_below && usable_below - a >= PAGE_SIZE) {
             if (!run) at = a;
             run++;
         } else {
@@ -114,11 +116,16 @@ int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res,
         if (is_ram(a, ram, nram)) ram_pages++;
         if (a >= at && a < at + meta_bytes) continue;   /* the metadata itself */
         if (!is_free_ram(a, ram, nram, res, nres)) continue;
+        if (a >= usable_below || usable_below - a < PAGE_SIZE) {
+            meta[p] = META_HELD;
+            held++;
+            continue;
+        }
         meta[p] = META_ALLOC;   /* as if allocated, then freed */
         usable_pages++;
         free_block(p, 0);
     }
-    if (!usable_pages) {
+    if (!usable_pages && !held) {
         meta = 0;
         return -1;
     }
@@ -152,6 +159,19 @@ int pmm_free(uint64_t addr, unsigned order) {
     meta[page] = META_TAIL;
     free_block(page, order);
     return 0;
+}
+
+uint64_t pmm_release_held(void) {
+    uint64_t added = 0;
+    for (uint64_t p = 0; held && p < npages; p++) {
+        if (meta[p] != META_HELD) continue;
+        meta[p] = META_ALLOC;
+        usable_pages++;
+        free_block(p, 0);
+        held--;
+        added++;
+    }
+    return added;
 }
 
 uint64_t pmm_free_pages(void) { return free_pages; }

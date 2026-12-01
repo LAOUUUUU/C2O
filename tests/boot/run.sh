@@ -96,6 +96,11 @@ run_case wx-text "virt,gic-version=3" 1 \
   "C2O EXCEPTION: sync from EL1h" \
   "data abort (write"
 
+APPEND="c2o.test=wx-rodata"
+run_case wx-rodata "virt,gic-version=3" 1 \
+  "C2O EXCEPTION: sync from EL1h" \
+  "data abort (write"
+
 APPEND="c2o.test=wx-data"
 run_case wx-data "virt,gic-version=3" 1 \
   "C2O EXCEPTION: sync from EL1h" \
@@ -125,6 +130,14 @@ APPEND="" INPUT=""
 MEM=8M
 run_case small-ram "virt,gic-version=3" 1 \
   "c2o: memory: 8 MiB RAM" \
+  "c2o: pmm ok" \
+  "c2o: powering off"
+# More RAM than the boot tables map (they cover 1-2 GiB): the rest joins
+# the allocator after the full linear map exists.
+MEM=4G
+run_case big-ram "virt,gic-version=3" 2 \
+  "c2o: memory: 4096 MiB RAM" \
+  "c2o: memory: added 3072 MiB above the boot map" \
   "c2o: pmm ok" \
   "c2o: powering off"
 MEM=512M

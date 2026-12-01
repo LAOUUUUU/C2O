@@ -65,7 +65,8 @@ See [decision 002](../decisions/002-kernel-address-space.md) for the layout.
 - `pgtable.c` builds and reads translation tables (4 KiB granule, 4 levels):
   `pt_map(va, pa, size, flags)` with `PT_R/W/X/DEVICE/BLOCKS`, refusing W+X,
   Device+X, unaligned requests and conflicting mappings (an identical one is
-  fine); `pt_translate` walks them. Host-tested (`test_pgtable`, 33 checks).
+  fine); `pt_translate` walks them. Host-tested (`test_pgtable`, 46 checks, including raw descriptors checked
+  against values worked out by hand and VA/PA pairs that differ modulo 1 GiB).
 - `vm.c`: `ioremap(pa, size)` returns `DEVICE_VBASE + pa`, from the boot
   tables before `vm_init` (recorded) and on demand after it. `vm_init` maps
   the kernel by section, all other RAM with 2 MiB blocks where it can, and
@@ -77,4 +78,9 @@ See [decision 002](../decisions/002-kernel-address-space.md) for the layout.
   `wx-data` (run code in .data), `stack-guard` (touch the guard page) must
   each fault with the right report; every normal case requires
   `c2o: kernel at 0xffff000040200000` and `c2o: mmu: kernel tables on`.
-- Checked under Apple's hypervisor on an M3: 6 boots (EL1, EL2, one CPU).
+- Boot tests also: `wx-rodata` (write to rodata) and `big-ram` (4 GiB: RAM
+  above the boot map joins after `vm_init`).
+- Checked under Apple's hypervisor on an M3: EL1, EL2, one CPU, and 4 GiB at
+  EL1 and EL2 (`tools/run-mac.sh --hvf [--el2] [--mem 4G]`).
+- Mutation checks caught: TTBR0 left on, guard page mapped, data executable,
+  rodata writable.

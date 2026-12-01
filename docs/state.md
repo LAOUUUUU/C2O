@@ -34,10 +34,14 @@
 
 - **K3b** (2026-12-01): MMU on, kernel at 0xffff000040200000, W^X sections,
   RAM linear map, device window with ioremap, null guard (TTBR0 off), stack
-  guard page. 14 boot cases; 6 HVF boots on the M3. Decision 002.
+  guard page. Review fixes: RAM above 2 GiB held back until the linear map
+  exists, TTBR1 switched break-before-make from the identity map, cache
+  clean before and after the boot writes, IPS capped, no-map regions out of
+  the linear map. 16 boot cases (incl. 4 GiB); HVF on the M3 at EL1/EL2 with
+  512 MiB and 4 GiB. Decision 002.
 
 ## In progress
-- K3b review (Sonnet) and mutation checks.
+- Nothing.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 

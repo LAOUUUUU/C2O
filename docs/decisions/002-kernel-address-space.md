@@ -19,10 +19,23 @@
 - **Boot tables** (in .bss, built by `start.S` with the MMU off): one L0
   shared by TTBR0 (identity, for the jump) and TTBR1; 1 GiB blocks: devices
   0-1 GiB, RAM 1-2 GiB (where QEMU virt loads the kernel and device tree),
-  and the device window 0-1 GiB. The image and .bss are cleaned from the
-  data cache before the MMU and caches go on (Apple's hypervisor uses real
-  caches). `vm_init` then builds the final tables with the page allocator
-  and switches TTBR1.
+  and the device window 0-1 GiB. The image and .bss are cleaned and
+  invalidated from the data cache before anything is written (dirty lines
+  left by firmware can't be written back over our writes), and .bss again
+  after (Apple's hypervisor uses real caches); the I-cache is emptied before
+  it is turned on. IPS is capped at 48 bits.
+- RAM above the boot tables' 2 GiB is held back by the page allocator
+  (`pmm_init(..., usable_below)`) and released by `memory_finish` once the
+  full linear map exists.
+- **Switching TTBR1 (break-before-make):** old and new tables map the kernel
+  with different block sizes and permissions, so `vm_switch_ttbr1` runs at
+  its physical address through the identity map (TTBR0), turns TTBR1 walks
+  off (TCR.EPD1), empties the TLB, installs the new TTBR1, turns walks back
+  on and returns to the high address. Only then is TTBR0 turned off.
+- `/reserved-memory` regions marked `no-map` stay out of the linear map; RAM
+  ranges are sorted and merged first. `pt_map` refuses non-canonical virtual
+  addresses and physical ones beyond 48 bits.
+- SCTLR: M, C, I and SA (stack alignment check).
 - An unmapped guard page sits under the 16 KiB boot stack.
 - `-mstrict-align` is gone: all C code runs with the MMU on, where RAM is
   Normal memory.
@@ -37,3 +50,6 @@ temporary mappings, and keeps the low half free for user space.
   (true for QEMU virt and UTM).
 - Exceptions use the same boot stack, so overflowing into the guard page
   faults again inside the handler (per-CPU exception stacks come with K4).
+- TLB maintenance is local (`vmalle1`); K4 needs inner-shareable versions.
+- Before `vm_init`, low addresses still go through the boot tables, so a
+  null access that early doesn't fault.

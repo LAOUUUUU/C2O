@@ -23,7 +23,8 @@
 #define TCR_VALUE        0xb5103510
 #define BLOCK_NORMAL     0x0040000000000705 /* AttrIndx 1, SH inner, AF, UXN */
 #define BLOCK_DEVICE     0x0060000000000401 /* AttrIndx 0, AF, PXN, UXN */
-#define SCTLR_MMU_ON     (SCTLR_EL1_RES1 | (1 << 0) | (1 << 2) | (1 << 12)) /* M C I */
+#define SCTLR_MMU_C      (SCTLR_EL1_RES1 | (1 << 0) | (1 << 2) | (1 << 3)) /* M C SA */
+#define SCTLR_MMU_ON     (SCTLR_MMU_C | (1 << 12))                         /* + I */
 #define HCRX_EL2         S3_4_C1_C2_2
 
 .section .text.head, "ax"
@@ -121,6 +122,14 @@ at_el1:
     cmp     x0, x1
     b.ne    wrong_address
 
+    /* Clean and invalidate the image and .bss from the data cache before
+     * writing anything: firmware may have left dirty lines there, which
+     * could later be written back over what we write with caches off. */
+    adr     x4, _start
+    adrp    x5, __bss_end
+    add     x5, x5, :lo12:__bss_end
+    bl      dcache_civac_range
+
     /* Clear .bss (it holds the boot tables and stack), by physical address:
      * adrp/add are PC-relative, so they give physical addresses here. */
     adrp    x0, __bss_start
@@ -148,29 +157,23 @@ at_el1:
     ldr     x3, =(0x40000000 | BLOCK_NORMAL)
     str     x3, [x1, #8]
 
-    /* Clean and invalidate the image and .bss from the data cache: they
-     * were written with caches off, and once caches are on no stale line
-     * may hide them (Apple's hypervisor runs real caches). */
-    mrs     x3, ctr_el0
-    ubfx    x3, x3, #16, #4
-    mov     x4, #4
-    lsl     x3, x4, x3                  /* smallest data cache line, bytes */
-    adr     x4, _start
+    /* Then invalidate .bss again, so no line fetched meanwhile hides the
+     * tables and zeros just written (Apple's hypervisor runs real caches). */
+    dsb     sy
+    adrp    x4, __bss_start
+    add     x4, x4, :lo12:__bss_start
     adrp    x5, __bss_end
     add     x5, x5, :lo12:__bss_end
-    sub     x6, x3, #1
-    bic     x4, x4, x6
-3:  dc      civac, x4
-    add     x4, x4, x3
-    cmp     x4, x5
-    b.lo    3b
-    dsb     sy
+    bl      dcache_civac_range
 
     ldr     x3, =MAIR_VALUE
     msr     mair_el1, x3
     ldr     x3, =TCR_VALUE
     mrs     x4, id_aa64mmfr0_el1
-    ubfx    x4, x4, #0, #3              /* PARange */
+    ubfx    x4, x4, #0, #4              /* PARange */
+    mov     x5, #5                      /* 48 bits: more needs 52-bit (LPA2) tables */
+    cmp     x4, x5
+    csel    x4, x4, x5, lo
     bfi     x3, x4, #32, #3             /* IPS */
     msr     tcr_el1, x3
     msr     ttbr0_el1, x0
@@ -179,11 +182,11 @@ at_el1:
     tlbi    vmalle1
     dsb     nsh
     isb
+    ic      iallu                       /* empty the I-cache before turning it on */
+    dsb     nsh
+    isb
     ldr     x3, =SCTLR_MMU_ON
     msr     sctlr_el1, x3
-    isb
-    ic      iallu
-    dsb     nsh
     isb
 
     ldr     x3, =high_entry             /* now jump to the linked address */
@@ -237,6 +240,22 @@ el2_vectors:
     b       .
     .balign 128
     .endr
+
+/* Clean and invalidate the data cache by address over [x4, x5), by line.
+ * Uses x3, x4, x6; no stack. */
+dcache_civac_range:
+    mrs     x3, ctr_el0
+    ubfx    x3, x3, #16, #4
+    mov     x6, #4
+    lsl     x3, x6, x3                  /* smallest data cache line, bytes */
+    sub     x6, x3, #1
+    bic     x4, x4, x6
+1:  dc      civac, x4
+    add     x4, x4, x3
+    cmp     x4, x5
+    b.lo    1b
+    dsb     sy
+    ret
 
 /* el1_vectors' physical address, for faults before the MMU is on. */
 .balign 8

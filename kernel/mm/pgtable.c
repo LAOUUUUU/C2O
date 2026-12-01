@@ -69,8 +69,13 @@ static int set_entry(uint64_t *e, uint64_t want) {
     return *e == want ? 0 : -1;
 }
 
+/* A 48-bit address in either half: bits 63:48 all 0 or all 1. */
+static int canonical(uint64_t va) { uint64_t top = va >> 48; return top == 0 || top == 0xffff; }
+
 int pt_map(struct pgtable *pt, uint64_t va, uint64_t pa, uint64_t size, unsigned flags) {
     if (!size || ((va | pa | size) & 0xfff)) return -1;
+    if (!canonical(va) || !canonical(va + size - 1) || (va >> 48) != ((va + size - 1) >> 48)) return -1;
+    if (pa >> 48 || (pa + size - 1) >> 48 || pa + size < pa) return -1;
     if ((flags & PT_W) && (flags & PT_X)) return -1;  /* W^X */
     if ((flags & PT_DEVICE) && (flags & PT_X)) return -1;
     uint64_t attrs = leaf_attrs(flags);
@@ -94,27 +99,42 @@ int pt_map(struct pgtable *pt, uint64_t va, uint64_t pa, uint64_t size, unsigned
     return 0;
 }
 
-int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *flags) {
+/* The leaf descriptor for va, or -1. */
+static int find_leaf(const struct pgtable *pt, uint64_t va, uint64_t *desc, int *level) {
     uint64_t *t = table(pt, pt->root);
     for (int l = 0; l <= 3; l++) {
         uint64_t e = t[index_of(va, l)];
         if (!(e & DESC_VALID)) return -1;
-        int leaf = (l == 3) || ((e & 3) == DESC_BLOCK && l >= 1);
-        if (!leaf) {
-            if ((e & 3) != DESC_TABLE) return -1;
+        if (l == 3) {
+            if ((e & 3) != DESC_PAGE) return -1;      /* 01 at level 3 is reserved */
+        } else if ((e & 3) == DESC_BLOCK) {
+            if (l == 0) return -1;                      /* no level 0 blocks with 4 KiB */
+        } else {
             t = table(pt, e & ADDR_MASK);
             continue;
         }
-        uint64_t span = 1ull << (39 - 9 * l + 9);     /* bytes covered: 4K, 2M, 1G */
-        span = l == 3 ? 0x1000 : span;
-        *pa = (e & ADDR_MASK & ~(span - 1)) | (va & (span - 1));
-        uint64_t f = PT_R;
-        if (!(e & AP_RO)) f |= PT_W;
-        if (!(e & PXN)) f |= PT_X;
-        if ((e & (7ull << 2)) == ATTR_DEVICE) f |= PT_DEVICE;
-        if (l < 3) f |= PT_BLOCKS;
-        *flags = f;
+        *desc = e;
+        *level = l;
         return 0;
     }
     return -1;
+}
+
+int pt_descriptor(const struct pgtable *pt, uint64_t va, uint64_t *desc, int *level) {
+    return find_leaf(pt, va, desc, level);
+}
+
+int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *flags) {
+    uint64_t e;
+    int l;
+    if (find_leaf(pt, va, &e, &l)) return -1;
+    uint64_t span = 1ull << (39 - 9 * l);              /* bytes one entry covers */
+    *pa = (e & ADDR_MASK & ~(span - 1)) | (va & (span - 1));
+    uint64_t f = PT_R;
+    if (!(e & AP_RO)) f |= PT_W;
+    if (!(e & PXN)) f |= PT_X;
+    if ((e & (7ull << 2)) == ATTR_DEVICE) f |= PT_DEVICE;
+    if (l < 3) f |= PT_BLOCKS;
+    *flags = f;
+    return 0;
 }

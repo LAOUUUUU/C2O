@@ -56,6 +56,11 @@ static void run_test_hooks(const struct fdt *f) {
         kprintf("c2o: test: write to kernel text\n");
         *(volatile uint32_t *)(uintptr_t)&kmain = 0;
     }
+    if (contains(args, len, "c2o.test=wx-rodata")) {
+        static const char msg[] = "read only";
+        kprintf("c2o: test: write to rodata\n");
+        *(volatile char *)(uintptr_t)msg = 'X';
+    }
     if (contains(args, len, "c2o.test=wx-data")) {
         static uint32_t code[1] = { 0xd65f03c0 };   /* ret */
         kprintf("c2o: test: run kernel data\n");
@@ -96,9 +101,11 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
 
     if (!dtb_phys || (dtb_phys & 7)) early_panic("device tree pointer in x0 is NULL or not 8-byte aligned");
     /* The boot tables map RAM from 1 to 2 GiB; the device tree must be there. */
-    if (dtb_phys < 0x40000000ull || dtb_phys + DTB_MAX_SIZE > 0x80000000ull)
+    if (dtb_phys < 0x40000000ull || dtb_phys + 40 > 0x80000000ull)
         early_panic("device tree outside the first GiB of RAM");
     void *dtb = (void *)(uintptr_t)phys_to_virt(dtb_phys);
+    if (fdt_total_size(dtb) && dtb_phys + fdt_total_size(dtb) > 0x80000000ull)
+        early_panic("device tree runs past the first GiB of RAM");
     uintptr_t d = (uintptr_t)dtb;
     if (d < (uintptr_t)__kernel_end && d + 40 > (uintptr_t)__kernel_start)
         early_panic("device tree overlaps the kernel");
@@ -124,6 +131,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     if (memory_selftest() != 0) panic("page allocator self-test failed");
     kprintf("c2o: pmm ok\n");
     if (vm_init() != 0) panic("can't build the kernel page tables");
+    memory_finish();
     kprintf("c2o: mmu: kernel tables on (text RX, rodata R, data RW, RAM linear map, null guard)\n");
     kprintf("c2o: c++ constructors ran, %d driver%s registered\n", driver_count(),
             driver_count() == 1 ? "" : "s");

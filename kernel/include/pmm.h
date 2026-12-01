@@ -25,8 +25,12 @@ struct mem_range { uint64_t base, size; };
  * physical address p through the pointer p + va_offset (the kernel's linear
  * map; 0 where memory is identity-mapped).
  * 0 on success, -1 if nothing is usable or there's no room for metadata. */
+/* Pages at or above usable_below are held back (not yet reachable, e.g. not
+ * in the boot page tables) until pmm_release_held(); pass ~0 for none.
+ * The metadata always goes below it. */
 int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res, int nres,
-             uint64_t va_offset);
+             uint64_t va_offset, uint64_t usable_below);
+uint64_t pmm_release_held(void);               /* pages added */
 
 uint64_t pmm_alloc(unsigned order);            /* address, or 0 if none */
 int pmm_free(uint64_t addr, unsigned order);   /* 0, or -1 if not an allocated block */
