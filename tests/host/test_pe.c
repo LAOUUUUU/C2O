@@ -2,6 +2,7 @@
  * images for every rule, the real ARM64 test programs from tools/win/
  * checked against llvm-readobj (an independent oracle), and a mutation
  * fuzzer run under ASan/UBSan. Our own code. */
+#define _POSIX_C_SOURCE 200809L   /* strdup, strtok_r (glibc hides them under -std=c11) */
 #include "check.h"
 #include <stdint.h>
 #include <stdarg.h>
