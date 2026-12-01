@@ -51,6 +51,14 @@ Nothing foreign yet: the kernel is at milestone K1 of the
 [roadmap](docs/roadmap.md). Windows, Mac and Linux support come later as Hub
 packs.
 
+## Repository map
+- [brand/](brand/README.md): logo directions.
+- [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
+- [kernel/](kernel/README.md): the kernel (arch, core, drivers, include, lib, mm).
+- [research/](research/README.md): research briefs with their sources.
+- [tests/](tests/README.md): host unit tests and QEMU boot tests.
+- [tools/](tools/README.md): build-box, run and image-check scripts.
+
 ## Rules
 Everything is our own code, written from public specs. See
 [docs/CLEANROOM.md](docs/CLEANROOM.md).

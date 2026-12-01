@@ -1,0 +1,22 @@
+# kernel/core/
+
+The kernel proper, in C: boot sequence, device tree reader, trap handling, interrupt layer, threads and scheduler, SMP bring-up, locks, console. It uses the headers in [../include/](../include/README.md) and calls the memory code in [../mm/](../mm/README.md) and the drivers in [../drivers/](../drivers/README.md).
+
+## Files
+| File | What |
+|---|---|
+| [main.c](main.c) | `kmain`, called from `start.S`. Runs the C++ constructors, validates the DTB pointer (non-NULL, aligned, in the first GiB, not over the kernel), starts drivers, prints the banner, then runs in order: `memory_init`, `memory_selftest`, `vm_init`, `memory_finish`, `psci_init`, interrupts on, `timer_selftest`, `sched_init`, `smp_start`, the test hooks, and PSCI power-off. `run_test_hooks` reads `c2o.test=...` from `/chosen/bootargs` (brk, udf, abort, null, wx-text, wx-rodata, wx-data, stack-guard, frame, uart-irq, and the scheduler tests). |
+| [fdt.c](fdt.c) | The device tree reader, written from the Devicetree Specification. Every read is bounds-checked, so a damaged blob gives errors, not a crash. Implements `fdt.h`: open, find by compatible or path, properties, `reg` with the parent's cell sizes, interrupts in GIC 3-cell form, `/memreserve/`, children, phandles, CPU ids. |
+| [kfmt.c](kfmt.c) | printf-style formatter (`%c %s %d %i %u %x %X %p %%`, flags `-` and `0`, width, `l ll z`). Widths above 4096 are clamped; an unknown conversion prints itself. `kvfmt`, `ksnprintf`, `kvsnprintf`. |
+| [console.c](console.c) | `kprintf`, `panic`, `panic_begin`, `early_panic`, and the console input ring. Output goes to whichever driver called `console_set` (CRs added to newlines); before that, on QEMU virt only, `early_panic` writes straight to the known UART. Output and input locks are separate; the first CPU to panic stops the others with `SGI_STOP`. |
+| [trap.c](trap.c) | `trap_entry`, called from the vectors. An IRQ taken in the kernel goes to `irq_handle` then `sched_irq_exit`; the `frame` test's BRK is handled in test mode; anything else prints a fault report (`C2O EXCEPTION: ...` with ESR class, FAR, registers) and panics. `trap_overflow` reports a kernel stack overflow from the exception stack. |
+| [irq.c](irq.c) | The interrupt layer over one `irq_chip` (set by the GIC driver) and a handler table by INTID. `irq_register`, `irq_handle`, `irq_cpu_init`, `irq_send_ipi`, `irq_send_ipi_others`. Handlers registered before the chip exists are enabled when it starts. Table lock rank `LOCK_RANK_IRQ`. |
+| [psci.c](psci.c) | PSCI calls (Arm DEN 0022): the conduit (`hvc` or `smc`) comes from `/psci`. `psci_init`, `psci_version`, `psci_cpu_on`, `psci_system_off`. |
+| [sched.c](sched.c) | Threads and the scheduler: `thread_create`, `thread_exit`, `thread_join`, `thread_yield`, `thread_sleep_ms`, `sched_tick`, `sched_irq_exit`, per-CPU idle loops. One run queue, one `sched_lock`, round robin; the lock is held across `cpu_switch` and released by the thread switched to. Stacks come from `vm_stack_alloc`; the `struct thread` sits at the top of its stack. |
+| [runq.c](runq.c) | The scheduler's data structures with no locking: a FIFO run queue where a node can be pinned to one CPU, and a sleep queue sorted by deadline (equal deadlines keep arrival order). Host-tested. |
+| [smp.c](smp.c) | Starts the other CPUs. For each enabled CPU in the DTB (up to `MAX_CPUS` = 8) it fills a `struct smp_boot` (TTBR1, TCR, MAIR, stack top, `struct cpu`), cleans it to memory, calls `psci_cpu_on`, and waits up to one second. `secondary_main` sets up the CPU's interrupt interface and timer and enters its idle loop. Also `cpu_by_id`, `cpus_online`, `cpu_id`, and the wake and stop SGI handlers. |
+| [spinlock.c](spinlock.c) | Ticket spinlocks that mask IRQ and FIQ while held and check lock ranks on every acquire; a rank violation panics naming both locks. `spin_lock_irqsave`, `spin_unlock_irqrestore`, `spin_unlock_only`, `spin_held_here`. |
+| [lockrank.c](lockrank.c) | The lock-rank bookkeeping alone (no hardware): a per-CPU list of held ranks that must strictly increase. Host-tested. |
+| [ktest_sched.c](ktest_sched.c) | Boot-time tests for threads and SMP, started by `c2o.test=threads`, `preempt`, `smp-lock`, `lock-order`, `stack-overflow`. They print `c2o: test: ...` lines that `tests/boot/run.sh` looks for. Not for normal boots. |
+
+Rules: every lock has a rank (`spinlock.h`) and ranks are checked on every acquire; `kprintf` may be called while holding any lock (its lock has the highest rank).
