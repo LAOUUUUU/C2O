@@ -82,8 +82,10 @@ static void good_contents(void) {
         CHECK(c2pack_file(&p, i, &f) == C2PACK_OK);
         CHECK_STR(f.path, paths[i]);
         CHECK(f.kind == kinds[i] && f.mode == modes[i]);
-        CHECK(f.data >= b + p.payload_off && f.data + f.size <= b + p.payload_off + p.payload_size);
+        CHECK(f.data == 0);   /* not usable until its hash is checked */
         CHECK(c2pack_check_file(&p, i) == C2PACK_OK);
+        CHECK(c2pack_file(&p, i, &f) == C2PACK_OK);
+        CHECK(f.data >= b + p.payload_off && f.data + f.size <= b + p.payload_off + p.payload_size);
     }
     CHECK(c2pack_file(&p, 0, &f) == C2PACK_OK && f.size == 774 && memcmp(f.data + 768, "module", 6) == 0);
     CHECK(c2pack_file(&p, 2, &f) == C2PACK_OK && f.size == 0);
@@ -96,11 +98,13 @@ static void good_contents(void) {
     b[p.payload_off + 100] ^= 1;
     CHECK(c2pack_check_payload(&p) == C2PACK_EHASH);
     CHECK(c2pack_check_file(&p, 0) == C2PACK_EHASH && c2pack_check_file(&p, 1) == C2PACK_OK);
+    CHECK(c2pack_file(&p, 0, &f) == C2PACK_OK && f.data == 0);   /* a failed check withdraws it */
     b[p.payload_off + 100] ^= 1;
     CHECK(c2pack_file(&p, 3, &f) == C2PACK_OK);
     uint8_t *pad = (uint8_t *)f.data + 12;   /* the last file is 12 bytes, padded to 16 */
     *pad = 1;
     CHECK(c2pack_check_payload(&p) == C2PACK_ELAYOUT);
+    CHECK(c2pack_check_file(&p, 3) == C2PACK_ELAYOUT);   /* the per-file check sees padding too */
     *pad = 0;
     CHECK(c2pack_check_payload(&p) == C2PACK_OK);
     size_t mend = C2PACK_HEADER + p.manifest_size;

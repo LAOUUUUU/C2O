@@ -6,6 +6,9 @@
  * kernel's export table only, applies the relocations with every range
  * check the AArch64 ELF spec asks for, and finds the module's descriptor.
  * The caller then maps text R-X, rodata R, data RW and syncs the I-cache.
+ * The object buffer must be private and unchanging from mod_layout to the
+ * end of mod_link (kernel memory, never a mapping someone else can write):
+ * mod_link reads it again.
  * See docs/decisions/005-modules-and-packs.md. */
 #ifndef C2O_MODULE_H
 #define C2O_MODULE_H
@@ -25,7 +28,7 @@ struct c2o_module {
     uint32_t api;                   /* MODULE_API_VERSION it was built for */
     char name[MODULE_NAME_MAX];     /* NUL-terminated */
     int (*init)(void);              /* registers its binfmt/personality/driver; 0 = loaded */
-    void (*exit)(void);             /* undoes init */
+    void (*exit)(void);             /* undoes init; required (it may do nothing) */
 };
 #define MODULE_DESC_SIZE 56         /* sizeof(struct c2o_module) on AArch64 */
 #define MODULE_DESC_SYMBOL "c2o_module"

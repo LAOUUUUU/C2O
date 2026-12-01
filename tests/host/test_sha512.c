@@ -9,7 +9,7 @@
 #include "sha512_vectors.h"
 
 static void hex(const uint8_t *d, size_t n, char *out) {
-    for (size_t i = 0; i < n; i++) sprintf(out + 2 * i, "%02x", d[i]);
+    for (size_t i = 0; i < n; i++) snprintf(out + 2 * i, 3, "%02x", d[i]);
 }
 
 static uint64_t rng = 0x9e3779b97f4a7c15ull;

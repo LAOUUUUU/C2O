@@ -2,7 +2,11 @@
  * files and a signature block over header + manifest. The manifest holds a
  * SHA-512 of every file, so the payload is checked by hash. A pure parser:
  * no allocation, every offset bounds-checked, host-tested and fuzzed.
- * Layout and rules: docs/decisions/005-modules-and-packs.md. */
+ * Layout and rules: docs/decisions/005-modules-and-packs.md.
+ *
+ * The pack buffer must be private and unchanging while it is used (kernel
+ * memory, never a mapping someone else can write): checks and use read the
+ * same bytes. */
 #ifndef C2O_C2PACK_H
 #define C2O_C2PACK_H
 #include <stddef.h>
@@ -50,12 +54,13 @@ struct c2pack {
     uint32_t module_api;       /* 0 if there is no module */
     int nfiles, ndeps;
     int module;                /* index of the module file, or -1 */
+    uint8_t checked[C2PACK_MAX_FILES / 8];   /* files whose hash and padding passed */
 };
 
 struct c2pack_file {
     int kind;
     unsigned mode;             /* permission bits, 0777 at most */
-    const uint8_t *data;       /* inside the pack buffer */
+    const uint8_t *data;       /* inside the pack buffer; 0 until c2pack_check_file passed */
     uint64_t size;
     const uint8_t *sha512;
     char path[C2PACK_PATH_MAX];
@@ -66,13 +71,15 @@ struct c2pack_dep {
     uint64_t min_serial;
 };
 
-/* Check the structure and the signature of the pack in buf. Payload bytes
- * are not read: check them with c2pack_check_payload (or one file at a time
- * with c2pack_check_file) before using them. */
+/* Check the header, then the signature over header + manifest, then the
+ * manifest. Payload bytes are not read: a file's data pointer is handed
+ * out only once c2pack_check_file (or c2pack_check_payload) has checked
+ * its hash and padding. */
 int c2pack_open(struct c2pack *p, const void *buf, size_t len, const struct c2sig_key *keys, int nkeys);
 int c2pack_file(const struct c2pack *p, int i, struct c2pack_file *f);
 int c2pack_dep(const struct c2pack *p, int i, struct c2pack_dep *d);
-int c2pack_check_file(const struct c2pack *p, int i);
-/* Every file's hash, and every padding byte zero. */
-int c2pack_check_payload(const struct c2pack *p);
+/* File i's SHA-512 and its padding; on success its data is usable. */
+int c2pack_check_file(struct c2pack *p, int i);
+/* Every file (the first error is returned). */
+int c2pack_check_payload(struct c2pack *p);
 #endif

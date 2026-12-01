@@ -414,6 +414,34 @@ static void internal_far(void) {
     obj_init(&o);
     add_rel(&o, (struct trel){ S_DATA, 56, 0, 257, 77 });
     CHECK(load_obj(&o) == MOD_OK && get64(region[MOD_DATA] + 56) == 77);
+    /* A 2-byte relocation in the last two bytes of a region, and R_NONE
+     * right at the end: nothing past the region may be read (the buffers
+     * are exact-size, so ASan sees it). .bss is made unloaded so .data
+     * ends the region. */
+    obj_init(&o);
+    o.sec[S_BSS].flags = 0;
+    o.sec[S_DATA].size = 58;
+    add_rel(&o, (struct trel){ S_DATA, 56, Y_KPRINTF, 259, -(int64_t)KPRINTF_ADDR + 0x1234 });   /* ABS16 */
+    add_rel(&o, (struct trel){ S_DATA, 58, 0, 0, 0 });                                         /* NONE at the end */
+    CHECK(load_obj(&o) == MOD_OK && lay.size[MOD_DATA] == 58 && region[MOD_DATA][56] == 0x34 &&
+          region[MOD_DATA][57] == 0x12);
+    obj_init(&o);
+    o.sec[S_BSS].flags = 0;
+    o.sec[S_DATA].size = 58;
+    add_rel(&o, (struct trel){ S_DATA, 56, Y_KPRINTF, 262, 0 });   /* PREL16, far: out of range, still no over-read */
+    CHECK(load_obj(&o) == MOD_ERANGE);
+    /* Two far calls to one import with different addends can't share its
+     * veneer; the same target twice can. */
+    obj_init(&o);
+    ex[2].addr = 0x1000;
+    int far = add_sym(&o, (struct tsym){ "target", STB_GLOBAL, STT_NOTYPE, SHN_UNDEF, 0, 0 });
+    put32(o.text + 16, 0x94000000);
+    put32(o.text + 20, 0x94000000);
+    add_rel(&o, (struct trel){ S_TEXT, 16, (uint32_t)far, 283, 0 });
+    add_rel(&o, (struct trel){ S_TEXT, 20, (uint32_t)far, 283, 0 });
+    CHECK(load_obj(&o) == MOD_OK);
+    o.rel[o.nrel - 1].addend = 4;
+    CHECK(load_obj(&o) == MOD_ERELOC);
     /* A relocation in .bss (NOBITS) has nothing to patch. */
     obj_init(&o);
     o.sec[S_RELA_DATA].info = S_BSS;
@@ -500,6 +528,13 @@ static void refusals(void) {
     put64(texthdr + 32, n);
     CHECK(load(file, n) == MOD_ESHORT);
     put64(texthdr + 32, 64);
+    /* A string table that doesn't end in a NUL: its last name would run
+     * on into whatever follows. */
+    uint8_t *strhdr = file + get64(file + 40) + 64 * S_STRTAB;
+    uint64_t strsize = get64(strhdr + 32);
+    put64(strhdr + 32, strsize - 1);
+    CHECK(load(file, n) == MOD_ESYMBOL);
+    put64(strhdr + 32, strsize);
     for (size_t k = 0; k < n; k++) {   /* every truncation */
         uint8_t *t = malloc(k ? k : 1);
         memcpy(t, file, k);

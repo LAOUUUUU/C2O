@@ -2,9 +2,10 @@
  * (docs/decisions/005-modules-and-packs.md). Like elf.c, every field is
  * read with explicit little-endian loads at offsets checked against the
  * buffer, so no input can make the parser read outside it; all size sums
- * are checked for overflow. Structure is checked first (cheap), then the
- * signature over header + manifest; payload bytes only on request, by
- * their SHA-512 in the (signed) manifest. */
+ * are checked for overflow. Order: the header (cheap, gives the sizes),
+ * then the signature over header + manifest, then the manifest's rules
+ * (so the quadratic path checks only ever run on signed input); payload
+ * bytes only on request, by their SHA-512 in the signed manifest. */
 #include "c2pack.h"
 #include "sha512.h"
 
@@ -81,9 +82,11 @@ static int name_char(uint8_t c, int at) {
     return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || (c == '-' && at > 0);
 }
 
+/* Versions: letters, digits and . + _ ~ -, not starting with a dot (so a
+ * version is never a path piece like ".." or "a/b"). */
 static int version_char(uint8_t c, int at) {
-    (void)at;
-    return c > 0x20 && c < 0x7f;
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+           (c == '.' && at > 0) || c == '+' || c == '_' || c == '~' || c == '-';
 }
 
 static int path_char(uint8_t c, int at) {
@@ -106,6 +109,17 @@ static int path_ok(const uint8_t *f) {
         start = i + 1;
     }
     return 1;
+}
+
+static uint8_t lower(uint8_t c) { return c >= 'A' && c <= 'Z' ? (uint8_t)(c + 32) : c; }
+
+/* Two paths that would collide when installed: the same apart from letter
+ * case (case-insensitive disks), or one is a directory of the other
+ * ("a" next to "a/b"). Both are NUL-terminated (checked before). */
+static int paths_clash(const uint8_t *a, const uint8_t *b) {
+    int i = 0;
+    while (a[i] && b[i] && lower(a[i]) == lower(b[i])) i++;
+    return a[i] == b[i] || (a[i] == 0 && b[i] == '/') || (b[i] == 0 && a[i] == '/');
 }
 
 static const uint8_t *entry_at(const struct c2pack *p, int i) {
@@ -181,7 +195,7 @@ static int check_manifest(struct c2pack *p) {
         }
         if (!path_ok(e + E_PATH)) path_err = 1;
         for (int j = 0; j < i && !path_err; j++)
-            if (memcmp(e + E_PATH, entry_at(p, j) + E_PATH, C2PACK_PATH_MAX) == 0) path_err = 1;
+            if (paths_clash(e + E_PATH, entry_at(p, j) + E_PATH)) path_err = 1;
     }
     if ((p->module >= 0) != (p->module_api != 0)) return C2PACK_EMANIFEST;
     if (path_err) return C2PACK_EPATH;
@@ -207,16 +221,17 @@ int c2pack_open(struct c2pack *p, const void *buf, size_t len, const struct c2si
     p->buf = buf;
     p->len = len;
     int r = check_header(p);
-    if (r == C2PACK_OK) r = check_manifest(p);
     if (r == C2PACK_OK) {
         struct ed25519_piece signed_part = { p->buf, C2PACK_HEADER + (size_t)p->manifest_size };
         switch (c2sig_check(C2SIG_PACK, &signed_part, 1, p->buf + len - C2SIG_BLOCK, keys, nkeys)) {
-        case C2SIG_OK: return C2PACK_OK;
+        case C2SIG_OK: break;
         case C2SIG_EKEY: r = C2PACK_EKEY; break;
         case C2SIG_EARG: r = C2PACK_EARG; break;
         default: r = C2PACK_ESIG; break;
         }
     }
+    if (r == C2PACK_OK) r = check_manifest(p);
+    if (r == C2PACK_OK) return C2PACK_OK;
     memset(p, 0, sizeof *p);   /* nothing half-checked is left to use */
     return r;
 }
@@ -226,7 +241,8 @@ int c2pack_file(const struct c2pack *p, int i, struct c2pack_file *f) {
     const uint8_t *e = entry_at(p, i);
     f->kind = rd16(e + E_KIND);
     f->mode = rd16(e + E_MODE);
-    f->data = p->buf + p->payload_off + rd64(e + E_OFF);
+    /* The data only once its hash and padding have been checked. */
+    f->data = p->checked[i / 8] >> (i % 8) & 1 ? p->buf + p->payload_off + rd64(e + E_OFF) : 0;
     f->size = rd64(e + E_SIZE);
     f->sha512 = e + E_HASH;
     memcpy(f->path, e + E_PATH, C2PACK_PATH_MAX);   /* NUL-terminated: checked at open */
@@ -241,27 +257,28 @@ int c2pack_dep(const struct c2pack *p, int i, struct c2pack_dep *d) {
     return C2PACK_OK;
 }
 
-int c2pack_check_file(const struct c2pack *p, int i) {
-    struct c2pack_file f;
-    int r = c2pack_file(p, i, &f);
-    if (r) return r;
+int c2pack_check_file(struct c2pack *p, int i) {
+    if (!p || !p->manifest || i < 0 || i >= p->nfiles) return C2PACK_EARG;
+    const uint8_t *e = entry_at(p, i);
+    uint64_t at = p->payload_off + rd64(e + E_OFF), size = rd64(e + E_SIZE);
+    uint8_t bit = (uint8_t)(1u << (i % 8));
+    p->checked[i / 8] &= (uint8_t)~bit;
     uint8_t d[SHA512_DIGEST];
-    sha512(f.data, (size_t)f.size, d);
-    return memcmp(d, f.sha512, SHA512_DIGEST) == 0 ? C2PACK_OK : C2PACK_EHASH;
+    sha512(p->buf + at, (size_t)size, d);
+    if (memcmp(d, e + E_HASH, SHA512_DIGEST) != 0) return C2PACK_EHASH;
+    /* Its padding, up to the next 16-byte boundary, is zero. */
+    uint64_t end = at + size, pad = (C2PACK_ALIGN - end % C2PACK_ALIGN) % C2PACK_ALIGN;
+    if (!all_zero(p->buf + end, (size_t)pad)) return C2PACK_ELAYOUT;
+    p->checked[i / 8] |= bit;
+    return C2PACK_OK;
 }
 
-int c2pack_check_payload(const struct c2pack *p) {
+int c2pack_check_payload(struct c2pack *p) {
     if (!p || !p->manifest) return C2PACK_EARG;
     int r = C2PACK_OK;
     for (int i = 0; i < p->nfiles; i++) {
-        struct c2pack_file f;
-        c2pack_file(p, i, &f);
         int q = c2pack_check_file(p, i);
         if (q && !r) r = q;
-        /* Padding after the file, up to the next 16-byte boundary. */
-        uint64_t end = (uint64_t)(f.data - p->buf) + f.size;
-        uint64_t pad = (C2PACK_ALIGN - end % C2PACK_ALIGN) % C2PACK_ALIGN;
-        if (!all_zero(p->buf + end, (size_t)pad) && !r) r = C2PACK_ELAYOUT;
     }
     return r;
 }

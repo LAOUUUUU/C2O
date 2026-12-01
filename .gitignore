@@ -5,6 +5,7 @@
 # Pack signing keys (tools/mkpack.py keygen): never committed
 /keys/
 *.key
+__pycache__/
 
 # website-c2o: dependencies, local state and generated pages
 /website-c2o/node_modules/

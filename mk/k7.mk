@@ -38,6 +38,15 @@ $(K7_B)/k7/test_ed25519: tests/host/test_ed25519.c kernel/lib/crypto/ed25519.c k
 	@mkdir -p $(dir $@)
 	$(K7_CC) $(K7_HOSTFLAGS) $(filter %.c,$^) -o $@
 
+K7_TESTS += $(K7_B)/k7/test_field
+$(K7_B)/k7/field_vectors.h: tests/host/k7/gen_vectors.py tools/mkpack.py
+	@mkdir -p $(dir $@)
+	python3 -I tests/host/k7/gen_vectors.py field > $@.tmp && mv $@.tmp $@
+
+$(K7_B)/k7/test_field: tests/host/test_field.c kernel/lib/crypto/ed25519.c kernel/lib/crypto/sha512.c $(K7_B)/k7/field_vectors.h
+	@mkdir -p $(dir $@)
+	$(K7_CC) $(K7_HOSTFLAGS) tests/host/test_field.c kernel/lib/crypto/sha512.c -o $@
+
 K7_TESTS += $(K7_B)/k7/test_c2pack
 $(K7_B)/k7/pack_cases.h: tests/host/k7/gen_vectors.py tools/mkpack.py
 	@mkdir -p $(dir $@)

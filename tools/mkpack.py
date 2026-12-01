@@ -174,9 +174,11 @@ KIND = {"module": 1, "library": 2, "file": 3}
 ARCH_ARM64 = 1
 
 
-def _pad(b, n):
-    if len(b) > n:
-        raise SystemExit("too long: %r (max %d bytes)" % (b, n))
+def _pad(b, n, nul=True):
+    """A NUL-padded text field. The C checker needs room for the NUL, so a
+    text may be at most n - 1 bytes (nul=False is for tests' raw fields)."""
+    if len(b) > n - (1 if nul else 0):
+        raise SystemExit("too long: %r (max %d bytes)" % (b, n - (1 if nul else 0)))
     return b + b"\0" * (n - len(b))
 
 
@@ -189,7 +191,8 @@ def build_pack(seed, name, version, serial, files, deps=(), module_api=0, arch=A
     """files: list of (kind, path, data, mode). Returns the pack bytes.
     raw (tests only) may override fields to make deliberately broken packs:
     keys 'files' (list of (kind, path, offset, size, digest, mode)), 'reserved',
-    'manifest_extra', 'header' (callable on the header bytes), 'nfiles', 'ndeps'."""
+    'manifest_extra', 'header' (callable on the header bytes), 'nfiles', 'ndeps',
+    'dep_reserved'."""
     raw = raw or {}
     payload = b""
     entries = []
@@ -198,15 +201,16 @@ def build_pack(seed, name, version, serial, files, deps=(), module_api=0, arch=A
         entries.append((KIND[kind] if isinstance(kind, str) else kind, path, off, len(data),
                         hashlib.sha512(data).digest(), mode))
         payload += data + b"\0" * (-len(data) % ALIGN)
+    raw_paths = "files" in raw
     entries = raw.get("files", entries)
     m = _pad(name.encode(), 32) + _pad(version.encode(), 16) + _u(serial, 8) + _u(arch, 2)
     m += _u(raw.get("nfiles", len(entries)), 2) + _u(raw.get("ndeps", len(deps)), 2) + _u(0, 2)
     m += _u(module_api, 4) + _u(raw.get("reserved", 0), 4)
     for dname, dserial in deps:
-        m += _pad(dname.encode(), 32) + _u(dserial, 8) + _u(0, 8)
+        m += _pad(dname.encode(), 32) + _u(dserial, 8) + _u(raw.get("dep_reserved", 0), 8)
     for kind, path, off, size, digest, mode in entries:
         m += _u(kind, 2) + _u(mode, 2) + _u(0, 4) + _u(off, 8) + _u(size, 8) + digest
-        m += _pad(path.encode(), 128)
+        m += _pad(path.encode(), 128, nul=not raw_paths)
     m += raw.get("manifest_extra", b"")
     payload_off = HEADER_SIZE + len(m) + (-len(m) % ALIGN)
     total = payload_off + len(payload) + SIG_BLOCK
@@ -262,6 +266,14 @@ def parse_pack(data):
         info["files"].append({"kind": int.from_bytes(e[0:2], "little"), "mode": int.from_bytes(e[2:4], "little"),
                               "size": int.from_bytes(e[16:24], "little"), "path": e[88:].rstrip(b"\0").decode()})
         o += FILE_SIZE
+    o = MANIFEST_FIXED + DEP_SIZE * ndeps
+    poff = int.from_bytes(data[16:24], "little")
+    info["payload"] = "good"
+    for i in range(nfiles):
+        e = m[o + FILE_SIZE * i:o + FILE_SIZE * (i + 1)]
+        off, size = int.from_bytes(e[8:16], "little"), int.from_bytes(e[16:24], "little")
+        if poff + off + size > len(data) - SIG_BLOCK or hashlib.sha512(data[poff + off:poff + off + size]).digest() != e[24:88]:
+            info["payload"] = "BAD (file %d does not match its hash)" % i
     blk = data[-SIG_BLOCK:]
     info["key_id"] = blk[8:16].hex()
     info["signed"] = (data[:HEADER_SIZE], m, blk)
@@ -315,7 +327,7 @@ def main(argv=None):
             files.append(("module", "module.o", open(a.module, "rb").read(), 0o644))
         for kind, specs, mode in (("library", a.lib, 0o644), ("file", a.file, 0o644), ("file", a.exec, 0o755)):
             for spec in specs:
-                src, _, path = spec.partition(":")
+                src, _, path = spec.rpartition(":")
                 if not path:
                     raise SystemExit("--%s wants SRC:PATH" % kind)
                 files.append((kind, path, open(src, "rb").read(), mode))
@@ -339,7 +351,8 @@ def main(argv=None):
         for k_, v in info.items():
             print("%s: %s" % (k_, v))
         print("signature: %s" % ("good" if good else "NOT checked (no matching --pub)" if not a.pub else "BAD"))
-        if a.pub and not good:
+        print("(the kernel's checker in kernel/module/c2pack.c is the authority on structure)")
+        if (a.pub and not good) or info["payload"] != "good":
             sys.exit(1)
     elif a.cmd == "sign-index":
         seed = read_key(a.key)

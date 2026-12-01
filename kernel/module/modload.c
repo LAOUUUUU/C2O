@@ -81,6 +81,11 @@ struct ctx {
     uint64_t strsize;
     struct mod_layout lay;
     uint64_t veneer_base;     /* offset of the first veneer in the text region */
+    /* place() walks the section table; relocations mostly name the same
+     * few sections in a row, so the last answer is kept. */
+    unsigned cache_i;
+    int cache_r;
+    uint64_t cache_off;
 };
 
 static void sec_get(const struct ctx *c, unsigned i, struct sec *s) {
@@ -109,12 +114,22 @@ static uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1)
 /* Where loaded section i goes: regions are filled in section order, each
  * section at its own alignment. (Sizes were bounded when the layout was
  * made, so nothing here can overflow.) */
-static int place(const struct ctx *c, unsigned i, int *region, uint64_t *off) {
+static int place(struct ctx *c, unsigned i, int *region, uint64_t *off) {
+    if (i && i == c->cache_i) {
+        *region = c->cache_r;
+        *off = c->cache_off;
+        return c->cache_r < 0 ? -1 : 0;
+    }
     struct sec s;
     sec_get(c, i, &s);
     int r = sec_region(&s);
     *region = r;
-    if (r < 0) return -1;
+    if (r < 0) {
+        c->cache_i = i;
+        c->cache_r = -1;
+        c->cache_off = 0;
+        return -1;
+    }
     uint64_t at = 0;
     for (unsigned k = 1; k <= i; k++) {
         struct sec t;
@@ -125,6 +140,9 @@ static int place(const struct ctx *c, unsigned i, int *region, uint64_t *off) {
         at += t.size;
     }
     *off = at;
+    c->cache_i = i;
+    c->cache_r = r;
+    c->cache_off = at;
     return 0;
 }
 
@@ -146,12 +164,10 @@ static int known_reloc(uint32_t type, unsigned *width) {
     return 0;
 }
 
-/* The NUL-terminated name at off in the string table, or 0. */
+/* The name at off in the string table, or 0. parse() checked that the
+ * table ends in a NUL, so every name inside it is terminated. */
 static const char *str_at(const struct ctx *c, uint32_t off) {
-    if (off >= c->strsize) return 0;
-    for (uint64_t i = off; i < c->strsize; i++)
-        if (!c->str[i]) return (const char *)c->str + off;
-    return 0;
+    return off < c->strsize ? (const char *)c->str + off : 0;
 }
 
 /* Check everything that doesn't need the exports, and compute the layout. */
@@ -200,7 +216,8 @@ static int parse(struct ctx *c, const void *elf, size_t len) {
         st.link == 0 || st.link >= c->shnum)
         return MOD_ESYMBOL;
     sec_get(c, st.link, &ss);
-    if (ss.type != SHT_STRTAB || !in_file(ss.off, ss.size, len)) return MOD_ESYMBOL;
+    if (ss.type != SHT_STRTAB || !in_file(ss.off, ss.size, len) || ss.size == 0 || c->f[ss.off + ss.size - 1])
+        return MOD_ESYMBOL;
     c->syms = c->f + st.off;
     c->nsyms = st.size / SYM;
     c->str = c->f + ss.off;
@@ -281,7 +298,7 @@ static const struct ksym *find_export(const struct ksym *ex, int n, const char *
 }
 
 /* The value S of symbol k, and whether it is undefined (a kernel export). */
-static int sym_value(const struct ctx *c, const struct mod_mem *m, const struct ksym *ex, int nex,
+static int sym_value(struct ctx *c, const struct mod_mem *m, const struct ksym *ex, int nex,
                      uint64_t k, uint64_t *s, int *undef) {
     *undef = 0;
     *s = 0;
@@ -325,7 +342,7 @@ static uint32_t adr_imm(int64_t x) {
     return (uint32_t)(x & 3) << 29 | (uint32_t)((x >> 2) & 0x7ffff) << 5;
 }
 
-static int apply(const struct ctx *c, const struct mod_mem *m, const struct ksym *ex, int nex,
+static int apply(struct ctx *c, const struct mod_mem *m, const struct ksym *ex, int nex,
                  int region, uint8_t *place_w, uint64_t p, uint32_t type, uint64_t symk, int64_t addend) {
     uint64_t s;
     int undef;
@@ -333,7 +350,9 @@ static int apply(const struct ctx *c, const struct mod_mem *m, const struct ksym
     if (e) return e;
     uint64_t sa = s + (uint64_t)addend;
     int64_t x;
-    uint32_t insn = rd32(place_w);
+    /* The instruction word is read only by the 4-byte relocations below:
+     * a 2-byte field may end its region (the review's over-read). */
+#define INSN rd32(place_w)
     switch (type) {
     case R_NONE:
         return MOD_OK;
@@ -366,29 +385,29 @@ static int apply(const struct ctx *c, const struct mod_mem *m, const struct ksym
         unsigned sh = shift[g];
         int checked = (g == 0 || g == 2 || g == 4);   /* G0, G1, G2; G3 has no check */
         if (checked && (sa >> (sh + 16)) != 0) return MOD_ERANGE;
-        wr32(place_w, patch(insn, 0xffffu << 5, (uint32_t)((sa >> sh) & 0xffff) << 5));
+        wr32(place_w, patch(INSN, 0xffffu << 5, (uint32_t)((sa >> sh) & 0xffff) << 5));
         return MOD_OK;
     }
     case R_LD_PREL_LO19: case R_CONDBR19:
         x = (int64_t)(sa - p);
         if (!fits_signed(x, 21) || (x & 3)) return MOD_ERANGE;
-        wr32(place_w, patch(insn, 0x7ffffu << 5, (uint32_t)((x >> 2) & 0x7ffff) << 5));
+        wr32(place_w, patch(INSN, 0x7ffffu << 5, (uint32_t)((x >> 2) & 0x7ffff) << 5));
         return MOD_OK;
     case R_TSTBR14:
         x = (int64_t)(sa - p);
         if (!fits_signed(x, 16) || (x & 3)) return MOD_ERANGE;
-        wr32(place_w, patch(insn, 0x3fffu << 5, (uint32_t)((x >> 2) & 0x3fff) << 5));
+        wr32(place_w, patch(INSN, 0x3fffu << 5, (uint32_t)((x >> 2) & 0x3fff) << 5));
         return MOD_OK;
     case R_ADR_PREL_LO21:
         x = (int64_t)(sa - p);
         if (!fits_signed(x, 21)) return MOD_ERANGE;
-        wr32(place_w, patch(insn, 3u << 29 | 0x7ffffu << 5, adr_imm(x)));
+        wr32(place_w, patch(INSN, 3u << 29 | 0x7ffffu << 5, adr_imm(x)));
         return MOD_OK;
     case R_ADR_PREL_PG_HI21: case R_ADR_PREL_PG_HI21_NC:
         x = (int64_t)((sa & ~0xfffull) - (p & ~0xfffull));
         if (type == R_ADR_PREL_PG_HI21 && !fits_signed(x, 33)) return MOD_ERANGE;
         x >>= 12;
-        wr32(place_w, patch(insn, 3u << 29 | 0x7ffffu << 5, adr_imm(x)));
+        wr32(place_w, patch(INSN, 3u << 29 | 0x7ffffu << 5, adr_imm(x)));
         return MOD_OK;
     case R_ADD_ABS_LO12_NC: case R_LDST8_ABS_LO12_NC: case R_LDST16_ABS_LO12_NC:
     case R_LDST32_ABS_LO12_NC: case R_LDST64_ABS_LO12_NC: case R_LDST128_ABS_LO12_NC: {
@@ -396,7 +415,7 @@ static int apply(const struct ctx *c, const struct mod_mem *m, const struct ksym
                          type == R_LDST64_ABS_LO12_NC ? 3 : type == R_LDST128_ABS_LO12_NC ? 4 : 0;
         uint64_t lo = sa & 0xfff;
         if (lo & ((1u << scale) - 1)) return MOD_ERANGE;   /* the access can't encode it */
-        wr32(place_w, patch(insn, 0xfffu << 10, (uint32_t)(lo >> scale) << 10));
+        wr32(place_w, patch(INSN, 0xfffu << 10, (uint32_t)(lo >> scale) << 10));
         return MOD_OK;
     }
     case R_JUMP26: case R_CALL26:
@@ -407,6 +426,9 @@ static int apply(const struct ctx *c, const struct mod_mem *m, const struct ksym
              * exactly this) and branches. */
             uint64_t vo = c->veneer_base + veneer_index(c, symk) * MOD_VENEER_SIZE;
             uint8_t *v = m->write[MOD_TEXT] + vo;
+            /* One slot per import: a second far call with another addend
+             * would need its own, so it is refused, never overwritten. */
+            if (rd32(v) == 0x58000050u && rd64(v + 8) != sa) return MOD_ERELOC;
             wr32(v, 0x58000050u);       /* ldr x16, #8 */
             wr32(v + 4, 0xd61f0200u);   /* br x16 */
             wr64(v + 8, sa);
@@ -414,14 +436,15 @@ static int apply(const struct ctx *c, const struct mod_mem *m, const struct ksym
         }
         (void)region;
         if (!fits_signed(x, 28) || (x & 3)) return MOD_ERANGE;
-        wr32(place_w, patch(insn, 0x3ffffffu, (uint32_t)((x >> 2) & 0x3ffffff)));
+        wr32(place_w, patch(INSN, 0x3ffffffu, (uint32_t)((x >> 2) & 0x3ffffff)));
         return MOD_OK;
     }
+#undef INSN
     return MOD_ERELOC;
 }
 
 /* Find and check the c2o_module descriptor. */
-static int descriptor(const struct ctx *c, const struct mod_mem *m, struct mod_linked *out) {
+static int descriptor(struct ctx *c, const struct mod_mem *m, struct mod_linked *out) {
     int found = 0;
     for (uint64_t k = 1; k < c->nsyms; k++) {
         const uint8_t *y = c->syms + k * SYM;
@@ -469,8 +492,9 @@ int mod_link(const void *elf, size_t len, const struct mod_layout *lay, const st
     }
     if (lay->nveneers != c.lay.nveneers) return MOD_EARG;
 
-    /* Every import must be a kernel export, used or not: what a module
-     * may reach is exactly its list of undefined symbols. */
+    /* Every import must be a kernel export, used or not. This is a link-time
+     * policy (the module API is the export table), not a sandbox: a module
+     * runs native code with kernel rights, and its signature is the guard. */
     for (uint64_t k = 1; k < c.nsyms; k++)
         if (rd16(c.syms + k * SYM + 6) == SHN_UNDEF && !find_export(exports, nexports, str_at(&c, rd32(c.syms + k * SYM))))
             return MOD_EUNDEF;
@@ -499,6 +523,7 @@ int mod_link(const void *elf, size_t len, const struct mod_layout *lay, const st
             const uint8_t *rel = c.f + s.off + k * RELA;
             uint64_t off = rd64(rel), info = rd64(rel + 8);
             int64_t addend = (int64_t)rd64(rel + 16);
+            if ((uint32_t)info == R_NONE) continue;   /* nothing to patch, nothing to read */
             e = apply(&c, mem, exports, nexports, r, mem->write[r] + toff + off, mem->run[r] + toff + off,
                       (uint32_t)info, info >> 32, addend);
             if (e) return e;

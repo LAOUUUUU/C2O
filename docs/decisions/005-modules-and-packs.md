@@ -35,7 +35,7 @@ Research: [research/k7-modules-packs/RESEARCH.md](../../research/k7-modules-pack
 | Part | Size | Contents |
 |---|---|---|
 | header | 64 | magic `C2OPACK\0`, format 1 (u16), header size 64 (u16), manifest size (u32), payload offset (u64), payload size (u64), total size (u64), flags 0 (u32), 20 reserved zero bytes |
-| manifest | 72 + 48 d + 216 f | name (32, `[a-z0-9-]`, 1-31), version (16, printable, 1-15), serial (u64), arch (u16, 1 = arm64), file count, dependency count, reserved, module API version (u32, 0 = no module), reserved; then d dependencies (name 32, minimum serial u64, reserved u64); then f files (kind u16: 1 module, 2 library, 3 file; mode u16 ≤ 0777; reserved u32; offset u64; size u64; SHA-512 64; path 128) |
+| manifest | 72 + 48 d + 216 f | name (32, `[a-z0-9-]`, 1-31), version (16, `[A-Za-z0-9.+_~-]`, 1-15, not starting with `.`), serial (u64), arch (u16, 1 = arm64), file count, dependency count, reserved, module API version (u32, 0 = no module), reserved; then d dependencies (name 32, minimum serial u64, reserved u64); then f files (kind u16: 1 module, 2 library, 3 file; mode u16 ≤ 0777; reserved u32; offset u64; size u64; SHA-512 64; path 128) |
 | gap | to 16 | zero |
 | payload | | the files back to back, each at the 16-byte-aligned end of the one before, padding zero |
 | signature | 80 | the block above, over header + manifest |
@@ -44,11 +44,18 @@ Research: [research/k7-modules-packs/RESEARCH.md](../../research/k7-modules-pack
   non-zero gap or padding are refused. 1-1024 files, 0-8 dependencies, at
   most one module, and a module API version exactly when there is a module.
 - Paths are relative: `[A-Za-z0-9._+-/]`, no leading or trailing `/`, no
-  empty, `.` or `..` component, no repeats. Dependencies have valid names,
-  no repeats, not the pack itself.
-- **Order of checks:** structure (cheap, bounds-checked), then the
-  signature, then payload hashes on request (`c2pack_check_payload` or
-  per file).
+  empty, `.` or `..` component. No two paths may collide when installed:
+  equal apart from letter case, or one a directory of the other (`a` and
+  `a/b`). Dependencies have valid names, no repeats, not the pack itself.
+- **Order of checks:** the header (cheap, gives the sizes), then the
+  signature over header + manifest, then the manifest's rules (the
+  quadratic path checks only ever see signed input), then payload hashes
+  on request. A file's data pointer is handed out only after its own
+  hash and padding have passed (`c2pack_check_file`, or
+  `c2pack_check_payload` for all).
+- The pack and module buffers must be private and unchanging while they
+  are checked and used (kernel memory, never a mapping someone else can
+  write): checks and use read the same bytes.
 - **Anti-rollback:** `serial` only goes up for a given name. Part 2 keeps
   the highest serial seen per name and refuses a lower one. Packs have no
   expiry (the kernel has no trusted clock); the Hub checks index expiry.
@@ -60,7 +67,8 @@ Research: [research/k7-modules-packs/RESEARCH.md](../../research/k7-modules-pack
 - It defines one global `c2o_module` (`struct c2o_module`: magic `C2OM`,
   module API version, name, `init`, `exit`), 56 bytes, in `.data` or
   `.rodata`. `init` registers its binary format, personality or driver;
-  `exit` undoes it. Another API version is refused (`MODULE_API_VERSION`
+  `exit` undoes it. Both are required and must point into the module's
+  own code (an `exit` may do nothing). Another API version is refused (`MODULE_API_VERSION`
   1; within a version the export table only grows).
 - **Regions:** `SHF_ALLOC` sections go, in section order at their own
   alignment, into text (executable), rodata, or data (writable, `.bss`
@@ -81,7 +89,8 @@ Research: [research/k7-modules-packs/RESEARCH.md](../../research/k7-modules-pack
   loaded (debug info) are skipped.
 - **Veneers:** one 16-byte slot per import after the text
   (`ldr x16, #8; br x16; .quad target`). A CALL26/JUMP26 to an import that
-  is out of the +/-128 MiB reach goes through it (the spec allows veneers
+  is out of the +/-128 MiB reach goes through it (a second far call to the
+  same import with another addend would need its own slot and is refused) (the spec allows veneers
   for undefined targets; x16 is the AAPCS64 scratch register for this). An
   out-of-reach call inside the module is an error. ADRP reaches +/-4 GiB:
   part 2 puts the module window within that of the kernel.
@@ -92,6 +101,8 @@ lock rank in `spinlock.h`), an owner module on each entry, a process
 holding a reference to its personality's module (unload refused while
 busy), the export table, the module window and mapping, loading packs
 from the VFS, syscalls, the `hub` command, the dev keyring in the build.
+Tie the module to its pack: the descriptor's name and API version must
+equal the pack's name and `module_api`; enforce `serial` and `deps`.
 
 ## Why
 - Signing a small manifest of hashes, with a per-type domain label, is

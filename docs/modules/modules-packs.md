@@ -23,12 +23,15 @@ registry locks, syscalls and the `hub` command.
 ## How a pack is checked
 1. `c2pack_open(p, buf, len, keys, nkeys)`: the header (magic, format,
    sizes adding up exactly to `len`, reserved bytes zero, the gap after
-   the manifest zero), the manifest (name, version, arch, counts, kinds,
-   modes, dependencies, paths, files back to back), then the signature
-   block at the end over `"C2O-SIG-1 pack\0" || header || manifest`. On any
-   refusal `*p` is wiped, so nothing half-checked can be used.
-2. `c2pack_check_payload(p)`: every file's SHA-512 and every padding byte.
-   Or `c2pack_check_file(p, i)` just before using file `i`.
+   the manifest zero), then the signature block at the end over
+   `"C2O-SIG-1 pack\0" || header || manifest`, then the manifest (name,
+   version, arch, counts, kinds, modes, dependencies, paths and their
+   collisions, files back to back). On any refusal `*p` is wiped, so
+   nothing half-checked can be used.
+2. `c2pack_check_file(p, i)` (or `c2pack_check_payload(p)` for all):
+   the file's SHA-512 and its padding. Only then does `c2pack_file` give
+   its `data` pointer (0 before, and again after a failed check).
+   The buffer must stay private and unchanged meanwhile.
 3. Part 2: compare `p->serial` with the highest seen for `p->name`.
 
 ## How a module is loaded
@@ -72,7 +75,10 @@ refused. `keys/` and `*.key` are in `.gitignore`.
   with another message); edge cases from the Python Ed25519: mixed-order A
   and R accepted (cofactored), all 8 small-order points as A and as R
   refused, non-canonical R, S = L, S with the top bit, another key.
-- `test_c2pack`: 48 packs signed by `mkpack.py`, good and broken
+- `test_field`: the field arithmetic inside `ed25519.c` (included, so its
+  static functions are reachable) against Python's big integers: multiply,
+  square, add, subtract, invert, canonical encoding, inputs at or above p.
+- `test_c2pack`: 65 packs signed by `mkpack.py`, good and broken
   behind a valid signature, each with its expected code; the contents of a
   good pack; payload, padding and gap damage; keyrings (none, other, both,
   duplicated); unsigned and re-keyed blocks; every bit of the signed region;
@@ -106,4 +112,11 @@ refused. `keys/` and `*.key` are in `.gitignore`.
   address, and file patterns match the path as given (`*(...)` is safer).
 - **LeakSanitizer exits before stdout is flushed:** a host tool that leaks
   prints nothing and fails; free everything.
+- **Read only the field a relocation writes.** The first version read the
+  32-bit instruction word for every relocation, so a 2-byte one in the last
+  two bytes of a region read past it (the Sonnet review found it, ASan
+  confirmed it; a data abort in the kernel if the region ends a page).
+- **One veneer per import, one target per veneer:** two far calls to the
+  same import with different addends would share a slot; the second is
+  now refused instead of silently redirecting the first.
 - **Mutation-check survivors** and why: see `docs/state.md`.
