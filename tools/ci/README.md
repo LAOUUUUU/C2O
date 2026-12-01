@@ -1,6 +1,6 @@
 # tools/ci/
 
-Checks that keep the public repository free of private values and its workflows hardened. They run in GitHub Actions (`.github/workflows/`) and, for the first group, as local git hooks. Overview: [docs/modules/ci.md](../../docs/modules/ci.md); decision [011](../../docs/decisions/011-ci-and-leak-checks.md). Needs `python3` and `git` only.
+Checks that keep the public repository free of private values and its workflows hardened. They run in GitHub Actions (`.github/workflows/`) and, for the first group, as local git hooks. Overview: [docs/modules/ci.md](../../docs/modules/ci.md); decision [013](../../docs/decisions/013-ci-and-leak-checks.md). Needs `python3` and `git` only.
 
 ## Files
 | File | What |

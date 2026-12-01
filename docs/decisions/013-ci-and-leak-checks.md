@@ -1,6 +1,6 @@
-# 011: GitHub CI and leak checks for the public repository
+# 013: GitHub CI and leak checks for the public repository
 
-**Date:** 2026-12-01 · **Status:** accepted by the coordinator's task, **not live**: nothing is pushed, no GitHub setting changed (Lao approves first). Number 011 is the next free one on every branch seen on 2026-12-01 (008 was used twice, by the Mac track and by the hardening branch).
+**Date:** 2026-12-01 · **Status:** accepted by the coordinator's task, **not live**: nothing is pushed, no GitHub setting changed (Lao approves first). Number 013 was assigned by the coordinator (the STATUS.md registry; 011 went to the panic QR).
 
 ## Decision
 - **Leaks are checked two ways, over the full history of every ref**, because a value removed in a later commit is still public: gitleaks (credential shapes; the pinned release binary, checksum-verified, not the commercial-licensed action) and `tools/ci/check-private.sh` (what is specific to C2O: home paths, the whole Tailscale range and names, e-mail addresses, key and environment files, commit identities). Both run in CI and, for the second, as a local pre-commit and commit-msg hook.

@@ -1,6 +1,6 @@
 # CI and leak checks
 
-What runs on GitHub and locally to keep the public repository clean and green. Decision: [011](../decisions/011-ci-and-leak-checks.md). Settings proposal: [research/ci-security/SETTINGS.md](../../research/ci-security/SETTINGS.md). Sources: [research/ci-security/RESEARCH.md](../../research/ci-security/RESEARCH.md).
+What runs on GitHub and locally to keep the public repository clean and green. Decision: [013](../decisions/013-ci-and-leak-checks.md). Settings proposal: [research/ci-security/SETTINGS.md](../../research/ci-security/SETTINGS.md). Sources: [research/ci-security/RESEARCH.md](../../research/ci-security/RESEARCH.md).
 
 ## Workflows (`.github/workflows/`)
 All have read-only `contents` permission, concurrency groups, job timeouts, SHA-pinned actions, `persist-credentials: false`, no secrets, no `pull_request_target`.

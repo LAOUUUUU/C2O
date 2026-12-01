@@ -1,6 +1,6 @@
 # .github/
 
-GitHub configuration for the public repository. Nothing here is a secret and nothing deploys: see [docs/modules/ci.md](../docs/modules/ci.md) and [decision 011](../docs/decisions/011-ci-and-leak-checks.md).
+GitHub configuration for the public repository. Nothing here is a secret and nothing deploys: see [docs/modules/ci.md](../docs/modules/ci.md) and [decision 013](../docs/decisions/013-ci-and-leak-checks.md).
 
 ## Files
 | File | What |
