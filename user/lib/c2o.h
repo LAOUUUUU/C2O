@@ -54,6 +54,13 @@ static inline long sys_getcwd(char *buf, size_t len) { return c2o_syscall(SYS_GE
 static inline long sys_pack_install(const char *path, size_t len) { return c2o_syscall(SYS_PACK_INSTALL, (long)path, (long)len, 0); }
 static inline long sys_pack_remove(const char *name, size_t len) { return c2o_syscall(SYS_PACK_REMOVE, (long)name, (long)len, 0); }
 static inline long sys_pack_list(struct c2o_packinfo *buf, long max) { return c2o_syscall(SYS_PACK_LIST, (long)buf, max, 0); }
+static inline long sys_spawnx(const struct c2o_spawnx *req) { return c2o_syscall(SYS_SPAWNX, (long)req, 0, 0); }
+static inline long sys_execx(const struct c2o_spawnx *req) { return c2o_syscall(SYS_EXECX, (long)req, 0, 0); }
+static inline uint64_t read_tpidrro(void) {
+    uint64_t v;
+    __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(v));
+    return v;
+}
 
 size_t strlen(const char *s);
 void *memset(void *d, int c, size_t n);

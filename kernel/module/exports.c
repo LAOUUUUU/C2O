@@ -10,6 +10,7 @@
 #include "kmodule.h"
 #include "personality.h"
 #include "process.h"
+#include "services.h"
 #include "spinlock.h"
 #include "thread.h"
 #include "uaccess.h"
@@ -32,5 +33,7 @@ const struct ksym kernel_exports[] = {
     E(process_current), E(process_exit), E(copy_from_user), E(copy_to_user), E(syscall_native_dispatch),
     /* threads and locks */
     E(thread_yield), E(spin_lock_irqsave), E(spin_unlock_irqrestore),
+    /* K8 (API 2): the personality service table, one versioned entry */
+    E(c2o_services),
 };
 const int kernel_nexports = sizeof kernel_exports / sizeof kernel_exports[0];

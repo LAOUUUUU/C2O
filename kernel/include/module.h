@@ -18,7 +18,9 @@
 /* The module interface version this kernel speaks. A module states the
  * version it was built for; any other is refused. Within one version the
  * export table only grows. */
-#define MODULE_API_VERSION 1
+/* 2 (K8): exec_image, binfmt (fixup) and personality (ops) changed shape;
+ * the personality service table (services.h) joined the exports. */
+#define MODULE_API_VERSION 2
 #define MODULE_MAGIC 0x4d4f3243u   /* "C2OM" */
 #define MODULE_NAME_MAX 32
 

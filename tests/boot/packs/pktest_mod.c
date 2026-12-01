@@ -20,7 +20,7 @@ static void dispatch(struct trap_frame *f) {
     syscall_native_dispatch(f);
 }
 
-static const struct personality pktest = { "pktest", 0x7D, 8, dispatch };
+static const struct personality pktest = { "pktest", 0x7D, 8, dispatch, 0 };
 
 static int pk_init(void) {
 #ifdef PK_INIT_FAIL

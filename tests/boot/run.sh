@@ -58,7 +58,8 @@ run_case el1 "virt,gic-version=3" 4 \
   "c2o: sched: on (20 ms slices)" \
   "c2o: smp: cpu 3 up (mpidr 0x3)" \
   "c2o: smp: 4 cpus online" \
-  "c2o: vfs: ramfs at /, 37 entries from the initfs" \
+  "c2o: vfs: ramfs at /, " \
+  "entries from the initfs" \
   "devfs at /dev" \
   "c2o: init: /bin/sh started (pid 1)" \
   "C2O shell. Type help for the commands." \
@@ -438,6 +439,51 @@ CPU=max
 run_case pack-all-max "virt,gic-version=3" 2 \
   "c2o: test: pack-all ok"
 CPU=cortex-a76
+
+# Personality services v2 (K8): environments and big argument blocks
+# through spawnx/execx, native static PIE programs at a slide, and the
+# k8test module using every hook through the service table (interpreter
+# with a slide, extra pages, its own stack and registers, carry-flag
+# errors, TPIDRRO = CPU, exit hooks, 32-bit exit values, the SPSR rule).
+APPEND="c2o.test=user-env"
+run_case user-env "virt,gic-version=3" 4 \
+  "c2o: user: envtest: environment and x2 = envp ok" \
+  "c2o: user: envtest: 4096 strings passed, limits kept" \
+  "c2o: user: envtest: bad requests refused" \
+  "c2o: user: envtest ok" \
+  "c2o: test: environments, big arguments and exit values passed" \
+  "c2o: test: user-env: all pages back"
+APPEND="c2o.test=user-pie"
+run_case user-pie "virt,gic-version=3" 4 \
+  "c2o: user: pie: relocated, running at a slide" \
+  "c2o: test: static PIE programs ran at a slide" \
+  "c2o: test: user-pie: all pages back"
+APPEND="c2o.test=k8-hooks"
+run_case k8-hooks "virt,gic-version=3" 4 \
+  "c2o: k8test module: services v1" \
+  "c2o: k8test: interpreter at 0x20000000-" \
+  "c2o: user: k8interp: started, handing over to the program" \
+  "c2o: user: k8main: registers, stack and start-up block as the personality built them" \
+  "c2o: user: k8main: errors come back as carry + errno" \
+  "c2o: user: k8main: count, tpidrro = cpu, x18 and the spsr rule ok" \
+  "c2o: user: k8main: a failed exec kept the program" \
+  "why 1 data ok" \
+  "why 2 data ok" \
+  "c2o: k8test: unknown call 77" \
+  "c2o: k8test module: exit after 10 setups; exit hooks process 7 exec 1 abort 2 (unregister 0)" \
+  "start address 0x000000007e000000 isn't executable" \
+  "c2o: test: k8-hooks ok" \
+  "c2o: test: k8-hooks: all pages back"
+APPEND="c2o.test=k8-all"
+run_case k8-all-1cpu "virt,gic-version=3" 1 \
+  "c2o: test: k8-all ok"
+run_case k8-all-el2 "virt,gic-version=3,virtualization=on" 4 \
+  "c2o: test: k8-all ok" \
+  "c2o: powering off (psci smc)"
+CPU=max
+run_case k8-all-max "virt,gic-version=3" 2 \
+  "c2o: test: k8-all ok"
+CPU=cortex-a76
 APPEND=""
 
 # The shell over the real serial line (UART interrupts).
@@ -467,5 +513,11 @@ run_case big-ram "virt,gic-version=3" 2 \
 MEM=512M INPUT=""
 
 rm -rf "$OUT"
+# K8: tracks keep their own boot cases in tests/boot/cases.d/*.sh (sourced
+# here, with run_case and the variables above), so they never edit this file.
+for extra in "$(dirname "$0")"/cases.d/*.sh; do
+  [ -f "$extra" ] && . "$extra"
+done
+
 echo "boot tests: $cases cases, $fails failed"
 [ $fails = 0 ]

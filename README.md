@@ -28,7 +28,13 @@ checks a signed `.c2pack` (our own Ed25519) against the keys built into
 the kernel, refuses older versions, installs its files under
 `/packs/<name>/` and loads its kernel module (which can add a personality
 or a binary format); `hub remove NAME` undoes it, refused while a program
-still uses the module. The plan is in
+still uses the module.
+K8 part a (also on its own branch) gives those modules more to work with:
+module API 2 and a versioned service table, exec hooks on a personality
+(extra mappings, an interpreter image, its own stack layout, thread and
+exit hooks), static PIE ELF files placed at a slide, and `spawnx`/`execx`
+(calls 23 and 24) that pass an environment, so native programs start with
+x2 = envp. User memory (mmap and demand paging) is part b. The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
 
@@ -91,7 +97,8 @@ and [docs/modules/files.md](docs/modules/files.md). On the K7 branch,
 `hub list`, `hub install /share/packs/pktest-2.c2pack` and
 `hub remove pktest` install and remove a signed test pack whose kernel
 module adds a personality (`/packs/pktest/bin/pktest` runs through it);
-see [docs/modules/modules-packs.md](docs/modules/modules-packs.md).
+see [docs/modules/modules-packs.md](docs/modules/modules-packs.md). The K8
+exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md).
 Nothing foreign yet: Windows, Mac and Linux support come later as Hub
 packs (see the [roadmap](docs/roadmap.md)).
 
