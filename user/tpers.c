@@ -22,7 +22,8 @@ static void say(const char *s) {
     tcall(T_WRITE, (long)s, (long)n);
 }
 
-int main(long arg) {
+int main(int argc, char **argv) {
+    long arg = argc > 1 && argv[1][0] == '1';
     if (tcall(T_GETPID, 0, 0) <= 0) return 1;
     say("c2o: user: hello from the test personality\n");
     if (arg == 1) {

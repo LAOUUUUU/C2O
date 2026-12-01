@@ -4,7 +4,10 @@
  * ISS[15:0] for an SVC from AArch64, Arm ARM D23.2.41) must be the gate of
  * the process's personality; otherwise the program was built for another
  * ABI and is killed. The call then runs with interrupts on, through that
- * personality's own table. */
+ * personality's own table.
+ *
+ * K6: file calls go through the process's descriptor table to the VFS;
+ * paths and arguments are copied in first (never used in place). */
 #include "c2o_abi.h"
 #include "kernel.h"
 #include "personality.h"
@@ -14,8 +17,7 @@
 #include "timer.h"
 #include "trap.h"
 #include "uaccess.h"
-
-#define WRITE_MAX 4096           /* bytes per write call; the rest is the caller's to retry */
+#include "vfs.h"
 
 void syscall_entry(struct trap_frame *f) {
     struct process *p = process_current();
@@ -31,19 +33,21 @@ void syscall_entry(struct trap_frame *f) {
     irq_disable_local();
 }
 
-/* Console output from user memory, copied in pieces through a kernel
- * buffer (never through the user address). */
+/* Console output for the test personality (no descriptor table there). */
 static long write_console(struct process *p, uint64_t buf, uint64_t len) {
-    if (len > WRITE_MAX) len = WRITE_MAX;
-    if (uaccess_check(&p->pt, buf, len, 0)) return C2O_EFAULT;
-    char chunk[256];
-    for (uint64_t done = 0; done < len;) {
-        uint64_t n = len - done < sizeof chunk ? len - done : sizeof chunk;
-        if (copy_from_user(&p->pt, chunk, buf + done, n)) return done ? (long)done : C2O_EFAULT;
-        console_write(chunk, n);
-        done += n;
-    }
-    return (long)len;
+    struct file *f = fd_get(&p->fds, 1);
+    if (!f) return C2O_EBADF;
+    struct iobuf io = { &p->pt, buf };
+    return vfs_write(f, &io, len > 4096 ? 4096 : len);
+}
+
+/* A (pointer, length) path from user memory into buf[C2O_PATH_MAX]. */
+static int copy_path(struct process *p, uint64_t at, uint64_t len, char *buf) {
+    if (len == 0) return C2O_EINVAL;
+    if (len >= C2O_PATH_MAX) return C2O_ENAMETOOLONG;
+    if (copy_from_user(&p->pt, buf, at, len)) return C2O_EFAULT;
+    buf[len] = 0;
+    return strlen(buf) == len ? (int)len : C2O_EINVAL;
 }
 
 static uint64_t ms_now(void) {
@@ -55,8 +59,95 @@ static uint64_t ms_now(void) {
 static long sys_exit(struct process *p, struct trap_frame *f) { (void)p; process_exit((int)(f->x[0] & 0xff)); }
 
 static long sys_write(struct process *p, struct trap_frame *f) {
-    if (f->x[0] != 1 && f->x[0] != 2) return C2O_EBADF;
-    return write_console(p, f->x[1], f->x[2]);
+    struct file *fl = fd_get(&p->fds, (long)f->x[0]);
+    if (!fl) return C2O_EBADF;
+    struct iobuf io = { &p->pt, f->x[1] };
+    return vfs_write(fl, &io, f->x[2]);
+}
+
+static long sys_read(struct process *p, struct trap_frame *f) {
+    struct file *fl = fd_get(&p->fds, (long)f->x[0]);
+    if (!fl) return C2O_EBADF;
+    struct iobuf io = { &p->pt, f->x[1] };
+    /* Only the bytes returned must be writable: ramfs copies what it has,
+     * the console checks its own (capped) count before taking a line. */
+    return vfs_read(fl, &io, f->x[2]);
+}
+
+static long sys_open(struct process *p, struct trap_frame *f) {
+    char path[C2O_PATH_MAX];
+    int r = copy_path(p, f->x[0], f->x[1], path);
+    if (r < 0) return r;
+    if (f->x[2] > 0xffff) return C2O_EINVAL;
+    struct file *fl;
+    if ((r = vfs_open(p->cwd, path, (size_t)r, (unsigned)f->x[2], &fl))) return r;
+    if ((r = fd_install(&p->fds, fl)) < 0) vfs_close(fl);
+    return r;
+}
+
+static long sys_close(struct process *p, struct trap_frame *f) { return fd_close(&p->fds, (long)f->x[0]); }
+
+static long sys_seek(struct process *p, struct trap_frame *f) {
+    struct file *fl = fd_get(&p->fds, (long)f->x[0]);
+    if (!fl) return C2O_EBADF;
+    long whence = (long)f->x[2];
+    return vfs_seek(fl, (int64_t)f->x[1], whence < 0 || whence > C2O_SEEK_END ? -1 : (int)whence);
+}
+
+static long sys_stat(struct process *p, struct trap_frame *f) {
+    char path[C2O_PATH_MAX];
+    struct c2o_stat st;
+    int r = copy_path(p, f->x[0], f->x[1], path);
+    if (r < 0) return r;
+    if (uaccess_check(&p->pt, f->x[2], sizeof st, 1)) return C2O_EFAULT;
+    if ((r = vfs_stat(p->cwd, path, (size_t)r, &st))) return r;
+    return copy_to_user(&p->pt, f->x[2], &st, sizeof st) ? C2O_EFAULT : 0;
+}
+
+static long sys_fstat(struct process *p, struct trap_frame *f) {
+    struct file *fl = fd_get(&p->fds, (long)f->x[0]);
+    struct c2o_stat st;
+    if (!fl) return C2O_EBADF;
+    if (uaccess_check(&p->pt, f->x[1], sizeof st, 1)) return C2O_EFAULT;
+    vfs_fstat(fl, &st);
+    return copy_to_user(&p->pt, f->x[1], &st, sizeof st) ? C2O_EFAULT : 0;
+}
+
+static long sys_readdir(struct process *p, struct trap_frame *f) {
+    struct file *fl = fd_get(&p->fds, (long)f->x[0]);
+    struct c2o_dirent e;
+    if (!fl) return C2O_EBADF;
+    if (uaccess_check(&p->pt, f->x[1], sizeof e, 1)) return C2O_EFAULT;
+    int r = vfs_readdir(fl, &e);
+    if (r == 1 && copy_to_user(&p->pt, f->x[1], &e, sizeof e)) return C2O_EFAULT;
+    return r;
+}
+
+static long sys_mkdir(struct process *p, struct trap_frame *f) {
+    char path[C2O_PATH_MAX];
+    int r = copy_path(p, f->x[0], f->x[1], path);
+    return r < 0 ? r : vfs_mkdir(p->cwd, path, (size_t)r);
+}
+
+static long sys_unlink(struct process *p, struct trap_frame *f) {
+    char path[C2O_PATH_MAX];
+    int r = copy_path(p, f->x[0], f->x[1], path);
+    return r < 0 ? r : vfs_unlink(p->cwd, path, (size_t)r);
+}
+
+static long sys_chdir(struct process *p, struct trap_frame *f) {
+    char path[C2O_PATH_MAX], dir[C2O_PATH_MAX];
+    int r = copy_path(p, f->x[0], f->x[1], path);
+    if (r < 0) return r;
+    if ((r = vfs_resolve_dir(p->cwd, path, (size_t)r, dir))) return r;
+    memcpy(p->cwd, dir, strlen(dir) + 1);
+    return 0;
+}
+
+static long sys_getcwd(struct process *p, struct trap_frame *f) {
+    size_t n = strlen(p->cwd);
+    if (f->x[1] < n + 1) return C2O_E2BIG;
+    return copy_to_user(&p->pt, f->x[0], p->cwd, n + 1) ? C2O_EFAULT : (long)n;
 }
 
 static long sys_yield(struct process *p, struct trap_frame *f) { (void)p; (void)f; thread_yield(); return 0; }
@@ -71,22 +162,36 @@ static long sys_sleep_ms(struct process *p, struct trap_frame *f) {
 
 static long sys_getpid(struct process *p, struct trap_frame *f) { (void)f; return p->pid; }
 
+/* Path and arguments for spawn and exec, copied in and checked. */
+static int copy_prog(struct process *p, struct trap_frame *f, char *path, char *args) {
+    int r = copy_path(p, f->x[0], f->x[1], path);
+    if (r < 0) return r;
+    if (f->x[3] > C2O_ARGS_MAX) return C2O_E2BIG;
+    if (copy_from_user(&p->pt, args, f->x[2], f->x[3])) return C2O_EFAULT;
+    r = process_args_check(args, f->x[3]);
+    return r < 0 ? r : 0;
+}
+
 static long sys_spawn(struct process *p, struct trap_frame *f) {
-    char name[PROC_NAME_MAX];
-    uint64_t len = f->x[1];
-    if (len == 0 || len >= sizeof name) return C2O_EINVAL;
-    if (copy_from_user(&p->pt, name, f->x[0], len)) return C2O_EFAULT;
-    name[len] = 0;
-    if (strlen(name) != len) return C2O_EINVAL;
-    return process_spawn(name, f->x[2], p);
+    char path[C2O_PATH_MAX], args[C2O_ARGS_MAX];
+    int r = copy_prog(p, f, path, args);
+    return r ? r : process_spawn(path, args, f->x[3], p);
+}
+
+static long sys_exec(struct process *p, struct trap_frame *f) {
+    char path[C2O_PATH_MAX], args[C2O_ARGS_MAX];
+    int r = copy_prog(p, f, path, args);
+    return r ? r : process_exec(f, path, args, f->x[3]);
 }
 
 static long sys_wait(struct process *p, struct trap_frame *f) {
     uint64_t at = f->x[1];
     int status;
-    if (f->x[0] > 0x7fffffff) return C2O_ECHILD;
+    long pid = (long)f->x[0];
+    if (pid != -1 && (pid <= 0 || pid > 0x7fffffff)) return C2O_ECHILD;
+    if (f->x[2] & ~(uint64_t)C2O_WNOHANG) return C2O_EINVAL;
     if (at && uaccess_check(&p->pt, at, sizeof status, 1)) return C2O_EFAULT;
-    int r = process_wait((int)f->x[0], &status);
+    int r = process_wait((int)pid, &status, (int)f->x[2]);
     if (r > 0 && at && copy_to_user(&p->pt, at, &status, sizeof status)) return C2O_EFAULT;
     return r;
 }
@@ -96,7 +201,11 @@ static long sys_clock_ms(struct process *p, struct trap_frame *f) { (void)p; (vo
 static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame *) = {
     [SYS_EXIT] = sys_exit,         [SYS_WRITE] = sys_write,   [SYS_YIELD] = sys_yield,
     [SYS_SLEEP_MS] = sys_sleep_ms, [SYS_GETPID] = sys_getpid, [SYS_SPAWN] = sys_spawn,
-    [SYS_WAIT] = sys_wait,         [SYS_CLOCK_MS] = sys_clock_ms,
+    [SYS_WAIT] = sys_wait,         [SYS_CLOCK_MS] = sys_clock_ms, [SYS_OPEN] = sys_open,
+    [SYS_CLOSE] = sys_close,       [SYS_READ] = sys_read,     [SYS_SEEK] = sys_seek,
+    [SYS_STAT] = sys_stat,         [SYS_FSTAT] = sys_fstat,   [SYS_READDIR] = sys_readdir,
+    [SYS_MKDIR] = sys_mkdir,       [SYS_UNLINK] = sys_unlink, [SYS_CHDIR] = sys_chdir,
+    [SYS_GETCWD] = sys_getcwd,     [SYS_EXEC] = sys_exec,
 };
 
 static void native_dispatch(struct trap_frame *f) {

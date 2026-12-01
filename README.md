@@ -12,7 +12,7 @@ translator, drivers, file formats) only when you need them.
 Website: [getc2o.com](https://getc2o.com) (not live yet).
 
 ## Status
-Kernel milestone K5: boots on QEMU `virt` (emulated, and on Apple's
+Kernel milestone K6: boots on QEMU `virt` (emulated, and on Apple's
 hypervisor on an M3 Mac), drops from EL2 to EL1, reads the device tree,
 turns on interrupts, the MMU and a page allocator, starts every CPU and
 runs preemptively scheduled threads on all of them. User programs run at
@@ -20,7 +20,10 @@ EL0 as processes with their own address spaces: static ELF64 files loaded
 through a binary-format registry, each with a personality (the system call
 ABI it speaks; native C2O is `svc #0xC2`). A program that faults or uses
 another ABI's system call gate is killed and reported; the kernel carries
-on. The plan is in
+on. Programs are files: a RAM file system (unpacked at boot from an archive
+in the kernel image) holds `/bin`, `/etc` and `/tmp`, `/dev/console` is a
+terminal with line editing, and the first program is a small shell. The
+plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
 
@@ -32,11 +35,12 @@ Builds and tests run on a Linux build box over SSH, never on the Mac. Copy
 tools/box.sh test          # host unit tests + QEMU boot tests on the box
 tools/box.sh               # just build build/c2o.img
 tools/fetch-build.sh       # copy the image to the Mac
-tools/run-mac.sh           # boot it here (emulated)
+tools/run-mac.sh           # boot it here (emulated): you get the shell; `exit` powers off
 tools/run-mac.sh --hvf     # boot on the real CPU (Apple's hypervisor)
 tools/run-mac.sh --hvf --el2   # start at EL2 (QEMU 11.1+, M3 or later)
 tools/run-mac.sh --hvf --smp 8 --append c2o.test=threads   # a boot test
 tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program test
+tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test
 ```
 
 Box needs: clang, lld, llvm (objcopy), make, python3, qemu-system-aarch64.
@@ -48,27 +52,33 @@ The Mac needs QEMU (`brew install qemu`) and rsync.
 | `docs/` | roadmap, state, clean-room rules, decisions, module pages |
 | `research/` | research briefs with their sources |
 | `brand/` | logo and brand files |
-| `kernel/` | the kernel: `arch/arm64`, `core` (C), `drivers` (C++), `lib`, `include`, `mm` |
-| `user/` | test programs that run at EL0, embedded in the kernel image for now |
+| `kernel/` | the kernel: `arch/arm64`, `core` (C), `drivers` (C++), `fs`, `lib`, `include`, `mm` |
+| `user/` | the shell and the test programs that run at EL0 (they become `/bin`) |
+| `rootfs/` | other files for the initial file system (`/etc/motd`) |
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts |
 
 ## What runs today
-Our own test programs at EL0 (hello, system calls, faults, FP/SIMD), built
-from `user/` and embedded in the kernel image; native system calls are
-listed in [docs/modules/processes.md](docs/modules/processes.md). Nothing
-foreign yet: the kernel is at milestone K5 of the
+Boot with no options and you get `c2o:/$`, the C2O shell, running as the
+first process. It has `cd`, `pwd`, `ls`, `cat`, `echo` (with `>` and `>>`),
+`mkdir`, `rm`, `exec`, `exit` and `help`, and runs anything in `/bin`: our
+own test programs (hello, system calls, faults, FP/SIMD, files, exec).
+Files you make live in RAM and are gone at power-off. The native system
+calls are listed in [docs/modules/processes.md](docs/modules/processes.md)
+and [docs/modules/files.md](docs/modules/files.md). Nothing foreign yet:
+the kernel is at milestone K6 of the
 [roadmap](docs/roadmap.md). Windows, Mac and Linux support come later as Hub
 packs.
 
 ## Repository map
 - [brand/](brand/README.md): logo directions.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
-- [kernel/](kernel/README.md): the kernel (arch, core, drivers, include, lib, mm).
+- [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
+- [rootfs/](rootfs/README.md): extra files for the initial file system.
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
 - [tools/](tools/README.md): build-box, run and image-check scripts.
-- [user/](user/README.md): EL0 test programs and their small library.
+- [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules
 Everything is our own code, written from public specs. See

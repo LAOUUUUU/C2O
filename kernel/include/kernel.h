@@ -11,8 +11,7 @@ int kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void console_set(void (*putc)(char c));
 int console_ready(void);
 void console_write(const char *s, size_t n);   /* raw bytes, one piece */
-void console_input(char c);     /* called by the console driver's interrupt */
-int console_trygetc(void);      /* next input byte, or -1 */
+void console_input(char c);     /* called by the console driver's interrupt (tty.c) */
 __attribute__((noreturn)) void panic(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)));
 __attribute__((noreturn)) void early_panic(const char *msg);
@@ -31,6 +30,7 @@ void *memmove(void *d, const void *s, size_t n);
 int memcmp(const void *a, const void *b, size_t n);
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
+int strncmp(const char *a, const char *b, size_t n);
 
 #ifdef __cplusplus
 }

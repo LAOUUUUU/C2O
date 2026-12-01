@@ -11,17 +11,36 @@
 #include "thread.h"
 #include "timer.h"
 
-static int spawn(const char *name, uint64_t arg) {
-    int pid = process_spawn(name, arg, 0);
+/* Start /bin/<name> with argv = { name, "<arg>" }. */
+static int spawn_args(const char *name, long arg, struct process *parent) {
+    char path[40] = "/bin/", args[64];
+    size_t n = strlen(name);
+    memcpy(path + 5, name, n + 1);
+    memcpy(args, name, n + 1);
+    size_t k = n + 1;
+    char num[24];
+    int d = 0;
+    unsigned long u = arg < 0 ? -(unsigned long)arg : (unsigned long)arg;
+    do { num[d++] = (char)('0' + u % 10); u /= 10; } while (u);
+    if (arg < 0) args[k++] = '-';
+    while (d) args[k++] = num[--d];
+    args[k++] = 0;
+    return process_spawn(path, args, k, parent);
+}
+
+static int spawn(const char *name, long arg) {
+    int pid = spawn_args(name, arg, 0);
     if (pid <= 0) panic("user test: can't start %s (%d)", name, pid);
     return pid;
 }
 
-static int run(const char *name, uint64_t arg) {
-    int status, pid = spawn(name, arg);
-    if (process_wait(pid, &status) != pid) panic("user test: can't wait for %s", name);
+static int wait_for(int pid) {
+    int status;
+    if (process_wait(pid, &status, 0) != pid) panic("user test: can't wait for pid %d", pid);
     return status;
 }
+
+static int run(const char *name, long arg) { return wait_for(spawn(name, arg)); }
 
 static void expect(const char *what, int status, int want) {
     if (status != want) panic("user test: %s ended with %d, want %d", what, status, want);
@@ -56,11 +75,9 @@ static void test_syscalls(void) {
 static void test_gate(void) {
     begin();
     for (uint64_t k = 0; k < 3; k++) {
-        int spin = spawn("spin", 60), gate = spawn("gate", k), st;
-        if (process_wait(gate, &st) != gate) panic("gate: wait");
-        expect("gate", st, C2O_STATUS_GATE);
-        if (process_wait(spin, &st) != spin) panic("gate: wait spin");
-        expect("bystander", st, 0);
+        int spin = spawn("spin", 60), gate = spawn("gate", k);
+        expect("gate", wait_for(gate), C2O_STATUS_GATE);
+        expect("bystander", wait_for(spin), 0);
     }
     kprintf("c2o: test: wrong gates killed only their processes\n");
     end("user-gate");
@@ -70,11 +87,9 @@ static void test_gate(void) {
 static void test_fault(void) {
     begin();
     for (uint64_t k = 0; k < FAULT_CASES; k++) {
-        int spin = spawn("spin", 30), fault = spawn("fault", k), st;
-        if (process_wait(fault, &st) != fault) panic("fault: wait");
-        expect("fault", st, C2O_STATUS_FAULT);
-        if (process_wait(spin, &st) != spin) panic("fault: wait spin");
-        expect("bystander", st, 0);
+        int spin = spawn("spin", 30), fault = spawn("fault", k);
+        expect("fault", wait_for(fault), C2O_STATUS_FAULT);
+        expect("bystander", wait_for(spin), 0);
     }
     kprintf("c2o: test: %d user faults killed only their processes\n", FAULT_CASES);
     end("user-fault");
@@ -90,12 +105,9 @@ static void test_badptr(void) {
 /* Three processes with different FP/SIMD state keep switching. */
 static void test_fp(void) {
     begin();
-    int pid[3], st;
-    for (int i = 0; i < 3; i++) pid[i] = spawn("fp", (uint64_t)i + 1);
-    for (int i = 0; i < 3; i++) {
-        if (process_wait(pid[i], &st) != pid[i]) panic("fp: wait");
-        expect("fp", st, 0);
-    }
+    int pid[3];
+    for (int i = 0; i < 3; i++) pid[i] = spawn("fp", (long)i + 1);
+    for (int i = 0; i < 3; i++) expect("fp", wait_for(pid[i]), 0);
     kprintf("c2o: test: fp state kept across switches (3 processes)\n");
     end("user-fp");
 }
@@ -103,7 +115,7 @@ static void test_fp(void) {
 /* Two processes on two CPUs at the same moment. */
 static void test_two(void) {
     begin();
-    int a = spawn("spin", 300), b = spawn("spin", 300), st;
+    int a = spawn("spin", 300), b = spawn("spin", 300);
     int seen = 0, ca = -1, cb = -1;
     uint64_t stop = counter_now() + counter_freq() / 4;
     while (!seen && counter_now() < stop) {
@@ -116,8 +128,8 @@ static void test_two(void) {
         }
         if (pa >= 0 && pb >= 0 && pa != pb) { seen = 1; ca = pa; cb = pb; }
     }
-    if (process_wait(a, &st) != a || st) panic("two: a");
-    if (process_wait(b, &st) != b || st) panic("two: b");
+    expect("two: a", wait_for(a), 0);
+    expect("two: b", wait_for(b), 0);
     if (cpus_online() > 2) {
         if (!seen) panic("two: never saw both processes running at once");
         kprintf("c2o: test: 2 processes ran at once (cpus %d and %d)\n", ca, cb);
@@ -131,10 +143,10 @@ static void test_two(void) {
  * preempted: another one starts and ends while it runs. */
 static void test_preempt(void) {
     begin();
-    int hog = spawn("hog", 400), st;
+    int hog = spawn("hog", 400);
     expect("hello", run("hello", 1), 1);
     int hog_alive = process_alive(hog);
-    if (process_wait(hog, &st) != hog || st) panic("preempt: hog");
+    expect("preempt: hog", wait_for(hog), 0);
     if (cpus_online() == 1 && !hog_alive) panic("preempt: the busy process ran to the end first");
     kprintf("c2o: test: a busy process was preempted%s\n", hog_alive ? "" : " (not checked: other cpus)");
     end("user-preempt");
@@ -144,11 +156,9 @@ static void test_preempt(void) {
  * and preemption. */
 static void test_regs(void) {
     begin();
-    int a = spawn("regs", 0), b = spawn("regs", 1), st;
-    if (process_wait(a, &st) != a) panic("regs: wait");
-    expect("regs", st, 0);
-    if (process_wait(b, &st) != b) panic("regs: wait");
-    expect("regs", st, 0);
+    int a = spawn("regs", 0), b = spawn("regs", 1);
+    expect("regs", wait_for(a), 0);
+    expect("regs", wait_for(b), 0);
     kprintf("c2o: test: user registers kept\n");
     end("user-regs");
 }
@@ -157,7 +167,7 @@ static void test_regs(void) {
  * is refused, and everything comes back once they are reaped. */
 static int fill_table(void) {
     int n = 0, r;
-    while ((r = process_spawn("hello", 0, 0)) > 0) n++;
+    while ((r = spawn_args("hello", 0, 0)) > 0) n++;
     if (r != C2O_ENOMEM || n != PROC_MAX) panic("limit: %d processes, then %d", n, r);
     if (process_reap_kernel_children() != n) panic("limit: reaped too few");
     return n;
@@ -177,11 +187,9 @@ static void test_limit(void) {
  * a program of the other. */
 static void test_pers(void) {
     begin();
-    int h = spawn("hello", 9), t = spawn("tpers", 0), st;
-    if (process_wait(t, &st) != t) panic("pers: wait");
-    expect("tpers", st, 5);
-    if (process_wait(h, &st) != h) panic("pers: wait hello");
-    expect("hello", st, 9);
+    int h = spawn("hello", 9), t = spawn("tpers", 0);
+    expect("tpers", wait_for(t), 5);
+    expect("hello", wait_for(h), 9);
     expect("tpers using the native gate", run("tpers", 1), C2O_STATUS_GATE);
     expect("native using the test gate", run("gate", 2), C2O_STATUS_GATE);
     kprintf("c2o: test: two personalities side by side\n");
@@ -197,12 +205,65 @@ static void test_repeat(void) {
     end("user-repeat");
 }
 
+/* exec: the new program keeps the pid and the parent sees its exit code;
+ * a failed exec leaves the program running; exec can change personality. */
+static void test_exec(void) {
+    begin();
+    expect("exec into hello", run("exectest", 1), 7);
+    expect("failed execs", run("exectest", 2), 0);
+    expect("exec into the test personality", run("exectest", 3), 5);
+    expect("pid kept across exec", run("exectest", 4), 7);
+    expect("FP/SIMD and TPIDR_EL0 zero after exec", run("exectest", 5), 0);
+    kprintf("c2o: test: exec replaced programs, kept pids, failed cleanly\n");
+    end("user-exec");
+}
+
+/* Arguments: many, empty, long; the limits. */
+static void test_args(void) {
+    begin();
+    static const char a[] = "args\0one\0\0three three\0";
+    int pid = process_spawn("/bin/args", a, sizeof a - 1, 0);   /* the literal's own NUL is extra */
+    if (pid <= 0) panic("args: spawn %d", pid);
+    expect("args", wait_for(pid), 4);
+    expect("no args", wait_for(process_spawn("/bin/args", 0, 0, 0)), 1);   /* argv = { path } */
+    static char big[C2O_ARGS_MAX + 1];
+    memset(big, 'x', sizeof big);
+    for (int i = 0; i < C2O_ARGC_MAX - 1; i++) big[i * 2 + 1] = 0;
+    big[C2O_ARGS_MAX - 1] = 0;                      /* the 32nd string is the long rest */
+    pid = process_spawn("/bin/args", big, C2O_ARGS_MAX, 0);
+    if (pid <= 0) panic("args: full block refused (%d)", pid);
+    expect("32 args", wait_for(pid), C2O_ARGC_MAX);
+    big[(C2O_ARGC_MAX - 1) * 2 + 1] = 0;            /* 33 strings */
+    expect("33 args", process_spawn("/bin/args", big, C2O_ARGS_MAX, 0), C2O_E2BIG);
+    expect("too many bytes", process_spawn("/bin/args", big, C2O_ARGS_MAX + 1, 0), C2O_E2BIG);
+    expect("no final NUL", process_spawn("/bin/args", "ab", 2, 0), C2O_EINVAL);
+    expect("missing program", process_spawn("/bin/nope", 0, 0, 0), C2O_ENOENT);
+    expect("a directory", process_spawn("/bin", 0, 0, 0), C2O_EISDIR);
+    expect("not a program", process_spawn("/etc/motd", 0, 0, 0), C2O_ENOEXEC);
+    expect("a device", process_spawn("/dev/console", 0, 0, 0), C2O_ENOEXEC);
+    expect("through a file", process_spawn("/etc/motd/x", 0, 0, 0), C2O_ENOTDIR);
+    kprintf("c2o: test: arguments passed, limits kept\n");
+    end("user-args");
+}
+
+/* Orphans go to init: a process that leaves children behind, with an
+ * "init" that waits for any child. */
+static void test_orphans(void) {
+    begin();
+    int init = spawn("orphan", 0);   /* the stand-in init: waits for 3 orphans */
+    process_set_init(init);
+    expect("init", wait_for(init), 0);
+    kprintf("c2o: test: orphans reaped by init\n");
+    end("user-orphans");
+}
+
 void ktest_user(const char *name) {
     static const struct { const char *name; void (*fn)(void); } tests[] = {
         { "user-hello", test_hello }, { "user-syscalls", test_syscalls }, { "user-gate", test_gate },
         { "user-fault", test_fault }, { "user-badptr", test_badptr },     { "user-fp", test_fp },
         { "user-two", test_two },     { "user-pers", test_pers },         { "user-repeat", test_repeat },
         { "user-preempt", test_preempt }, { "user-regs", test_regs }, { "user-limit", test_limit },
+        { "user-exec", test_exec },   { "user-args", test_args },         { "user-orphans", test_orphans },
     };
     int all = !strcmp(name, "user-all");
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++)

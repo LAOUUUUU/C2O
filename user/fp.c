@@ -6,7 +6,8 @@
 int fp_check(const uint64_t *in, uint64_t *out, long rounds, uint64_t fpcr, uint64_t fpsr, uint64_t *ctl);
 void fp_read(uint64_t *out, uint64_t *ctl);
 
-int main(long arg) {
+int main(int argc, char **argv) {
+    long arg = arg_num(argc, argv);
     static uint64_t in[64], out[64], ctl[3];
     /* A new process starts with every FP/SIMD register zero: nothing
      * leaks in from the processes before it. */

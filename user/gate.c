@@ -3,7 +3,8 @@
  * (Linux's), 2: svc #0x7E (the test personality's). */
 #include "c2o.h"
 
-int main(long arg) {
+int main(int argc, char **argv) {
+    long arg = arg_num(argc, argv);
     print("c2o: user: gate: trying a foreign svc\n");
     register long x8 __asm__("x8") = SYS_EXIT;
     register long x0 __asm__("x0") = 0;

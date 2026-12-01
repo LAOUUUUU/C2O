@@ -18,10 +18,11 @@ enum {
     LOCK_RANK_IRQ = 10,         /* the handler table */
     LOCK_RANK_PROC = 20,        /* process slots, pids, ASIDs */
     LOCK_RANK_VM = 30,          /* kernel page tables, stack slots, ioremap */
+    LOCK_RANK_KMALLOC = 35,     /* the kernel heap's class lists */
     LOCK_RANK_PMM = 40,         /* page allocator */
     LOCK_RANK_SCHED = 50,       /* run queue, sleep queue, thread states */
     LOCK_RANK_GIC = 60,         /* distributor/redistributor read-modify-writes */
-    LOCK_RANK_CONSOLE_IN = 70,  /* input ring */
+    LOCK_RANK_CONSOLE_IN = 70,  /* the console's line discipline (tty.c) */
     LOCK_RANK_CONSOLE_OUT = 250 /* kprintf: may print while holding anything */
 };
 

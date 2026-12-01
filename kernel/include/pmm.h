@@ -38,6 +38,10 @@ int pmm_free(uint64_t addr, unsigned order);   /* 0, or -1 if not an allocated b
 uint64_t pmm_free_pages(void);
 uint64_t pmm_total_pages(void);                /* RAM pages, reserved ones included */
 uint64_t pmm_meta_bytes(void);
+/* Where the allocator (and so everyone else) touches physical page pa,
+ * and back: the linear map in the kernel, the arena on the host. */
+void *pmm_va(uint64_t pa);
+uint64_t pmm_pa(const void *va);
 
 #ifdef __cplusplus
 }

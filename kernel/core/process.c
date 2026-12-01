@@ -6,11 +6,17 @@
  * A process's page tables are touched only by its spawner (before its
  * thread exists), its own thread (system calls) and its reaper (after its
  * thread is dead and joined), so they need no lock while processes have
- * one thread each. */
+ * one thread each.
+ *
+ * K6: programs come from files (vfs.h), arguments are copied to the top of
+ * the new stack, a process has open files, a working directory and a wait
+ * queue for its children; exec replaces a running program; orphans go to
+ * the init process. */
 #include "binfmt.h"
 #include "c2o_abi.h"
 #include "elf.h"
 #include "kernel.h"
+#include "kmalloc.h"
 #include "percpu.h"
 #include "personality.h"
 #include "pmm.h"
@@ -19,6 +25,8 @@
 #include "sysreg.h"
 #include "thread.h"
 #include "trap.h"
+#include "uaccess.h"
+#include "vfs.h"
 #include "vm.h"
 
 #define TCR_EPD0 (1ull << 7)
@@ -33,6 +41,8 @@ static struct spinlock proc_lock = SPINLOCK_INIT("proc", LOCK_RANK_PROC);
 static struct process procs[PROC_MAX];
 static uint8_t asid_used[ASID_COUNT];
 static int next_pid = 1;
+static struct process *init_proc;
+static struct waitq kernel_wq = WAITQ_INIT;   /* the kernel's children ending */
 
 static uint64_t alloc_table(void) { return pmm_alloc(0); }
 static void free_page(uint64_t pa) {
@@ -95,11 +105,13 @@ static struct process *proc_alloc(void) {
  * TTBR0 or turned TTBR0 walks off (proc_switch). Entries cached under its
  * ASID are invalidated on every CPU before the ASID and pages are reused. */
 static void proc_free(struct process *p) {
+    fd_close_all(&p->fds);            /* left only if the spawn failed */
     __asm__ volatile("dsb ishst\n tlbi aside1is, %0\n dsb ish\n isb"
                      : : "r"((uint64_t)p->asid << 48) : "memory");
     if (p->pt.root) pt_free(&p->pt, free_page, 1);
     uint64_t f = spin_lock_irqsave(&proc_lock);
     asid_used[p->asid] = 0;
+    if (init_proc == p) init_proc = 0;
     p->state = P_FREE;
     spin_unlock_irqrestore(&proc_lock, f);
 }
@@ -122,7 +134,7 @@ static void flush_icache(void) {
 
 /* Map one segment page by page: fresh zeroed pages, the file's bytes
  * copied in through the linear map. */
-static int map_segment(struct process *p, const uint8_t *file, const struct exec_seg *s) {
+static int map_segment(struct pgtable *pt, const uint8_t *file, const struct exec_seg *s) {
     unsigned flags = PT_R | PT_U | (s->flags & SEG_W ? PT_W : 0) | (s->flags & SEG_X ? PT_X : 0);
     uint64_t lo = s->vaddr & ~(PAGE - 1), hi = (s->vaddr + s->memsz + PAGE - 1) & ~(PAGE - 1);
     uint64_t data_lo = s->vaddr, data_hi = s->vaddr + s->filesz;
@@ -133,7 +145,7 @@ static int map_segment(struct process *p, const uint8_t *file, const struct exec
         memset(k, 0, PAGE);
         uint64_t a = va > data_lo ? va : data_lo, b = va + PAGE < data_hi ? va + PAGE : data_hi;
         if (a < b) memcpy(k + (a - va), file + s->offset + (a - s->vaddr), b - a);
-        if (pt_map(&p->pt, va, pa, PAGE, flags)) {
+        if (pt_map(pt, va, pa, PAGE, flags)) {
             pmm_free(pa, 0);
             return C2O_ENOMEM;
         }
@@ -145,12 +157,12 @@ static int map_segment(struct process *p, const uint8_t *file, const struct exec
 /* The stack: USER_STACK_SIZE of fresh RW, never-executable pages under
  * USER_STACK_TOP. Nothing is mapped below it (the loader keeps programs
  * under USER_IMAGE_TOP), so running off the end faults. */
-static int map_stack(struct process *p) {
+static int map_stack(struct pgtable *pt) {
     for (uint64_t va = USER_STACK_TOP - USER_STACK_SIZE; va < USER_STACK_TOP; va += PAGE) {
         uint64_t pa = pmm_alloc(0);
         if (!pa) return C2O_ENOMEM;
         memset((void *)(uintptr_t)phys_to_virt(pa), 0, PAGE);
-        if (pt_map(&p->pt, va, pa, PAGE, PT_R | PT_W | PT_U)) {
+        if (pt_map(pt, va, pa, PAGE, PT_R | PT_W | PT_U)) {
             pmm_free(pa, 0);
             return C2O_ENOMEM;
         }
@@ -167,47 +179,130 @@ static int user_start(void *arg) {
     struct trap_frame *f = THREAD_USER_FRAME(t);
     irq_disable_local();
     memset(f, 0, sizeof *f);
-    f->x[0] = p->arg;
+    f->x[0] = p->argc;
+    f->x[1] = p->argv;
     f->elr = p->entry;
-    f->sp_el0 = USER_STACK_TOP;
+    f->sp_el0 = p->sp;
     f->spsr = 0;                     /* EL0t, AArch64, interrupts on */
     user_return(f);
     panic("user_return came back");
 }
 
-int process_spawn(const char *name, uint64_t arg, struct process *parent) {
-    const struct uprog *prog = uprog_find(name);
-    if (!prog) return C2O_ENOENT;
-    size_t len = (size_t)(prog->end - prog->start);
-    const struct binfmt *fmt = binfmt_find(prog->start, len);
-    if (!fmt) return C2O_ENOEXEC;
+int process_args_check(const char *args, size_t len) {
+    if (len > C2O_ARGS_MAX) return C2O_E2BIG;
+    if (!len) return 1;                      /* argv = { path } */
+    if (args[len - 1]) return C2O_EINVAL;    /* every string ends with a NUL */
+    int argc = 0;
+    for (size_t i = 0; i < len; i++) argc += !args[i];
+    return argc > C2O_ARGC_MAX ? C2O_E2BIG : argc;
+}
+
+/* The program file: read it whole, find its format and personality. */
+struct program {
+    void *file;
+    size_t len;
     struct exec_image img;
-    int r = fmt->load(prog->start, len, &img);
-    if (r) {
-        kprintf("c2o: proc: %s: %s loader refused it (%d)\n", name, fmt->name, r);
-        return C2O_ENOEXEC;
+    const struct personality *pers;
+};
+
+static int load_program(const char *cwd, const char *path, struct program *pg) {
+    int r = vfs_read_file(cwd, path, strlen(path), kmalloc_max(), &pg->file, &pg->len);
+    if (r) return r == C2O_EINVAL ? C2O_ENOEXEC : r;   /* a device */
+    const struct binfmt *fmt = binfmt_find(pg->file, pg->len);
+    r = fmt ? 0 : C2O_ENOEXEC;
+    if (!r && fmt->load(pg->file, pg->len, &pg->img)) {
+        kprintf("c2o: proc: %s: %s loader refused it\n", path, fmt->name);
+        r = C2O_ENOEXEC;
     }
-    const struct personality *pers = personality_find(img.personality);
-    if (!pers) {
-        kprintf("c2o: proc: %s: no personality '%s'\n", name, img.personality);
-        return C2O_ENOEXEC;
+    if (!r && !(pg->pers = personality_find(pg->img.personality))) {
+        kprintf("c2o: proc: %s: no personality '%s'\n", path, pg->img.personality);
+        r = C2O_ENOEXEC;
     }
+    if (r) kfree(pg->file);
+    return r;
+}
+
+/* Fresh tables with the program's segments, a stack, and the arguments
+ * at its top: strings first, then argv[] (NULL-terminated) under them,
+ * sp at argv, all 16-byte aligned. */
+static int build_space(struct pgtable *pt, const struct program *pg, const char *path, const char *args,
+                       size_t args_len, uint64_t *sp, uint64_t *argc_out) {
+    if (!args_len) {
+        args = path;
+        args_len = strlen(path) + 1;
+    }
+    int argc = process_args_check(args, args_len);
+    if (argc < 0) return argc;
+    if (pt_init(pt, alloc_table, KERNEL_VBASE)) return C2O_ENOMEM;
+    int r = 0;
+    for (int i = 0; !r && i < pg->img.nseg; i++) r = map_segment(pt, pg->file, &pg->img.seg[i]);
+    if (!r) r = map_stack(pt);
+    if (r) return r;
+    uint64_t strs = (USER_STACK_TOP - args_len) & ~15ull;
+    uint64_t vec = (strs - (uint64_t)(argc + 1) * 8) & ~15ull;
+    uint64_t ptrs[C2O_ARGC_MAX + 1];
+    int k = 0;
+    for (size_t i = 0; i < args_len; i++)
+        if (i == 0 || !args[i - 1]) ptrs[k++] = strs + i;
+    ptrs[k] = 0;
+    if (copy_to_user(pt, strs, args, args_len) || copy_to_user(pt, vec, ptrs, (uint64_t)(argc + 1) * 8))
+        return C2O_ENOMEM;                   /* can't happen: the stack is mapped */
+    *sp = vec;
+    *argc_out = (uint64_t)argc;
+    return 0;
+}
+
+static void set_name(struct process *p, const char *path) {
+    const char *n = path;
+    for (const char *c = path; *c; c++)
+        if (*c == '/' && c[1]) n = c + 1;
+    size_t l = 0;
+    while (n[l] && n[l] != '/' && l < PROC_NAME_MAX - 1) l++;
+    memcpy(p->name, n, l);
+    p->name[l] = 0;
+}
+
+/* fd 0-2: the parent's, or the console for the kernel's children. */
+static void give_files(struct process *p, struct process *parent) {
+    if (parent) {
+        for (int i = 0; i < 3; i++)
+            if (parent->fds.fd[i]) p->fds.fd[i] = vfs_dup(parent->fds.fd[i]);
+        return;
+    }
+    struct file *con;
+    if (vfs_open("/", "/dev/console", 12, C2O_O_READ | C2O_O_WRITE, &con)) return;
+    p->fds.fd[0] = con;
+    p->fds.fd[1] = vfs_dup(con);
+    p->fds.fd[2] = vfs_dup(con);
+}
+
+int process_spawn(const char *path, const char *args, size_t args_len, struct process *parent) {
+    const char *cwd = parent ? parent->cwd : "/";
+    int argc = process_args_check(args, args_len);
+    if (argc < 0) return argc;
+    struct program pg;
+    int r = load_program(cwd, path, &pg);
+    if (r) return r;
 
     struct process *p = proc_alloc();
-    if (!p) return C2O_ENOMEM;
-    size_t n = strlen(name);
-    if (n >= PROC_NAME_MAX) n = PROC_NAME_MAX - 1;
-    memcpy(p->name, name, n);
-    p->pers = pers;
-    p->entry = img.entry;
-    p->arg = arg;
+    if (!p) {
+        kfree(pg.file);
+        return C2O_ENOMEM;
+    }
+    set_name(p, path);
+    p->pers = pg.pers;
+    p->entry = pg.img.entry;
     p->parent = parent;
-    r = pt_init(&p->pt, alloc_table, KERNEL_VBASE) ? C2O_ENOMEM : 0;
-    for (int i = 0; !r && i < img.nseg; i++) r = map_segment(p, prog->start, &img.seg[i]);
-    if (!r) r = map_stack(p);
+    memcpy(p->cwd, cwd, strlen(cwd) + 1);
+    r = build_space(&p->pt, &pg, path, args, args_len, &p->sp, &p->argc);
+    p->argv = p->sp;
+    kfree(pg.file);
     __asm__ volatile("dsb ishst" : : : "memory");   /* tables visible to the walker */
     int pid = p->pid;
-    if (!r) flush_icache();
+    if (!r) {
+        flush_icache();
+        give_files(p, parent);
+    }
     struct thread *t = r ? 0 : thread_create_proc(p->name, user_start, p, THREAD_ANY_CPU, p);
     if (!t) {
         proc_free(p);
@@ -219,49 +314,122 @@ int process_spawn(const char *name, uint64_t arg, struct process *parent) {
     p->thread = t;
     if (p->state == P_NEW) p->state = P_LIVE;
     p->spawned = 1;
+    if (p->state == P_ZOMBIE)                  /* a waiter may have skipped it */
+        waitq_wake_all(parent ? &parent->child_wq : &kernel_wq);
     spin_unlock_irqrestore(&proc_lock, f);
     return pid;
 }
 
-int process_wait(int pid, int *status) {
-    struct process *me = process_current(), *p = 0;
-    uint64_t f = spin_lock_irqsave(&proc_lock);
-    for (int i = 0; i < PROC_MAX && !p; i++)
-        if ((procs[i].state == P_LIVE || procs[i].state == P_ZOMBIE) && procs[i].pid == pid &&
-            procs[i].parent == me && !procs[i].waited && procs[i].spawned)
-            p = &procs[i];
-    if (p) p->waited = 1;
-    spin_unlock_irqrestore(&proc_lock, f);
-    if (!p) return C2O_ECHILD;
-    int code;
-    if (thread_join(p->thread, &code)) panic("process %d: can't join its thread", pid);
-    proc_free(p);
-    if (status) *status = code;
-    return pid;
+long process_exec(struct trap_frame *f, const char *path, const char *args, size_t args_len) {
+    struct process *p = process_current();
+    int argc = process_args_check(args, args_len);
+    if (argc < 0) return argc;
+    struct program pg;
+    int r = load_program(p->cwd, path, &pg);
+    if (r) return r;
+    struct pgtable npt = { 0 }, old = p->pt;
+    uint64_t sp, nargc;
+    r = build_space(&npt, &pg, path, args, args_len, &sp, &nargc);
+    kfree(pg.file);
+    if (r) {
+        if (npt.root) pt_free(&npt, free_page, 1);
+        return r;
+    }
+    __asm__ volatile("dsb ishst" : : : "memory");
+    flush_icache();
+    /* Switch to the new tables. Same ASID: drop what the TLBs hold for it
+     * (on every CPU) after TTBR0 moves, before the old pages are freed.
+     * FP/SIMD state and TPIDR_EL0 start at zero, as for a new process;
+     * no switch may save the old registers in between. */
+    irq_disable_local();
+    p->pt = npt;
+    p->pers = pg.pers;
+    p->entry = pg.img.entry;
+    p->sp = p->argv = sp;
+    p->argc = nargc;
+    set_name(p, path);
+    write_sysreg(ttbr0_el1, npt.root | (uint64_t)p->asid << 48);
+    isb();
+    __asm__ volatile("dsb ishst\n tlbi aside1is, %0\n dsb ish\n isb"
+                     : : "r"((uint64_t)p->asid << 48) : "memory");
+    memset(&p->fp, 0, sizeof p->fp);
+    fpsimd_load(&p->fp);
+    p->tpidr = 0;
+    write_sysreg(tpidr_el0, 0);
+    irq_enable_local();
+    pt_free(&old, free_page, 1);
+    memset(f, 0, sizeof *f);
+    f->x[1] = sp;
+    f->elr = p->entry;
+    f->sp_el0 = sp;
+    f->spsr = 0;
+    return (long)nargc;                        /* the dispatcher puts it in x0 */
+}
+
+int process_wait(int pid, int *status, int flags) {
+    struct process *me = process_current();
+    struct waitq *q = me ? &me->child_wq : &kernel_wq;
+    if (flags & ~C2O_WNOHANG) return C2O_EINVAL;
+    if (pid <= 0 && pid != -1) return C2O_ECHILD;
+    for (;;) {
+        uint32_t seq = waitq_seq(q);
+        struct process *z = 0;
+        int any = 0;
+        uint64_t f = spin_lock_irqsave(&proc_lock);
+        for (int i = 0; i < PROC_MAX && !z; i++) {
+            struct process *c = &procs[i];
+            if ((c->state == P_LIVE || c->state == P_ZOMBIE) && c->parent == me && c->spawned &&
+                !c->waited && (pid == -1 || c->pid == pid)) {
+                any = 1;
+                if (c->state == P_ZOMBIE) z = c;
+            }
+        }
+        if (z) z->waited = 1;
+        spin_unlock_irqrestore(&proc_lock, f);
+        if (z) {
+            int code, zpid = z->pid;
+            if (thread_join(z->thread, &code)) panic("process %d: can't join its thread", zpid);
+            proc_free(z);
+            if (status) *status = code;
+            return zpid;
+        }
+        if (!any) return C2O_ECHILD;
+        if (flags & C2O_WNOHANG) return 0;
+        waitq_wait(q, seq);
+    }
 }
 
 int process_reap_kernel_children(void) {
     int n = 0;
-    for (;;) {
-        int pid = 0;
-        uint64_t f = spin_lock_irqsave(&proc_lock);
-        for (int i = 0; i < PROC_MAX && !pid; i++)
-            if ((procs[i].state == P_LIVE || procs[i].state == P_ZOMBIE) && !procs[i].parent &&
-                !procs[i].waited && procs[i].spawned)
-                pid = procs[i].pid;
-        spin_unlock_irqrestore(&proc_lock, f);
-        if (!pid || process_wait(pid, 0) != pid) return n;
-        n++;
-    }
+    while (process_wait(-1, 0, 0) > 0) n++;
+    return n;
+}
+
+void process_set_init(int pid) {
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    for (int i = 0; i < PROC_MAX; i++)
+        if (procs[i].state == P_LIVE && procs[i].pid == pid) init_proc = &procs[i];
+    spin_unlock_irqrestore(&proc_lock, f);
 }
 
 void process_exit(int code) {
     struct process *me = process_current();
     if (!me) panic("process_exit from a kernel thread");
+    irq_enable_local();                        /* closing files may sleep (also after a fault) */
+    fd_close_all(&me->fds);
     uint64_t f = spin_lock_irqsave(&proc_lock);
     me->state = P_ZOMBIE;
-    for (int i = 0; i < PROC_MAX; i++)        /* the kernel adopts the children */
-        if (procs[i].state != P_FREE && procs[i].parent == me) procs[i].parent = 0;
+    /* Its children go to init (or the kernel, if init is gone or is the
+     * one ending); ones that already ended are reapable right away. */
+    struct process *heir = init_proc && init_proc != me && init_proc->state == P_LIVE ? init_proc : 0;
+    int ended = 0;
+    for (int i = 0; i < PROC_MAX; i++)
+        if (procs[i].state != P_FREE && procs[i].parent == me) {
+            procs[i].parent = heir;
+            ended |= procs[i].state == P_ZOMBIE;
+        }
+    if (ended) waitq_wake_all(heir ? &heir->child_wq : &kernel_wq);
+    waitq_wake_all(me->parent ? &me->parent->child_wq : &kernel_wq);
     spin_unlock_irqrestore(&proc_lock, f);
     thread_exit(code);
 }

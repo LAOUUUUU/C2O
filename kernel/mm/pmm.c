@@ -188,6 +188,8 @@ static uint64_t pmm_unlocked_release_held(void) {
 uint64_t pmm_free_pages(void) { return __atomic_load_n(&free_pages, __ATOMIC_RELAXED); }
 uint64_t pmm_total_pages(void) { return ram_pages; }
 uint64_t pmm_meta_bytes(void) { return meta_bytes; }
+void *pmm_va(uint64_t pa) { return (void *)(uintptr_t)(pa + va_off); }
+uint64_t pmm_pa(const void *va) { return (uint64_t)(uintptr_t)va - va_off; }
 
 uint64_t pmm_alloc(unsigned order) {
     uint64_t r;

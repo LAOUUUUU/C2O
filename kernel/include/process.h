@@ -3,8 +3,12 @@
  * FP/SIMD state saved at every switch. */
 #ifndef C2O_PROCESS_H
 #define C2O_PROCESS_H
+#include <stddef.h>
 #include <stdint.h>
+#include "c2o_abi.h"
 #include "pgtable.h"
+#include "thread.h"
+#include "vfs.h"
 
 struct personality;
 struct thread;
@@ -31,25 +35,38 @@ struct process {
     struct pgtable pt;         /* TTBR0 tables */
     uint16_t asid;
     const struct personality *pers;
-    uint64_t entry, arg, tpidr;
-    char name[PROC_NAME_MAX];
+    uint64_t entry, sp, argc, argv, tpidr;   /* the first EL0 registers */
+    struct waitq child_wq;     /* woken when one of its children ends */
+    struct fdtable fds;        /* its own thread's (and its spawner's, before it runs) */
+    char cwd[C2O_PATH_MAX];    /* canonical (path.h) */
+    char name[PROC_NAME_MAX];  /* the program file's name */
 };
-
-/* One embedded program image (user_programs.c). */
-struct uprog { const char *name; const uint8_t *start, *end; };
-const struct uprog *uprog_find(const char *name);
 
 /* Register the built-in formats and personalities. */
 void process_init(void);
-/* Start a program by name with arg in its x0; parent 0 = the kernel.
- * Returns the pid, or a negative C2O_E* error. */
-int process_spawn(const char *name, uint64_t arg, struct process *parent);
+/* Start the program file at path (NUL-terminated, relative to the
+ * parent's working directory) with arguments in the spawn format
+ * (c2o_abi.h; args_len 0: argv = { path }). parent 0 = the kernel: the
+ * child gets the console as fd 0-2 and "/" as its directory; otherwise it
+ * inherits the parent's fd 0-2 and directory. Returns the pid, or a
+ * negative C2O_E* error. */
+int process_spawn(const char *path, const char *args, size_t args_len, struct process *parent);
+/* Replace the calling process's program (from its system call, frame f).
+ * On success the frame enters the new program and the result is the argc
+ * its x0 must hold; on failure (negative) the old program carries on. */
+long process_exec(struct trap_frame *f, const char *path, const char *args, size_t args_len);
+/* Check spawn/exec arguments: argc, or C2O_EINVAL / C2O_E2BIG. */
+int process_args_check(const char *args, size_t len);
 /* Wait for a child of the caller's process (or of the kernel, from a
- * kernel thread) to end and free it. Returns pid, or C2O_ECHILD. */
-int process_wait(int pid, int *status);
+ * kernel thread) to end and free it: pid > 0 that child, -1 any. Returns
+ * its pid, 0 with C2O_WNOHANG when none has ended, or C2O_ECHILD. */
+int process_wait(int pid, int *status, int flags);
 /* Wait for every process whose parent is the kernel (orphans included);
  * returns how many. */
 int process_reap_kernel_children(void);
+/* Make pid the init process: processes whose parent ends become its
+ * children (the kernel's once it has ended too). */
+void process_set_init(int pid);
 __attribute__((noreturn)) void process_exit(int code);
 /* Kill the current process for a fault taken in it (report already printed). */
 __attribute__((noreturn)) void process_kill(int status);

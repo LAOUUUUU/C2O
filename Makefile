@@ -23,19 +23,22 @@ HOSTFLAGS  := -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-
 B := build
 
 KSRC_S   := $(wildcard kernel/arch/arm64/*.S kernel/core/*.S)
-KSRC_C   := $(wildcard kernel/core/*.c kernel/mm/*.c kernel/lib/*.c)
+KSRC_C   := $(wildcard kernel/core/*.c kernel/mm/*.c kernel/lib/*.c kernel/fs/*.c)
 KSRC_CXX := $(wildcard kernel/drivers/*.cpp)
 KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 
 HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/host/test_pgtable \
-              $(B)/host/test_sync $(B)/host/test_runq $(B)/host/test_elf $(B)/host/test_uaccess
+              $(B)/host/test_sync $(B)/host/test_runq $(B)/host/test_elf $(B)/host/test_uaccess \
+              $(B)/host/test_kmalloc $(B)/host/test_path $(B)/host/test_ldisc $(B)/host/test_initfs \
+              $(B)/host/test_vfs
 
-# User programs (K5): freestanding static ELF64, our own sources, embedded
-# in the kernel image (kernel/core/user_blobs.S) until K6 brings a RAM disk.
-# They may use FP/SIMD (the kernel saves it per thread).
+# User programs: freestanding static ELF64, our own sources. They go into
+# /bin of the initial file system (build/initfs.img, embedded in the kernel
+# by kernel/core/initfs_blob.S and unpacked into the RAM file system at
+# boot). They may use FP/SIMD (the kernel saves it per thread).
 UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmodel=small \
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
-UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs
+UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
@@ -68,8 +71,14 @@ $(B)/user/tpers.elf: $(B)/user/tpers.o $(UTLIB) user/user.ld
 	$(ULD) -o $@ $(filter %.o,$^)
 $(B)/user/%.elf: $(B)/user/%.o $(ULIB) user/user.ld
 	$(ULD) -o $@ $(filter %.o,$^)
-# The kernel embeds the programs with .incbin.
-$(B)/kernel/core/user_blobs.o: $(UELFS)
+# The initial file system: /bin (the programs), /dev (devfs's mount
+# point), /etc (rootfs/etc), /tmp.
+ROOTFS := $(wildcard rootfs/etc/*)
+$(B)/initfs.img: tools/mkinitfs.py $(UELFS) $(ROOTFS)
+	python3 tools/mkinitfs.py $@ dir:bin $(foreach p,$(UPROGS),file:bin/$(p)=$(B)/user/$(p).elf) \
+	  dir:dev dir:etc $(foreach f,$(ROOTFS),file:etc/$(notdir $(f))=$(f)) dir:tmp
+# The kernel embeds the archive with .incbin.
+$(B)/kernel/core/initfs_blob.o: $(B)/initfs.img
 
 $(B)/c2o.elf: $(KOBJ) kernel/arch/arm64/linker.ld
 	$(LD) -T kernel/arch/arm64/linker.ld -nostdlib -o $@ $(KOBJ)
@@ -77,7 +86,7 @@ $(B)/c2o.img: $(B)/c2o.elf
 	$(OBJCOPY) -O binary $< $@
 	python3 tools/check_image.py $@ $<
 	@# The mem*/str* functions must not have been turned into calls to themselves.
-	@! llvm-objdump -d $(B)/kernel/lib/string.o | grep -E "\sb(l)?\s.*<(memset|memcpy|memmove|memcmp|strlen|strcmp)>$$" || \
+	@! llvm-objdump -d $(B)/kernel/lib/string.o | grep -E "\sb(l)?\s.*<(memset|memcpy|memmove|memcmp|strlen|strcmp|strncmp)>$$" || \
 	  { echo "string.o calls a library function"; exit 1; }
 
 $(B)/host/test_kfmt: tests/host/test_kfmt.c kernel/core/kfmt.c
@@ -104,6 +113,22 @@ $(B)/host/test_elf: tests/host/test_elf.c kernel/core/elf.c kernel/core/binfmt.c
 $(B)/host/test_uaccess: tests/host/test_uaccess.c kernel/mm/uaccess.c kernel/mm/pgtable.c kernel/mm/pmm.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+$(B)/host/test_kmalloc: tests/host/test_kmalloc.c kernel/mm/kmalloc.c kernel/mm/pmm.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+$(B)/host/test_path: tests/host/test_path.c kernel/fs/path.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+$(B)/host/test_ldisc: tests/host/test_ldisc.c kernel/core/ldisc.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+$(B)/host/test_initfs: tests/host/test_initfs.c kernel/fs/initfs.c $(B)/initfs.img
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) -DINITFS_IMG='"$(B)/initfs.img"' $(filter %.c,$^) -o $@
+$(B)/host/test_vfs: tests/host/test_vfs.c kernel/fs/vfs.c kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c \
+                    kernel/mm/kmalloc.c kernel/mm/pmm.c kernel/mm/uaccess.c kernel/mm/pgtable.c $(B)/initfs.img
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) -DINITFS_IMG='"$(B)/initfs.img"' $(filter %.c,$^) -o $@
 $(B)/host/virt.dtb:
 	@mkdir -p $(dir $@)
 	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic >/dev/null
