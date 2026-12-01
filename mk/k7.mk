@@ -48,9 +48,24 @@ $(K7_B)/k7/test_c2pack: tests/host/test_c2pack.c kernel/module/c2pack.c kernel/m
 	@mkdir -p $(dir $@)
 	$(K7_CC) $(K7_HOSTFLAGS) $(filter %.c,$^) -o $@
 
+K7_TESTS += $(K7_B)/k7/test_module
+$(K7_B)/k7/test_module: tests/host/test_module.c kernel/module/modload.c
+	@mkdir -p $(dir $@)
+	$(K7_CC) $(K7_HOSTFLAGS) -DK7_BUILD='"$(K7_B)"' $(filter %.c,$^) -o $@
+
+# Real clang-built modules: our loader vs ld.lld, byte for byte.
+$(K7_B)/k7/modlink: tests/host/k7/modlink.c kernel/module/modload.c
+	@mkdir -p $(dir $@)
+	$(K7_CC) $(K7_HOSTFLAGS) $^ -o $@
+.PHONY: k7-oracle
+k7-oracle: $(K7_B)/k7/modlink
+	python3 -I tests/host/k7/lld_oracle.py $(K7_B)
+
 k7-kcheck: $(K7_KOBJ)
 
 # Last, so every K7_TESTS += above is in the list.
 .PHONY: test-k7 k7-kcheck
-test-k7: k7-kcheck $(K7_TESTS)
+# The oracle runs first: test_module also fuzzes the objects it builds.
+test-k7: k7-kcheck $(K7_TESTS) $(K7_B)/k7/modlink
+	python3 -I tests/host/k7/lld_oracle.py $(K7_B)
 	@for t in $(K7_TESTS); do $$t || exit 1; done
