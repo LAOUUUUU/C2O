@@ -32,6 +32,7 @@ void *memcpy(void *d, const void *s, size_t n);
 int memcmp(const void *a, const void *b, size_t n);
 void print(const char *s);
 void print_num(long v);
+void print_flush(void);   /* write out a partial line (crt0 does this at exit) */
 /* "c2o: user: <name>: FAIL <what> (<got>)" and exit 1. */
 __attribute__((noreturn)) void fail(const char *name, const char *what, long got);
 #define spawn_str(s, arg) sys_spawn((s), sizeof(s) - 1, (arg))

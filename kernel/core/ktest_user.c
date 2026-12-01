@@ -66,7 +66,7 @@ static void test_gate(void) {
     end("user-gate");
 }
 
-#define FAULT_CASES 10
+#define FAULT_CASES 12
 static void test_fault(void) {
     begin();
     for (uint64_t k = 0; k < FAULT_CASES; k++) {
@@ -140,6 +140,39 @@ static void test_preempt(void) {
     end("user-preempt");
 }
 
+/* Two processes hold known values in every register through system calls
+ * and preemption. */
+static void test_regs(void) {
+    begin();
+    int a = spawn("regs", 0), b = spawn("regs", 1), st;
+    if (process_wait(a, &st) != a) panic("regs: wait");
+    expect("regs", st, 0);
+    if (process_wait(b, &st) != b) panic("regs: wait");
+    expect("regs", st, 0);
+    kprintf("c2o: test: user registers kept\n");
+    end("user-regs");
+}
+
+/* PROC_MAX processes (ended, not yet waited for) fill the table; one more
+ * is refused, and everything comes back once they are reaped. */
+static int fill_table(void) {
+    int n = 0, r;
+    while ((r = process_spawn("hello", 0, 0)) > 0) n++;
+    if (r != C2O_ENOMEM || n != PROC_MAX) panic("limit: %d processes, then %d", n, r);
+    if (process_reap_kernel_children() != n) panic("limit: reaped too few");
+    return n;
+}
+
+static void test_limit(void) {
+    /* The first round may add kernel page tables for thread stack slots
+     * (64 slots per table), which stay: count pages from the second. */
+    fill_table();
+    begin();
+    int n = fill_table();
+    kprintf("c2o: test: process table full at %d, then ENOMEM\n", n);
+    end("user-limit");
+}
+
 /* The native and the test personality side by side; each one's gate kills
  * a program of the other. */
 static void test_pers(void) {
@@ -169,7 +202,7 @@ void ktest_user(const char *name) {
         { "user-hello", test_hello }, { "user-syscalls", test_syscalls }, { "user-gate", test_gate },
         { "user-fault", test_fault }, { "user-badptr", test_badptr },     { "user-fp", test_fp },
         { "user-two", test_two },     { "user-pers", test_pers },         { "user-repeat", test_repeat },
-        { "user-preempt", test_preempt },
+        { "user-preempt", test_preempt }, { "user-regs", test_regs }, { "user-limit", test_limit },
     };
     int all = !strcmp(name, "user-all");
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++)

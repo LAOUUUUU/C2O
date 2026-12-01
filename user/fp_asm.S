@@ -1,6 +1,6 @@
 /* fp_check(in, out, rounds, fpcr, fpsr, ctl): load q0-q31 from in, set
  * FPCR/FPSR, then rounds times: yield, and spin ~2 ms of instructions; then
- * store q0-q31 to out and FPCR/FPSR to ctl. Only x registers are used in
+ * store q0-q31 to out and FPCR/FPSR/TPIDR_EL0 to ctl (TPIDR_EL0 starts as in[0]). Only x registers are used in
  * between, so any change to the vector state is the kernel's doing. */
 #include "c2o_abi.h"
 .text
@@ -25,6 +25,8 @@ fp_check:
     ldp     q30, q31, [x9, #480]
     msr     fpcr, x3
     msr     fpsr, x4
+    ldr     x13, [x9]
+    msr     tpidr_el0, x13              /* the thread pointer must survive too */
     mov     x10, x1
     mov     x11, x2
     mov     x12, x5
@@ -54,5 +56,33 @@ fp_check:
     mrs     x0, fpcr
     mrs     x1, fpsr
     stp     x0, x1, [x12]
+    mrs     x0, tpidr_el0
+    str     x0, [x12, #16]
     mov     x0, #0
+    ret
+
+/* fp_read(out, ctl): store q0-q31 to out and FPCR, FPSR, TPIDR_EL0 to ctl. */
+.globl fp_read
+fp_read:
+    stp     q0, q1, [x0, #0]
+    stp     q2, q3, [x0, #32]
+    stp     q4, q5, [x0, #64]
+    stp     q6, q7, [x0, #96]
+    stp     q8, q9, [x0, #128]
+    stp     q10, q11, [x0, #160]
+    stp     q12, q13, [x0, #192]
+    stp     q14, q15, [x0, #224]
+    stp     q16, q17, [x0, #256]
+    stp     q18, q19, [x0, #288]
+    stp     q20, q21, [x0, #320]
+    stp     q22, q23, [x0, #352]
+    stp     q24, q25, [x0, #384]
+    stp     q26, q27, [x0, #416]
+    stp     q28, q29, [x0, #448]
+    stp     q30, q31, [x0, #480]
+    mrs     x2, fpcr
+    mrs     x3, fpsr
+    stp     x2, x3, [x1]
+    mrs     x2, tpidr_el0
+    str     x2, [x1, #16]
     ret

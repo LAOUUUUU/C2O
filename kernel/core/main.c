@@ -94,7 +94,8 @@ static void run_test_hooks(const struct fdt *f) {
     }
     static const char *const user_tests[] = { "user-hello", "user-syscalls", "user-gate", "user-fault",
                                               "user-badptr", "user-fp", "user-two", "user-pers",
-                                              "user-repeat", "user-preempt", "user-all" };
+                                              "user-repeat", "user-preempt", "user-regs",
+                                              "user-limit", "user-all" };
     for (unsigned i = 0; i < sizeof user_tests / sizeof user_tests[0]; i++) {
         char want[40] = "c2o.test=";
         size_t n = strlen(want), m = strlen(user_tests[i]);

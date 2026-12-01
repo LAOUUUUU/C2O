@@ -138,7 +138,7 @@ int pt_descriptor(const struct pgtable *pt, uint64_t va, uint64_t *desc, int *le
 int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *flags) {
     uint64_t e;
     int l;
-    if (find_leaf(pt, va, &e, &l)) return -1;
+    if (!canonical(va) || find_leaf(pt, va, &e, &l)) return -1;
     uint64_t span = 1ull << (39 - 9 * l);              /* bytes one entry covers */
     *pa = (e & ADDR_MASK & ~(span - 1)) | (va & (span - 1));
     uint64_t f = PT_R;

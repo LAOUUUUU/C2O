@@ -7,7 +7,7 @@
 #define C2O_SVC_IMM 0xC2
 
 /* Call numbers (x8). */
-#define SYS_EXIT      0   /* exit(code): never returns */
+#define SYS_EXIT      0   /* exit(code): never returns; the parent sees code & 0xff */
 #define SYS_WRITE     1   /* write(fd, buf, len): fd 1 and 2 are the console; bytes written */
 #define SYS_YIELD     2   /* yield(): 0 */
 #define SYS_SLEEP_MS  3   /* sleep_ms(ms): 0 */
@@ -27,7 +27,8 @@
 #define C2O_ENOMEM  (-7)
 #define C2O_ENOEXEC (-8)  /* not a format or personality the kernel knows */
 
-/* The exit status of a process the kernel killed. */
+/* The exit status of a process the kernel killed. Programs' own codes are
+ * 0-255, so these can't be forged. */
 #define C2O_STATUS_FAULT (-128)   /* a fault (bad access, undefined instruction...) */
 #define C2O_STATUS_GATE  (-129)   /* svc with another personality's immediate */
 
@@ -41,4 +42,5 @@
 #define USER_STACK_TOP  0x00007ffffff00000ull
 #define USER_STACK_SIZE 0x10000ull               /* 64 KiB, a guard page under it */
 #define USER_TOP        0x0001000000000000ull    /* 48-bit TTBR0 range */
+#define USER_IMAGE_MAX  0x10000000ull            /* 256 MiB of segments per program */
 #endif

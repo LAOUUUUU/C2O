@@ -52,7 +52,7 @@ static uint64_t ms_now(void) {
 }
 
 /* ---- native C2O: svc #0xC2, number in x8, arguments x0-x5 ---- */
-static long sys_exit(struct process *p, struct trap_frame *f) { (void)p; process_exit((int)f->x[0]); }
+static long sys_exit(struct process *p, struct trap_frame *f) { (void)p; process_exit((int)(f->x[0] & 0xff)); }
 
 static long sys_write(struct process *p, struct trap_frame *f) {
     if (f->x[0] != 1 && f->x[0] != 2) return C2O_EBADF;
@@ -100,7 +100,7 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
 };
 
 static void native_dispatch(struct trap_frame *f) {
-    uint64_t nr = f->x[8];
+    uint64_t nr = f->x[native_personality.nr_reg];
     long r = C2O_ENOSYS;
     if (nr < SYS_COUNT && native_calls[nr]) r = native_calls[nr](process_current(), f);
     f->x[0] = (uint64_t)r;
@@ -114,9 +114,9 @@ const struct personality native_personality = { "c2o", C2O_SVC_IMM, 8, native_di
 static void test_dispatch(struct trap_frame *f) {
     struct process *p = process_current();
     long r;
-    switch (f->x[16]) {
+    switch (f->x[test_personality.nr_reg]) {
     case 1: r = write_console(p, f->x[0], f->x[1]); break;
-    case 2: process_exit((int)f->x[0]);
+    case 2: process_exit((int)(f->x[0] & 0xff));
     case 3: r = p->pid; break;
     default: r = -1;
     }
