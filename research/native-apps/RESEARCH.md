@@ -48,7 +48,7 @@ the questions only Lao can answer.
   `admin` (system side) and the update system. This plan owns the
   **user-facing side** of those commands (names, flags, output, errors,
   help); the services, protocols and permission model are `sysplan`'s. The
-  boundary is written down in a Request in STATUS.md.
+  boundary was agreed with `sysplan` on 2026-12-01 (section 5).
 - **Kernel plans:** K8 part b (being built: decision 010, calls 25-27
   `mmap`/`munmap`/`mprotect`, regions, demand-zero, file mappings as
   **private copies** read at fault, exec reading programs through a kernel
@@ -210,7 +210,7 @@ packages.debian.org (sizes), webkit.org/licensing-webkit.
 today's kernel.
 | Command | What it does | Data from | Needs |
 |---|---|---|---|
-| `admin <cmd...>` | runs one command with admin rights after the user proves who they are; `admin shell` opens an admin shell (prompt ends in `#` and shows `admin`); `admin --status` (am I admin, is authentication cached and until when) | `sysplan`'s elevation service over a channel; **no setuid**. Proposed: the service starts the command with the **caller's own fds handed over** (so pipes and binary output work: `admin hub install x.c2pack`, `... \| admin tee`); it asks for the password on the caller's terminal itself; a fresh pty only for `admin shell`. Authentication stays valid **for that one terminal session** (not for the whole user, or any program of the same user could become admin), 5 minutes by default; `sysplan` decides | users (`sysplan`), K11b, ptys for `admin shell` |
+| `admin <cmd...>` | runs one command with admin rights after the user proves who they are; `admin shell` opens an admin shell (prompt ends in `#` and shows `admin`); `admin --status` (am I admin, is authentication cached and until when) | `sysplan`'s elevation service over a channel; **no setuid**. Proposed: the service starts the command with the **caller's own fds handed over** (so pipes and binary output work: `admin hub install x.c2pack`, `... \| admin tee`); it asks for the password on the caller's terminal itself; a fresh pty only for `admin shell`. Authentication stays valid **for that login session and terminal** (not for the whole user, or any program of the same user could become admin), 5 minutes from the password, not extended by use (`sysplan`'s `authd`, section 5) | users (`sysplan`), K11b, ptys for `admin shell` |
 | `c2o status` | version, build, active and previous system slot, update channel, last check, whether a restart is pending, whether the last boot fell back automatically, packs with updates | `sysplan`'s update service | update system |
 | `c2o update` | checks, shows what changes and the download size, asks, downloads, verifies, stages into the other slot, says "restart to finish"; `--check` only checks | same | update system, network |
 | `c2o rollback` | switches back to the previous slot after a confirmation, restarts | same | update system |
@@ -333,9 +333,9 @@ naming the C2O form). Whether to ship them (and an `sudo`-style name for
 #### 1.7 The shell
 **Recommendation: write a new shell, `c2sh`, and keep its language
 familiar but its own** (name: open question 1). K6's `sh` stays only until
-`c2sh` replaces it; **init** becomes its own small program (A2), since init
-duties (reaping, starting services, restarting the window server) don't
-belong in the shell. Who owns init is a question for `sysplan` (Request).
+`c2sh` replaces it; **init** becomes its own program, since init duties
+(reaping, starting services, restarting the window server) don't belong in
+the shell; init and the service manager are `sysplan`'s milestone B1.
 
 - **Why new:** K6's `sh` is a 266-line bootstrap with fixed word arrays and
   builtins tied to init. Line editing, a parser with pipelines, jobs and
@@ -624,15 +624,34 @@ reported, not hidden.
   is recorded per commit in a small table; growth past 10 % fails until a
   line in the commit message explains it.
 
-### 5. Settings store and the network/users side: what `sysplan` decides
-This plan proposes the store's shape (1.5) because `set`/`get` and Settings
-need it first; `sysplan` owns elevation, credentials, the update service and
-the network service. The Request in STATUS.md asks `sysplan` to confirm or
-take over: the store, init (split out of the shell), the `admin` protocol
-(run argv elevated with these fds; denied / cancelled / not an admin as
-distinct answers; how long authentication lasts), the update service's
-fields for `c2o status`, the network counters and events, and the log
-record shape.
+### 5. Where the commands meet `sysplan`'s services
+`sysplan`'s plan (`research/system-services/RESEARCH.md`, section 5, branch
+`claude/system-services-plan-87cb28`, also waiting for Lao) accepted this
+split and answered on 2026-12-01; this plan follows its answers:
+- **`admin`** talks to `authd` over a K11b channel (the kernel attaches the
+  caller's credentials): argv, env, folder and the caller's own
+  stdin/stdout/stderr. Answers `granted` (with the exit value), `denied`,
+  `cancelled`, `not-admin`, `locked` (too many tries), `unavailable`; the
+  CLI words each one. A ticket lasts 5 minutes from the password for that
+  login session and terminal, is not extended by use, and ends on lock,
+  logout or `admin --forget`. "Needs admin" is one error, `C2O_EPRIV`,
+  which every command turns into exit 3 and the `admin` hint.
+  `admin shell` runs the shell elevated.
+- **`c2o status/update/rollback`** read `updated`'s fields as they are
+  (`version`, `serial`, `download_size`, `notes`, `restart`, `channel`,
+  `last_check`, slots and serials, `rollback_possible`, `last_boot`).
+- **`net`** reads `netd`'s interface records and change events; `net test`
+  resolves getc2o.com and fetches a small file from it.
+- **`users`** maps onto `authd`'s list/add/remove/set_password/me.
+- **`hub` online** and the Hub app share one library; installs go through
+  `updated`, so the CLI, the app and system updates never race.
+- **The settings store stays in this plan**; `sysplan` writes the schemas
+  for network, users, updates and permissions, and admin keys are written
+  only by a caller the service has checked through `authd`'s credentials.
+- **init and the service manager** are `sysplan`'s milestone B1; this plan's
+  A2 only moves the shell out of the init role and leaves init to B1.
+- **Logs:** `sysplan`'s services use this plan's record shape; `authd`'s
+  audit file adds a hash chain.
 
 ### 6. Browser options (a decision for Lao, not now)
 **What every option needs from C2O first**, beyond today's plans: a
@@ -688,7 +707,7 @@ only (user space, host-tested, own `mk/apps.mk`).
 | # | Milestone | Prerequisites | Tests | Size | Start |
 |---|---|---|---|---|---|
 | **A1** | **`c2o-cmd`**: spec format + `tools/mkcmdspec.py`, the parser, help renderer, error table, untrusted-text cleaning, exit codes, JSON writer, units and columns, `.c2o.cmd` section and its (fuzzed) reader; `help`; **first deliverable: the size and a coarse start time (`clock_ms` + serial timestamps) of a sample command** | none | host: parser and section-reader fuzz, JSON property test, spec compiler goldens; boot: a sample command's `--help`/`--json` | M | **now** |
-| **A2** | **`c2o-line`** (host-tested editor state machine) + **`init` split out of `sh`** | A1; init's owner agreed with `sysplan` | host: key-sequence model tests, UTF-8 fuzz; boot: shell still boots to a prompt | M | **now** (host part) |
+| **A2** | **`c2o-line`** (host-tested editor state machine); the shell stops being init when `sysplan`'s B1 init exists | A1; B1 for the init hand-over | host: key-sequence model tests, UTF-8 fuzz; boot: shell still boots to a prompt | M | **now** (host part) |
 | **A3** | **`c2sh` v1**: line editing, history, completion from specs, aliases, builtins, the language without pipes; v2 adds pipes, redirection of any fd, jobs | A1, A2, raw tty mode + window size (K10's tty work, KP10); v2: K9 (pipes, signals, process groups) | host: tokenizer/parser fuzz and goldens; boot: scripted sessions over the serial line | L | after K10's tty piece |
 | **A4** | **Commands on today's kernel**: `hub` on `c2o-cmd` (list/install/remove, `--json`), `c2o version`, `what` + the type registry library, `open` for programs, `set`/`get` stage 0 (the subset), `power off/restart` (with the small power call) | A1; power call (kernel Request); the probe call and `pack_list` reasons come later | goldens over fixed files; boot: each command and its `--json` | M | **now** |
 | **A5** | **K-stats** (kernel lane, Opus): precise CPU accounting, wake-up counts, memory counters in the fault/unmap paths, pressure (CPU), the `stats` call, process events, a growable process table; **first: measure the counter-read cost per transition** | K8 part b; K9 for threads; K11a for shared pages; K11b for events (each part lands when its prerequisite does) | kernel host tests, boot cases checking counters against known workloads (a spinner gets ~100 % of a core), every page back, mutation checks | L | after K8 part b |
@@ -776,8 +795,7 @@ escape sequences, settings files, file types).
 
 ## Next steps
 - [ ] Lao approves (or changes) this plan and answers the open questions.
-- [ ] `sysplan` answers the Request (store, init, `admin` protocol, service
-      fields).
+- [x] `sysplan` answered (2026-12-01): split accepted; section 5.
 - [ ] Coordinator: add A1, A2 (host), A4, A8's format, A10a to "Next up";
       propose K-stats, ptys, the power call, the panic store, tickless idle
       and an audio item; ask `panicqr` for the klog read call; ask `gui` to
