@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6, K7, W0, K8 part a and hardening on dev; K8 part b done on branch claude/kernel-k8-1306a8, not merged; its mutation checks and HVF runs pending)
+**Updated:** 2026-12-01 (K6, K7, W0, K8 part a and hardening on dev; K8 part b done and verified on branch claude/kernel-k8-1306a8, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -301,11 +301,24 @@
   page by page (now only present pages); slots reserved only for real
   splits; regions merge so a stack growing by guard hits stays one region;
   TLB sync before a page is freed; file read errors fault; uaccess serves
-  only the caller's own tables. Mutation checks and HVF runs: pending,
-  numbers to come. See docs/modules/user-vm.md and decision 010.
+  only the caller's own tables. Verified on the Mac after merging dev
+  (K8 part a, W0, hardening): all host test programs, test-k7, 75 boot
+  cases (PAN on). Mutation checks on scratch copies: 95 mutants, 90
+  caught; 5 survive: a copy pre-check the per-page fault repeats
+  (equivalent), the D-cache clean before new code (the M3 doesn't need it:
+  survives under HVF too), serving permission faults (only present guard
+  pages give them, which no call creates yet), and two defences behind
+  other checks (file faults refused inside VFS I/O, uaccess serving only
+  the caller's tables). Under HVF the I-cache invalidates are caught: on
+  mprotect RW→RX 3 of 3 boots, at exec 5 of 5 (`user-all`). HVF on the M3:
+  15 boots (`k8-all` 3x at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-vm` 3x,
+  8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
+  Also (a Request from hardening): `/reserved-memory` without its required
+  empty `ranges` is reserved untranslated, and a `no-map` region there
+  stops the boot (`tests/boot/cases.d/k8-memory.sh`, device trees made with
+  dtc). See docs/modules/user-vm.md and decision 010.
 
 ## In progress
-- K8 part b: mutation checks (`tests/boot/k8_mutate.py`) and HVF runs.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 

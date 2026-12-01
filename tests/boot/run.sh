@@ -17,6 +17,7 @@ INPUT=""
 EXIT=$(printf 'exit\r')
 MEM=512M
 EXPECT_FAULT=0
+DTB=""   # K8: a device tree file instead of QEMU's own (cases.d/k8-memory.sh)
 run_case() {  # name, machine options, smp, expected lines...
   name="$1"; machine="$2"; smp="$3"; shift 3
   # ONLY=regex runs just the matching cases (mutation checks).
@@ -28,7 +29,7 @@ run_case() {  # name, machine options, smp, expected lines...
   # it arrives before the UART is set up.
   { [ -n "$INPUT" ] && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; printf '%s' "$INPUT" 2>/dev/null || break; done; } | \
   timeout $limit qemu-system-aarch64 -machine "$machine" -cpu "$CPU" -smp "$smp" -m "$MEM" \
-    -nographic -monitor none -serial stdio -nic none -kernel "$IMG" ${APPEND:+-append "$APPEND"} >"$log" 2>&1
+    -nographic -monitor none -serial stdio -nic none -kernel "$IMG" ${APPEND:+-append "$APPEND"} ${DTB:+-dtb "$DTB"} >"$log" 2>&1
   status=$?
   ok=1
   if [ $EXPECT_FAULT = 0 ] && [ $status -ne 0 ]; then echo "FAIL $name: qemu exit $status (124 = timed out, no power-off)"; ok=0; fi
