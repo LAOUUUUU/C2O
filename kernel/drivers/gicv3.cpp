@@ -7,6 +7,7 @@
 #include "kernel.h"
 #include "mmio.h"
 #include "sysreg.h"
+#include "vm.h"
 
 namespace {
 
@@ -94,7 +95,11 @@ public:
     int start(const struct fdt *f, int node) override {
         uint64_t dbase, dsize, rbase, rsize;
         if (fdt_reg(f, node, 0, &dbase, &dsize) || fdt_reg(f, node, 1, &rbase, &rsize)) return -1;
-        gicd = dbase;
+        gicd = ioremap(dbase, dsize);
+        uintptr_t gicr = ioremap(rbase, rsize);
+        if (!gicd || !gicr) return fail("registers can't be mapped");
+        uint64_t rphys = rbase;
+        rbase = gicr;
         uint32_t arch = (mmio_read32(gicd + GICD_PIDR2) >> 4) & 0xf;
         if (arch != 3 && arch != 4) {
             kprintf("c2o: gicv3: not a GICv3/v4 (arch %u)\n", arch);
@@ -160,9 +165,9 @@ public:
         write_sysreg(S3_0_C12_C12_7, 1);     // ICC_IGRPEN1_EL1
         isb();
 
-        kprintf("c2o: gicv3: distributor %p, %u interrupt lines%s\n", (void *)gicd, lines,
+        kprintf("c2o: gicv3: distributor %p, %u interrupt lines%s\n", (void *)dbase, lines,
                 one_state ? "" : ", non-secure view");
-        kprintf("c2o: gicv3: cpu 0 redistributor %p\n", (void *)gicr_cpu);
+        kprintf("c2o: gicv3: cpu 0 redistributor %p\n", (void *)(rphys + (gicr_cpu - rbase)));
         irq_set_chip(&chip);
         return 0;
     }

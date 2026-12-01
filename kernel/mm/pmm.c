@@ -11,11 +11,11 @@
 struct node { struct node *next, *prev; };   /* lives in the free page */
 
 static uint8_t *meta;
-static uint64_t lo, npages, meta_bytes, free_pages, usable_pages, ram_pages;
+static uint64_t lo, npages, meta_bytes, free_pages, usable_pages, ram_pages, va_off;
 static struct node *lists[PMM_MAX_ORDER + 1];
 
 static inline struct node *node_at(uint64_t page) {
-    return (struct node *)(uintptr_t)(lo + page * PAGE_SIZE);
+    return (struct node *)(uintptr_t)(lo + page * PAGE_SIZE + va_off);
 }
 
 static void list_push(unsigned k, uint64_t page) {
@@ -75,7 +75,9 @@ static int is_free_ram(uint64_t addr, const struct mem_range *ram, int nram,
     return 1;
 }
 
-int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res, int nres) {
+int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res, int nres,
+             uint64_t va_offset) {
+    va_off = va_offset;
     for (unsigned k = 0; k <= PMM_MAX_ORDER; k++) lists[k] = 0;
     free_pages = usable_pages = ram_pages = 0;
     meta = 0;
@@ -104,13 +106,13 @@ int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res,
         }
     }
     if (run * PAGE_SIZE < meta_bytes) return -1;
-    meta = (uint8_t *)(uintptr_t)at;
+    meta = (uint8_t *)(uintptr_t)(at + va_off);
 
     for (uint64_t p = 0; p < npages; p++) meta[p] = META_UNUSABLE;
     for (uint64_t p = 0; p < npages; p++) {
         uint64_t a = lo + p * PAGE_SIZE;
         if (is_ram(a, ram, nram)) ram_pages++;
-        if (a >= at && a < at + meta_bytes) continue;
+        if (a >= at && a < at + meta_bytes) continue;   /* the metadata itself */
         if (!is_free_ram(a, ram, nram, res, nres)) continue;
         meta[p] = META_ALLOC;   /* as if allocated, then freed */
         usable_pages++;
@@ -128,7 +130,7 @@ uint64_t pmm_alloc(unsigned order) {
     unsigned k = order;
     while (k <= PMM_MAX_ORDER && !lists[k]) k++;
     if (k > PMM_MAX_ORDER) return 0;
-    uint64_t page = ((uint64_t)(uintptr_t)lists[k] - lo) / PAGE_SIZE;
+    uint64_t page = ((uint64_t)(uintptr_t)lists[k] - va_off - lo) / PAGE_SIZE;
     /* A free list damaged by a stray write must not hand out a bad block. */
     if (page >= npages || meta[page] != (META_FREE | k)) return 0;
     list_remove(k, page);

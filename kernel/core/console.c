@@ -2,6 +2,7 @@
 #include "kernel.h"
 #include "kfmt.h"
 #include "mmio.h"
+#include "vm.h"
 
 static void (*console_putc)(char c);
 
@@ -26,7 +27,8 @@ int console_trygetc(void) {
 }
 
 #ifdef C2O_EARLY_UART
-static void early_putc(char c) { mmio_write32(C2O_EARLY_UART, (uint8_t)c); }
+/* Through the boot tables' device window (kmain runs with the MMU on). */
+static void early_putc(char c) { mmio_write32(DEVICE_VBASE + C2O_EARLY_UART, (uint8_t)c); }
 #endif
 
 static void sink(void *ctx, char c) {

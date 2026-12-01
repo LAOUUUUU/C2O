@@ -15,6 +15,15 @@
 #define CPTR_EL2_TZ      (1 << 8)           /* RES1 when SVE is absent */
 #define CPTR_EL2_TSM     (1 << 12)          /* RES1 when SME is absent */
 #define ICC_SRE_EL2      S3_4_C12_C9_5
+#define KERNEL_VBASE     0xffff000000000000
+/* Boot translation tables (see vm.h for the address space): */
+#define MAIR_VALUE       0xff04             /* attr 0 Device-nGnRE, attr 1 Normal WB */
+/* T0SZ=T1SZ=16 (48-bit), 4 KiB granules, walks inner/outer WB-WA,
+ * inner shareable; IPS filled in from ID_AA64MMFR0_EL1.PARange. */
+#define TCR_VALUE        0xb5103510
+#define BLOCK_NORMAL     0x0040000000000705 /* AttrIndx 1, SH inner, AF, UXN */
+#define BLOCK_DEVICE     0x0060000000000401 /* AttrIndx 0, AF, PXN, UXN */
+#define SCTLR_MMU_ON     (SCTLR_EL1_RES1 | (1 << 0) | (1 << 2) | (1 << 12)) /* M C I */
 #define HCRX_EL2         S3_4_C1_C2_2
 
 .section .text.head, "ax"
@@ -96,53 +105,120 @@ real_start:
 
 at_el1:
     msr     spsel, #1                   /* use SP_EL1 */
-    ldr     x0, =SCTLR_EL1_RES1         /* known state even when entered at EL1 */
+    ldr     x0, =SCTLR_EL1_RES1         /* MMU and caches off, known state */
     msr     sctlr_el1, x0
-    adr     x0, el1_vectors
-    msr     vbar_el1, x0
+    adr     x0, el1_vectors_phys
+    ldr     x0, [x0]
+    msr     vbar_el1, x0                /* faults before the MMU is on */
     isb
 
-    /* The image is linked at one address; refuse to run anywhere else
-     * until the MMU is on (K3). */
+    /* The image is linked at KERNEL_VBASE + 0x40200000 and must be loaded
+     * at physical 0x40200000: the boot tables below assume it. */
     adr     x0, _start
     ldr     x1, =_start
+    ldr     x2, =KERNEL_VBASE
+    sub     x1, x1, x2
     cmp     x0, x1
     b.ne    wrong_address
 
-    ldr     x0, =__stack_top
-    mov     sp, x0
-
-    ldr     x0, =__bss_start
-    ldr     x1, =__bss_end
+    /* Clear .bss (it holds the boot tables and stack), by physical address:
+     * adrp/add are PC-relative, so they give physical addresses here. */
+    adrp    x0, __bss_start
+    add     x0, x0, :lo12:__bss_start
+    adrp    x1, __bss_end
+    add     x1, x1, :lo12:__bss_end
 1:  cmp     x0, x1
     b.hs    2f
     str     xzr, [x0], #8
     b       1b
 
-2:  mov     x0, x19
+    /* Boot tables, shared by TTBR0 (identity, for the jump) and TTBR1:
+     * L0[0] -> L1: 0-1 GiB devices, 1-2 GiB normal RAM (the kernel);
+     * L0[256] (the device window) -> L1: 0-1 GiB devices. */
+2:  adrp    x0, boot_l0
+    adrp    x1, boot_l1_ram
+    adrp    x2, boot_l1_dev
+    orr     x3, x1, #3
+    str     x3, [x0]
+    orr     x3, x2, #3
+    str     x3, [x0, #(256 * 8)]
+    ldr     x3, =BLOCK_DEVICE
+    str     x3, [x1]
+    str     x3, [x2]
+    ldr     x3, =(0x40000000 | BLOCK_NORMAL)
+    str     x3, [x1, #8]
+
+    /* Clean and invalidate the image and .bss from the data cache: they
+     * were written with caches off, and once caches are on no stale line
+     * may hide them (Apple's hypervisor runs real caches). */
+    mrs     x3, ctr_el0
+    ubfx    x3, x3, #16, #4
+    mov     x4, #4
+    lsl     x3, x4, x3                  /* smallest data cache line, bytes */
+    adr     x4, _start
+    adrp    x5, __bss_end
+    add     x5, x5, :lo12:__bss_end
+    sub     x6, x3, #1
+    bic     x4, x4, x6
+3:  dc      civac, x4
+    add     x4, x4, x3
+    cmp     x4, x5
+    b.lo    3b
+    dsb     sy
+
+    ldr     x3, =MAIR_VALUE
+    msr     mair_el1, x3
+    ldr     x3, =TCR_VALUE
+    mrs     x4, id_aa64mmfr0_el1
+    ubfx    x4, x4, #0, #3              /* PARange */
+    bfi     x3, x4, #32, #3             /* IPS */
+    msr     tcr_el1, x3
+    msr     ttbr0_el1, x0
+    msr     ttbr1_el1, x0
+    isb
+    tlbi    vmalle1
+    dsb     nsh
+    isb
+    ldr     x3, =SCTLR_MMU_ON
+    msr     sctlr_el1, x3
+    isb
+    ic      iallu
+    dsb     nsh
+    isb
+
+    ldr     x3, =high_entry             /* now jump to the linked address */
+    br      x3
+
+high_entry:
+    ldr     x0, =__stack_top
+    mov     sp, x0
+    ldr     x0, =el1_vectors
+    msr     vbar_el1, x0
+    isb
+    mov     x0, x19                     /* device tree, physical */
     mov     x1, x20
     bl      kmain
-3:  wfe
-    b       3b
+4:  wfe
+    b       4b
 
 wrong_address:
 #ifdef C2O_EARLY_UART
     adr     x1, wrong_msg
     bl      early_puts_asm
 #endif
-4:  wfe
-    b       4b
+5:  wfe
+    b       5b
 
 #ifdef C2O_EARLY_UART
 /* Print the string at x1 on the board's known UART (C2O_EARLY_UART, set by
  * the Makefile for QEMU virt). Only used when nothing else works. */
 early_puts_asm:
     ldr     x2, =C2O_EARLY_UART
-5:  ldrb    w3, [x1], #1
-    cbz     w3, 6f
+6:  ldrb    w3, [x1], #1
+    cbz     w3, 7f
     str     w3, [x2]
-    b       5b
-6:  ret
+    b       6b
+7:  ret
 #endif
 
 /* EL2 vectors, used only after the drop. A trap from EL1 (an HVC: this
@@ -161,6 +237,17 @@ el2_vectors:
     b       .
     .balign 128
     .endr
+
+/* el1_vectors' physical address, for faults before the MMU is on. */
+.balign 8
+el1_vectors_phys:
+    .quad   el1_vectors - KERNEL_VBASE
+
+.section .bss
+.balign 4096
+boot_l0:     .space 4096
+boot_l1_ram: .space 4096
+boot_l1_dev: .space 4096
 
 .section .rodata
 wrong_msg:

@@ -24,8 +24,9 @@ if flags != 0x2:
 # The ELF's entry must be the linked start (0x40000000 + text_offset).
 elf = open(elf_path, "rb").read()
 entry = struct.unpack_from("<Q", elf, 24)[0]
-if entry != 0x40000000 + text_offset:
-    errors.append(f"ELF entry {entry:#x}, want {0x40000000 + text_offset:#x}")
+KERNEL_VBASE = 0xffff000000000000
+if entry != KERNEL_VBASE + 0x40000000 + text_offset:
+    errors.append(f"ELF entry {entry:#x}, want {KERNEL_VBASE + 0x40000000 + text_offset:#x}")
 
 # image_size must cover the whole kernel, .bss and boot stack included.
 import subprocess
