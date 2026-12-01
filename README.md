@@ -46,6 +46,16 @@ tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, termina
 Box needs: clang, lld, llvm (objcopy), make, python3, qemu-system-aarch64.
 The Mac needs QEMU (`brew install qemu`) and rsync.
 
+Without the box, the Mac can build and test too (Apple clang, plus
+Homebrew `llvm` and `lld`; the system `make` 3.81 works). Keep Apple clang
+first in `PATH`, because Homebrew's clang pulls libc++ headers into the C++ drivers:
+
+```sh
+export PATH=$PATH:/opt/homebrew/opt/llvm/bin
+nice -n 10 make -j3 test-host   # host unit tests
+nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
+```
+
 ## Layout
 | Folder | What's in it |
 |---|---|
