@@ -1,0 +1,74 @@
+// Arm generic timer: the EL1 virtual timer drives a 100 Hz tick. Our own
+// code, written from the Arm ARM chapter D12 (CNTV_CVAL_EL0, CNTV_CTL_EL0,
+// CNTVCT_EL0, CNTFRQ_EL0) and the device tree binding for "arm,armv8-timer"
+// (interrupt order: secure phys, non-secure phys, virtual, hyp).
+#include "driver.h"
+#include "irq.h"
+#include "kernel.h"
+#include "sysreg.h"
+#include "timer.h"
+
+namespace {
+
+constexpr uint64_t CTL_ENABLE = 1;
+
+uint64_t interval, next_deadline;
+volatile uint64_t ticks, interrupts;
+
+void tick(void *) {
+    uint64_t now = counter_now();
+    // Count every period that passed, even if the interrupt came late
+    // (slow emulation), so ticks always track real time.
+    while (next_deadline <= now) {
+        next_deadline += interval;
+        ticks = ticks + 1;
+    }
+    write_sysreg(cntv_cval_el0, next_deadline);
+    isb();   // the new deadline must take effect before the EOI, or the
+             // still-high timer line can fire once more
+    interrupts = interrupts + 1;
+}
+
+class Timer final : public Driver {
+public:
+    Timer() : Driver("timer", "arm,armv8-timer", 20) {}
+    int start(const struct fdt *f, int node) override {
+        uint32_t intid;
+        if (fdt_interrupt(f, node, 2, &intid)) return -1;
+        uint64_t freq = counter_freq();
+        if (!freq) return -1;
+        interval = freq / TIMER_HZ;
+        if (irq_register(intid, tick, nullptr)) return -1;
+        next_deadline = counter_now() + interval;
+        write_sysreg(cntv_cval_el0, next_deadline);
+        write_sysreg(cntv_ctl_el0, CTL_ENABLE);
+        kprintf("c2o: timer: virtual timer INTID %u, counter %lu Hz, %d Hz tick\n", intid,
+                static_cast<unsigned long>(freq), TIMER_HZ);
+        return 0;
+    }
+};
+
+Timer driver;
+
+}  // namespace
+
+extern "C" uint64_t counter_now(void) {
+    isb();   // don't let the read run ahead of earlier instructions
+    return read_sysreg(cntvct_el0);
+}
+
+extern "C" uint64_t counter_freq(void) { return read_sysreg(cntfrq_el0); }
+extern "C" uint64_t timer_ticks(void) { return ticks; }
+extern "C" uint64_t timer_interrupts(void) { return interrupts; }
+
+// Wait 300 ms by the counter with interrupts on; the tick count must say
+// 30 (+-1) and real interrupts must have arrived.
+extern "C" int timer_selftest(void) {
+    uint64_t start = counter_now(), t0 = ticks, i0 = interrupts;
+    uint64_t span = counter_freq() * 3 / 10;
+    while (counter_now() - start < span) wfi();
+    uint64_t dt = ticks - t0, di = interrupts - i0;
+    kprintf("c2o: timer: %lu ticks in 300 ms (%lu interrupts)\n", static_cast<unsigned long>(dt),
+            static_cast<unsigned long>(di));
+    return (dt >= 29 && dt <= 31 && di >= 5) ? 0 : -1;
+}

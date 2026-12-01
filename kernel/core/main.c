@@ -3,6 +3,10 @@
 #include "fdt.h"
 #include "kernel.h"
 #include "psci.h"
+#include "sysreg.h"
+#include "timer.h"
+
+int trap_frame_selftest(void);
 
 extern void (*__init_array_start[])(void);
 extern void (*__init_array_end[])(void);
@@ -29,6 +33,29 @@ static void run_test_hooks(const struct fdt *f) {
     if (contains(args, len, "c2o.test=brk")) {
         kprintf("c2o: test: brk\n");
         __asm__ volatile("brk #1000");
+    }
+    if (contains(args, len, "c2o.test=udf")) {
+        kprintf("c2o: test: udf\n");
+        __asm__ volatile("udf #0");
+    }
+    if (contains(args, len, "c2o.test=abort")) {
+        kprintf("c2o: test: abort\n");
+        (void)*(volatile uint64_t *)0x0000ff0000000000ull;   /* beyond any RAM */
+    }
+    if (contains(args, len, "c2o.test=frame")) {
+        int bad = trap_frame_selftest();
+        if (bad) panic("trap frame: %d registers changed", bad);
+        kprintf("c2o: test: trap frame ok\n");
+    }
+    if (contains(args, len, "c2o.test=uart-irq")) {
+        uint64_t start = counter_now(), limit = counter_freq() * 5;
+        int c = -1;
+        while (c < 0 && counter_now() - start < limit) {
+            wfi();
+            c = console_trygetc();
+        }
+        if (c < 0) panic("uart-irq: nothing arrived");
+        kprintf("c2o: test: uart interrupt got '%c'\n", c);
     }
 }
 
@@ -68,9 +95,17 @@ void kmain(void *dtb, uint64_t entry_el) {
     kprintf("c2o: c++ constructors ran, %d driver%s registered\n", driver_count(),
             driver_count() == 1 ? "" : "s");
 
+    if (psci_init(&boot_fdt) != 0) panic("no PSCI in the device tree");
+    uint32_t pv = psci_version();
+    kprintf("c2o: psci %u.%u (%s)\n", pv >> 16, pv & 0xffff, psci_method());
+
+    irq_enable_local();
+    if (timer_selftest() != 0) panic("timer ticks don't match the counter");
+    kprintf("c2o: timer ok\n");
+
     run_test_hooks(&boot_fdt);
 
-    if (psci_init(&boot_fdt) != 0) panic("no PSCI in the device tree");
+    irq_disable_local();
     kprintf("c2o: powering off (psci %s)\n", psci_method());
     psci_system_off();
 }

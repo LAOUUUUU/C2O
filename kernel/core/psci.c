@@ -4,6 +4,7 @@
 #include "psci.h"
 #include "kernel.h"
 
+#define PSCI_VERSION    0x84000000u
 #define PSCI_SYSTEM_OFF 0x84000008u
 
 static int use_smc = -1;
@@ -31,6 +32,8 @@ static uint64_t psci_call(uint64_t fn) {
                          "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "memory");
     return x0;
 }
+
+uint32_t psci_version(void) { return use_smc < 0 ? 0 : (uint32_t)psci_call(PSCI_VERSION); }
 
 void psci_system_off(void) {
     if (use_smc < 0) panic("no PSCI in the device tree, can't power off");

@@ -10,6 +10,8 @@ extern "C" {
 int kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void console_set(void (*putc)(char c));
 int console_ready(void);
+void console_input(char c);     /* called by the console driver's interrupt */
+int console_trygetc(void);      /* next input byte, or -1 */
 __attribute__((noreturn)) void panic(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)));
 __attribute__((noreturn)) void early_panic(const char *msg);

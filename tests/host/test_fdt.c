@@ -72,6 +72,17 @@ int main(void) {
     CHECK_STR(fdt_node_name(&f, uart), "pl011@9000000");
     CHECK(fdt_parent(&f, 0) == -1);
 
+    /* Interrupts (GIC 3-cell form): PL011 is SPI 1 = INTID 33; the timer's
+     * third entry (virtual timer) is PPI 11 = INTID 27. */
+    uint32_t intid;
+    CHECK(fdt_interrupt(&f, uart, 0, &intid) == 0 && intid == 33);
+    CHECK(fdt_interrupt(&f, uart, 1, &intid) != 0);
+    int timer = fdt_find_compatible(&f, "arm,armv8-timer", -1);
+    CHECK(timer >= 0);
+    CHECK(fdt_interrupt(&f, timer, 2, &intid) == 0 && intid == 27);
+    CHECK(fdt_interrupt(&f, timer, 1, &intid) == 0 && intid == 30);
+    CHECK(fdt_interrupt(&f, mem, 0, &intid) != 0);   /* no interrupts */
+
     /* Damaged headers are refused. */
     static uint8_t bad[1 << 20];
     memcpy(bad, dtb, len);

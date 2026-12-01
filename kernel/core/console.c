@@ -8,6 +8,22 @@ static void (*console_putc)(char c);
 void console_set(void (*putc)(char c)) { console_putc = putc; }
 int console_ready(void) { return console_putc != 0; }
 
+/* Input queue: filled by the console's interrupt handler, read with
+ * interrupts masked so both sides never run at once (one CPU until K4). */
+static char inbuf[256];
+static volatile unsigned in_head, in_tail;
+
+void console_input(char c) {
+    if (in_head - in_tail < sizeof inbuf) inbuf[in_head++ % sizeof inbuf] = c;
+}
+
+int console_trygetc(void) {
+    __asm__ volatile("msr daifset, #2" : : : "memory");
+    int c = in_tail != in_head ? (unsigned char)inbuf[in_tail++ % sizeof inbuf] : -1;
+    __asm__ volatile("msr daifclr, #2" : : : "memory");
+    return c;
+}
+
 #ifdef C2O_EARLY_UART
 static void early_putc(char c) { mmio_write32(C2O_EARLY_UART, (uint8_t)c); }
 #endif

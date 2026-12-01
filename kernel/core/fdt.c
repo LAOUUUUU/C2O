@@ -246,3 +246,15 @@ int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *
     *size = s;
     return 0;
 }
+
+int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid) {
+    uint32_t len;
+    const uint8_t *v = fdt_prop(f, node, "interrupts", &len);
+    if (!v || index < 0 || ((uint64_t)index + 1) * 12 > len) return -1;
+    const uint8_t *e = v + (uint64_t)index * 12;
+    uint32_t type = fdt_be32(e), num = fdt_be32(e + 4);
+    if (type == 0 && num < 988) *intid = 32 + num;        /* SPI */
+    else if (type == 1 && num < 16) *intid = 16 + num;    /* PPI */
+    else return -1;
+    return 0;
+}

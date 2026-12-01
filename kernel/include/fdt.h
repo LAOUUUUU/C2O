@@ -43,6 +43,10 @@ int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *
 /* Does the node's "compatible" list contain compat? */
 int fdt_is_compatible(const struct fdt *f, int node, const char *compat);
 
+/* index-th entry of "interrupts" in the GIC's 3-cell form (type, number,
+ * flags) as a GIC INTID: SPI n = 32 + n, PPI n = 16 + n. 0 on success. */
+int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid);
+
 uint32_t fdt_be32(const void *p);
 #ifdef __cplusplus
 }
