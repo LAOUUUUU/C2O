@@ -92,6 +92,16 @@ int main(void) {
     CHECK(fdt_by_phandle(&f, 0xdeadbeef) == -1);
 
 
+    /* QEMU virt has no /memreserve/ entries; the first child of / exists,
+     * and /cpus has 4 cpu children plus cpu-map (whatever its order). */
+    CHECK(fdt_memreserve(&f, 0, &addr, &size) == -1);
+    CHECK(fdt_child(&f, 0, 0) >= 0);
+    int kids = 0;
+    for (int c = 0; fdt_child(&f, cpus, c) >= 0; c++) kids++;
+    CHECK(kids >= 4);
+    CHECK(fdt_parent(&f, fdt_child(&f, cpus, 0)) == cpus);
+    CHECK(fdt_child(&f, uart, 0) == -1);
+
     /* Damaged headers are refused. */
     static uint8_t bad[1 << 20];
     memcpy(bad, dtb, len);
@@ -139,6 +149,32 @@ int main(void) {
         CHECK(fdt_parent(&t, 0) == -1);
         CHECK(fdt_prop(&t, 0, "reg", &plen) == NULL);
         free(tiny);
+    }
+
+    /* A /memreserve/ block with one entry. */
+    {
+        const uint32_t total = 84;
+        uint8_t *rb = malloc(total);
+        memset(rb, 0, total);
+        put_be32(rb + 0, 0xd00dfeed);
+        put_be32(rb + 4, total);
+        put_be32(rb + 8, 72);        /* off_dt_struct */
+        put_be32(rb + 12, 84);       /* off_dt_strings */
+        put_be32(rb + 16, 40);       /* off_mem_rsvmap */
+        put_be32(rb + 20, 17);
+        put_be32(rb + 24, 16);
+        put_be32(rb + 36, 12);       /* BEGIN_NODE "", END_NODE, END */
+        put_be32(rb + 44, 0x1000);   /* entry 0: address 0x1000 */
+        put_be32(rb + 52, 0x2000);   /*          size 0x2000 */
+        put_be32(rb + 72, 1);
+        put_be32(rb + 80, 2);
+        struct fdt t;
+        CHECK(fdt_open(&t, rb, total) == 0);
+        CHECK(fdt_memreserve(&t, 0, &addr, &size) == 0 && addr == 0x1000 && size == 0x2000);
+        CHECK(fdt_memreserve(&t, 1, &addr, &size) == -1);
+        put_be32(rb + 16, 76);       /* reservation block running off the end */
+        CHECK(fdt_open(&t, rb, total) < 0);
+        free(rb);
     }
 
     /* Random damage inside the blocks must never crash (ASan watches). */

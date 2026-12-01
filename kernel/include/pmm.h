@@ -1,0 +1,32 @@
+/* Physical page allocator: a buddy allocator over 4 KiB pages. Blocks are
+ * 2^order pages (order 0-10, 4 KiB to 4 MiB), aligned to their size.
+ * Metadata is one byte per page, carved from free RAM at init. RAM must be
+ * directly addressable (identity-mapped, or the kernel's linear map once the
+ * MMU is on) because free lists live inside the free pages.
+ * Not thread-safe yet: K4 adds a lock. */
+#ifndef C2O_PMM_H
+#define C2O_PMM_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define PAGE_SIZE 4096ull
+#define PMM_MAX_ORDER 10
+
+struct mem_range { uint64_t base, size; };
+
+/* RAM minus reserved ranges. Partial pages at range edges are dropped.
+ * 0 on success, -1 if nothing is usable or there's no room for metadata. */
+int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res, int nres);
+
+uint64_t pmm_alloc(unsigned order);            /* address, or 0 if none */
+int pmm_free(uint64_t addr, unsigned order);   /* 0, or -1 if not an allocated block */
+uint64_t pmm_free_pages(void);
+uint64_t pmm_total_pages(void);                /* RAM pages, reserved ones included */
+uint64_t pmm_meta_bytes(void);
+
+#ifdef __cplusplus
+}
+#endif
+#endif
