@@ -81,7 +81,7 @@ int main(void) {
     srand(7);
     for (int i = 0; i < 20000; i++) {
         if (nlive < 512 && (nlive == 0 || rand() % 3)) {
-            unsigned k = (unsigned)(rand() % 6);
+            unsigned k = (unsigned)(rand() % (PMM_MAX_ORDER + 1));
             uint64_t p = pmm_alloc(k);
             if (!p) continue;
             for (uint64_t q = 0; q < (PG << k); q += PG) *(uint64_t *)(uintptr_t)(p + q) = p ^ q;
@@ -112,6 +112,20 @@ int main(void) {
         CHECK(p + PG <= A + 24 * MiB);
     }
     CHECK(n == free2);
+
+    /* --- ranges that wrap past 2^64 are cut, never wrapped to page 0 --- */
+    struct mem_range wrap[] = { { ~0ull - 0x7ff, 0x2000 } };
+    CHECK(pmm_init(wrap, 1, NULL, 0) == -1);
+    /* A reserved "rest of memory" (size ~0) reserves the rest, not nothing. */
+    struct mem_range rest[] = { { A + 16 * MiB, ~0ull } };
+    CHECK(pmm_init(ram, 1, rest, 1) == 0);
+    CHECK(pmm_free_pages() == 16 * MiB / PG - pmm_meta_bytes() / PG);
+    for (uint64_t p; (p = pmm_alloc(0)) != 0;) CHECK(p < A + 16 * MiB);
+
+    /* --- metadata skips a free run too small for it --- */
+    struct mem_range gap[] = { { A + PG, PG } };   /* page 0 free, page 1 not */
+    CHECK(pmm_init(ram, 1, gap, 1) == 0);
+    CHECK(pmm_free_pages() == 32 * MiB / PG - 1 - pmm_meta_bytes() / PG);
 
     /* --- nothing usable --- */
     struct mem_range tiny[] = { { A + 10, 100 } };

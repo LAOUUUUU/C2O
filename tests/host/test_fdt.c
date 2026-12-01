@@ -174,6 +174,8 @@ int main(void) {
         CHECK(fdt_memreserve(&t, 1, &addr, &size) == -1);
         put_be32(rb + 16, 76);       /* reservation block running off the end */
         CHECK(fdt_open(&t, rb, total) < 0);
+        put_be32(rb + 16, 0);        /* inside the header */
+        CHECK(fdt_open(&t, rb, total) < 0);
         free(rb);
     }
 

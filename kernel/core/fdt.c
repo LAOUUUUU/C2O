@@ -45,7 +45,7 @@ int fdt_open(struct fdt *f, const void *blob, size_t max_len) {
     uint64_t sstr = fdt_be32(b + 32), ss = fdt_be32(b + 36);
     uint64_t orsv = fdt_be32(b + 16);
     if (os % 4 || os + ss > total || ostr + sstr > total) return -4;
-    if (orsv % 8 || orsv + 16 > total) return -4;
+    if (orsv < 40 || orsv % 8 || orsv + 16 > total) return -4;
     f->blob = b;
     f->size = total;
     f->off_struct = (uint32_t)os;

@@ -17,22 +17,30 @@ A buddy allocator over 4 KiB pages. A block is 2^order pages (order 0-10,
 - **Checks:** `pmm_free` refuses an address that isn't the head of an
   allocated block of exactly that order (double frees, middles of blocks,
   reserved pages, wrong order, outside RAM) and changes nothing.
+- **Safety:** range ends saturate instead of wrapping past 2^64 (a reserved
+  "rest of memory" size of ~0 reserves the rest); page 0 is never handed
+  out, because 0 means "none" and ends the free lists; `pmm_alloc` checks a
+  list head's metadata before trusting it.
 - **Limits:** metadata covers one span from the lowest to the highest RAM
   address, so two banks far apart waste metadata on the hole; no lock yet
   (K4), and no allocation from interrupt handlers.
 
 ## Boot setup (`kernel/mm/memory.c`)
-- RAM: every `memory*` node (or `device_type = "memory"`) under `/`, every
-  `reg` entry.
+- RAM: every node under `/` with `device_type = "memory"` or named exactly
+  `memory` / `memory@...` (not `memory-controller`), unless its `status`
+  says disabled; every `reg` entry. Up to 64 RAM and 64 reserved ranges.
 - Reserved: the kernel image (`__kernel_start` to `__kernel_end`, .bss and
   boot stack included), the device tree blob, `/memreserve/` entries, and
-  every `/reserved-memory` child's `reg`.
+  every `/reserved-memory` child's `reg` (a child without a readable `reg`
+  is reported, not silently used). Not yet: `ranges` translation under
+  /reserved-memory, and the initrd from `/chosen` (K6).
 - Prints `c2o: memory: N MiB RAM, N MiB free; kernel N KiB, page metadata
   N KiB`, then a self-test allocates one block of every order, writes both
-  ends, checks them, frees them and requires the free count to come back.
+  ends, checks them, frees them and requires the free count to come back
+  (orders larger than free memory allows are skipped on small machines).
 
 ## Tests
-- Host `test_pmm` (54,763 checks): exact free counts with reserved pieces
+- Host `test_pmm` (56,293 checks): exact free counts with reserved pieces
   (one not page-aligned), alignment of every order, exhausting RAM one page
   at a time (every page distinct, none reserved), merging back to 4 MiB
   blocks, bad frees refused, 20,000 random alloc/free operations with block
@@ -40,7 +48,11 @@ A buddy allocator over 4 KiB pages. A block is 2^order pages (order 0-10,
   nothing-usable cases.
 - Host `test_fdt`: `/memreserve/` (none on QEMU virt, one in a hand-built
   blob, a block running off the end is refused) and child lookup.
-- Boot: `c2o: memory: 512 MiB RAM` and `c2o: pmm ok` in the el1 case.
+- Host also covers ranges wrapping past 2^64, a reserved size of ~0, and
+  metadata skipping a free run too small for it; random stress uses every
+  order.
+- Boot: `c2o: memory: 512 MiB RAM` and `c2o: pmm ok` in the el1 case, and a
+  `small-ram` case with 8 MiB of RAM.
 
 ## RAM budget
 At boot on QEMU virt with 512 MiB: the kernel image is about 72 KiB
