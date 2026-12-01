@@ -1,7 +1,7 @@
 # R2 layout (bucket `c2o-files`, binding `OS_FILES`)
 
-Nothing is published yet, and the bucket has not been created. This is the
-layout the Worker expects.
+The bucket exists and is empty: nothing is published yet. This is the layout
+the Worker expects.
 
 ```
 c2o-files/

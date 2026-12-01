@@ -18,7 +18,7 @@
 		// instead of reaching the Worker.
 		"run_worker_first": ["/dl/*", "/api/*", "/download"]
 	},
-	"r2_buckets": [{ "binding": "OS_FILES", "bucket_name": "c2o-files" }]
-	// Add when Lao decides to go live (see README.md):
-	// "routes": [{ "pattern": "getc2o.com", "custom_domain": true }]
+	"r2_buckets": [{ "binding": "OS_FILES", "bucket_name": "c2o-files" }],
+	// The live address. Cloudflare manages its DNS record and certificate.
+	"routes": [{ "pattern": "getc2o.com", "custom_domain": true }]
 }

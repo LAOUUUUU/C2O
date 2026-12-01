@@ -2,7 +2,7 @@
 
 One Cloudflare Worker that serves the C2O website and the downloads (system
 images, Hub packs, drivers) from the R2 bucket `c2o-files`. TypeScript, no
-framework. **Not deployed.**
+framework. **Live at https://getc2o.com** (first deploy 2026-12-01).
 
 ## Preview
 ```sh
@@ -78,20 +78,24 @@ Make the token from the "Edit Cloudflare Workers" permissions, limited to one
 account and the getc2o.com zone, with an expiry date. Anything running as your
 user can use a stored token.
 
-## Deploying (not done; Lao decides when)
-1. Check which Cloudflare account holds the getc2o.com zone. Its nameservers
-   already point at Cloudflare (checked 2026-11-30); the zone's status and
-   records were not checked.
-2. Enable R2 on that account and create the bucket:
-   `scripts/cf-token.sh wrangler r2 bucket create c2o-files`
-3. Binding: already in `wrangler.jsonc` (`OS_FILES` → `c2o-files`).
-4. Route: add to `wrangler.jsonc`
-   `"routes": [{ "pattern": "getc2o.com", "custom_domain": true }]`.
-   Cloudflare creates the DNS record and certificate. It fails if the name
-   already has a CNAME record. Decide about `www.getc2o.com` too.
-5. `scripts/cf-token.sh wrangler deploy`
+## Deploying
+Lao decides when. From this folder, with a token stored (see above):
 
-Also decide: the Workers plan (on the free plan, `/dl`, `/api` and `/download`
-count against 100,000 requests a day), HSTS, and whether Cloudflare's own
-`robots.txt` or analytics features stay off for the zone (they can add content
-or scripts the repository doesn't control).
+```sh
+npm test
+CLOUDFLARE_ACCOUNT_ID=<account that holds getc2o.com> scripts/cf-token.sh wrangler deploy
+```
+The account variable is only needed when the login can see several accounts.
+
+Already set up (2026-12-01): the R2 bucket `c2o-files`, bound as `OS_FILES`,
+and the custom domain `getc2o.com` (in `wrangler.jsonc`; Cloudflare manages its
+DNS record and certificate). The bucket is empty.
+
+A deploy publishes the working tree, including the docs pages built from
+`../docs/*.md`, so check those files first. Their links point at the `main`
+branch on GitHub.
+
+Not decided: `www.getc2o.com` (not set up), HSTS, the Workers plan (on the free
+plan, `/dl`, `/api` and `/download` count against 100,000 requests a day), and
+whether Cloudflare's own `robots.txt` or analytics features stay off for the
+zone (they can add content or scripts the repository doesn't control).
