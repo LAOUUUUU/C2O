@@ -64,8 +64,8 @@ void secondary_main(struct cpu *c) {
     if (irq_cpu_init() != 0) panic("cpu %u: no interrupt interface", c->id);
     if (timer_cpu_init() != 0) panic("cpu %u: no timer", c->id);
     kprintf("c2o: smp: cpu %u up (mpidr 0x%lx)\n", c->id, (unsigned long)c->mpidr);
+    __atomic_add_fetch(&online, 1, __ATOMIC_ACQ_REL);   /* counted before it's seen */
     __atomic_store_n(&c->online, 1, __ATOMIC_RELEASE);
-    __atomic_add_fetch(&online, 1, __ATOMIC_ACQ_REL);
     sched_cpu_run();
 }
 
@@ -110,7 +110,8 @@ int smp_start(const struct fdt *f) {
         uint64_t start = counter_now();
         while (!__atomic_load_n(&c->online, __ATOMIC_ACQUIRE) && counter_now() - start < counter_freq())
             __asm__ volatile("yield");
-        if (!c->online) panic("smp: cpu 0x%lx didn't come up", (unsigned long)id);
+        if (!c->online)   /* it may still come up later; its slot stays its own */
+            kprintf("c2o: smp: cpu 0x%lx didn't come up within 1 s\n", (unsigned long)id);
         next++;
     }
     kprintf("c2o: smp: %u cpu%s online\n", cpus_online(), cpus_online() == 1 ? "" : "s");

@@ -26,11 +26,16 @@ int irq_has_chip(void) { return chip != 0; }
 int irq_register(uint32_t intid, int edge, irq_handler h, void *ctx) {
     if (intid >= IRQ_MAX || !h) return -1;
     uint64_t f = spin_lock_irqsave(&table_lock);
-    int bad = table[intid].h || (chip && chip->enable(intid, edge) != 0);
+    int bad = table[intid].h != 0;
     if (!bad) {
+        /* Publish the handler before the line can fire (on any CPU). */
         table[intid].ctx = ctx;
         table[intid].edge = edge;
-        table[intid].h = h;
+        __atomic_store_n(&table[intid].h, h, __ATOMIC_RELEASE);
+        if (chip && chip->enable(intid, edge) != 0) {
+            __atomic_store_n(&table[intid].h, (irq_handler)0, __ATOMIC_RELEASE);
+            bad = 1;
+        }
     }
     spin_unlock_irqrestore(&table_lock, f);
     return bad ? -1 : 0;
@@ -60,7 +65,7 @@ void irq_handle(void) {
     for (int n = 0; n < MAX_PER_ENTRY; n++) {
         uint32_t id = chip->ack();
         if (id >= IRQ_MAX) return;   /* special INTID: nothing pending */
-        irq_handler h = table[id].h;   /* entries are only ever added */
+        irq_handler h = __atomic_load_n(&table[id].h, __ATOMIC_ACQUIRE);
         if (h) {
             h(table[id].ctx);
         } else {
