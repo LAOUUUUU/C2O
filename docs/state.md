@@ -20,11 +20,17 @@
   EL1). 10 mutation checks, all caught (two after strengthening the tests).
   See docs/modules/boot.md, decision 001.
 
+- **K2** (2026-11-30/12-01, on dev, not merged yet): full trap frames and fault
+  reports, IRQ layer, GICv3, 100 Hz virtual timer, PL011 receive interrupts,
+  PSCI_VERSION. 9 boot cases pass; boots under HVF on the M3 at EL1 and EL2
+  with 30 ticks / 30 interrupts in 300 ms. See docs/modules/interrupts.md.
+
 ## In progress
-- Nothing.
+- K2 wrap-up: stronger trap-frame test (flip every register) and K2
+  mutation checks waiting for the build box (tailnet was down); Sonnet review.
 
 ## Next
-- K2: exception vectors and fault reports, GICv3, timer, PSCI.
+- K3: page allocator, MMU (W^X, high half, null guard).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
