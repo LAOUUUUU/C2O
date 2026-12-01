@@ -97,6 +97,7 @@ static void test_hooks(void) {
     wait_full(spawnx("/bin/k8main", B("k8main\0stack"), 0, 0, 0, 0), C2O_STATUS_FAULT, (uint32_t)C2O_STATUS_FAULT,
               "uncommitted stack");
     wait_full(spawnx("/bin/k8main", B("k8main\0unknown"), 0, 0, 0, 0), C2O_STATUS_BADSYS, (uint32_t)C2O_STATUS_BADSYS, "unknown call");
+    wait_full(spawnx("/bin/k8main", B("k8main\0reenter"), 0, 0, 0, 0), 0x55, 0x55, "killed again from thread_exit");
     check(spawnx("/bin/k8main", B("k8main\0basic"), 0, 0, B("FAIL")) == C2O_EINVAL, "exec_setup refusing");
     check(spawnx("/bin/k8main", B("k8main\0basic"), 0, 0, B("BADENTRY")) == C2O_ENOEXEC, "start not executable");
     kprintf("c2o: test: k8test: exit hooks on exit, exec, faults and failed builds\n");

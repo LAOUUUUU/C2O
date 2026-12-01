@@ -470,7 +470,8 @@ run_case k8-hooks "virt,gic-version=3" 4 \
   "why 1 data ok" \
   "why 2 data ok" \
   "c2o: k8test: unknown call 77" \
-  "c2o: k8test module: exit after 10 setups; exit hooks process 7 exec 1 abort 2 (unregister 0)" \
+  "c2o: k8test module: exit after 11 setups, 9 thread exits; exit hooks process 8 exec 1 abort 2 (unregister 0)" \
+  "why 0 data ok count 1" \
   "start address 0x000000007e000000 isn't executable" \
   "c2o: test: k8-hooks ok" \
   "c2o: test: k8-hooks: all pages back"

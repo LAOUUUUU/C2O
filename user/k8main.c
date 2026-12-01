@@ -7,7 +7,8 @@
  *   k8main fault      a null read: killed, the exit hook still runs
  *   k8main stack      touches the reserved, uncommitted part of its stack
  *   k8main sleep      sleeps 400 ms (the module stays busy), exits 7
- *   k8main unknown    an unknown call: killed with -130 */
+ *   k8main unknown    an unknown call: killed with -130
+ *   k8main reenter    arms its thread_exit hook to kill it again; exits 0x55 */
 #include <stddef.h>
 #include <stdint.h>
 #include "c2o_abi.h"
@@ -148,5 +149,10 @@ long k8main(void) {
         return 7;
     }
     if (eq(mode, "unknown")) k8(77, 0, 0, 0, 0);
+    if (eq(mode, "reenter")) {
+        k8(4, 0, 0, 0, 0);
+        k8(10, 0, 0, 0, 0);
+        return 0x55;
+    }
     fail("mode", 0);
 }

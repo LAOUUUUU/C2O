@@ -11,9 +11,13 @@
  * A function pointer is never 0 in a table that includes it.
  *
  * Contexts: exec_* only inside a format's fixup or a personality's
- * exec_setup/build_stack, with the context they were handed; svc_* and
- * proc_* (except proc_wait/proc_spawn, which may sleep) from a
- * personality's dispatch or hooks on the calling process. */
+ * exec_setup/build_stack, with the context they were handed (it is gone
+ * once the hook returns: never keep it); svc_* and proc_* from a
+ * personality's dispatch or hooks on the calling process. proc_exit and
+ * proc_kill are not allowed inside exec_setup, build_stack or a fixup (the
+ * kernel panics: the build would be abandoned); return an error instead.
+ * In exec hooks proc_current() is the caller (the spawner, or the process
+ * exec'ing with its old program), not the process being built. */
 #ifndef C2O_SERVICES_H
 #define C2O_SERVICES_H
 #include <stddef.h>

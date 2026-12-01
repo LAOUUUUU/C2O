@@ -24,6 +24,20 @@ static int s_copy_to_user(uint64_t dst, const void *src, uint64_t len) {
     return p ? copy_to_user(&p->vm.pt, dst, src, len) : -1;
 }
 
+/* Ending the caller from inside an exec hook would abandon the build (its
+ * pages, the new slot, the personality's use): a module bug, stopped here. */
+static __attribute__((noreturn)) void s_exit(uint32_t value) {
+    struct process *p = process_current();
+    if (p && p->building) panic("module: proc_exit inside an exec hook (pid %d)", p->pid);
+    process_exit_value(value);
+}
+
+static __attribute__((noreturn)) void s_kill(int status) {
+    struct process *p = process_current();
+    if (p && p->building) panic("module: proc_kill inside an exec hook (pid %d)", p->pid);
+    process_kill(status);
+}
+
 static int s_spawn(const struct spawn_req *req) {
     if (!req || !req->path) return C2O_EINVAL;
     int r = exec_strings_check(req->args, req->args_len, C2O_ARGSX_MAX, C2O_ARGCX_MAX);
@@ -52,8 +66,8 @@ static const struct c2o_services table = {
     .proc_current = process_current,
     .proc_pid = s_pid,
     .proc_data = s_data,
-    .proc_exit = process_exit_value,
-    .proc_kill = process_kill,
+    .proc_exit = s_exit,
+    .proc_kill = s_kill,
     .proc_set_tpidrro = process_set_tpidrro,
     .proc_wait = process_wait_full,
     .proc_spawn = s_spawn,

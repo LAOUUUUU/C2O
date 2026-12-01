@@ -46,6 +46,9 @@ struct process {
     void *pers_data;
     int exec_done;             /* an exec just set the frame: leave x0 alone */
     uint32_t exit_value;       /* the 32-bit value it ended with */
+    int exit_status;           /* and its status (value & 0xff, or a kill status) */
+    int exiting;               /* its end has begun: the exit hooks ran or are running */
+    int building;              /* an exec build it asked for is running (services refuse proc_exit) */
     uint64_t start_pc, start_sp, start_reg[31];   /* the first EL0 registers */
     uint64_t tpidr, tpidrro;
     uint64_t stack_lo;         /* the lowest address of its stack (fault reports) */

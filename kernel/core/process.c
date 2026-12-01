@@ -133,14 +133,16 @@ static int user_start(void *arg) {
     struct process *p = arg;
     struct thread *t = thread_current();
     struct trap_frame *f = THREAD_USER_FRAME(t);
-    irq_disable_local();
+    /* The frame is the stack's reserved top (an interrupt now lands below
+     * it), so it is filled with interrupts on, as on the exec path: the
+     * thread_start hook runs the same way on both. */
     memset(f, 0, sizeof *f);
     for (int i = 0; i < 31; i++) f->x[i] = p->start_reg[i];
     f->elr = p->start_pc;
     f->sp_el0 = p->start_sp;
-    f->spsr = 0;                     /* EL0t, AArch64, interrupts on */
     if (p->pers->ops && p->pers->ops->thread_start) p->pers->ops->thread_start(p, f);
-    f->spsr = 0;
+    f->spsr = 0;                     /* EL0t, AArch64, interrupts on: whatever the hook did */
+    irq_disable_local();
     user_return(f);
     panic("user_return came back");
 }
@@ -263,6 +265,9 @@ long process_execx(struct trap_frame *f, const struct spawn_req *req0) {
     const struct personality *old_pers = p->pers;
     void *old_data = p->pers_data;
     struct uvm old = p->vm;
+    /* Nothing can fail from here: the old program's thread ends (its
+     * personality still sees its own data through proc_data). */
+    if (old_pers->ops && old_pers->ops->thread_exit) old_pers->ops->thread_exit(p);
     __asm__ volatile("dsb ishst" : : : "memory");
     /* Switch to the new tables. Same ASID: drop what the TLBs hold for it
      * (on every CPU) after TTBR0 moves, before the old pages are freed.
@@ -367,14 +372,20 @@ __attribute__((noreturn)) static void do_exit(int code, uint32_t value) {
     struct process *me = process_current();
     if (!me) panic("process_exit from a kernel thread");
     irq_enable_local();                        /* closing files may sleep (also after a fault) */
-    me->exit_value = value;
     /* K8: the personality's hooks, while its module is surely loaded (the
-     * process holds a use of it until it is freed). */
+     * process holds a use of it until it is freed). Once only: a hook that
+     * ends the process again goes straight on to the end. */
     const struct pers_ops *o = me->pers->ops;
-    if (o && o->thread_exit) o->thread_exit(me);
-    void *data = me->pers_data;
+    if (!me->exiting) {
+        me->exiting = 1;
+        me->exit_value = value;
+        me->exit_status = code;
+        if (o && o->thread_exit) o->thread_exit(me);
+    }
+    void *data = me->pers_data;                /* handed over once, even if thread_exit ended it again */
     me->pers_data = 0;
     if (data && o && o->exit) o->exit(me, data, PERS_EXIT_PROCESS);
+    code = me->exit_status;                    /* the first end's status and value stand */
     fd_close_all(&me->fds);
     uint64_t f = spin_lock_irqsave(&proc_lock);
     me->state = P_ZOMBIE;

@@ -72,9 +72,11 @@ static int choose_slide(const struct uvm *vm, const struct exec_image *img, size
         return 0;
     }
     /* A free range for the span from its aligned-down start: the slide
-     * between the two aligned starts is then a multiple of align. */
+     * between the two aligned starts is then a multiple of align. Only at
+     * or above the linked address: slides are never negative. */
     uint64_t lo_al = lo & ~(align - 1), base;
-    if (uvm_find_free(vm, hi - lo_al, align, USER_MIN, USER_IMAGE_TOP, &base)) return C2O_ENOMEM;
+    if (uvm_find_free(vm, hi - lo_al, align, lo_al > USER_MIN ? lo_al : USER_MIN, USER_IMAGE_TOP, &base))
+        return C2O_ENOMEM;
     *slide = base - lo_al;
     return usable(vm, img, len, *slide, need_entry) ? 0 : C2O_ENOEXEC;
 }
@@ -276,6 +278,10 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
     x->path = req->path;
     x->proc = proc;
     x->caller = caller;
+    if (caller) {
+        caller->building++;   /* services refuse to end it mid-build */
+        b->counted = 1;
+    }
     x->args = req->args;
     x->args_len = req->args_len;
     x->env = req->env;
@@ -293,6 +299,7 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
     if ((r = read_file(caller ? caller->cwd : "/", req->path, &b->file, &b->len))) return r;
     if (!(b->img = kmalloc(sizeof *b->img))) r = C2O_ENOMEM;
     else r = load(b->file, b->len, req->path, b->img, &fmt);
+    if (!r && exec_image_check(b->img, b->len, 0, 0) == EXEC_IMG_ENAME) r = C2O_ENOEXEC;
     if (!r && !(x->pers = personality_get(b->img->personality))) {
         kprintf("c2o: proc: %s: no personality '%s'\n", req->path, b->img->personality);
         r = C2O_ENOEXEC;
@@ -313,7 +320,10 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
     uint64_t def = EXEC_STACK_DEFAULT;
     if (!(ops && ops->build_stack) && native_need(x) + 0x4000 > def) def = (native_need(x) + 0x4000 + 0xffff) & ~0xffffull;
     x->stack_size = b->img->stack_size ? b->img->stack_size : def;
-    x->stack_commit = b->img->stack_commit ? b->img->stack_commit : x->stack_size;
+    /* Part a commits the stack at exec: by default at most 1 MiB of it,
+     * the rest reserved (part b's demand paging fills it in). */
+    x->stack_commit = b->img->stack_commit ? b->img->stack_commit
+                    : x->stack_size < EXEC_COMMIT_DEFAULT_MAX ? x->stack_size : EXEC_COMMIT_DEFAULT_MAX;
     if (x->stack_commit > x->stack_size) x->stack_commit = x->stack_size;
 
     stage(b, XB_SETUP);
@@ -341,6 +351,8 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
 
 void exec_build_end(struct exec_build *b, int ok) {
     struct exec_ctx *x = &b->x;
+    if (b->counted) x->caller->building--;
+    b->counted = 0;
     if (!ok) {
         if (x->pers_data && x->pers && x->pers->ops && x->pers->ops->exit)
             x->pers->ops->exit(x->proc, x->pers_data, PERS_EXIT_ABORT);

@@ -13,6 +13,7 @@
  *   x2 = argc, x3 = argv, x4 = envp, x5 = the main slide, x6 = the
  *   interpreter's slide, x7 = the extra string.
  * thread_start: x18 = 0x18181818 plus the pid.
+ * thread_exit: counts; armed by call 10, it kills the process again.
  * exit: logs why, frees the data.
  * Calls (x16): 2 exit(value), 3 getpid, 4 count (per-process counter in
  *   the private data), 6 cpu, 9 evil (sets every SPSR bit it may not), and
@@ -29,13 +30,14 @@
 #define K8_GUARD 0x30000000ull
 
 static const struct c2o_services *S;
-static int exits[3], setups;
+static int exits[3], setups, thread_exits;
 
 struct k8data {
     uint64_t magic;
     int pid;
     long count;
     uint64_t main_entry, main_slide, interp_slide, page;
+    int kill_in_thread_exit;   /* call 10: thread_exit ends the process again */
 };
 
 static long map_error(long err) {
@@ -51,7 +53,7 @@ static int k8_setup(struct exec_ctx *x) {
     setups++;
     struct k8data *d = S->kmalloc(sizeof *d);
     if (!d) return C2O_ENOMEM;
-    *d = (struct k8data){ K8_MAGIC, S->proc_pid(x->proc), 0, x->entry, x->slide, 0, 0 };
+    *d = (struct k8data){ K8_MAGIC, S->proc_pid(x->proc), 0, x->entry, x->slide, 0, 0, 0 };
     x->pers_data = d;
     S->kprintf("c2o: k8test: setup pid %d argc %u envc %u start-up %lu bytes, main slid by 0x%lx\n", d->pid,
                x->argc, x->envc, (unsigned long)x->startup_len, (unsigned long)x->slide);
@@ -119,6 +121,15 @@ static void k8_thread_start(struct process *p, struct trap_frame *f) {
     f->spsr = 0x3c5;   /* tries EL1h with everything masked: the kernel must ignore it */
 }
 
+static void k8_thread_exit(struct process *p) {
+    thread_exits++;
+    struct k8data *d = S->proc_data(p);
+    if (d && d->kill_in_thread_exit) {
+        d->kill_in_thread_exit = 0;
+        S->proc_kill(-131);   /* ends it again from inside its end: the first status stands */
+    }
+}
+
 static void k8_exit(struct process *p, void *data, int why) {
     struct k8data *d = data;
     if (why >= 0 && why < 3) exits[why]++;
@@ -136,6 +147,10 @@ static void dispatch(struct trap_frame *f) {
     case 3: S->svc_result(f, S->proc_pid(S->proc_current())); return;
     case 4: S->svc_result(f, d && d->magic == K8_MAGIC ? ++d->count : -1000); return;
     case 6: S->svc_result(f, S->cpu_id()); return;
+    case 10:
+        if (d) d->kill_in_thread_exit = 1;
+        S->svc_result(f, 0);
+        return;
     case 9:
         /* EL1h, DAIF masked, single step, PAN, IL: none may survive; C may. */
         f->spsr |= 0x3c5 | (1ull << 21) | (1ull << 22) | (1ull << 20) | (1ull << 29);
@@ -159,6 +174,7 @@ static const struct pers_ops ops = {
     .exec_setup = k8_setup,
     .build_stack = k8_stack,
     .thread_start = k8_thread_start,
+    .thread_exit = k8_thread_exit,
     .exit = k8_exit,
 };
 static const struct personality k8 = { "k8test", 0x7C, 16, dispatch, &ops };
@@ -172,8 +188,8 @@ static int k8_init(void) {
 
 static void k8_fini(void) {
     int r = S->personality_unregister(&k8);
-    S->kprintf("c2o: k8test module: exit after %d setups; exit hooks process %d exec %d abort %d (unregister %d)\n",
-               setups, exits[0], exits[1], exits[2], r);
+    S->kprintf("c2o: k8test module: exit after %d setups, %d thread exits; exit hooks process %d exec %d abort %d "
+               "(unregister %d)\n", setups, thread_exits, exits[0], exits[1], exits[2], r);
 }
 
 const struct c2o_module c2o_module = { MODULE_MAGIC, MODULE_API_VERSION, "k8test", k8_init, k8_fini };

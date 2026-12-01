@@ -61,9 +61,11 @@ struct pers_ops {
     int (*exec_setup)(struct exec_ctx *x);
     int (*build_stack)(struct exec_ctx *x);
     /* A thread of p is about to enter EL0 for the first time with frame f
-     * (its first thread too, after exec): set per-thread registers (x18). */
+     * (its first thread too, after exec): set per-thread registers (x18).
+     * Interrupts on; it may sleep. The SPSR is reset afterwards. */
     void (*thread_start)(struct process *p, struct trap_frame *f);
-    /* A thread of p is ending (before exit, for the last one). */
+    /* A thread of p is ending (before exit, for the last one; also its
+     * program's thread when exec replaces it, before exit(PERS_EXIT_EXEC)). */
     void (*thread_exit)(struct process *p);
     /* Give back data (what exec_setup put in pers_data) for p; why is a
      * PERS_EXIT_* reason. Called exactly once per non-0 data. */

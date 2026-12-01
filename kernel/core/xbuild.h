@@ -17,6 +17,7 @@ struct exec_build {
     uint64_t magic;             /* XBUILD_MAGIC while hooks may use it */
     int stage;                  /* XB_* */
     int extra;                  /* exec_load_image calls so far */
+    int counted;                /* caller->building was raised for this build */
     struct uvm vm;              /* the space being built */
     void *file;                 /* the main program file while it is needed */
     size_t len;
