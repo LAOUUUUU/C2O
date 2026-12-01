@@ -385,9 +385,6 @@
   threads (per-thread keys later); EL0 has one per-boot key, no per-process
   keys or B/data keys until arm64e; `cpu_switch` contexts and trap frames
   (saved ELR) are not signed. No BTI (needs the GP bit on kernel text in
-  `vm.c`, landing pads in assembly and K7 veneers, GP on module text). A
-  non-conforming DTB whose `/reserved-memory` lacks `ranges` gets those
-  regions ignored (spec requires `ranges`; fallback to `fdt_reg_raw` is a
-  Request to the memory lane). `fdt_reg` translates at most 2 address
-  cells per level (no PCI).
+  `vm.c`, landing pads in assembly and K7 veneers, GP on module text).
+  `fdt_reg` translates at most 2 address cells per level (no PCI).
 - fdt_find_compatible restarts from the top each call (fine at DTB sizes).
