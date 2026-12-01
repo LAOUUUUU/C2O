@@ -73,6 +73,45 @@ Full notes: [EXTERNAL-ed25519.md](EXTERNAL-ed25519.md),
   label every signed message with its type, check the key id first but
   compare the full key.
 
+## Part 2 design (2026-12-01, after K6 landed on dev)
+Follows the approved plan; the choices the plan left open:
+- **Module window:** `MODULE_VBASE = 0xffff600000000000`, 256 MiB, page
+  granular, not part of the linear map (which can reach any RAM address up
+  to 112 TiB, so "near the kernel" isn't safe on every board). Modules are
+  therefore more than 4 GiB from the kernel: **exports are functions
+  only**, reached through veneers; a module that needs kernel state gets it
+  from an accessor function. Pages are mapped RW, linked in place, then
+  text is remapped R-X and rodata R (data stays RW), D-cache cleaned to the
+  PoU and the I-cache invalidated on every CPU.
+- **Registries:** one spinlock (new rank 25, between the process table and
+  the VM lock). Each entry records its owner module (set while that
+  module's `init` runs) and a use count: `personality_get`/`_put` around a
+  process's life, `binfmt_find`/`_put` around a load. A module unloads
+  only when none of its entries is in use (`EBUSY` otherwise); leftovers
+  its `exit` forgot are dropped.
+- **Packs:** `install(path)` reads the file (v1: up to `kmalloc_max()`,
+  4 MiB; streaming later), checks it with the built-in keyring, refuses a
+  serial not above the highest seen for that name, needs its dependencies
+  installed, writes its files under `/packs/<name>/` (the Mac plan's
+  layout), then loads its module (whose descriptor name and API version
+  must equal the pack's). `remove(name)` unloads the module (`EBUSY` while
+  used, or while another installed pack depends on it) and deletes the
+  tree. The highest-serial table lives in RAM until C2O has a disk.
+- **Syscalls** (registry: next free 20): 20 `pack_install(path, len)`,
+  21 `pack_remove(name, len)`, 22 `pack_list(buf, max)`; new errors
+  `C2O_EBADPACK`, `C2O_ESIG`, `C2O_ESTALE`. No permission check yet (no
+  users exist); added with users.
+- **Keyring:** release keys compiled in (none yet: Lao makes one offline),
+  plus a build key: `keys/dev.key` if present, else `build/keys/dev.key`
+  made once per build folder. The build signs its test packs with it.
+  Never committed.
+- **`hub`:** `/bin/hub list | install FILE | remove NAME`; downloads from
+  getc2o.com come with networking.
+- **Not in K7** (from the Mac and Windows plans): path overlay,
+  case-insensitive mounts, personality start-up blocks and exec hooks,
+  post-map fixups. The module API is versioned (`MODULE_API_VERSION`) so
+  v2 can add personality hooks without breaking v1 modules.
+
 ## Sources
 | Source | URL | Key takeaway |
 |---|---|---|

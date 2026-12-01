@@ -42,4 +42,9 @@ int binfmt_register(const struct binfmt *fmt);
 /* The first registered format whose probe accepts the head, or 0. */
 const struct binfmt *binfmt_find(const void *head, size_t len);
 void binfmt_reset(void);   /* tests */
+/* K7: a format found with a use held (a module that owns it can't unload
+ * until binfmt_put), and removal: 0, REG_ENOENT, or REG_EBUSY while used. */
+const struct binfmt *binfmt_get(const void *head, size_t len);
+void binfmt_put(const struct binfmt *fmt);
+int binfmt_unregister(const struct binfmt *fmt);
 #endif

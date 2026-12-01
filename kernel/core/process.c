@@ -106,6 +106,8 @@ static struct process *proc_alloc(void) {
  * ASID are invalidated on every CPU before the ASID and pages are reused. */
 static void proc_free(struct process *p) {
     fd_close_all(&p->fds);            /* left only if the spawn failed */
+    if (p->pers) personality_put(p->pers);   /* K7: its module may unload now */
+    p->pers = 0;
     __asm__ volatile("dsb ishst\n tlbi aside1is, %0\n dsb ish\n isb"
                      : : "r"((uint64_t)p->asid << 48) : "memory");
     if (p->pt.root) pt_free(&p->pt, free_page, 1);
@@ -208,13 +210,17 @@ struct program {
 static int load_program(const char *cwd, const char *path, struct program *pg) {
     int r = vfs_read_file(cwd, path, strlen(path), kmalloc_max(), &pg->file, &pg->len);
     if (r) return r == C2O_EINVAL ? C2O_ENOEXEC : r;   /* a device */
-    const struct binfmt *fmt = binfmt_find(pg->file, pg->len);
+    /* K7: the format and the personality are held while in use (the
+     * format for the load, the personality for the process's life), so
+     * the modules that own them can't be unloaded under us. */
+    const struct binfmt *fmt = binfmt_get(pg->file, pg->len);
     r = fmt ? 0 : C2O_ENOEXEC;
     if (!r && fmt->load(pg->file, pg->len, &pg->img)) {
         kprintf("c2o: proc: %s: %s loader refused it\n", path, fmt->name);
         r = C2O_ENOEXEC;
     }
-    if (!r && !(pg->pers = personality_find(pg->img.personality))) {
+    if (fmt) binfmt_put(fmt);
+    if (!r && !(pg->pers = personality_get(pg->img.personality))) {
         kprintf("c2o: proc: %s: no personality '%s'\n", path, pg->img.personality);
         r = C2O_ENOEXEC;
     }
@@ -287,6 +293,7 @@ int process_spawn(const char *path, const char *args, size_t args_len, struct pr
     struct process *p = proc_alloc();
     if (!p) {
         kfree(pg.file);
+        personality_put(pg.pers);
         return C2O_ENOMEM;
     }
     set_name(p, path);
@@ -333,8 +340,10 @@ long process_exec(struct trap_frame *f, const char *path, const char *args, size
     kfree(pg.file);
     if (r) {
         if (npt.root) pt_free(&npt, free_page, 1);
+        personality_put(pg.pers);
         return r;
     }
+    const struct personality *old_pers = p->pers;
     __asm__ volatile("dsb ishst" : : : "memory");
     flush_icache();
     /* Switch to the new tables. Same ASID: drop what the TLBs hold for it
@@ -358,6 +367,7 @@ long process_exec(struct trap_frame *f, const char *path, const char *args, size
     write_sysreg(tpidr_el0, 0);
     irq_enable_local();
     pt_free(&old, free_page, 1);
+    personality_put(old_pers);                 /* the old program's ABI */
     memset(f, 0, sizeof *f);
     f->x[1] = sp;
     f->elr = p->entry;

@@ -17,6 +17,7 @@ enum {
     LOCK_RANK_SMP_TEST = 5,     /* c2o.test=smp-lock */
     LOCK_RANK_IRQ = 10,         /* the handler table */
     LOCK_RANK_PROC = 20,        /* process slots, pids, ASIDs */
+    LOCK_RANK_REGISTRY = 25,    /* binfmt + personality tables, owners, use counts (K7) */
     LOCK_RANK_VM = 30,          /* kernel page tables, stack slots, ioremap */
     LOCK_RANK_KMALLOC = 35,     /* the kernel heap's class lists */
     LOCK_RANK_PMM = 40,         /* page allocator */

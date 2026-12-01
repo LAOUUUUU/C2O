@@ -30,7 +30,7 @@ KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/host/test_pgtable \
               $(B)/host/test_sync $(B)/host/test_runq $(B)/host/test_elf $(B)/host/test_uaccess \
               $(B)/host/test_kmalloc $(B)/host/test_path $(B)/host/test_ldisc $(B)/host/test_initfs \
-              $(B)/host/test_vfs
+              $(B)/host/test_vfs $(B)/host/test_registry
 
 # User programs: freestanding static ELF64, our own sources. They go into
 # /bin of the initial file system (build/initfs.img, embedded in the kernel
@@ -109,9 +109,13 @@ $(B)/host/test_sync: tests/host/test_sync.c kernel/core/lockrank.c
 $(B)/host/test_runq: tests/host/test_runq.c kernel/core/runq.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
-$(B)/host/test_elf: tests/host/test_elf.c kernel/core/elf.c kernel/core/binfmt.c kernel/core/personality.c $(B)/user/hello.elf
+$(B)/host/test_elf: tests/host/test_elf.c kernel/core/elf.c kernel/core/binfmt.c kernel/core/personality.c \
+                    kernel/core/registry.c $(B)/user/hello.elf
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -DHELLO_ELF='"$(B)/user/hello.elf"' $(filter %.c,$^) -o $@
+$(B)/host/test_registry: tests/host/test_registry.c kernel/core/binfmt.c kernel/core/personality.c kernel/core/registry.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
 $(B)/host/test_uaccess: tests/host/test_uaccess.c kernel/mm/uaccess.c kernel/mm/pgtable.c kernel/mm/pmm.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
