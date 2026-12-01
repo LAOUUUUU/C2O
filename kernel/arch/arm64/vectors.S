@@ -69,9 +69,10 @@ trap_common:
     eret
 
 /* Test helper (c2o.test=frame): load a known value into every general
- * register x0-x30 except sp, take a BRK #0x77 (the trap handler steps over
- * it), and check every register still holds its value. Returns the number
- * of registers that changed in x0. */
+ * register x0-x30, take a BRK #0x77; the handler flips bits 31:16 of every
+ * saved register and steps over it. Every register must come back with
+ * exactly the flipped value, which proves each one is restored from the
+ * frame. Returns the number of wrong registers in x0. */
 .globl trap_frame_selftest
 trap_frame_selftest:
     sub     sp, sp, #96
@@ -92,16 +93,19 @@ trap_frame_selftest:
     mov     x17, #0
     .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,18,19,20,21,22,23,24,25,26,27,28,29,30
     movz    x16, #(0xc200 + \r)
+    movk    x16, #0xffff, lsl #16
     movk    x16, #0x0c2f, lsl #48
     cmp     x\r, x16
     cinc    x17, x17, ne
     .endr
     ldp     x0, x1, [sp], #16           /* the parked x16, x17 */
     movz    x16, #(0xc200 + 16)
+    movk    x16, #0xffff, lsl #16
     movk    x16, #0x0c2f, lsl #48
     cmp     x0, x16
     cinc    x17, x17, ne
     movz    x16, #(0xc200 + 17)
+    movk    x16, #0xffff, lsl #16
     movk    x16, #0x0c2f, lsl #48
     cmp     x1, x16
     cinc    x17, x17, ne

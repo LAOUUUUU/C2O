@@ -5,6 +5,7 @@
 #include "trap.h"
 
 #define TEST_BRK_RESUME 0x77   /* BRK #0x77: step over it (trap_frame_selftest) */
+#define TEST_FRAME_FLIP 0xffff0000ull   /* vectors.S expects bits 31:16 flipped */
 
 static const char *const kinds[] = { "sync", "irq", "fiq", "serror" };
 static const char *const sources[] = { "EL1t", "EL1h", "EL0 (AArch64)", "EL0 (AArch32)" };
@@ -51,6 +52,9 @@ void trap_entry(struct trap_frame *f, uint64_t vector) {
     if (src == 1 && kind == 0) {
         uint32_t ec = (uint32_t)(f->esr >> 26);
         if (ec == EC_BRK64 && (f->esr & 0xffff) == TEST_BRK_RESUME) {
+            /* Change every saved register so the test can tell a register
+             * restored from the frame from one the handler never touched. */
+            for (int i = 0; i < 31; i++) f->x[i] ^= TEST_FRAME_FLIP;
             f->elr += 4;
             return;
         }
