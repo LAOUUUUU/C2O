@@ -1,5 +1,5 @@
 /* C2O signature blocks (c2sig.h). Our own code: the block layout, domain
- * strings and key ids are C2O's own design (decision 005); the signature
+ * strings and key ids are C2O's own design (decision 006); the signature
  * is RFC 8032 Ed25519 (kernel/lib/crypto/ed25519.c). */
 #include "c2sig.h"
 #include "sha512.h"

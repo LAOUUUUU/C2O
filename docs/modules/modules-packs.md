@@ -1,6 +1,6 @@
 # Modules, support packs and signatures (K7)
 
-See [decision 005](../decisions/005-modules-and-packs.md) for the formats
+See [decision 006](../decisions/006-modules-and-packs.md) for the formats
 and the why, and the [research brief](../../research/k7-modules-packs/RESEARCH.md).
 **Part 1** (this page) is the pure code: signature checks, the pack
 checker, the module loader, the tool that makes packs, and their tests. It

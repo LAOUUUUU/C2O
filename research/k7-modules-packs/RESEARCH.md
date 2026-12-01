@@ -214,4 +214,4 @@ signature 80 B  the block above, over header + manifest
       module loader, `mkpack.py`; host tests via a new `mk/k7.mk`.
 - [ ] Request to A: the one `include mk/k7.mk` line, and the registry
       lock/unregister changes (or wait for K6 on `dev`).
-- [ ] Decision 005, `docs/modules/modules-packs.md`, folder READMEs.
+- [ ] Decision 006, `docs/modules/modules-packs.md`, folder READMEs.

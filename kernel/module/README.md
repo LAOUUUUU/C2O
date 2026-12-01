@@ -4,7 +4,7 @@ Loadable modules and signed support packs (K7). Pure code: no allocation,
 every read bounds-checked, host-tested and fuzzed. Not linked into the
 kernel image until K7 part 2. See
 [docs/modules/modules-packs.md](../../docs/modules/modules-packs.md) and
-[decision 005](../../docs/decisions/005-modules-and-packs.md).
+[decision 006](../../docs/decisions/006-modules-and-packs.md).
 
 ## Files
 | File | What |

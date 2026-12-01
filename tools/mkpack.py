@@ -130,7 +130,7 @@ def verify(pub, msg, sig):
     return pt_equal(lhs, rhs)
 
 
-# ---- signature blocks (docs/decisions/005) ----
+# ---- signature blocks (docs/decisions/006) ----
 SIG_MAGIC = b"C2OSIG\0\1"
 SIG_BLOCK = 80
 DOMAIN_PACK = b"C2O-SIG-1 pack\0"

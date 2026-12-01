@@ -9,7 +9,7 @@
  * The object buffer must be private and unchanging from mod_layout to the
  * end of mod_link (kernel memory, never a mapping someone else can write):
  * mod_link reads it again.
- * See docs/decisions/005-modules-and-packs.md. */
+ * See docs/decisions/006-modules-and-packs.md. */
 #ifndef C2O_MODULE_H
 #define C2O_MODULE_H
 #include <stddef.h>

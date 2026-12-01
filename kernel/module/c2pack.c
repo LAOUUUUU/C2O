@@ -1,5 +1,5 @@
 /* .c2pack support packs (c2pack.h). Our own code; the format is C2O's own
- * (docs/decisions/005-modules-and-packs.md). Like elf.c, every field is
+ * (docs/decisions/006-modules-and-packs.md). Like elf.c, every field is
  * read with explicit little-endian loads at offsets checked against the
  * buffer, so no input can make the parser read outside it; all size sums
  * are checked for overflow. Order: the header (cheap, gives the sizes),

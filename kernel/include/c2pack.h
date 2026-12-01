@@ -2,7 +2,7 @@
  * files and a signature block over header + manifest. The manifest holds a
  * SHA-512 of every file, so the payload is checked by hash. A pure parser:
  * no allocation, every offset bounds-checked, host-tested and fuzzed.
- * Layout and rules: docs/decisions/005-modules-and-packs.md.
+ * Layout and rules: docs/decisions/006-modules-and-packs.md.
  *
  * The pack buffer must be private and unchanging while it is used (kernel
  * memory, never a mapping someone else can write): checks and use read the

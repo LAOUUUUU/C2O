@@ -1,5 +1,5 @@
 /* Ed25519 signature checks (RFC 8032, verify only). Strict policy, see
- * docs/decisions/005: S < L, A and R canonical and not of small order, the
+ * docs/decisions/006: S < L, A and R canonical and not of small order, the
  * cofactored group equation. Every input is public, so the code is not
  * constant-time. */
 #ifndef C2O_ED25519_H

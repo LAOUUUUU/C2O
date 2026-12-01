@@ -1,4 +1,4 @@
-# 005: Loadable modules, signed support packs and C2O signatures
+# 006: Loadable modules, signed support packs and C2O signatures
 
 **Date:** 2026-12-01 · **Status:** accepted (K7 part 1; brief approved by Lao)
 

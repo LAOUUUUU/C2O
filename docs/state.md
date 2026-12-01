@@ -143,7 +143,7 @@
   (scratch copy on the box, `tests/host/k7/mutate.py`): 65 caught; one
   equivalent (negating every decoded point, B included, can't change a
   verdict). The first loader version also spilled ADR/ADRP sign bits into
-  immlo; the negative-edge tests caught it. Decision 005, docs/modules/modules-packs.md.
+  immlo; the negative-edge tests caught it. Decision 006, docs/modules/modules-packs.md.
 
 ## In progress
 - Nothing.

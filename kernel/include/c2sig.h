@@ -1,6 +1,6 @@
 /* C2O signature blocks: one 80-byte format for everything C2O signs
  * (support packs, the download indexes on getc2o.com). See
- * docs/decisions/005-modules-and-packs.md.
+ * docs/decisions/006-modules-and-packs.md.
  *
  *   magic "C2OSIG\0\1" (8) | key id (8) | Ed25519 signature (64)
  *
