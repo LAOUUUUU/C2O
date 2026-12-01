@@ -1,6 +1,6 @@
 # Research: C2O's native apps and its command family
 **Date:** 2026-12-01
-**Status:** Plan only, waiting for Lao's approval. No code. Sonnet (high) critique applied: 25 findings, all real ones fixed. The open questions were decided by the `apps` session at Lao's request (2026-12-01, "answer the questions you can yourself"); see **Decisions**. Lao can change any of them.
+**Status:** Plan only, **approved by Lao (2026-12-01)** with the Decisions below. No code. Sonnet (high) critique applied: 25 findings, all real ones fixed. The open questions were decided by the `apps` session at Lao's request (2026-12-01, "answer the questions you can yourself"); see **Decisions**. Lao can change any of them.
 **Researcher:** Claude Code (session `apps`, Opus; web research by Haiku agents; critique by Sonnet, effort high, and its findings fixed)
 
 ## Question
@@ -797,7 +797,7 @@ plan's recommendation unless noted, and Lao can change any of them.
     "Permissions" and "Input".
 
 ## Next steps
-- [ ] Lao approves (or changes) this plan and the Decisions above.
+- [x] Lao approved this plan and the Decisions above (2026-12-01).
 - [x] `sysplan` answered (2026-12-01): split accepted; section 5.
 - [ ] Coordinator: add A1, A2 (host), A4, A8's format, A10a to "Next up";
       propose K-stats, ptys, the power call, the panic store, tickless idle
