@@ -7,6 +7,7 @@
 #include "irq.h"
 #include "kernel.h"
 #include "percpu.h"
+#include "process.h"
 #include "spinlock.h"
 #include "sysreg.h"
 #include "thread.h"
@@ -88,6 +89,7 @@ static void schedule_locked(void) {
     if (next == cur) return;
     c->current = next;
     c->switches = c->switches + 1;
+    if (cur->proc || next->proc) proc_switch(cur, next);
     cpu_switch(&cur->ctx, &next->ctx);
 }
 
@@ -123,16 +125,25 @@ static struct thread *new_thread(const char *name, int (*fn)(void *), void *arg,
     return t;
 }
 
-struct thread *thread_create(const char *name, int (*fn)(void *), void *arg, int cpu) {
+struct thread *thread_create_proc(const char *name, int (*fn)(void *), void *arg, int cpu,
+                                  struct process *proc) {
     if (!sched_running() || !fn) return 0;
     if (cpu != THREAD_ANY_CPU && (cpu < 0 || cpu >= MAX_CPUS || !cpu_by_id((unsigned)cpu)->online))
         return 0;
     struct thread *t = new_thread(name, fn, arg, cpu);
     if (!t) return 0;
+    if (proc) {
+        t->proc = proc;
+        t->ctx.sp = (uintptr_t)THREAD_USER_FRAME(t);   /* kernel code stays below the EL0 frame */
+    }
     uint64_t f = spin_lock_irqsave(&sched_lock);
     make_ready(t);
     spin_unlock_irqrestore(&sched_lock, f);
     return t;
+}
+
+struct thread *thread_create(const char *name, int (*fn)(void *), void *arg, int cpu) {
+    return thread_create_proc(name, fn, arg, cpu, 0);
 }
 
 void thread_exit(int code) {

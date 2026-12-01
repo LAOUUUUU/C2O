@@ -1,0 +1,48 @@
+/* Checked access to user memory (uaccess.h). Our own code. */
+#include "c2o_abi.h"
+#include "uaccess.h"
+
+#ifdef C2O_KERNEL
+#include "kernel.h"
+#else
+#include <string.h>
+#endif
+
+#define PAGE 0x1000ull
+
+int uaccess_check(const struct pgtable *pt, uint64_t addr, uint64_t len, int write) {
+    if (!len) return 0;
+    if (addr >= USER_TOP || len > USER_TOP - addr) return -1;   /* low half only, no wrap */
+    for (uint64_t page = addr & ~(PAGE - 1); page < addr + len; page += PAGE) {
+        uint64_t pa, fl;
+        if (pt_translate(pt, page, &pa, &fl) || !(fl & PT_U) || (write && !(fl & PT_W))) return -1;
+    }
+    return 0;
+}
+
+/* Copy len bytes between kernel memory and user memory at uaddr, a page at
+ * a time through the kernel's view of each physical page. */
+static int copy(const struct pgtable *pt, uint64_t uaddr, void *kbuf, uint64_t len, int to_user) {
+    if (uaccess_check(pt, uaddr, len, to_user)) return -1;
+    uint8_t *k = kbuf;
+    while (len) {
+        uint64_t pa, fl, n = PAGE - (uaddr & (PAGE - 1));
+        if (n > len) n = len;
+        if (pt_translate(pt, uaddr, &pa, &fl)) return -1;
+        uint8_t *u = (uint8_t *)(uintptr_t)(pa + pt->va_offset);
+        if (to_user) memcpy(u, k, n);
+        else memcpy(k, u, n);
+        uaddr += n;
+        k += n;
+        len -= n;
+    }
+    return 0;
+}
+
+int copy_from_user(const struct pgtable *pt, void *dst, uint64_t src, uint64_t len) {
+    return copy(pt, src, dst, len, 0);
+}
+
+int copy_to_user(const struct pgtable *pt, uint64_t dst, const void *src, uint64_t len) {
+    return copy(pt, dst, (void *)(uintptr_t)src, len, 1);
+}

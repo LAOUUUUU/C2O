@@ -9,6 +9,7 @@
 #include "memory.h"
 #include "vm.h"
 #include "psci.h"
+#include "process.h"
 #include "sysreg.h"
 #include "timer.h"
 
@@ -91,6 +92,15 @@ static void run_test_hooks(const struct fdt *f) {
         memcpy(want + n, sched_tests[i], m + 1);
         if (contains(args, len, want)) ktest_sched(sched_tests[i]);
     }
+    static const char *const user_tests[] = { "user-hello", "user-syscalls", "user-gate", "user-fault",
+                                              "user-badptr", "user-fp", "user-two", "user-pers",
+                                              "user-repeat", "user-preempt", "user-all" };
+    for (unsigned i = 0; i < sizeof user_tests / sizeof user_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(user_tests[i]);
+        memcpy(want + n, user_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_user(user_tests[i]);
+    }
     if (contains(args, len, "c2o.test=uart-irq")) {
         uint64_t start = counter_now(), limit = counter_freq() * 5;
         int c = -1;
@@ -160,6 +170,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     sched_init();
     kprintf("c2o: sched: on (%d ms slices)\n", SCHED_SLICE_TICKS * 1000 / TIMER_HZ);
     smp_start(&boot_fdt);
+    process_init();
 
     run_test_hooks(&boot_fdt);
 

@@ -31,6 +31,7 @@ run_case() {  # name, machine options, smp, expected lines...
     if ! grep -qF -- "$want" "$log"; then echo "FAIL $name: missing \"$want\""; ok=0; fi
   done
   if [ $EXPECT_FAULT = 0 ] && grep -qE "PANIC|EXCEPTION" "$log"; then echo "FAIL $name: kernel reported a problem"; ok=0; fi
+  if grep -q "c2o: user: .*FAIL" "$log"; then echo "FAIL $name: a user program failed a check"; ok=0; fi
   if [ $ok = 1 ]; then echo "ok   $name"; else fails=$((fails + 1)); sed 's/^/     | /' "$log"; fi
 }
 
@@ -182,6 +183,100 @@ run_case uart-irq "virt,gic-version=3" 1 \
   "c2o: test: uart interrupt got 'x'" \
   "c2o: powering off"
 APPEND="" INPUT=""
+
+# User processes (K5): EL0 programs loaded from ELF through the binfmt
+# registry, native system calls, personalities. A process that faults or
+# uses another ABI's gate is killed and reported; the kernel and the other
+# processes carry on, and every page comes back.
+APPEND="c2o.test=user-hello"
+run_case user-hello "virt,gic-version=3" 4 \
+  "c2o: proc: formats elf; personalities c2o (svc #0xc2), test (svc #0x7e)" \
+  "c2o: user: hello from EL0, pid 1" \
+  "c2o: test: user hello exit 0" \
+  "c2o: test: user-hello: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-syscalls"
+run_case user-syscalls "virt,gic-version=3" 4 \
+  "c2o: user: syscalls: write" \
+  "c2o: user: syscalls: stderr" \
+  "c2o: user: syscalls ok" \
+  "c2o: test: user syscalls ok" \
+  "c2o: test: user-syscalls: all pages back (orphans reaped)" \
+  "c2o: powering off"
+APPEND="c2o.test=user-gate"
+run_case user-gate "virt,gic-version=3" 4 \
+  "killed: svc #0x80 is not the gate of its personality 'c2o' (svc #0xc2)" \
+  "killed: svc #0x0 is not the gate of its personality 'c2o'" \
+  "killed: svc #0x7e is not the gate of its personality 'c2o'" \
+  "c2o: test: wrong gates killed only their processes" \
+  "c2o: test: user-gate: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-fault"
+run_case user-fault "virt,gic-version=3" 4 \
+  "killed: data abort (read" \
+  "address 0x0000000000000000" \
+  "killed: data abort (write" \
+  "killed: instruction abort (fetch" \
+  "address 0xffff000040200000" \
+  "killed: undefined instruction" \
+  "killed: BRK instruction" \
+  "killed: system register access" \
+  "address 0x00007fffffeef" \
+  "(stack overflow)" \
+  "c2o: test: 10 user faults killed only their processes" \
+  "c2o: test: user-fault: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-badptr"
+run_case user-badptr "virt,gic-version=3" 4 \
+  "c2o: user: bad pointers refused" \
+  "c2o: test: user bad pointers refused" \
+  "c2o: test: user-badptr: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-fp"
+run_case user-fp "virt,gic-version=3" 4 \
+  "c2o: user: fp ok (seed 1)" \
+  "c2o: user: fp ok (seed 3)" \
+  "c2o: test: fp state kept across switches (3 processes)" \
+  "c2o: powering off"
+run_case user-fp-1cpu "virt,gic-version=3" 1 \
+  "c2o: user: fp ok (seed 2)" \
+  "c2o: test: fp state kept across switches (3 processes)" \
+  "c2o: test: user-fp: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-two"
+run_case user-two "virt,gic-version=3" 4 \
+  "c2o: test: 2 processes ran at once (cpus" \
+  "c2o: test: user-two: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-pers"
+run_case user-pers "virt,gic-version=3" 4 \
+  "c2o: user: hello from the test personality" \
+  "c2o: user: hello from EL0" \
+  "killed: svc #0xc2 is not the gate of its personality 'test' (svc #0x7e)" \
+  "killed: svc #0x7e is not the gate of its personality 'c2o'" \
+  "c2o: test: two personalities side by side" \
+  "c2o: powering off"
+APPEND="c2o.test=user-repeat"
+run_case user-repeat "virt,gic-version=3" 4 \
+  "c2o: test: 30 processes in a row" \
+  "c2o: test: user-repeat: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-preempt"
+run_case user-preempt-1cpu "virt,gic-version=3" 1 \
+  "c2o: test: a busy process was preempted" \
+  "c2o: test: user-preempt: all pages back" \
+  "c2o: powering off"
+# Everything at once from EL2, and on -cpu max (SVE, PAuth, ...).
+APPEND="c2o.test=user-all"
+run_case user-all-el2 "virt,gic-version=3,virtualization=on" 4 \
+  "c2o: test: user-all ok" \
+  "c2o: powering off (psci smc)"
+CPU=max
+run_case user-all-max "virt,gic-version=3" 2 \
+  "c2o: test: user-all ok" \
+  "c2o: powering off"
+CPU=cortex-a76
+APPEND=""
 
 # A tiny machine: the allocator and its self-test must cope without a free
 # 4 MiB block.

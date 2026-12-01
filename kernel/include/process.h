@@ -1,0 +1,68 @@
+/* User processes (K5): one thread each, their own TTBR0 tables tagged with
+ * an ASID (the kernel half is shared), a personality chosen at exec, and
+ * FP/SIMD state saved at every switch. */
+#ifndef C2O_PROCESS_H
+#define C2O_PROCESS_H
+#include <stdint.h>
+#include "pgtable.h"
+
+struct personality;
+struct thread;
+struct trap_frame;
+
+#define PROC_MAX 64
+#define PROC_NAME_MAX 16
+
+enum proc_state { P_FREE = 0, P_NEW, P_LIVE, P_ZOMBIE };
+
+struct fpstate {
+    uint64_t v[64];            /* q0-q31 */
+    uint64_t fpcr, fpsr;
+} __attribute__((aligned(16)));
+
+struct process {
+    struct fpstate fp;         /* fpsimd.S: q0-q31 at 0, fpcr 512, fpsr 520 */
+    int pid;
+    volatile int state;        /* enum proc_state, under proc_lock */
+    struct process *parent;    /* 0: the kernel */
+    int waited;                /* someone is waiting for it */
+    struct thread *thread;
+    struct pgtable pt;         /* TTBR0 tables */
+    uint16_t asid;
+    const struct personality *pers;
+    uint64_t entry, arg, tpidr;
+    char name[PROC_NAME_MAX];
+};
+
+/* One embedded program image (user_programs.c). */
+struct uprog { const char *name; const uint8_t *start, *end; };
+const struct uprog *uprog_find(const char *name);
+
+/* Register the built-in formats and personalities. */
+void process_init(void);
+/* Start a program by name with arg in its x0; parent 0 = the kernel.
+ * Returns the pid, or a negative C2O_E* error. */
+int process_spawn(const char *name, uint64_t arg, struct process *parent);
+/* Wait for a child of the caller's process (or of the kernel, from a
+ * kernel thread) to end and free it. Returns pid, or C2O_ECHILD. */
+int process_wait(int pid, int *status);
+/* Wait for every process whose parent is the kernel (orphans included);
+ * returns how many. */
+int process_reap_kernel_children(void);
+__attribute__((noreturn)) void process_exit(int code);
+/* Kill the current process for a fault taken in it (report already printed). */
+__attribute__((noreturn)) void process_kill(int status);
+struct process *process_current(void);   /* 0 in a kernel thread */
+int process_count(void);                 /* slots in use */
+int process_alive(int pid);              /* started and not yet ended */
+
+/* From the scheduler, lock held: switch FP/SIMD, TPIDR_EL0 and TTBR0. */
+void proc_switch(struct thread *prev, struct thread *next);
+
+/* EL0 traps (trap.c). */
+void syscall_entry(struct trap_frame *f);
+__attribute__((noreturn)) void user_fault(struct trap_frame *f, uint64_t vector);
+
+void fpsimd_save(struct fpstate *s);
+void fpsimd_load(const struct fpstate *s);
+#endif

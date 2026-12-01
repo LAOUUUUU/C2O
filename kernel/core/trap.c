@@ -3,6 +3,7 @@
 #include "irq.h"
 #include "kernel.h"
 #include "percpu.h"
+#include "process.h"
 #include "thread.h"
 #include "trap.h"
 
@@ -53,6 +54,17 @@ static __attribute__((noreturn)) void report(struct trap_frame *f, uint64_t vect
 
 void trap_entry(struct trap_frame *f, uint64_t vector) {
     uint64_t kind = vector & 3, src = vector >> 2;
+    if (src >= 2) {                       /* from EL0: a user process */
+        if (src == 2 && kind == 1) {
+            irq_handle();
+        } else if (src == 2 && kind == 0 && (f->esr >> 26) == EC_SVC64) {
+            syscall_entry(f);
+        } else {
+            user_fault(f, vector);        /* kills the process, never the kernel */
+        }
+        sched_irq_exit();                 /* a switch that came due runs before EL0 does */
+        return;
+    }
     if (src == 1 && kind == 1) {          /* IRQ while in the kernel */
         irq_handle();
         sched_irq_exit();                 /* may switch threads; we return later */

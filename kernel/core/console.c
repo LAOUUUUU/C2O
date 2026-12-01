@@ -67,6 +67,14 @@ int kprintf(const char *fmt, ...) {
     return n;
 }
 
+/* Raw bytes (user programs' output), kept together like one kprintf. */
+void console_write(const char *s, size_t n) {
+    if (panicking >= 0) return;
+    uint64_t f = spin_lock_irqsave(&out_lock);
+    for (size_t i = 0; i < n; i++) sink(0, s[i]);
+    spin_unlock_irqrestore(&out_lock, f);
+}
+
 static __attribute__((noreturn)) void halt(void) {
     for (;;) __asm__ volatile("msr daifset, #0xf\n wfe");
 }

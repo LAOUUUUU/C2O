@@ -22,13 +22,24 @@ HOSTFLAGS  := -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-
 
 B := build
 
-KSRC_S   := $(wildcard kernel/arch/arm64/*.S)
+KSRC_S   := $(wildcard kernel/arch/arm64/*.S kernel/core/*.S)
 KSRC_C   := $(wildcard kernel/core/*.c kernel/mm/*.c kernel/lib/*.c)
 KSRC_CXX := $(wildcard kernel/drivers/*.cpp)
 KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 
 HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/host/test_pgtable \
-              $(B)/host/test_sync $(B)/host/test_runq
+              $(B)/host/test_sync $(B)/host/test_runq $(B)/host/test_elf $(B)/host/test_uaccess
+
+# User programs (K5): freestanding static ELF64, our own sources, embedded
+# in the kernel image (kernel/core/user_blobs.S) until K6 brings a RAM disk.
+# They may use FP/SIMD (the kernel saves it per thread).
+UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmodel=small \
+          -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
+UPROGS := hello syscalls gate fault badptr fp spin tpers hog
+UELFS  := $(UPROGS:%=$(B)/user/%.elf)
+ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o
+UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
+ULD    := $(LD) -T user/user.ld -nostdlib -static -z max-page-size=4096 --strip-all
 
 .PHONY: all test test-host test-boot clean
 all: $(B)/c2o.img
@@ -42,6 +53,21 @@ $(B)/%.o: %.c
 $(B)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS_K) -c $< -o $@
+
+$(B)/user/%.o: user/%.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(UFLAGS) -c $< -o $@
+$(B)/user/%.o: user/%.S Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(UFLAGS) -c $< -o $@
+$(B)/user/fp.elf: $(B)/user/fp.o $(B)/user/fp_asm.o $(ULIB) user/user.ld
+	$(ULD) -o $@ $(filter %.o,$^)
+$(B)/user/tpers.elf: $(B)/user/tpers.o $(UTLIB) user/user.ld
+	$(ULD) -o $@ $(filter %.o,$^)
+$(B)/user/%.elf: $(B)/user/%.o $(ULIB) user/user.ld
+	$(ULD) -o $@ $(filter %.o,$^)
+# The kernel embeds the programs with .incbin.
+$(B)/kernel/core/user_blobs.o: $(UELFS)
 
 $(B)/c2o.elf: $(KOBJ) kernel/arch/arm64/linker.ld
 	$(LD) -T kernel/arch/arm64/linker.ld -nostdlib -o $@ $(KOBJ)
@@ -70,6 +96,12 @@ $(B)/host/test_sync: tests/host/test_sync.c kernel/core/lockrank.c
 $(B)/host/test_runq: tests/host/test_runq.c kernel/core/runq.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+$(B)/host/test_elf: tests/host/test_elf.c kernel/core/elf.c kernel/core/binfmt.c kernel/core/personality.c $(B)/user/hello.elf
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) -DHELLO_ELF='"$(B)/user/hello.elf"' $(filter %.c,$^) -o $@
+$(B)/host/test_uaccess: tests/host/test_uaccess.c kernel/mm/uaccess.c kernel/mm/pgtable.c kernel/mm/pmm.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
 $(B)/host/virt.dtb:
 	@mkdir -p $(dir $@)
 	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic >/dev/null
@@ -88,4 +120,4 @@ clean:
 # Flags live here: a change must rebuild everything.
 $(KOBJ): Makefile
 
--include $(KOBJ:.o=.d)
+-include $(KOBJ:.o=.d) $(wildcard $(B)/user/*.d $(B)/user/lib/*.d)
