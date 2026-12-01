@@ -73,3 +73,17 @@ real hardware.
   must print their reports; `trap-frame` and `uart-irq` (a byte typed into
   QEMU's serial input must arrive by interrupt) must pass and power off.
 - Test hooks on the kernel command line: `c2o.test=brk|udf|abort|frame|uart-irq`.
+
+## Per CPU (K4)
+- The GIC driver's `cpu_init` (redistributor found by affinity, woken,
+  SGIs/PPIs set up, ICC registers) runs on every CPU; `struct cpu` keeps
+  each CPU's redistributor. `irq_cpu_init` on a starting CPU also enables
+  every SGI/PPI handler registered so far there. `enable` accepts SGIs now
+  (their trigger bits are read-only). `send_sgi` writes ICC_SGI1R_EL1 after
+  a `dsb ish` (`gic_sgi.h` builds the value, host-tested).
+- SGI 1 = wake (look at the run queue), SGI 2 = stop (panic elsewhere).
+- Every CPU runs its own virtual timer at 100 Hz (`timer_cpu_init`); the
+  deadline and interrupt count are per CPU, `timer_ticks()` is counted by
+  CPU 0. The tick calls `sched_tick`; the IRQ path ends in
+  `sched_irq_exit`, which may switch threads.
+- See [smp.md](smp.md).

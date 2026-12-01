@@ -8,6 +8,8 @@
 - [modules/boot.md](modules/boot.md): boot path, files, tests (K1)
 - [modules/interrupts.md](modules/interrupts.md): exceptions, GICv3, timer, console input (K2)
 - [modules/memory.md](modules/memory.md): page allocator, page tables, MMU (K3a, K3b)
+- [modules/smp.md](modules/smp.md): threads, scheduler, spinlocks, SMP, exception stacks (K4)
+- [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP
 - [decisions/002](decisions/002-kernel-address-space.md): kernel address space, MMU bring-up
 - [decisions/001](decisions/001-toolchain-boot-and-drivers.md): toolchain, Image format, driver model
 - Research: [../research/](../research/)

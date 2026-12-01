@@ -48,8 +48,10 @@ temporary mappings, and keeps the low half free for user space.
 ## Limits
 - The device tree and kernel must sit in RAM between 1 and 2 GiB at boot
   (true for QEMU virt and UTM).
-- Exceptions use the same boot stack, so overflowing into the guard page
-  faults again inside the handler (per-CPU exception stacks come with K4).
-- TLB maintenance is local (`vmalle1`); K4 needs inner-shareable versions.
+- (Fixed in K4, decision 003: stack overflows are caught at vector entry
+  and reported from a per-CPU exception stack; the boot guard is 16 KiB;
+  thread stacks live at `STACK_VBASE` = `0xffff700000000000`, so RAM above
+  112 TiB physical isn't linearly mapped; freeing stack pages uses
+  inner-shareable TLB invalidation.)
 - Before `vm_init`, low addresses still go through the boot tables, so a
   null access that early doesn't fault.
