@@ -400,6 +400,8 @@ static void test_check(void) {
     CI(ci.seg[1].offset = 0xff8, EXEC_IMG_EFILE, 0, 1);
     CI(ci.seg[1].offset = ~0ull, EXEC_IMG_EFILE, 0, 1);
     CI(ci.seg[1].flags = SEG_R | SEG_W | SEG_X, EXEC_IMG_EWX, 0, 1);
+    CI((ci.seg[1].flags = SEG_R | SEG_W | SEG_X, ci.seg[1].maxflags = 0), EXEC_IMG_EWX, 0, 1);   /* no maxflags */
+    CI((ci.seg[0].flags = SEG_W | SEG_X), EXEC_IMG_EWX, 0, 1);
     CI(ci.seg[1].flags = 0, EXEC_IMG_EWX, 0, 1);
     CI(ci.seg[1].flags = 16 | SEG_R, EXEC_IMG_EWX, 0, 1);
     CI(ci.seg[1].maxflags = SEG_R, EXEC_IMG_EWX, 0, 1);       /* flags beyond maxflags */
