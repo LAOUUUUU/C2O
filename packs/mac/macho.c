@@ -160,6 +160,10 @@ static int fat_slice(const uint8_t *f, size_t len, uint64_t *base, uint64_t *siz
     }
     if (found < 0)
         return arm64e ? -MACHO_E_ARM64E : other_arm ? -MACHO_E_SUBTYPE : intel ? -MACHO_E_INTEL : -MACHO_E_NO_ARM64;
+    /* Its segments' file offsets are 16 KiB aligned within the slice; the
+     * slice itself must be too, so they stay aligned in the file (file
+     * mappings later). lipo writes 2^14 for arm64. */
+    if (e[found].off % MACHO_PAGE) return -MACHO_E_FAT_ALIGN;
     *base = e[found].off;
     *size = e[found].size;
     return 0;

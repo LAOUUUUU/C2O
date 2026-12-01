@@ -21,6 +21,7 @@ static arm64 hello.S hello
 static arm64 errors.S errors
 static arm64 unknown.S unknown
 static arm64 gate.S gate
+static arm64 fault.S fault
 static x86_64 intel.S intel
 static arm64e hello.S hello-arm64e
 

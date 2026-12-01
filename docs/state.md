@@ -182,6 +182,30 @@
   window's own page zeroing: `mod_link` zeroes every region it uses). See docs/modules/modules-packs.md and
   decision 006.
 
+- **M1, Mac track** (2026-12-01, branch `claude/mac-m1`): the `mac` support
+  pack. Its kernel module registers the Mach-O format and the Darwin
+  personality (`svc #0x80`, x16) through K7's registries, with no new kernel
+  code: a pure, strict Mach-O parser (static arm64 `LC_UNIXTHREAD`, thin or
+  fat; 16 KiB segments; `__PAGEZERO` a reservation; every refusal named),
+  and a Darwin call layer decoded as XNU does (low 32 bits signed, BSD
+  number in the low 16, 0 indirect; carry + positive errno, x1 = 0) with
+  exit, write, getpid; unknown calls kill (-130), unknown Mach traps return
+  `KERN_INVALID_ARGUMENT`. Fixtures built with Apple `ld -static` from our
+  own sources and committed. Host: `test_macho` (1,044 checks + 300,000
+  mutated files under ASan/UBSan, accepted images re-checked) and
+  `test_macho_darwin` (200,000 random frames); `macho_oracle.py` agreed with
+  llvm-objdump on 3,000 accepted mutants (it found that obsolete commands
+  were skipped, now refused). Boot: 10 cases (`make test-mac-boot`) green,
+  and 47 boots under HVF on the M3 (EL1, EL2, -cpu host); the existing 60
+  cases still pass. Sonnet (high) review: no critical findings; fixed: the
+  arm64 slice must start on 16 KiB, tests for slice bounds, the entry's
+  last byte, signature ends, `__TEXT` readable, command sizes that add up
+  but aren't multiples of 8, a file ending right after its commands; header
+  dependencies of the module; the boot cases fail on K7's "exit left"
+  (module forgot to unregister); mutate.py refuses a live checkout and
+  reports boot mutants that don't build; new `mac-faults` case. Mutation
+  checks: 67, all caught. See docs/modules/mac-darwin.md, decision 008.
+
 ## In progress
 - Nothing.
 - dev also holds the website session's commits, which Lao hasn't cleared for
@@ -203,6 +227,12 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- M1: the module writes PSTATE.C into the saved SPSR itself and kills with
+  the proposed -130 until k8 adds a result hook and `C2O_STATUS_BADSYS`;
+  the mac pack is in the initfs only with `C2O_MAC_PACK=1` until the `el1`
+  case stops pinning the entry count; `tools/mac/boot.sh` borrows
+  `run_case` from run.sh until run.sh sources `tests/boot/cases.d`; the
+  Mac boot cases can't check that every page comes back.
 - K7: modules import kernel functions only (no module-to-module exports,
   no kernel data); veneers have no BTI landing pad (BTI is off
   kernel-wide); module pages keep a RW alias in the linear map (W^X per

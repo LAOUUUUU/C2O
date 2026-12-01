@@ -104,13 +104,20 @@ static size_t find_seg(const uint8_t *m, const char *name) {
 /* ---- a writer for shapes Apple's ld doesn't make ---- */
 struct wseg { const char *name; uint64_t vmaddr, vmsize, fileoff, filesize; uint32_t prot; };
 
-static struct blob write_macho(const struct wseg *s, int n, uint64_t pc) {
-    uint32_t sizeofcmds = (uint32_t)(72 * n + 288);
+static struct blob write_macho3(const struct wseg *s, int n, uint64_t pc, int threads, const uint32_t *extra, int nextra);
+static struct blob write_macho(const struct wseg *s, int n, uint64_t pc) { return write_macho3(s, n, pc, 1, 0, 0); }
+static struct blob write_macho2(const struct wseg *s, int n, uint64_t pc, int threads) {
+    return write_macho3(s, n, pc, threads, 0, 0);
+}
+/* extra: sizes of unknown commands (0x7f) put after the thread(s) */
+static struct blob write_macho3(const struct wseg *s, int n, uint64_t pc, int threads, const uint32_t *extra, int nextra) {
+    uint32_t sizeofcmds = (uint32_t)(72 * n + 288 * threads);
+    for (int i = 0; i < nextra; i++) sizeofcmds += extra[i];
     uint64_t end = 0;
     for (int i = 0; i < n; i++) if (s[i].fileoff + s[i].filesize > end) end = s[i].fileoff + s[i].filesize;
     struct blob b = { calloc(1, end), end };
     wr32(b.p, MH_MAGIC_64); wr32(b.p + 4, CPU_TYPE_ARM64); wr32(b.p + 8, 0); wr32(b.p + 12, MH_EXECUTE);
-    wr32(b.p + 16, (uint32_t)n + 1); wr32(b.p + 20, sizeofcmds); wr32(b.p + 24, 1);
+    wr32(b.p + 16, (uint32_t)(n + threads + nextra)); wr32(b.p + 20, sizeofcmds); wr32(b.p + 24, 1);
     uint8_t *c = b.p + 32;
     for (int i = 0; i < n; i++, c += 72) {
         wr32(c, LC_SEGMENT_64); wr32(c + 4, 72);
@@ -119,8 +126,15 @@ static struct blob write_macho(const struct wseg *s, int n, uint64_t pc) {
         wr64(c + S_FILEOFF, s[i].fileoff); wr64(c + S_FILESIZE, s[i].filesize);
         wr32(c + S_MAXPROT, s[i].prot); wr32(c + S_INITPROT, s[i].prot);
     }
-    wr32(c, LC_UNIXTHREAD); wr32(c + 4, 288); wr32(c + 8, 6); wr32(c + 12, 68);
-    wr64(c + T_PC, pc);
+    for (int t = 0; t < threads; t++, c += 288) {
+        wr32(c, LC_UNIXTHREAD); wr32(c + 4, 288); wr32(c + 8, 6); wr32(c + 12, 68);
+        wr64(c + T_PC, pc + 4 * (uint64_t)t);
+    }
+    for (int i = 0; i < nextra; i++) {
+        wr32(c, 0x7f);
+        wr32(c + 4, extra[i]);
+        c += extra[i];
+    }
     return b;
 }
 
@@ -273,6 +287,9 @@ static void test_commands(void) {
     c = dup_blob(h); wr32(c.p + 16, rd32(c.p + 16) - 1); CHECK(err(c) == -MACHO_E_CMDSIZE);
     c = dup_blob(h); wr32(c.p + 16, 0); CHECK(err(c) == -MACHO_E_CMDSIZE);
     c = dup_blob(h); wr32(c.p + 20, rd32(c.p + 20) - 8); CHECK(err(c) == -MACHO_E_CMDSIZE);
+    /* A file that ends right after its commands, claiming one command too
+     * many: the header of the missing one would be past the end. */
+    c = dup_blob(h); wr32(c.p + 16, rd32(c.p + 16) + 1); c.n = 32 + rd32(c.p + 20); CHECK(err(c) == -MACHO_E_CMDSIZE);
     c = dup_blob(h); wr32(c.p + uuid + 4, 0); CHECK(err(c) == -MACHO_E_CMDSIZE);
     c = dup_blob(h); wr32(c.p + uuid + 4, 20); CHECK(err(c) == -MACHO_E_CMDSIZE);  /* not a multiple of 8 */
     c = dup_blob(h); wr32(c.p + uuid + 4, 4); CHECK(err(c) == -MACHO_E_CMDSIZE);
@@ -334,8 +351,13 @@ static void test_commands(void) {
     c = dup_blob(h); wr64(c.p + th + T_PC, rd64(c.p + le + S_VMADDR)); CHECK(err(c) == -MACHO_E_ENTRY);
     c = dup_blob(h); wr64(c.p + th + T_PC, rd64(c.p + th + T_PC) + 2); CHECK(err(c) == -MACHO_E_ENTRY);
     c = dup_blob(h); wr64(c.p + th + T_PC, 0); CHECK(err(c) == -MACHO_E_ENTRY);
+    c = dup_blob(h); wr64(c.p + th + T_PC, rd64(c.p + text + S_VMADDR) + rd64(c.p + text + S_VMSIZE));
+    CHECK(err(c) == -MACHO_E_ENTRY);              /* one past __TEXT: __DATA, not executable */
+    c = dup_blob(h); wr64(c.p + th + T_PC, rd64(c.p + text + S_VMADDR) + rd64(c.p + text + S_VMSIZE) - 4);
+    CHECK(err(c) == 0);                           /* __TEXT's last instruction */
     c = dup_blob(h); wr64(c.p + th + T_PC, ~0ull); CHECK(err(c) == -MACHO_E_ENTRY);
     c = dup_blob(h); wr32(c.p + text + S_INITPROT, 1); CHECK(err(c) == -MACHO_E_ENTRY);  /* text not executable */
+    c = dup_blob(h); wr32(c.p + text + S_INITPROT, 4); wr32(c.p + text + S_MAXPROT, 4); CHECK(err(c) == -MACHO_E_TEXT);
     /* Other registers in the thread state are ignored. */
     c = dup_blob(h); wr64(c.p + th + 16, 0x1234); wr64(c.p + th + 16 + 31 * 8, 0x5678); CHECK(err(c) == 0);
     free(h.p);
@@ -379,6 +401,8 @@ static void test_segments(void) {
     c = dup_blob(h); wr32(c.p + data + S_FLAGS, 0x10); CHECK(err(c) == 0);         /* SG_READ_ONLY is fine */
     c = dup_blob(h); wr32(c.p + data + S_NSECTS, 3); CHECK(err(c) == -MACHO_E_SEGSIZE);
     c = dup_blob(h); wr32(c.p + data + S_NSECTS, 0x40000000); CHECK(err(c) == -MACHO_E_SEGSIZE);  /* 80 * n wraps */
+    /* 72 + 80 * n equal to the real cmdsize modulo 2^32: only 64-bit arithmetic sees it */
+    c = dup_blob(h); wr32(c.p + data + S_NSECTS, rd32(h.p + data + S_NSECTS) + 0x10000000u); CHECK(err(c) == -MACHO_E_SEGSIZE);
     c = dup_blob(h); wr64(c.p + text + S_FILEOFF, 0x4000); CHECK(err(c) == -MACHO_E_TEXT);
     c = dup_blob(h); wr64(c.p + text + S_FILESIZE, 0x100); CHECK(err(c) == -MACHO_E_TEXT);  /* misses the commands */
     c = dup_blob(h); memcpy(c.p + text + 8, "__TEXX", 6); CHECK(err(c) == -MACHO_E_TEXT);
@@ -397,6 +421,23 @@ static void test_segments(void) {
         c = write_macho(s, n, 0x100000000ull + 0x1000);
         CHECK(err(c) == (n <= EXEC_MAX_SEGS ? 0 : -MACHO_E_SEG_COUNT));
     }
+    /* Two LC_UNIXTHREADs: which entry? Refused. */
+    c = write_macho2(s, 2, 0x100000000ull + 0x1000, 2);
+    CHECK(err(c) == -MACHO_E_CMD_DUP);
+    /* A mapped segment below USER_MIN (the null guard) is refused; a
+     * reservation there is what __PAGEZERO is. */
+    struct wseg low[2] = { { "__TEXT", 0x100000000ull, 0x4000, 0, 0x4000, 5 }, { "__LOW", 0x4000, 0x4000, 0x4000, 0, 1 } };
+    c = write_macho(low, 2, 0x100001000ull);
+    CHECK(err(c) == -MACHO_E_SEG_RANGE);
+    low[1].prot = 0;
+    c = write_macho(low, 2, 0x100001000ull);
+    CHECK(err(c) == 0);
+    /* Command sizes must each be a multiple of 8, even when they add up. */
+    static const uint32_t odd[] = { 12, 12 }, even[] = { 16, 8 };
+    c = write_macho3(low, 1, 0x100001000ull, 1, odd, 2);
+    CHECK(err(c) == -MACHO_E_CMDSIZE);
+    c = write_macho3(low, 1, 0x100001000ull, 1, even, 2);
+    CHECK(err(c) == 0);
     free(h.p);
 }
 
@@ -408,6 +449,11 @@ static void test_signature(void) {
     uint32_t off = rd32(h.p + sig + 8), size = rd32(h.p + sig + 12);
     c = dup_blob(h); wr32(c.p + sig + 8, (uint32_t)rd64(h.p + le + S_FILEOFF) - 16); CHECK(err(c) == -MACHO_E_SIGNATURE);
     c = dup_blob(h); wr32(c.p + sig + 12, size + 1); CHECK(err(c) == -MACHO_E_SIGNATURE);
+    /* __LINKEDIT shorter than the signature, the file not: still refused. */
+    c = dup_blob(h); wr64(c.p + le + S_FILESIZE, rd64(h.p + le + S_FILESIZE) - 16); CHECK(err(c) == -MACHO_E_SIGNATURE);
+    /* __LINKEDIT and the signature both claiming bytes past the end of the file. */
+    c = dup_blob(h); wr64(c.p + le + S_FILESIZE, rd64(h.p + le + S_FILESIZE) + 16);
+    wr32(c.p + sig + 12, size + 16); CHECK(err(c) == -MACHO_E_SEG_FILE);
     c = dup_blob(h); wr32(c.p + sig + 8, 0xfffffff0u); CHECK(err(c) == -MACHO_E_SIGNATURE);
     c = dup_blob(h); memcpy(c.p + le + 8, "__LINKEDIX", 10); CHECK(err(c) == -MACHO_E_SIGNATURE);
     c = dup_blob(h); wr32(c.p + sig + 4, 8); CHECK(err(c) == -MACHO_E_CMDSIZE);
@@ -436,6 +482,13 @@ static void test_fat(void) {
     c = dup_blob(f); wr32(c.p + 0x4000, 0); CHECK(err(c) == -MACHO_E_FAT_HEADER);       /* slice not Mach-O */
     c = dup_blob(f); wr32(c.p + 0x1000, 0); CHECK(err(c) == -MACHO_E_FAT_HEADER);       /* even the unused slice */
     c = dup_blob(f); c.n = 8 + 20; CHECK(err(c) == -MACHO_E_FAT_TABLE);
+    /* The slice is all the arm64 code may read: one byte short is refused. */
+    c = dup_blob(f); wbe32(c.p + 28 + 12, rbe32(c.p + 28 + 12) - 1); CHECK(err(c) == -MACHO_E_SEG_FILE);
+    /* The arm64 slice must start on 16 KiB even when its entry allows less. */
+    c.n = 0x1000 + h.n; c.p = calloc(1, c.n);
+    wbe32(c.p, FAT_MAGIC); wbe32(c.p + 4, 1); wbe32(c.p + 8, CPU_TYPE_ARM64); wbe32(c.p + 16, 0x1000);
+    wbe32(c.p + 20, (uint32_t)h.n); wbe32(c.p + 24, 12); memcpy(c.p + 0x1000, h.p, h.n);
+    CHECK(err(c) == -MACHO_E_FAT_ALIGN);
     /* An error in the arm64 slice is that slice's error. */
     c = dup_blob(f); wr32(c.p + 0x4000 + 12, 6); CHECK(err(c) == -MACHO_E_FILETYPE);
 
@@ -449,6 +502,14 @@ static void test_fat(void) {
     c = write_fat(xh, 2, 1);
     CHECK(load(c, &img) == 0 && img.seg[0].offset == 0x8000);
     free(c.p);
+    /* arm64 first, another slice after it: its size still bounds it. */
+    struct blob hx[2] = { h, x };
+    c = write_fat(hx, 2, 0);
+    CHECK(load(c, &img) == 0 && img.seg[0].offset == 0x4000);
+    const char *why = "";
+    CHECK(image_ok(&img, 0x4000 + h.n, &why));     /* inside the slice, not just the file */
+    wbe32(c.p + 8 + 12, (uint32_t)h.n - 1);       /* arm64 entry one byte short */
+    CHECK(err(c) == -MACHO_E_SEG_FILE);
     struct blob sixteen[16];
     for (int i = 0; i < 16; i++) sixteen[i] = x;
     sixteen[15] = h;
