@@ -133,6 +133,13 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, pack_tests[i], m + 1);
         if (contains(args, len, want)) ktest_pack(pack_tests[i]);
     }
+    static const char *const exec_tests[] = { "user-env", "user-pie", "k8-hooks", "k8-all" };
+    for (unsigned i = 0; i < sizeof exec_tests / sizeof exec_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(exec_tests[i]);
+        memcpy(want + n, exec_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_exec(exec_tests[i]);
+    }
     static const char *const harden_tests[] = { "pan", "pauth-cpus", "pauth-ret" };
     for (unsigned i = 0; i < sizeof harden_tests / sizeof harden_tests[0]; i++) {
         char want[40] = "c2o.test=";

@@ -49,6 +49,14 @@ reasons: [decision 008](../decisions/008-pan-pauth-ranges.md); research:
   without PAuth would fault on the key write: heterogeneous systems are
   not supported). Entered at EL1 directly, the firmware or hypervisor must
   have set `SCR_EL3.APK/API` (or the EL2 equivalent); QEMU and HVF do.
+- **K8 (exec hooks, services).** Checked at the merge with dev c30d2f7:
+  `syscall_entry` restores every SPSR bit but NZCV after a dispatch, so
+  no personality can turn an EL0 return into an EL1 one (and EL0 frames
+  always get EL0's key); exec builders and `exec_push` reach user memory
+  through `uvm.c`'s linear-map copy (PAN-safe); personality hooks and
+  `thread_start` run module code built with `MODFLAGS` (pac-ret, the
+  kernel key). The K8 boot cases (`k8-all` at `-cpu max` included) pass
+  with PAN and PAuth on.
 - **x18 check.** Untouched: the vectors' stack check uses x18 only, and
   pac-ret uses x30 and SP.
 - **Reports.** EC 0x1C (FPAC) is "pointer authentication failure"; an
@@ -100,7 +108,8 @@ so the `-cpu max` cases cost no noticeable time.
   under `/cpus`, empty regions at a window's start and end, a region
   filling a window exactly; plus 20,000 randomly damaged copies under
   ASan/UBSan.
-- Boot (`tests/boot/run.sh`, at the end):
+- Boot ([tests/boot/cases.d/harden.sh](../../tests/boot/cases.d/harden.sh),
+  sourced by `run.sh` after its own cases):
   - `pan` (cortex-a76, 4 CPUs): PAN set on every CPU (pinned threads);
     a hook on the first entry from a user program's process reads its code
     with `copy_from_user`, then loads it directly: must fault with the PAN

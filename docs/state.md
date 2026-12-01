@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6 on dev; K7 merged; hardening on branch claude/kernel-harden-c7e229, not merged)
+**Updated:** 2026-12-01 (K6, K7, W0 and K8 part a on dev; hardening merged with dev on branch claude/kernel-harden-c7e229; K8 part b in progress)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -182,8 +182,73 @@
   window's own page zeroing: `mod_link` zeroes every region it uses). See docs/modules/modules-packs.md and
   decision 006.
 
-- **Hardening** (2026-12-01, branch `claude/kernel-harden-c7e229`, not
-  merged): PAN on every CPU (`SCTLR_EL1.SPAN` clear, `PSTATE.PAN` set
+- **W0** (2026-12-01, merged into dev): the first Windows-track
+  milestone ([plan](../research/windows-track/RESEARCH.md), approved by Lao
+  2026-12-01). A pure PE32+ parser for ARM64 images,
+  `packs/windows/common/pe.c`, to be shared by the Windows pack's kernel
+  module and our ntdll: probe, parse (every rule the mapper relies on:
+  machine 0xAA64, page-aligned non-overlapping sections inside the image and
+  the file, no W+X, entry in code, directories in the image), map, relocate
+  (DIR64 only, checked before applied, never its own table, 64 KiB bases),
+  imports, delay-loads, exports (forwarders, hint then binary search), TLS,
+  ARM64 `.pdata`; constant-time walkers, outputs zeroed on errors, every
+  table read re-checked; compiles with no library calls under the kernel's
+  flags and for Windows (`llvm-nm -u` check). ARM64X images parse as ARM64;
+  ARM64EC (machine 0x8664 from lld-link) and x64 are refused. A test kit in
+  `tools/win/` + `mk/win.mk` builds ARM64 PE programs and DLLs with clang
+  and lld-link and no Microsoft files (`c2o-crt0.lib`: `_tls_used`, the
+  `.CRT$XL*` brackets, `__chkstk`, a placeholder delay-load helper; import
+  libraries from `.def`). `test_pe`: hand-built images for every rule; six
+  real kit files compared line by line with `llvm-readobj` (incl.
+  Microsoft-style alignment and a DOS stub that puts the PE header past the
+  probe window; relocations found by mapping twice); million-entry tables in
+  constant time; 300,000 mutated images under ASan/UBSan with independent
+  rule checks; 20,000 rounds of random structs. Sonnet review (high): 11
+  findings fixed (default make goal, quadratic walkers, `pe_map` trusting
+  its struct, self-modifying relocations, outputs on errors, export calls
+  trusting their struct, clamped commits, empty TLS templates, tool
+  variables, link exit status, test gaps), re-check clean. Mutation checks
+  on a scratch copy: 85 mutants, 82 caught (9 after new tests); 3 survive
+  as equivalent (section page sharing, TLS start after end, the `.pdata`
+  size check: each input is refused by another check first). No kernel
+  files touched. See docs/modules/pe.md, decision 007.
+- **K8 part a** (2026-12-01, merged into dev):
+  personality services v2, asked for by the approved Mac and Windows plans.
+  Module API 2 (`MODULE_API_VERSION` 2: `exec_image`, `binfmt`, `personality`
+  changed shape; packs carry `--api 2`) and one versioned service table
+  from `c2o_services(version)`. Images: up to 64 segments, `IMG_RELOC`
+  placed at a slide, `SEG_RESERVE` guard regions, per-segment `maxflags`,
+  stack sizes, a format `fixup`; the kernel re-checks every image
+  (`exec_image_check`). ELF static PIE (`R_AARCH64_RELATIVE` only, every
+  relocation checked). Personality hooks (`pers_ops`: `exec_setup`,
+  `build_stack`, `thread_start`/`thread_exit`, `exit` called once per
+  private data), return conventions (native, carry flag), every SPSR bit but
+  NZCV restored after each dispatch, TPIDRRO_EL0 policy. Each process has
+  a region list (`struct uvm`, `kernel/mm/uvm.c`); W^X stays checked in
+  one place. Calls 23 `spawnx` and 24 `execx` (path, args, env, start-up
+  block; native programs get x2 = envp), 32-bit exit values (status still
+  `value & 0xff`), `C2O_STATUS_BADSYS`. Host: new `test_uvm`; `test_elf`
+  extended (static PIE, `exec_image_check`, `pers_ops` rules, a 300,000-input
+  fuzz). Boot: new cases `user-env`, `user-pie`, `k8-hooks` (a test module,
+  `tests/boot/packs/k8test_mod.c`, using every hook through the service
+  table), `k8-all` at 1 CPU / EL2 / `-cpu max`; each checks every page comes
+  back. Verified on the Mac (box off the tailnet): 15 host test programs,
+  test-k7, 66 boot cases. Sonnet (high) review: no critical; fixed
+  `thread_exit` for the old program on exec, an exit path that runs each hook
+  once (a hook ending the process again can't recurse), one interrupt state
+  for `thread_start`, `proc_exit`/`proc_kill` refused inside exec hooks, a
+  capped default stack commit, no negative slides, the personality name
+  checked before the lookup (new case: `k8main reenter`). Mutation checks on
+  scratch copies (`tests/boot/k8_mutate.py`): 57 mutants, 54 caught; 3
+  survive: the stack's guard range (nothing can map near it before part
+  b's mmap; part b's `vmtest` catches it), page zeroing in `uvm.c`'s first
+  version (part b's tests catch it), and the D-cache clean before new code
+  (survives under HVF too: the M3 presumably reports `CTR_EL0.IDC`, so the
+  clean isn't needed there; unverified). HVF on the M3: 9 boots (`k8-all` 3x
+  at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
+  See docs/modules/exec.md and decision 009.
+- **Hardening** (2026-12-01, branch `claude/kernel-harden-c7e229`, merged
+  with dev c30d2f7 there): PAN on every CPU (`SCTLR_EL1.SPAN` clear, `PSTATE.PAN` set
   before any C runs; user memory only through `uaccess.c`); the kernel,
   C++ drivers and modules built with `-mbranch-protection=pac-ret`, one
   kernel APIA key for all CPUs set at bring-up (SHA-512 of RNDR, the DTB's
@@ -213,15 +278,19 @@
   unbuildable mutants) were fixed. See docs/modules/hardening.md, decision 008.
 
 ## In progress
-- Nothing.
+- K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,
+  file mappings, and exec without the 4 MiB limit, on the region list part a
+  added.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- Merge K7 (branch `claude/kernel-k7-cf1986`) into `dev`: Lao's call.
+- Merge K8 part a (branch `claude/kernel-k8-1306a8`) into `dev` (coordinator).
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).
+- W1 (Windows track): an ARM64 console `.exe` runs through our ntdll; needs
+  the exec/personality hooks from K8 part a (requested in STATUS.md).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -233,6 +302,15 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- W0: `pe.c` doesn't read the load configuration, resources, debug data or
+  certificates; only lld-link images were checked against the oracle (no
+  Microsoft-linked image yet); raw data offsets must be file-aligned
+  (packers may break that); the ARM64X/ARM64EC fixtures have no load config;
+  `__chkstk` is assembled but not executed until W1.
+- K8 part a: the program file is read whole (4 MiB) and every page is
+  committed at exec (part b); placement is deterministic (no CSPRNG); one
+  thread per process, so `thread_start`/`thread_exit` run once; packs from
+  before API 2 must be rebuilt.
 - K7: modules import kernel functions only (no module-to-module exports,
   no kernel data); veneers have no BTI landing pad (BTI is off
   kernel-wide); module pages keep a RW alias in the linear map (W^X per

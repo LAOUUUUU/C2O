@@ -40,7 +40,7 @@ static void dispatch(struct trap_frame *f) {
     counter++;
 }
 
-static const struct personality sample_personality = { "sample", 0x5a, 8, dispatch };
+static const struct personality sample_personality = { "sample", 0x5a, 8, dispatch, 0 };
 
 __attribute__((noinline)) static uint64_t mix(uint64_t v) {
     return v * 0x9e3779b97f4a7c15ull ^ (v >> 29) ^ 0x0123456789abcdefull;

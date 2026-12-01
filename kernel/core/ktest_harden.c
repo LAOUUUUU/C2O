@@ -68,7 +68,7 @@ static void pan_probe(struct trap_frame *f) {
     ktest_el0_mode = EL0_OFF;
     if (!pan_on()) panic("pan: PSTATE.PAN clear on entry from EL0");
     uint32_t insn;
-    if (copy_from_user(&p->pt, &insn, f->elr, 4)) panic("pan: copy_from_user failed at %p", (void *)f->elr);
+    if (copy_from_user(&p->vm.pt, &insn, f->elr, 4)) panic("pan: copy_from_user failed at %p", (void *)f->elr);
     kprintf("c2o: test: pan: copy_from_user read the user code at %p (0x%08x)\n", (void *)f->elr, insn);
     kprintf("c2o: test: pan: now loading it directly, which must fault\n");
     uint32_t direct = *(volatile uint32_t *)(uintptr_t)f->elr;
