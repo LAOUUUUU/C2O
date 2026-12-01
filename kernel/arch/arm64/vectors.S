@@ -3,6 +3,26 @@
  * trap_entry(frame, vector), then restores everything and returns.
  * Our own code. */
 #define FRAME 288
+#define APIAKEYLO_EL1 S3_0_C2_C1_0
+#define APIAKEYHI_EL1 S3_0_C2_C1_1
+
+/* Load one of the APIA keys in pauth_state (start.S: 8 kernel, 24 EL0)
+ * if the CPU has PAuth. SCTLR_EL1.EnIA covers EL1 and EL0 alike, so EL0
+ * runs with its own key and the kernel's goes back in at every entry from
+ * EL0: a program can never sign with the kernel's key. Uses x2-x4. */
+.macro pauth_key off, sync
+    adrp    x2, pauth_state
+    add     x2, x2, :lo12:pauth_state
+    ldr     x3, [x2]
+    cbz     x3, .Lno_pauth\@
+    ldp     x3, x4, [x2, #\off]
+    msr     APIAKEYLO_EL1, x3
+    msr     APIAKEYHI_EL1, x4
+    .if \sync
+    isb                                 /* before trap_entry's first PACIASP */
+    .endif
+.Lno_pauth\@:
+.endm
 
 .section .text
 .balign 2048
@@ -87,7 +107,10 @@ overflow_common:
 
 trap_common:
     save_rest
-    mov     x0, sp
+    cmp     x1, #8                      /* from EL0: the kernel's key back in */
+    b.lo    1f
+    pauth_key 8, 1
+1:  mov     x0, sp
     bl      trap_entry
 .globl trap_return
 trap_return:
@@ -96,7 +119,10 @@ trap_return:
     msr     elr_el1, x22
     ldr     x23, [sp, #264]
     msr     spsr_el1, x23
-    ldp     x0, x1, [sp, #0]
+    tst     x23, #0xf                   /* M[3:0] = 0: back to EL0t */
+    b.ne    1f
+    pauth_key 24, 0                     /* EL0's key; the eret synchronises */
+1:  ldp     x0, x1, [sp, #0]
     ldp     x2, x3, [sp, #16]
     ldp     x4, x5, [sp, #32]
     ldp     x6, x7, [sp, #48]

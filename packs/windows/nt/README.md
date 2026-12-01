@@ -4,7 +4,7 @@ The Windows Support pack's kernel module (W1): the `pe` binary format and
 the `nt` personality, built into `build/win/nt.o` and signed into
 `windows-support.c2pack` by [mk/win.mk](../../../mk/win.mk). How it works:
 [docs/modules/nt.md](../../../docs/modules/nt.md); why:
-[decision 011](../../../docs/decisions/011-nt-personality-w1.md).
+[decision 014](../../../docs/decisions/014-nt-personality-w1.md).
 
 ## Files
 | File | What |

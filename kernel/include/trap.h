@@ -18,6 +18,7 @@ _Static_assert(sizeof(struct trap_frame) == 288, "vectors.S assumes 288");
 /* ESR_EL1 exception classes (Arm ARM D23.2.41). */
 #define EC_UNKNOWN      0x00
 #define EC_SVC64        0x15
+#define EC_FPAC         0x1c   /* a failed AUT* with FEAT_FPAC */
 #define EC_IABT_LOWER   0x20
 #define EC_IABT_SAME    0x21
 #define EC_PC_ALIGN     0x22

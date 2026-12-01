@@ -11,7 +11,12 @@
    system registers for EL1), HCRX_EL2 when present, HSTR/VTTBR zero, and
    VBAR_EL2 = a stub that answers a stray HVC with PSCI NOT_SUPPORTED. Then,
    at EL1: SP_EL1, a known SCTLR_EL1, VBAR_EL1 = `el1_vectors`, load-address
-   check, 16 KiB boot stack, `.bss` cleared.
+   check, 16 KiB boot stack, `.bss` cleared. When the CPU has PAuth the
+   drop also sets `HCR_EL2.APK`/`.API` (decision 008).
+   After the MMU is on and before `kmain`: `pauth_make_keys` (the
+   pointer-authentication keys) and `cpu_harden` (PAN on, the kernel's
+   APIA key and `SCTLR_EL1.EnIA`); `kmain` prints what is on as
+   `c2o: harden: ...`. See [hardening.md](hardening.md).
 3. `kmain` checks the DTB pointer (non-NULL, 8-byte aligned, not inside the
    kernel, at most 2 MiB), runs C++ constructors (driver registration), opens the DTB,
    starts drivers (PL011 becomes the console), prints the banner, reads

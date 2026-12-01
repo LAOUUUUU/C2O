@@ -4,7 +4,7 @@ Milestone W1 of the Windows track
 ([research/windows-track/RESEARCH.md](../../research/windows-track/RESEARCH.md)):
 ARM64 console `.exe` files built with clang and lld-link run on C2O through
 the signed Windows Support pack. See
-[decision 011](../decisions/011-nt-personality-w1.md) for the why; the PE
+[decision 014](../decisions/014-nt-personality-w1.md) for the why; the PE
 parser underneath is [pe.md](pe.md) (W0); the kernel hooks it uses are
 [exec.md](exec.md) (K8 part a).
 
@@ -34,7 +34,9 @@ files are then "not a program C2O can run" again.
    relocations to apply (not `IMAGE_FILE_RELOCS_STRIPPED`, a non-empty
    relocation directory); otherwise it runs at its own base or not at all.
    Stack size from `SizeOfStackReserve`, capped at 1 MiB, all of it
-   committed (K8 part a has no demand paging). A DLL with no entry point
+   committed (K8 part a has no demand paging). The module is built with the
+   kernel's flags (`MODFLAGS`), so with `-mbranch-protection=pac-ret` like
+   the kernel. A DLL with no entry point
    (ntdll) gets its first code section as a nominal entry for the kernel's
    check.
 2. **Fixup** (`pe_fmt_fixup`, only when the kernel placed the image
@@ -163,5 +165,3 @@ gate check.
 - Images linked above `USER_IMAGE_TOP` are refused (the kernel slides
   only upward).
 - Stack at most 1 MiB, all committed (until K8 part b).
-- The modules aren't built with harden's `-mbranch-protection` flags yet
-  (they land with the hardening merge).

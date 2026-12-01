@@ -3,7 +3,7 @@
  * PEB, TEB and process parameters (the kernel chooses where images go).
  * Pure, like pe.c (image views in and out, no allocation), so the kernel
  * module and the host tests share it. Our own code; see
- * docs/decisions/011-nt-personality-w1.md. */
+ * docs/decisions/014-nt-personality-w1.md. */
 #ifndef C2O_NT_IMAGE_H
 #define C2O_NT_IMAGE_H
 #include <stdint.h>

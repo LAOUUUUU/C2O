@@ -1,5 +1,10 @@
-/* kprintf and panic on top of whichever console driver registered. */
+/* kprintf and panic on top of whichever console driver registered. Every
+ * kprintf byte also goes into the log ring (klog.c); a panic ends with the
+ * panic QR code (panic_qr.c), printed through the raw path. */
 #include "kernel.h"
+#include "klog.h"
+#include "panic.h"
+#include "panic_payload.h"
 #include "percpu.h"
 #include "kfmt.h"
 #include "irq.h"
@@ -33,6 +38,15 @@ static void sink(void *ctx, char c) {
     out(c);
 }
 
+/* kprintf's sink: the log ring, then the console. */
+static void sink_log(void *ctx, char c) {
+    klog_putc(c);
+    sink(ctx, c);
+}
+
+/* The panic QR code's output: straight to the console, no lock, no log. */
+static void raw_out(char c) { sink(0, c); }
+
 /* One kprintf's output stays together. After a panic only the panicking
  * CPU prints, without the lock (it may have died holding it). */
 int kprintf(const char *fmt, ...) {
@@ -40,10 +54,10 @@ int kprintf(const char *fmt, ...) {
     va_start(ap, fmt);
     int n;
     if (panicking >= 0) {
-        n = (panicking == (int)this_cpu()->id) ? kvfmt(sink, 0, fmt, ap) : 0;
+        n = (panicking == (int)this_cpu()->id) ? kvfmt(sink_log, 0, fmt, ap) : 0;
     } else {
         uint64_t f = spin_lock_irqsave(&out_lock);
-        n = kvfmt(sink, 0, fmt, ap);
+        n = kvfmt(sink_log, 0, fmt, ap);
         spin_unlock_irqrestore(&out_lock, f);
     }
     va_end(ap);
@@ -67,22 +81,48 @@ static __attribute__((noreturn)) void halt(void) {
 void panic_begin(void) {
     __asm__ volatile("msr daifset, #0xf" : : : "memory");
     int me = (int)this_cpu()->id, none = -1;
-    if (!__atomic_compare_exchange_n(&panicking, &none, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) &&
-        none != me)
-        halt();
+    if (!__atomic_compare_exchange_n(&panicking, &none, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        if (none != me) halt();
+        return;                           /* again on this CPU: already done */
+    }
+    panic_qr_mark();                      /* the QR code's log ends here */
     if (sched_running()) irq_send_ipi_others(SGI_STOP);
 }
 
 void stop_this_cpu(void) { halt(); }
 
+/* c2o.test=panic-qr-locked: panic while this CPU holds the console lock,
+ * as a panic inside the console driver would. The report and its QR code
+ * must still come out (they never take the lock). */
+void console_test_panic_locked(void) {
+    (void)spin_lock_irqsave(&out_lock);
+    panic("deliberate panic while holding the console lock");
+}
+
+static char panic_msg[PANIC_MSG_MAX];   /* the panicking CPU's message, for the QR code */
+
 void panic(const char *fmt, ...) {
-    va_list ap;
+    va_list ap, ap2;
     panic_begin();
     kprintf("\nC2O PANIC: ");
     va_start(ap, fmt);
-    kvfmt(sink, 0, fmt, ap);
+    va_copy(ap2, ap);
+    kvfmt(sink_log, 0, fmt, ap);
     va_end(ap);
     kprintf("\n");
+    int n = kvsnprintf(panic_msg, sizeof panic_msg, fmt, ap2);
+    va_end(ap2);
+    if (n < 0) n = 0;
+    int cut = (size_t)n >= sizeof panic_msg;       /* the report says so (flag 2) */
+    if (cut) n = sizeof panic_msg - 1;
+    panic_qr_emit(panic_msg, (size_t)n, cut, 0, 0, raw_out);
+    halt();
+}
+
+void panic_fault(const struct trap_frame *f, uint64_t vector, const char *msg) {
+    panic_begin();
+    kprintf("\nC2O PANIC: %s\n", msg);
+    panic_qr_emit(msg, strlen(msg), 0, f, vector, raw_out);
     halt();
 }
 

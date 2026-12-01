@@ -5,7 +5,7 @@
  *
  * Gate: `svc #0x4E`, call number in x8, arguments in x0-x7 and then on the
  * caller's stack ([sp], [sp+8], ...), NTSTATUS back in x0. The module
- * refuses an SVC that doesn't come from ntdll's text (decision 011).
+ * refuses an SVC that doesn't come from ntdll's text (decision 014).
  * NTSTATUS values are from [MS-ERREF] 2.3.1. Our own code. */
 #ifndef C2O_NTCALL_H
 #define C2O_NTCALL_H
