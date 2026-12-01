@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6 on dev; K7 parts 1 and 2 on branch claude/kernel-k7-cf1986, not merged; K8 part a on branch claude/kernel-k8-1306a8, not merged)
+**Updated:** 2026-12-01 (K6 and K7 on dev; K8 part a done on branch claude/kernel-k8-1306a8, not merged; part b in progress)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -202,8 +202,20 @@
   fuzz). Boot: new cases `user-env`, `user-pie`, `k8-hooks` (a test module,
   `tests/boot/packs/k8test_mod.c`, using every hook through the service
   table), `k8-all` at 1 CPU / EL2 / `-cpu max`; each checks every page comes
-  back. Pending: the Sonnet review, the mutation checks
-  (`tests/boot/k8_mutate.py`) and the HVF runs on the M3; numbers to be added.
+  back. Verified on the Mac (box off the tailnet): 15 host test programs,
+  test-k7, 66 boot cases. Sonnet (high) review: no critical; fixed
+  `thread_exit` for the old program on exec, an exit path that runs each hook
+  once (a hook ending the process again can't recurse), one interrupt state
+  for `thread_start`, `proc_exit`/`proc_kill` refused inside exec hooks, a
+  capped default stack commit, no negative slides, the personality name
+  checked before the lookup (new case: `k8main reenter`). Mutation checks on
+  scratch copies (`tests/boot/k8_mutate.py`): 57 mutants, 54 caught; 3
+  survive: the stack's guard range (nothing can map near it before part
+  b's mmap; part b's `vmtest` catches it), page zeroing in `uvm.c`'s first
+  version (part b's tests catch it), and the D-cache clean before new code
+  (survives under HVF too: the M3 presumably reports `CTR_EL0.IDC`, so the
+  clean isn't needed there; unverified). HVF on the M3: 9 boots (`k8-all` 3x
+  at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
   See docs/modules/exec.md and decision 009.
 
 ## In progress
@@ -214,9 +226,7 @@
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- Merge K7 (branch `claude/kernel-k7-cf1986`) into `dev`: Lao's call, then K8
-  part a (branch `claude/kernel-k8-1306a8`) after its review and mutation
-  checks.
+- Merge K8 part a (branch `claude/kernel-k8-1306a8`) into `dev` (coordinator).
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).
