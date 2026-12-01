@@ -1,6 +1,6 @@
 # Research: the C2O desktop (design language and GUI stack)
 **Date:** 2026-12-01
-**Status:** Plan only, waiting for Lao's approval. No code.
+**Status:** Plan only, waiting for Lao's approval (question 1 answered: Twinlight). No code.
 **Researcher:** Claude Code (session `gui`, Opus; web research by Haiku agents; critique by Sonnet, effort high, and its findings fixed)
 
 ## Question
@@ -242,8 +242,8 @@ font family's licence and metadata files.
 ## Recommendation
 
 ### 1. The design language
-C2O's desktop has its own design language. Working name: open question 1.
-In short: **a black canvas, content in front, and a thin layer of
+C2O's desktop has its own design language, **Twinlight** (named by Lao
+2026-12-01, after the Twin hex mark). In short: **a black canvas, content in front, and a thin layer of
 refractive glass for the things you operate.**
 
 #### 1.1 Principles
@@ -843,11 +843,9 @@ id, queues and QEMU's device names (G3), all speed and memory estimates
   G15's fixtures keep the server's side driven by real needs.
 
 ## Open questions for Lao
-1. **Name of the design language.** Three candidates (web check
-   2026-12-01, not legal clearance): **Twinlight** (no conflicts found;
-   ties to the Twin hex), **Facet** (an inactive web component library
-   once used the name), **Tessel** (a dormant hardware board; its mark was
-   cancelled in 2021). Recommended: Twinlight.
+1. ~~Name of the design language.~~ **Decided (Lao, 2026-12-01): Twinlight.**
+   (A web check on 2026-12-01 found no conflicting use; not a legal
+   clearance.)
 2. **Shell names:** Topline (top bar), Bay (launcher bar), Spread
    (overview), Reach (search), Notices, Quick settings. Keep, or your own?
 3. **Fonts:** Inter + JetBrains Mono (recommended), or Geist + Geist Mono
