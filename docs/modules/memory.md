@@ -1,4 +1,4 @@
-# Physical memory (K3a)
+# Memory: page allocator and MMU (K3a, K3b)
 
 ## Page allocator (`kernel/mm/pmm.c`, `kernel/include/pmm.h`)
 A buddy allocator over 4 KiB pages. A block is 2^order pages (order 0-10,
@@ -55,6 +55,26 @@ A buddy allocator over 4 KiB pages. A block is 2^order pages (order 0-10,
   `small-ram` case with 8 MiB of RAM.
 
 ## RAM budget
-At boot on QEMU virt with 512 MiB: the kernel image is about 72 KiB
-(including .bss and the 16 KiB boot stack) and page metadata 128 KiB. Both
+At boot on QEMU virt with 512 MiB: the kernel image is 100 KiB (page-
+aligned sections, .bss, boot tables, guard page and the 16 KiB boot stack),
+page metadata 128 KiB, and the kernel's page tables a few pages. Both
 count toward the 200 MiB base-system target.
+
+## Virtual memory (K3b): `kernel/mm/pgtable.c`, `kernel/mm/vm.c`
+See [decision 002](../decisions/002-kernel-address-space.md) for the layout.
+- `pgtable.c` builds and reads translation tables (4 KiB granule, 4 levels):
+  `pt_map(va, pa, size, flags)` with `PT_R/W/X/DEVICE/BLOCKS`, refusing W+X,
+  Device+X, unaligned requests and conflicting mappings (an identical one is
+  fine); `pt_translate` walks them. Host-tested (`test_pgtable`, 33 checks).
+- `vm.c`: `ioremap(pa, size)` returns `DEVICE_VBASE + pa`, from the boot
+  tables before `vm_init` (recorded) and on demand after it. `vm_init` maps
+  the kernel by section, all other RAM with 2 MiB blocks where it can, and
+  every recorded device; then switches TTBR1, turns TTBR0 walks off and
+  flushes the TLB.
+- The page allocator now takes a `va_offset` and touches pages through the
+  linear map.
+- Boot tests: `fault-null` (read 0), `wx-text` (write to kernel text),
+  `wx-data` (run code in .data), `stack-guard` (touch the guard page) must
+  each fault with the right report; every normal case requires
+  `c2o: kernel at 0xffff000040200000` and `c2o: mmu: kernel tables on`.
+- Checked under Apple's hypervisor on an M3: 6 boots (EL1, EL2, one CPU).
