@@ -75,13 +75,22 @@ int main(void) {
     /* Interrupts (GIC 3-cell form): PL011 is SPI 1 = INTID 33; the timer's
      * third entry (virtual timer) is PPI 11 = INTID 27. */
     uint32_t intid;
-    CHECK(fdt_interrupt(&f, uart, 0, &intid) == 0 && intid == 33);
-    CHECK(fdt_interrupt(&f, uart, 1, &intid) != 0);
+    int edge = -1;
+    CHECK(fdt_interrupt(&f, uart, 0, &intid, &edge) == 0 && intid == 33 && edge == 0);
+    CHECK(fdt_interrupt(&f, uart, 1, &intid, 0) != 0);
     int timer = fdt_find_compatible(&f, "arm,armv8-timer", -1);
     CHECK(timer >= 0);
-    CHECK(fdt_interrupt(&f, timer, 2, &intid) == 0 && intid == 27);
-    CHECK(fdt_interrupt(&f, timer, 1, &intid) == 0 && intid == 30);
-    CHECK(fdt_interrupt(&f, mem, 0, &intid) != 0);   /* no interrupts */
+    CHECK(fdt_interrupt(&f, timer, 2, &intid, &edge) == 0 && intid == 27);
+    CHECK(fdt_interrupt(&f, timer, 1, &intid, 0) == 0 && intid == 30);
+    CHECK(fdt_interrupt(&f, mem, 0, &intid, 0) != 0);   /* no interrupts */
+    /* The interrupt parent is the GIC (found through the root's
+     * interrupt-parent phandle). */
+    uint32_t root_ip_len;
+    const uint8_t *root_ip = fdt_prop(&f, 0, "interrupt-parent", &root_ip_len);
+    CHECK(root_ip && root_ip_len == 4);
+    if (root_ip) CHECK(fdt_by_phandle(&f, fdt_be32(root_ip)) == gic);
+    CHECK(fdt_by_phandle(&f, 0xdeadbeef) == -1);
+
 
     /* Damaged headers are refused. */
     static uint8_t bad[1 << 20];

@@ -14,13 +14,19 @@ typedef void (*irq_handler)(void *ctx);
 
 struct irq_chip {
     const char *name;
-    uint32_t (*ack)(void);            /* INTID, or >= IRQ_MAX if none */
+    uint32_t (*ack)(void);                          /* INTID; >= IRQ_MAX = none */
     void (*eoi)(uint32_t intid);
-    void (*enable)(uint32_t intid);
+    int (*enable)(uint32_t intid, int edge);        /* 0, or -1 if not valid */
+    void (*disable)(uint32_t intid);
 };
 
+#define IRQ_LEVEL 0
+#define IRQ_EDGE  1
+
 void irq_set_chip(const struct irq_chip *chip);
-int irq_register(uint32_t intid, irq_handler h, void *ctx);
+int irq_has_chip(void);
+/* edge: IRQ_EDGE or IRQ_LEVEL (from the device tree's interrupt flags). */
+int irq_register(uint32_t intid, int edge, irq_handler h, void *ctx);
 void irq_handle(void);
 uint64_t irq_unhandled(void);
 

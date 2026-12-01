@@ -6,6 +6,9 @@
 
 #define TEST_BRK_RESUME 0x77   /* BRK #0x77: step over it (trap_frame_selftest) */
 #define TEST_FRAME_FLIP 0xffff0000ull   /* vectors.S expects bits 31:16 flipped */
+#define TEST_NZCV_FLIP  0xf0000000ull   /* and the N Z C V flags inverted */
+
+int trap_test_mode;   /* set only while a boot self-test runs */
 
 static const char *const kinds[] = { "sync", "irq", "fiq", "serror" };
 static const char *const sources[] = { "EL1t", "EL1h", "EL0 (AArch64)", "EL0 (AArch32)" };
@@ -51,10 +54,13 @@ void trap_entry(struct trap_frame *f, uint64_t vector) {
     }
     if (src == 1 && kind == 0) {
         uint32_t ec = (uint32_t)(f->esr >> 26);
-        if (ec == EC_BRK64 && (f->esr & 0xffff) == TEST_BRK_RESUME) {
-            /* Change every saved register so the test can tell a register
-             * restored from the frame from one the handler never touched. */
+        if (trap_test_mode && ec == EC_BRK64 && (f->esr & 0xffff) == TEST_BRK_RESUME) {
+            /* Change every saved register, the flags and sp_el0, so the test
+             * can tell state restored from the frame from state the handler
+             * never touched. */
             for (int i = 0; i < 31; i++) f->x[i] ^= TEST_FRAME_FLIP;
+            f->spsr ^= TEST_NZCV_FLIP;
+            f->sp_el0 ^= TEST_FRAME_FLIP;
             f->elr += 4;
             return;
         }

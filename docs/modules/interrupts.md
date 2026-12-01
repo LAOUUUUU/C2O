@@ -10,21 +10,34 @@
   a fault: it prints `C2O EXCEPTION: <kind> from <EL>`, ESR/ELR/FAR/SPSR, the
   decoded class (data abort with read/write and fault status) and all
   registers, then panics. EL0 faults arrive with user space (K5).
-- `BRK #0x77` is the self-test hook: the handler flips bits 31:16 of every
-  saved register and steps over it; `trap_frame_selftest` checks each
-  register came back flipped, proving each is restored from the frame.
+- Self-tests (only active while `c2o.test=frame` runs, `trap_test_mode`):
+  `BRK #0x77` makes the handler flip bits 31:16 of every saved register and
+  of sp_el0, invert N Z C V, and step over it; `trap_frame_selftest` checks
+  each came back changed, proving each is restored from the frame.
+  `irq_frame_selftest` holds known values in the registers while spinning
+  through 5 timer interrupts and checks none changed.
 
 ## Interrupts
 - `kernel/core/irq.c`: one controller (`struct irq_chip`: ack, eoi, enable)
   and a handler table by INTID (0-1019). Handlers may register before the
   controller starts; they are enabled when it does. `irq_handle` acks until
-  the controller reports nothing pending (INTID >= 1020).
-- `kernel/drivers/gicv3.cpp` (order 10): distributor from DTB reg 0, this
-  CPU's redistributor found by MPIDR affinity in DTB reg 1 (128 KiB frames,
-  256 KiB with VLPIs), woken through GICR_WAKER. Every interrupt is Group 1
-  (IRQ at EL1), middle priority 0xa0, SPIs routed to the boot CPU. CPU
-  interface through ICC_* system registers: SRE, PMR 0xff, BPR1 0,
+  the controller reports nothing pending (INTID >= 1020), at most 64 per
+  entry; an interrupt with no handler is disabled so it can't storm.
+  `irq_register(intid, edge, handler, ctx)` fails if the controller can't
+  enable that INTID.
+- `kernel/drivers/gicv3.cpp` (order 10). Distributor from DTB reg 0: groups
+  off, affinity routing on first (GICD_IROUTER only exists with ARE set),
+  then every SPI Group 1, disabled, pending/active cleared, priority 0x80,
+  routed to the boot CPU; groups on. Handles both a GIC with one security
+  state (DS=1, QEMU) and the non-secure view of one with two (DS=0). This
+  CPU's redistributor is found by MPIDR affinity in DTB reg 1 (128 KiB
+  frames, 256 KiB with VLPIs) and woken through GICR_WAKER; SGIs/PPIs get the
+  same setup. Every wait (RWP, WAKER) has a timeout that fails the driver.
+  Trigger type (level/edge) comes from the DTB flags into GICD/GICR_ICFGR.
+  CPU interface through ICC_* system registers: SRE, PMR 0xff, BPR1 0,
   EOImode 0 (EOI also deactivates), IGRPEN1.
+- `kmain` panics if no interrupt controller started before turning
+  interrupts on (for example `-machine virt` without `gic-version=3`).
 - Interrupt numbers come from the DTB (`fdt_interrupt`: SPI n = 32 + n,
   PPI n = 16 + n).
 
@@ -34,8 +47,9 @@
   every period that passed, so `timer_ticks()` tracks real time even when an
   interrupt comes late. It writes the next deadline and an `isb` before the
   EOI: without it, Apple's hypervisor delivered about 1.5 interrupts per tick.
-- At boot, `timer_selftest` waits 300 ms by the counter with interrupts on
-  and requires 30 ± 1 ticks and at least 5 interrupts (`c2o: timer ok`).
+- At boot, `timer_selftest` waits about 300 ms by the counter with
+  interrupts on and requires the ticks to match the time that really passed
+  (± 1) and at least 5 interrupts (`c2o: timer ok`); it gives up after 3 s.
 
 ## Console input
 - The PL011 driver registers its receive interrupt (DTB, SPI 1 = INTID 33)
@@ -45,6 +59,12 @@
 ## Driver order
 Drivers carry an order: console 0, interrupt controller 10, timer 20
 (default 50). `drivers_probe` starts them lowest first.
+
+## What QEMU can't test
+QEMU resets the GIC to friendly values (every SPI already routed to CPU 0,
+nothing pending), so leaving out the IROUTER writes or the pending/active
+clears still passes under QEMU. Those are checked by review and matter on
+real hardware.
 
 ## Tests
 - Host: `fdt_interrupt` against QEMU's DTB (UART 33, timer 27 and 30).

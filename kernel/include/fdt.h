@@ -44,8 +44,14 @@ int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *
 int fdt_is_compatible(const struct fdt *f, int node, const char *compat);
 
 /* index-th entry of "interrupts" in the GIC's 3-cell form (type, number,
- * flags) as a GIC INTID: SPI n = 32 + n, PPI n = 16 + n. 0 on success. */
-int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid);
+ * flags) as a GIC INTID: SPI n = 32 + n, PPI n = 16 + n. The node's
+ * interrupt parent (its own or an ancestor's "interrupt-parent") must use
+ * #interrupt-cells = 3. *edge (may be NULL) is 1 for edge-triggered flags
+ * (1, 2), 0 for level (4, 8). 0 on success. */
+int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid, int *edge);
+
+/* Node whose "phandle" is ph, or -1. */
+int fdt_by_phandle(const struct fdt *f, uint32_t ph);
 
 uint32_t fdt_be32(const void *p);
 #ifdef __cplusplus
