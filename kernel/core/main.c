@@ -3,6 +3,7 @@
 #include "fdt.h"
 #include "kernel.h"
 #include "irq.h"
+#include "memory.h"
 #include "psci.h"
 #include "sysreg.h"
 #include "timer.h"
@@ -95,11 +96,9 @@ void kmain(void *dtb, uint64_t entry_el) {
             (unsigned long)sysreg_mpidr());
     kprintf("c2o: device tree at %p, %u bytes\n", dtb, total);
 
-    int mem = fdt_find_path(&boot_fdt, "/memory");
-    uint64_t base, size;
-    if (mem < 0 || fdt_reg(&boot_fdt, mem, 0, &base, &size) != 0)
-        panic("no /memory node in the device tree");
-    kprintf("c2o: memory %p + %lu MiB\n", (void *)base, (unsigned long)(size >> 20));
+    if (memory_init(&boot_fdt, dtb, total) != 0) panic("no usable memory in the device tree");
+    if (memory_selftest() != 0) panic("page allocator self-test failed");
+    kprintf("c2o: pmm ok\n");
     kprintf("c2o: c++ constructors ran, %d driver%s registered\n", driver_count(),
             driver_count() == 1 ? "" : "s");
 

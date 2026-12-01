@@ -19,11 +19,11 @@ HOSTFLAGS  := -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-
 B := build
 
 KSRC_S   := $(wildcard kernel/arch/arm64/*.S)
-KSRC_C   := $(wildcard kernel/core/*.c kernel/lib/*.c)
+KSRC_C   := $(wildcard kernel/core/*.c kernel/mm/*.c kernel/lib/*.c)
 KSRC_CXX := $(wildcard kernel/drivers/*.cpp)
 KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 
-HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt
+HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm
 
 .PHONY: all test test-host test-boot clean
 all: $(B)/c2o.img
@@ -53,6 +53,9 @@ $(B)/host/test_kfmt: tests/host/test_kfmt.c kernel/core/kfmt.c
 $(B)/host/test_fdt: tests/host/test_fdt.c kernel/core/fdt.c $(B)/host/virt.dtb
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -DVIRT_DTB='"$(B)/host/virt.dtb"' tests/host/test_fdt.c kernel/core/fdt.c -o $@
+$(B)/host/test_pmm: tests/host/test_pmm.c kernel/mm/pmm.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
 $(B)/host/virt.dtb:
 	@mkdir -p $(dir $@)
 	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic >/dev/null

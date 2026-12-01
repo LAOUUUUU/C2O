@@ -14,6 +14,7 @@ struct fdt {
     uint32_t size;
     uint32_t off_struct, size_struct;
     uint32_t off_strings, size_strings;
+    uint32_t off_rsvmap;
 };
 
 /* totalsize from the header, or 0 if the magic is wrong. */
@@ -49,6 +50,13 @@ int fdt_is_compatible(const struct fdt *f, int node, const char *compat);
  * #interrupt-cells = 3. *edge (may be NULL) is 1 for edge-triggered flags
  * (1, 2), 0 for level (4, 8). 0 on success. */
 int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid, int *edge);
+
+/* index-th entry of the memory reservation block (/memreserve/).
+ * 0 on success, -1 past the last entry. */
+int fdt_memreserve(const struct fdt *f, int index, uint64_t *addr, uint64_t *size);
+
+/* index-th child of node, or -1. */
+int fdt_child(const struct fdt *f, int node, int index);
 
 /* Node whose "phandle" is ph, or -1. */
 int fdt_by_phandle(const struct fdt *f, uint32_t ph);

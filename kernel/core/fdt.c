@@ -43,13 +43,16 @@ int fdt_open(struct fdt *f, const void *blob, size_t max_len) {
     if (version < 17 || last_comp > 17) return -3;   /* v17 adds size_dt_struct */
     uint64_t os = fdt_be32(b + 8), ostr = fdt_be32(b + 12);
     uint64_t sstr = fdt_be32(b + 32), ss = fdt_be32(b + 36);
+    uint64_t orsv = fdt_be32(b + 16);
     if (os % 4 || os + ss > total || ostr + sstr > total) return -4;
+    if (orsv % 8 || orsv + 16 > total) return -4;
     f->blob = b;
     f->size = total;
     f->off_struct = (uint32_t)os;
     f->size_struct = (uint32_t)ss;
     f->off_strings = (uint32_t)ostr;
     f->size_strings = (uint32_t)sstr;
+    f->off_rsvmap = (uint32_t)orsv;
     return 0;
 }
 
@@ -284,4 +287,36 @@ int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid, int
     else return -1;
     if (edge) *edge = (flags & 0x3) ? 1 : 0;              /* 1, 2 = edge; 4, 8 = level */
     return 0;
+}
+
+static uint64_t be64(const uint8_t *p) { return (uint64_t)fdt_be32(p) << 32 | fdt_be32(p + 4); }
+
+int fdt_memreserve(const struct fdt *f, int index, uint64_t *addr, uint64_t *size) {
+    if (index < 0) return -1;
+    for (int i = 0;; i++) {
+        uint64_t at = (uint64_t)f->off_rsvmap + 16ull * (uint64_t)i;
+        if (at + 16 > f->size) return -1;
+        uint64_t a = be64(f->blob + at), s = be64(f->blob + at + 8);
+        if (!a && !s) return -1;                 /* terminator */
+        if (i == index) { *addr = a; *size = s; return 0; }
+    }
+}
+
+int fdt_child(const struct fdt *f, int node, int index) {
+    if (!is_node(f, node) || index < 0) return -1;
+    uint32_t pos = (uint32_t)node, tok;
+    int depth = 0, seen = 0;
+    if (step(f, &pos, &tok)) return -1;
+    for (uint32_t guard = 0; guard < f->size_struct; guard++) {
+        uint32_t at = pos;
+        if (step(f, &pos, &tok) || tok == FDT_END) return -1;
+        if (tok == FDT_BEGIN_NODE) {
+            if (depth == 0 && seen++ == index) return (int)at;
+            depth++;
+        } else if (tok == FDT_END_NODE) {
+            if (depth == 0) return -1;
+            depth--;
+        }
+    }
+    return -1;
 }

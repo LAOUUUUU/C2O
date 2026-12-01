@@ -38,7 +38,8 @@ run_case el1 "virt,gic-version=3" 4 \
   "c2o: entered at EL1, running at EL1" \
   "c2o: cpu id" \
   "c2o: console pl011 at 0x0000000009000000 (from the device tree)" \
-  "c2o: memory 0x0000000040000000 + 512 MiB" \
+  "c2o: memory: 512 MiB RAM" \
+  "c2o: pmm ok" \
   "c2o: c++ constructors ran, 3 drivers registered" \
   "c2o: gicv3: distributor 0x0000000008000000, 288 interrupt lines" \
   "c2o: gicv3: cpu 0 redistributor 0x00000000080a0000" \
