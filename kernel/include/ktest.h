@@ -4,5 +4,6 @@
 void ktest_sched(const char *name);
 void ktest_user(const char *name);
 void ktest_fs(const char *name);
+void ktest_pack(const char *name);   /* K7: module-kernel, pack-kernel, pack-shell, pack-all */
 void run_init(void);   /* main.c: /bin/sh as init, until it ends */
 #endif

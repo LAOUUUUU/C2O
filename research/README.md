@@ -8,3 +8,4 @@ Research briefs written before each phase of the [roadmap](../docs/roadmap.md), 
 | [mac-linux-layers](mac-linux-layers/RESEARCH.md) | Mach-O, Darwin syscalls, Linux personality, bare-metal Apple Silicon |
 | [kernel-foundation](kernel-foundation/RESEARCH.md) | boot, toolchain, personalities, binfmt, K1-K6 |
 | [file-formats](file-formats/RESEARCH.md) | formats, patents, packages, plugin design |
+| [k7-modules-packs](k7-modules-packs/RESEARCH.md) | K7: module format (ELF `ET_REL`, AArch64 relocations), `.c2pack` container, Ed25519 signing, trust model, anti-rollback |

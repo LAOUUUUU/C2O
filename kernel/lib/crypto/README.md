@@ -1,0 +1,12 @@
+# kernel/lib/crypto/
+
+Our own cryptography for checking signatures (K7). Verify only: nothing
+here holds a secret, so it is plain code, not constant-time. Written from
+the specs (FIPS 180-4, RFC 8032), no library code. Not linked into the
+kernel image until K7 part 2 (the root Makefile only takes `kernel/lib/*.c`).
+
+## Files
+| File | What |
+|---|---|
+| [sha512.c](sha512.c) | SHA-512 (`sha512.h`): `sha512_init/update/final` and one-shot `sha512`. Constants derived from the primes with exact integer roots. |
+| [ed25519.c](ed25519.c) | Ed25519 signature check (`ed25519.h`): field arithmetic in five 51-bit limbs, extended coordinates, point decoding (RFC 8032 5.1.3), strict policy (S < L, canonical and not-small-order A and R, cofactored equation); `ed25519_verify` and `ed25519_verify_pieces`. Constants (d, sqrt(-1), the base point) are computed from their definitions. |

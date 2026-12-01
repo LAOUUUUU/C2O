@@ -1,0 +1,51 @@
+<!--
+title: The Hub and support packs | C2O
+description: How C2O support packs are meant to work: signed with Ed25519, chosen per device and installed from getc2o.com by the Hub. Planned, not built yet.
+-->
+<div class="wrap intro">
+<p><span class="tag">Planned, not built yet</span></p>
+<h1>The Hub adds what your machine needs</h1>
+<p class="lead">The base system is meant to stay tiny. Support for other programs and hardware arrives as signed packs, installed by the Hub from getc2o.com.</p>
+<p class="measure">This page describes the design. No Hub, no pack and no installer exists today.</p>
+</div>
+
+<section class="band">
+<div class="wrap">
+<h2>How an install is meant to go</h2>
+<ol class="steps">
+<li><span class="step-number">1</span><div><h3>Fetch the signed index</h3><p>The Hub downloads the list of packs from getc2o.com, together with its detached signature.</p></div></li>
+<li><span class="step-number">2</span><div><h3>Check the signature</h3><p>The index is to be signed with Ed25519 offline, with a key that never goes to the web server or to Cloudflare. The server only passes the files on.</p></div></li>
+<li><span class="step-number">3</span><div><h3>Pick what fits the device</h3><p>Drivers and firmware differ from machine to machine, so the Hub chooses by device and processor architecture.</p></div></li>
+<li><span class="step-number">4</span><div><h3>Download and verify</h3><p>Each file's size, SHA-256 hash and signature are checked before anything is installed.</p></div></li>
+<li><span class="step-number">5</span><div><h3>Install</h3><p>The kernel refuses an unsigned module. Removing a pack unloads its module once no program is using it.</p></div></li>
+</ol>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>What is in a pack</h2>
+<div class="columns">
+<p>A pack is one signed <code>.c2pack</code> file: a header, a manifest, then its files. It can hold a small kernel module (a program personality, a program loader or a driver).</p>
+<p>Most of a pack runs outside the kernel, as ordinary libraries and services. Opening an <code>.exe</code> without Windows Support is meant to offer that pack in the Hub.</p>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Planned packs</h2>
+<table class="stack">
+<thead><tr><th scope="col">Pack</th><th scope="col">Adds</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="row">Windows Support</th><td data-label="Adds">Windows <code>.exe</code> and <code>.msi</code></td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">Mac Support</th><td data-label="Adds">Mac <code>.app</code> programs</td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">Linux Support</th><td data-label="Adds">Linux programs and packages</td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">x86-64 translator</th><td data-label="Adds">Intel programs on ARM64; Windows and Mac packs use it</td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">Drivers and firmware</th><td data-label="Adds">Hardware support, chosen per device</td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">File formats</th><td data-label="Adds">Decoders for documents, pictures, sound, video and archives</td><td data-label="Status">Planned</td></tr>
+</tbody>
+</table>
+<p>A <code>hub</code> command comes first, with kernel milestone K7. The graphical Hub follows once C2O has a window server.</p>
+</div>
+</section>

@@ -32,7 +32,12 @@
 #define SYS_CHDIR     17  /* chdir(path, path_len): 0 */
 #define SYS_GETCWD    18  /* getcwd(buf, len): length without the NUL it writes */
 #define SYS_EXEC      19  /* exec(path, path_len, args, args_len): only returns on error */
-#define SYS_COUNT     20
+/* Support packs (K7): checked against the kernel's keyring, files under
+ * /packs/<name>/, the module loaded. */
+#define SYS_PACK_INSTALL 20  /* pack_install(path, path_len): 0 */
+#define SYS_PACK_REMOVE  21  /* pack_remove(name, name_len): 0 */
+#define SYS_PACK_LIST    22  /* pack_list(struct c2o_packinfo *, max): how many */
+#define SYS_COUNT     23
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -74,6 +79,18 @@ struct c2o_stat {
     uint64_t ino;           /* unique within its file system */
 };
 
+/* pack_list: every pack the kernel knows this boot, installed or only
+ * remembered (its highest serial, so an older one can't come back). */
+struct c2o_packinfo {
+    char name[32];
+    char version[16];
+    uint64_t serial;
+    uint32_t installed;
+    uint32_t module;        /* it has a kernel module, loaded */
+    uint32_t nfiles;
+    uint32_t ndeps;
+};
+
 struct c2o_dirent {
     uint32_t type;
     uint32_t name_len;
@@ -101,6 +118,9 @@ struct c2o_dirent {
 #define C2O_E2BIG   (-16) /* arguments or program too big */
 #define C2O_ENOSPC  (-17) /* file too big, or no memory for its data */
 #define C2O_EROFS   (-18) /* the file system doesn't allow this */
+#define C2O_EBADPACK (-19) /* not a well-formed pack, or its module was refused */
+#define C2O_ESIG    (-20) /* not signed by a key the kernel trusts */
+#define C2O_ESTALE  (-21) /* older than a pack of that name seen before */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */

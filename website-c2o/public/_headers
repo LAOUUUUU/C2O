@@ -1,0 +1,10 @@
+# Headers for static assets. Keep the same as SECURITY_HEADERS in src/http.ts:
+# this file does not apply to responses made by the Worker.
+# no-transform: Cloudflare must not add scripts (analytics, bot detection).
+# script-src/connect-src 'self': only /assets/site.js runs, and it only fetches
+# /search.json and /assets/search.mjs from this site.
+/*
+  Cache-Control: public, max-age=0, must-revalidate, no-transform
+  Content-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer

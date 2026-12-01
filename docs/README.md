@@ -13,4 +13,4 @@ The project's written plan and records: what is done, what comes next, which sou
 
 ## Subfolders
 - [decisions/](decisions/README.md): one file per design decision.
-- [modules/](modules/README.md): one page per kernel module (boot, interrupts, memory, smp, processes, files).
+- [modules/](modules/README.md): one page per kernel module (boot, interrupts, memory, smp, processes, files, modules and packs).

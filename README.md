@@ -22,8 +22,13 @@ ABI it speaks; native C2O is `svc #0xC2`). A program that faults or uses
 another ABI's system call gate is killed and reported; the kernel carries
 on. Programs are files: a RAM file system (unpacked at boot from an archive
 in the kernel image) holds `/bin`, `/etc` and `/tmp`, `/dev/console` is a
-terminal with line editing, and the first program is a small shell. The
-plan is in
+terminal with line editing, and the first program is a small shell.
+K7 (on its own branch for now) adds support packs: `hub install FILE`
+checks a signed `.c2pack` (our own Ed25519) against the keys built into
+the kernel, refuses older versions, installs its files under
+`/packs/<name>/` and loads its kernel module (which can add a personality
+or a binary format); `hub remove NAME` undoes it, refused while a program
+still uses the module. The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
 
@@ -41,10 +46,26 @@ tools/run-mac.sh --hvf --el2   # start at EL2 (QEMU 11.1+, M3 or later)
 tools/run-mac.sh --hvf --smp 8 --append c2o.test=threads   # a boot test
 tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program test
 tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test
+tools/box.sh test-k7       # module loader, packs and signature tests (K7)
 ```
 
-Box needs: clang, lld, llvm (objcopy), make, python3, qemu-system-aarch64.
+Box needs: clang, lld, llvm (objcopy, nm, readelf), make, python3,
+qemu-system-aarch64, and openssl 3 or later for the K7 tests. The first
+build makes a signing key in `build/keys/dev.key` (never committed) that
+the kernel trusts and the test packs are signed with; put your own in
+`keys/dev.key` to use that instead (`python3 tools/mkpack.py keygen keys/dev.key`).
 The Mac needs QEMU (`brew install qemu`) and rsync.
+
+Without the box, the Mac can build and test too (Apple clang, plus
+Homebrew `llvm` and `lld`; the system `make` 3.81 works). Keep Apple clang
+first in `PATH`, because Homebrew's clang pulls libc++ headers into the C++ drivers:
+
+```sh
+export PATH=$PATH:/opt/homebrew/opt/llvm/bin
+nice -n 10 make -j3 test-host   # host unit tests
+nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
+nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, about 1.5 minutes)
+```
 
 ## Layout
 | Folder | What's in it |
@@ -56,7 +77,8 @@ The Mac needs QEMU (`brew install qemu`) and rsync.
 | `user/` | the shell and the test programs that run at EL0 (they become `/bin`) |
 | `rootfs/` | other files for the initial file system (`/etc/motd`) |
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
-| `tools/` | build-box, run and image-check scripts |
+| `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs) |
+| `mk/` | make fragments (`k7.mk`: module and pack tests) |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -65,10 +87,13 @@ first process. It has `cd`, `pwd`, `ls`, `cat`, `echo` (with `>` and `>>`),
 own test programs (hello, system calls, faults, FP/SIMD, files, exec).
 Files you make live in RAM and are gone at power-off. The native system
 calls are listed in [docs/modules/processes.md](docs/modules/processes.md)
-and [docs/modules/files.md](docs/modules/files.md). Nothing foreign yet:
-the kernel is at milestone K6 of the
-[roadmap](docs/roadmap.md). Windows, Mac and Linux support come later as Hub
-packs.
+and [docs/modules/files.md](docs/modules/files.md). On the K7 branch,
+`hub list`, `hub install /share/packs/pktest-2.c2pack` and
+`hub remove pktest` install and remove a signed test pack whose kernel
+module adds a personality (`/packs/pktest/bin/pktest` runs through it);
+see [docs/modules/modules-packs.md](docs/modules/modules-packs.md).
+Nothing foreign yet: Windows, Mac and Linux support come later as Hub
+packs (see the [roadmap](docs/roadmap.md)).
 
 ## Repository map
 - [brand/](brand/README.md): logo directions.
@@ -77,7 +102,8 @@ packs.
 - [rootfs/](rootfs/README.md): extra files for the initial file system.
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
-- [tools/](tools/README.md): build-box, run and image-check scripts.
+- [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`.
+- [mk/](mk/README.md): make fragments (K7 tests).
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules

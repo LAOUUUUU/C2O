@@ -123,6 +123,15 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, fs_tests[i], m + 1);
         if (contains(args, len, want)) ktest_fs(fs_tests[i]);
     }
+    static const char *const pack_tests[] = { "module-kernel", "pack-kernel", "pack-shell", "pack-all",
+                                              "module-wx-text", "module-wx-rodata", "module-wx-data",
+                                              "pack-stress" };
+    for (unsigned i = 0; i < sizeof pack_tests / sizeof pack_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(pack_tests[i]);
+        memcpy(want + n, pack_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_pack(pack_tests[i]);
+    }
     return 1;
 }
 
