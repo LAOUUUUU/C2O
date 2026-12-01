@@ -15,6 +15,8 @@
 - [modules/pe.md](modules/pe.md): the PE32+ parser and the ARM64 Windows test kit (W0)
 - [decisions/007](decisions/007-pe-parser-and-test-kit.md): one PE parser for the kernel module and ntdll; a test kit with no Microsoft files
 - [decisions/005](decisions/005-vfs-ramfs-initfs-tty.md): VFS, RAM file system, initial archive, console terminal
+- [modules/modules-packs.md](modules/modules-packs.md): module loader, `.c2pack` packs, signatures, mkpack (K7 part 1)
+- [decisions/006](decisions/006-modules-and-packs.md): modules, support packs and C2O signatures
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP
 - [decisions/002](decisions/002-kernel-address-space.md): kernel address space, MMU bring-up

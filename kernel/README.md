@@ -10,5 +10,6 @@ The C2O kernel for ARM64: a C core, C++ drivers and a small amount of assembly. 
 - [include/](include/README.md): headers shared by C and C++.
 - [lib/](lib/README.md): memory and string functions the compiler may call.
 - [mm/](mm/README.md): physical allocator, kernel heap, page tables, kernel address space, checked user memory access.
+- [module/](module/README.md): K7 loadable modules and signed `.c2pack` support packs (the loader, the pack checker, signature blocks). Not linked into the image until K7 part 2.
 
 Build flags that apply to all of it (in `Makefile`): `-ffreestanding -mgeneral-regs-only -ffixed-x18 -Werror`, `-Wframe-larger-than=4096`, no VLAs, and for C++ no exceptions, RTTI or thread-safe statics.

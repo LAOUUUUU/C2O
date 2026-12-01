@@ -35,6 +35,10 @@ struct process {
     struct pgtable pt;         /* TTBR0 tables */
     uint16_t asid;
     const struct personality *pers;
+    /* K7: the personality an exec just replaced. It is given back by
+     * syscall_entry once the old one's dispatch has returned (that code
+     * may live in a module), never inside the call. */
+    const struct personality *old_pers;
     uint64_t entry, sp, argc, argv, tpidr;   /* the first EL0 registers */
     struct waitq child_wq;     /* woken when one of its children ends */
     struct fdtable fds;        /* its own thread's (and its spawner's, before it runs) */

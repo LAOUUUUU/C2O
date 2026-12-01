@@ -2,6 +2,9 @@
 
 Freestanding helper functions used by the kernel.
 
+## Subfolders
+- [crypto/](crypto/README.md): SHA-512 and Ed25519 signature checks (K7), not linked into the image until K7 part 2.
+
 ## Files
 | File | What |
 |---|---|

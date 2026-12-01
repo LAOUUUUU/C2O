@@ -31,7 +31,8 @@ struct exec_image {
 
 struct binfmt {
     const char *name;
-    /* 1 if the head of a file looks like this format, else 0. */
+    /* 1 if the head of a file looks like this format, else 0. Runs under
+     * the registry lock with interrupts off: quick, and no registry calls. */
     int (*probe)(const void *head, size_t len);
     /* Fill img from the whole file: 0, or a negative error (format-specific). */
     int (*load)(const void *file, size_t len, struct exec_image *img);
@@ -42,4 +43,9 @@ int binfmt_register(const struct binfmt *fmt);
 /* The first registered format whose probe accepts the head, or 0. */
 const struct binfmt *binfmt_find(const void *head, size_t len);
 void binfmt_reset(void);   /* tests */
+/* K7: a format found with a use held (a module that owns it can't unload
+ * until binfmt_put), and removal: 0, REG_ENOENT, or REG_EBUSY while used. */
+const struct binfmt *binfmt_get(const void *head, size_t len);
+void binfmt_put(const struct binfmt *fmt);
+int binfmt_unregister(const struct binfmt *fmt);
 #endif
