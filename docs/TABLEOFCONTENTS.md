@@ -12,6 +12,8 @@
 - [modules/smp.md](modules/smp.md): threads, scheduler, spinlocks, SMP, exception stacks (K4)
 - [modules/processes.md](modules/processes.md): user processes, system calls, personalities, ELF/binfmt (K5)
 - [modules/files.md](modules/files.md): heap, wait queues, VFS, ramfs, devfs, initfs, console terminal, shell (K6)
+- [modules/pe.md](modules/pe.md): the PE32+ parser and the ARM64 Windows test kit (W0)
+- [decisions/007](decisions/007-pe-parser-and-test-kit.md): one PE parser for the kernel module and ntdll; a test kit with no Microsoft files
 - [decisions/005](decisions/005-vfs-ramfs-initfs-tty.md): VFS, RAM file system, initial archive, console terminal
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP

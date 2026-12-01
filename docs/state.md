@@ -119,6 +119,37 @@
   shell over the serial line (23 boots, all passed). See
   docs/modules/files.md, decision 005.
 
+- **W0** (2026-12-01, branch `claude/win-w0`): the first Windows-track
+  milestone ([plan](../research/windows-track/RESEARCH.md), approved by Lao
+  2026-12-01). A pure PE32+ parser for ARM64 images,
+  `packs/windows/common/pe.c`, to be shared by the Windows pack's kernel
+  module and our ntdll: probe, parse (every rule the mapper relies on:
+  machine 0xAA64, page-aligned non-overlapping sections inside the image and
+  the file, no W+X, entry in code, directories in the image), map, relocate
+  (DIR64 only, checked before applied, never its own table, 64 KiB bases),
+  imports, delay-loads, exports (forwarders, hint then binary search), TLS,
+  ARM64 `.pdata`; constant-time walkers, outputs zeroed on errors, every
+  table read re-checked; compiles with no library calls under the kernel's
+  flags and for Windows (`llvm-nm -u` check). ARM64X images parse as ARM64;
+  ARM64EC (machine 0x8664 from lld-link) and x64 are refused. A test kit in
+  `tools/win/` + `mk/win.mk` builds ARM64 PE programs and DLLs with clang
+  and lld-link and no Microsoft files (`c2o-crt0.lib`: `_tls_used`, the
+  `.CRT$XL*` brackets, `__chkstk`, a placeholder delay-load helper; import
+  libraries from `.def`). `test_pe`: hand-built images for every rule; six
+  real kit files compared line by line with `llvm-readobj` (incl.
+  Microsoft-style alignment and a DOS stub that puts the PE header past the
+  probe window; relocations found by mapping twice); million-entry tables in
+  constant time; 300,000 mutated images under ASan/UBSan with independent
+  rule checks; 20,000 rounds of random structs. Sonnet review (high): 11
+  findings fixed (default make goal, quadratic walkers, `pe_map` trusting
+  its struct, self-modifying relocations, outputs on errors, export calls
+  trusting their struct, clamped commits, empty TLS templates, tool
+  variables, link exit status, test gaps), re-check clean. Mutation checks
+  on a scratch copy: 85 mutants, 82 caught (9 after new tests); 3 survive
+  as equivalent (section page sharing, TLS start after end, the `.pdata`
+  size check: each input is refused by another check first). No kernel
+  files touched. See docs/modules/pe.md, decision 007.
+
 ## In progress
 - Nothing.
 - dev also holds the website session's commits, which Lao hasn't cleared for
@@ -127,6 +158,8 @@
 ## Next
 - K7: loadable modules, signed `.c2pack` packs, the `hub` command (part 1
   started by session `k7`, see STATUS.md).
+- W1 (Windows track): an ARM64 console `.exe` runs through our ntdll; needs
+  K7 part 2 and the exec/personality hooks (KP5) in the plan.
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -138,6 +171,11 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- W0: `pe.c` doesn't read the load configuration, resources, debug data or
+  certificates; only lld-link images were checked against the oracle (no
+  Microsoft-linked image yet); raw data offsets must be file-aligned
+  (packers may break that); the ARM64X/ARM64EC fixtures have no load config;
+  `__chkstk` is assembled but not executed until W1.
 - K6: no links, permissions, owners or times; no dup, pipes or general
   redirection; no signals (Ctrl-C only clears the line, a console read
   can't be interrupted, zombies handed to the shell while it waits for

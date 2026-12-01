@@ -7,7 +7,7 @@
  * (learn.microsoft.com/windows/win32/debug/pe-format, read 2026-12-01) and,
  * for .pdata, "ARM64 exception handling"
  * (learn.microsoft.com/cpp/build/arm64-exception-handling). See
- * docs/modules/pe.md and docs/decisions/007-pe-parser.md.
+ * docs/modules/pe.md and docs/decisions/007-pe-parser-and-test-kit.md.
  *
  * Two views of an image:
  * - the FILE (what is on disk): pe_probe() and pe_parse() read it;
@@ -15,7 +15,21 @@
  *   headers at 0, each section's raw data at its VirtualAddress, the rest
  *   zero). pe_map() builds one; the kernel builds the same thing page by
  *   page. Everything after mapping (relocations, imports, exports, TLS,
- *   .pdata) works on an image view of exactly img->size_of_image bytes. */
+ *   .pdata) works on an image view of exactly img->size_of_image bytes.
+ *
+ * Rules for callers:
+ * - Every output struct is all zero unless the call returned PE_OK. Pass
+ *   the walkers only structs a PE_OK call made from the same view; they
+ *   re-check every table read against the view anyway, so a wrong struct
+ *   gives an error, never a read outside the view.
+ * - Walkers are constant time per call: walk idx = 0, 1, ... and stop at
+ *   the first PE_END (an idx past it reads whatever follows, still inside
+ *   the view).
+ * - Names and forwarders point into the view. If the view can change under
+ *   you (a mapping the program can write), copy a string before checking
+ *   and using it. Following a forwarder is the caller's job; bound the
+ *   chain (a -> b -> a).
+ * - struct pe_image is about 3.6 KiB: keep it off the kernel stack. */
 #ifndef C2O_PE_H
 #define C2O_PE_H
 #include <stddef.h>
@@ -93,25 +107,30 @@ struct pe_image {
     struct pe_dir dir[PE_DIR_COUNT];   /* absent directories are {0, 0} */
 };
 
-/* 1 if the first len bytes (at most 256 are looked at) can start a PE
- * image: "MZ" and a plausible e_lfanew. The rest is pe_parse()'s job. */
+/* 1 if the first len bytes (only the first 64 are looked at) can start a
+ * PE image: "MZ" and a plausible e_lfanew. The PE header itself may lie
+ * beyond the binfmt probe window, so everything else is pe_parse()'s job. */
 int pe_probe(const void *head, size_t len);
 
 /* Read and check the headers and section table of the file. On PE_OK, img
  * describes an image that pe_map() can lay out: sections ascending, not
  * overlapping, page-aligned, inside SizeOfImage, their raw data inside the
  * file, none both writable and executable; every directory inside the
- * image (the certificate table, a file range, inside the file). */
+ * image (the certificate table, a file range, inside the file). A stack
+ * or heap commit larger than its reserve is clamped to the reserve. */
 int pe_parse(const void *file, size_t len, struct pe_image *img);
 
 /* Lay the file out as an image view in view[0, view_len), which must be
- * exactly img->size_of_image bytes: headers, sections, zero elsewhere. */
+ * exactly img->size_of_image bytes: headers, sections, zero elsewhere.
+ * Every copy is re-checked against len and view_len first (the image need
+ * not be trusted); on an error nothing is written. */
 int pe_map(const void *file, size_t len, const struct pe_image *img, void *view, size_t view_len);
 
 /* Base relocations: add new_base - img->image_base to every DIR64 field.
  * new_base must be 64 KiB-aligned; an image with no relocations moves as
  * it is unless IMAGE_FILE_RELOCS_STRIPPED says it can't. The whole table is
- * checked first (even when nothing moves); on an error the view is unchanged. */
+ * checked first (even when nothing moves), and a relocation may not target
+ * the relocation table itself; on an error the view is unchanged. */
 int pe_relocate(void *view, size_t view_len, const struct pe_image *img, uint64_t new_base);
 
 /* Imports. Walk DLLs with idx = 0, 1, ... until PE_END; then each DLL's
@@ -157,7 +176,8 @@ int pe_export_by_name(const void *view, size_t view_len, const struct pe_exports
 int pe_export_name(const void *view, size_t view_len, const struct pe_exports *ex, unsigned idx,
                    struct pe_export *out);
 
-/* TLS. Addresses are VAs for an image loaded at base (after relocation). */
+/* TLS. Addresses are VAs for an image loaded at base (after relocation).
+ * start = end = 0 means no template (a directory with only callbacks). */
 struct pe_tls {
     uint32_t start_rva, end_rva;  /* the template's initialised bytes */
     uint32_t zero_fill;
@@ -171,7 +191,9 @@ int pe_tls_callback(const void *view, size_t view_len, const struct pe_image *im
                     const struct pe_tls *tls, unsigned idx, uint32_t *rva);
 
 /* .pdata (ARM64): the function containing rva, from the sorted 8-byte
- * entries. For a link record (flag 3) the parent is returned. */
+ * entries. For a link record (flag 3, a jump island) the parent is
+ * returned; a link record carries no length, so any rva from the island up
+ * to the next entry resolves to that parent. */
 struct pe_function {
     uint32_t begin_rva, length;   /* length in bytes */
     uint32_t unwind;              /* the second word: packed data or .xdata RVA */

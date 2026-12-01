@@ -182,8 +182,7 @@ static void test_parse_headers(void) {
     BAD(put32(file + OPT + 60, 0), PE_EHEADER);                         /* headers shorter than the table */
     BAD(put32(file + OPT + 60, 0x410), PE_EHEADER);                    /* not file-aligned */
     BAD(put32(file + OPT + 60, 0x1200), PE_EHEADER);                   /* reaches into .text */
-    BAD(put64(file + OPT + 80, 0x200000), PE_EHEADER);                 /* stack commit > reserve */
-    BAD(put64(file + OPT + 96, 0x200000), PE_EHEADER);                 /* heap commit > reserve */
+    BAD((put32(file + OPT + 60, 0x1200), put16(file + COFF + 2, 3)), PE_EHEADER); /* past the 0xc00-byte file */
     /* More than the 16 defined directories is refused, even with room. */
     size_t len = build();
     put32(file + OPT + 108, 17);
@@ -692,17 +691,21 @@ static int our_facts(const uint8_t *f, size_t len) {
     for (int d = 0; d < PE_DIR_COUNT; d++)
         if (im.dir[d].size) fact("dir %d rva=0x%x size=0x%x", d, im.dir[d].rva, im.dir[d].size);
     for (unsigned i = 0; i < im.nsections; i++)
-        fact("section %s rva=0x%x vsize=0x%x raw=0x%x flags=0x%x", im.sec[i].name, im.sec[i].rva,
-             im.sec[i].vsize, im.sec[i].raw_size, im.sec[i].flags);
+        fact("section %s rva=0x%x vsize=0x%x raw=0x%x at=0x%x flags=0x%x", im.sec[i].name, im.sec[i].rva,
+             im.sec[i].vsize, im.sec[i].raw_size, im.sec[i].raw_off, im.sec[i].flags);
     struct pe_import_dll dll;
     struct pe_import_sym sym;
     for (int delay = 0; delay < 2; delay++)
         for (unsigned i = 0; (delay ? pe_delay_dll(a, im.size_of_image, &im, i, &dll)
-                                    : pe_import_dll(a, im.size_of_image, &im, i, &dll)) == PE_OK; i++)
+                                    : pe_import_dll(a, im.size_of_image, &im, i, &dll)) == PE_OK; i++) {
+            if (delay) fact("delaydll %s handle=0x%x iat=0x%x int=0x%x", dll.name, dll.handle_rva, dll.iat_rva,
+                            dll.lookup_rva);
+            else fact("importdll %s ilt=0x%x iat=0x%x", dll.name, dll.lookup_rva, dll.iat_rva);
             for (unsigned k = 0; pe_import_sym(a, im.size_of_image, &dll, k, &sym) == PE_OK; k++) {
-                if (sym.name) fact("%s %s %s", delay ? "delay" : "import", dll.name, sym.name);
+                if (sym.name) fact("%s %s %s hint=%u", delay ? "delay" : "import", dll.name, sym.name, sym.hint);
                 else fact("%s %s #%u", delay ? "delay" : "import", dll.name, sym.hint);
             }
+        }
     struct pe_exports ex;
     if (pe_exports(a, im.size_of_image, &im, &ex) == PE_OK) {
         for (uint32_t o = ex.ordinal_base; o - ex.ordinal_base < ex.nfuncs; o++) {
@@ -743,7 +746,8 @@ static int our_facts(const uint8_t *f, size_t len) {
     }
     struct pe_function fn;
     for (unsigned k = 0; pe_pdata_entry(a, im.size_of_image, &im, k, &fn) == PE_OK; k++) {
-        fact("function 0x%x len=%u", fn.begin_rva, fn.length);
+        if (fn.flag == 0) fact("function 0x%x len=%u xdata=0x%x", fn.begin_rva, fn.length, fn.unwind);
+        else fact("function 0x%x len=%u %s", fn.begin_rva, fn.length, fn.flag == 1 ? "packed" : "fragment");
         struct pe_function g;
         CHECK(pe_pdata_find(a, im.size_of_image, &im, fn.begin_rva + fn.length - 4, &g) == PE_OK &&
               g.begin_rva == fn.begin_rva);
@@ -863,10 +867,11 @@ static void walk_all(const struct pe_image *im, uint8_t *v) {
     /* Relocate up and back: a good table returns the view to itself. */
     uint8_t *copy = malloc(n);
     memcpy(copy, v, n);
-    if (pe_relocate(v, n, im, im->image_base + 0x10000) == PE_OK) {
+    uint64_t to = im->image_base + ((uint64_t)(rnd() % 0x10000) << 16) - 0x80000000ull;
+    if (pe_relocate(v, n, im, to) == PE_OK) {
         CHECK(pe_relocate(v, n, im, im->image_base) == PE_OK);   /* checks only: the base didn't change */
         struct pe_image moved = *im;
-        moved.image_base += 0x10000;
+        moved.image_base = to;
         CHECK(pe_relocate(v, n, &moved, im->image_base) == PE_OK);
         CHECK(!memcmp(v, copy, n));
     } else {
@@ -882,8 +887,8 @@ static void fuzz_one(const uint8_t *src, size_t len) {
     memcpy(f, src, n);
     int edits = 1 + (int)(rnd() % 6);
     for (int k = 0; k < edits && n; k++) {
-        /* Mostly the headers and the first pages, where the tables are. */
-        size_t at = rnd() % 4 ? rnd() % (n < 0x800 ? n : 0x800) : rnd() % n;
+        /* Half in the headers and first pages, half anywhere (the tables). */
+        size_t at = rnd() % 2 ? rnd() % (n < 0x800 ? n : 0x800) : rnd() % n;
         switch (rnd() % 4) {
         case 0: f[at] ^= (uint8_t)(1u << (rnd() % 8)); break;
         case 1: f[at] = (uint8_t)rnd(); break;
@@ -910,6 +915,62 @@ static void fuzz_one(const uint8_t *src, size_t len) {
     free(f);
 }
 
+/* Structs that didn't come from the matching call on this view (a caller
+ * bug) must still not make the walkers read or write outside the view. */
+static void fuzz_structs(int rounds) {
+    enum { V = 0x8000 };
+    uint8_t *v = malloc(V), *f = malloc(V);
+    for (int i = 0; i < V; i++) { v[i] = (uint8_t)rnd(); f[i] = (uint8_t)rnd(); }
+    static const uint32_t pick[] = { 0, 1, 4, 0x1000, V - 8, V - 4, V - 1, V, 0x7fffffff, 0xffffffffu, 0xfffffffc };
+#define R32() (rnd() % 2 ? pick[rnd() % 11] : rnd() % (V + 64))
+    for (int i = 0; i < rounds; i++) {
+        struct pe_image im;
+        memset(&im, 0, sizeof im);
+        im.size_of_image = V;
+        im.size_of_headers = R32();
+        im.nsections = rnd() % 4 ? rnd() % 4 : rnd() % 200;
+        for (unsigned k = 0; k < PE_MAX_SECTIONS; k++) {
+            im.sec[k].rva = R32(); im.sec[k].vsize = R32(); im.sec[k].raw_off = R32(); im.sec[k].raw_size = R32();
+            im.sec[k].prot = (uint8_t)(rnd() & 7);
+        }
+        for (int d = 0; d < PE_DIR_COUNT; d++) { im.dir[d].rva = R32(); im.dir[d].size = R32(); }
+        im.image_base = 0x140000000ull;
+        im.characteristics = (uint16_t)rnd();
+        size_t flen = rnd() % (V + 1);
+        uint8_t *fc = malloc(flen ? flen : 1);
+        memcpy(fc, f, flen);
+        uint8_t *vc = malloc(V);
+        pe_map(fc, flen, &im, vc, V);
+        memcpy(vc, v, V);
+        pe_relocate(vc, V, &im, 0x150000000ull);
+        struct pe_import_dll dll = { (const char *)vc, R32(), R32(), (int)(rnd() & 1), R32() };
+        struct pe_import_sym sym;
+        for (unsigned k = 0; k < 8; k++) pe_import_sym(vc, V, &dll, rnd() % 4096, &sym);
+        struct pe_exports ex = { NULL, R32(), R32(), R32(), R32(), R32(), R32(), R32(), R32() };
+        struct pe_export e;
+        pe_export_by_ordinal(vc, V, &ex, R32(), &e);
+        pe_export_name(vc, V, &ex, rnd() % 64, &e);
+        pe_export_by_name(vc, V, &ex, "td_add", (uint16_t)rnd(), &e);
+        struct pe_tls t = { R32(), R32(), R32(), R32(), R32() };
+        uint32_t cb;
+        pe_tls_callback(vc, V, &im, im.image_base, &t, rnd() % 4096, &cb);
+        struct pe_function fn;
+        pe_pdata_find(vc, V, &im, R32(), &fn);
+        pe_pdata_entry(vc, V, &im, rnd() % 4096, &fn);
+        struct pe_import_dll d2;
+        pe_import_dll(vc, V, &im, rnd() % 64, &d2);
+        pe_delay_dll(vc, V, &im, rnd() % 64, &d2);
+        pe_exports(vc, V, &im, &ex);
+        pe_tls(vc, V, &im, im.image_base, &t);
+        free(vc);
+        free(fc);
+    }
+#undef R32
+    free(v);
+    free(f);
+    printf("pe struct fuzz: %d rounds\n", rounds);
+}
+
 #define FUZZ_TOTAL 300000
 static void test_fuzz(void) {
     static uint8_t srcs[8][0x2000];
@@ -922,20 +983,21 @@ static void test_fuzz(void) {
     lens[nsrc] = export_image();                  memcpy(srcs[nsrc++], file, FILE_LEN);
     lens[nsrc] = tls_image(BASE);                 memcpy(srcs[nsrc++], file, FILE_LEN);
     lens[nsrc] = pdata_image();                   memcpy(srcs[nsrc++], file, FILE_LEN);
-    int per = FUZZ_TOTAL / 10;                    /* 6 hand-built + 4 real programs */
+    int per = FUZZ_TOTAL / 12;                    /* 6 hand-built + 6 real programs */
     for (int s = 0; s < nsrc; s++)
         for (int i = 0; i < per; i++) fuzz_one(srcs[s], lens[s]);
     int done = per * nsrc;
 #ifdef WIN_DIR
-    static const char *const real[] = { "hello.exe", "testdll.dll", "delaydll.dll", "hybrid-x.dll" };
-    for (int r = 0; r < 4; r++) {
+    static const char *const real[] = { "hello.exe", "hello-align.exe", "hello-stub.exe", "testdll.dll",
+                                        "delaydll.dll", "hybrid-x.dll" };
+    for (int r = 0; r < 6; r++) {
         char path[256];
         size_t len;
         snprintf(path, sizeof path, "%s/%s", WIN_DIR, real[r]);
         uint8_t *f = read_file(path, &len);
         CHECK(f != NULL);
         if (!f) continue;
-        int count = r == 3 ? FUZZ_TOTAL - done : per;
+        int count = r == 5 ? FUZZ_TOTAL - done : per;
         for (int i = 0; i < count; i++) fuzz_one(f, len);
         done += count;
         free(f);
@@ -943,6 +1005,263 @@ static void test_fuzz(void) {
 #endif
     printf("pe fuzz: %d inputs, %d accepted, %d mapped, %d table entries walked\n", done, accepted, mapped, walked);
     CHECK(accepted > 10000 && mapped > 10000 && walked > 10000);   /* the fuzzer reaches the deep paths */
+}
+
+/* ---- review fixes (W0 Sonnet review) ---- */
+#include <time.h>
+
+/* Every byte of out is zero. */
+static int all_zero_bytes(const void *p, size_t n) {
+    const uint8_t *b = p;
+    for (size_t i = 0; i < n; i++) if (b[i]) return 0;
+    return 1;
+}
+
+static void test_review_fixes(void) {
+    size_t len = build();
+    struct pe_image im;
+    /* Commit larger than reserve is clamped, not refused. */
+    put64(file + OPT + 80, 0x200000);
+    put64(file + OPT + 96, 0x300000);
+    CHECK(pe_parse(file, len, &img) == PE_OK);
+    CHECK(img.stack_commit == 0x100000 && img.heap_commit == 0x100000);
+    /* SizeOfHeaders reaching into the first section's page (file long enough). */
+    len = build();
+    put32(file + OPT + 60, 0x1200);
+    CHECK(pe_parse(file, 0x1400, &img) == PE_ESECTION);
+
+    /* pe_map re-checks a tampered pe_image and writes nothing. */
+    len = build();
+    CHECK(pe_parse(file, len, &img) == PE_OK);
+    memset(view, 0xaa, sizeof view);
+    im = img; im.sec[0].raw_size = im.sec[0].vsize + 1;
+    CHECK(pe_map(file, len, &im, view, IMG_SIZE) == PE_ESECTION);
+    im = img; im.sec[2].rva = IMG_SIZE - 0x100; im.sec[2].vsize = 0x80;     /* raw 0x200 runs off */
+    CHECK(pe_map(file, len, &im, view, IMG_SIZE) == PE_ESECTION);
+    im = img; im.nsections = PE_MAX_SECTIONS + 1;
+    CHECK(pe_map(file, len, &im, view, IMG_SIZE) == PE_ESECTION);
+    im = img; im.size_of_headers = IMG_SIZE + 0x200;
+    CHECK(pe_map(file, len, &im, view, IMG_SIZE) == PE_ESHORT);
+    CHECK(view[0] == 0xaa && view[IMG_SIZE - 1] == 0xaa);
+
+    /* A relocation that targets the relocation table itself is refused,
+     * and the view is unchanged. */
+    uint16_t self[] = { 0xa008, 0x0000 };        /* 0x3008: inside the table at 0x3000 */
+    len = reloc_image(self, 2, 0x3000, 0);
+    CHECK(relocate(len, BASE + 0x10000) == PE_ERELOC);
+    uint16_t near[] = { 0xa010, 0x0000 };        /* just past the table: fine */
+    len = reloc_image(near, 2, 0x3000, 0);
+    CHECK(relocate(len, BASE + 0x10000) == PE_OK);
+
+    /* Outputs are all zero after any error. */
+    struct pe_import_dll d;
+    struct pe_import_sym sym;
+    struct pe_exports ex;
+    struct pe_export e;
+    struct pe_tls t;
+    struct pe_function fn;
+    len = import_image();
+    CHECK(load_view(len) == PE_OK);
+#define ZERO_ON_ERROR(out, call) do { memset(&(out), 0xaa, sizeof (out)); int r_ = (call); \
+        CHECK(r_ < 0 && all_zero_bytes(&(out), sizeof (out))); } while (0)
+    ZERO_ON_ERROR(d, pe_import_dll(view, IMG_SIZE - 1, &img, 0, &d));
+    ZERO_ON_ERROR(d, pe_delay_dll(view, IMG_SIZE - 1, &img, 0, &d));
+    put32(view + 0x200c, 0x9000);
+    ZERO_ON_ERROR(d, pe_import_dll(view, IMG_SIZE, &img, 0, &d));
+    put32(view + 0x200c, 0x2100);
+    CHECK(pe_import_dll(view, IMG_SIZE, &img, 0, &d) == PE_OK);
+    put64(view + 0x2080, 0x100002120ull);
+    ZERO_ON_ERROR(sym, pe_import_sym(view, IMG_SIZE, &d, 0, &sym));
+    len = export_image();
+    CHECK(load_view(len) == PE_OK);
+    ZERO_ON_ERROR(ex, pe_exports(view, IMG_SIZE - 1, &img, &ex));
+    put32(view + 0x201c, 0x4ff8);                 /* address table off the end: nothing half-filled */
+    ZERO_ON_ERROR(ex, pe_exports(view, IMG_SIZE, &img, &ex));
+    put32(view + 0x201c, 0x2040);
+    CHECK(pe_exports(view, IMG_SIZE, &img, &ex) == PE_OK);
+    put32(view + 0x2068, 0x9000);                 /* Gamma's name now points outside */
+    ZERO_ON_ERROR(e, pe_export_by_name(view, IMG_SIZE, &ex, "Gamma", 0, &e));
+    ZERO_ON_ERROR(e, pe_export_name(view, IMG_SIZE, &ex, 2, &e));
+    put32(view + 0x2068, 0x2150);
+    put32(view + 0x2044, 0x2178);                 /* bad forwarder */
+    ZERO_ON_ERROR(e, pe_export_by_ordinal(view, IMG_SIZE, &ex, 6, &e));
+    len = tls_image(BASE);
+    CHECK(load_view(len) == PE_OK);
+    ZERO_ON_ERROR(t, pe_tls(view, IMG_SIZE - 1, &img, BASE, &t));
+    ZERO_ON_ERROR(t, pe_tls(view, IMG_SIZE, &img, BASE + 0x10000, &t));
+    len = pdata_image();
+    CHECK(load_view(len) == PE_OK);
+    ZERO_ON_ERROR(fn, pe_pdata_entry(view, IMG_SIZE - 1, &img, 0, &fn));
+    put32(view + 0x200c, 0x5000);
+    ZERO_ON_ERROR(fn, pe_pdata_find(view, IMG_SIZE, &img, 0x1044, &fn));
+    put32(view + 0x201c, 0x9000 | 3);             /* a link record with its parent outside */
+    ZERO_ON_ERROR(fn, pe_pdata_find(view, IMG_SIZE, &img, 0x1084, &fn));
+
+    /* A TLS directory with no template (start = end = 0): callbacks only. */
+    len = tls_image(BASE);
+    put64(R(0x2000), 0); put64(R(0x2008), 0);
+    CHECK(load_view(len) == PE_OK);
+    CHECK(pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_OK && t.start_rva == 0 && t.end_rva == 0);
+    uint32_t cb;
+    CHECK(pe_tls_callback(view, IMG_SIZE, &img, BASE, &t, 0, &cb) == PE_OK && cb == 0x1010);
+    put64(R(0x2008), BASE + 0x3010);              /* start 0 with an end is still wrong */
+    CHECK(load_view(len) == PE_OK);
+    CHECK(pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_ETLS);
+
+    /* An ordinal-only delay-load import. */
+    len = import_image();
+    put64(R(0x2240), 0x8000000000000003ull);
+    CHECK(load_view(len) == PE_OK);
+    CHECK(pe_delay_dll(view, IMG_SIZE, &img, 0, &d) == PE_OK);
+    CHECK(pe_import_sym(view, IMG_SIZE, &d, 0, &sym) == PE_OK && !sym.name && sym.hint == 3);
+
+    /* Ordinal base 0; ordinal 0 below base 5. */
+    len = export_image();
+    CHECK(load_view(len) == PE_OK);
+    CHECK(pe_exports(view, IMG_SIZE, &img, &ex) == PE_OK);
+    CHECK(pe_export_by_ordinal(view, IMG_SIZE, &ex, 0, &e) == PE_ENOTFOUND);
+    put32(view + 0x2010, 0);
+    CHECK(pe_exports(view, IMG_SIZE, &img, &ex) == PE_OK);
+    CHECK(pe_export_by_ordinal(view, IMG_SIZE, &ex, 0, &e) == PE_OK && e.rva == 0x1010 && e.ordinal == 0);
+    /* An unsorted name table: the hint still works; nothing breaks. */
+    put32(view + 0x2010, 5);
+    CHECK(pe_exports(view, IMG_SIZE, &img, &ex) == PE_OK);
+    put32(view + 0x2060, 0x2150); put32(view + 0x2068, 0x2130);   /* Gamma, Beta, Alpha */
+    CHECK(pe_export_by_name(view, IMG_SIZE, &ex, "Gamma", 0, &e) == PE_OK && e.ordinal == 5);
+    pe_export_by_name(view, IMG_SIZE, &ex, "Alpha", 0, &e);         /* may miss; must not fail badly */
+
+    /* At most 65,536 export slots. */
+    static uint8_t big[0x60000];
+    memset(&im, 0, sizeof im);
+    im.size_of_image = sizeof big;
+    im.dir[PE_DIR_EXPORT].rva = 0x1000; im.dir[PE_DIR_EXPORT].size = 40;
+    memset(big, 0, sizeof big);
+    put32(big + 0x1000 + 20, 0x10001); put32(big + 0x1000 + 28, 0x2000);
+    CHECK(pe_exports(big, sizeof big, &im, &ex) == PE_EEXPORT);
+    put32(big + 0x1000 + 20, 0x10000);
+    CHECK(pe_exports(big, sizeof big, &im, &ex) == PE_OK);
+
+    /* A hand-made struct from elsewhere can't make the export calls read
+     * outside the view. */
+    ex.funcs_rva = sizeof big - 4; ex.nfuncs = 4;
+    CHECK(pe_export_by_ordinal(big, sizeof big, &ex, ex.ordinal_base + 3, &e) == PE_EEXPORT);
+    ex.nnames = 2; ex.names_rva = sizeof big - 4;
+    CHECK(pe_export_name(big, sizeof big, &ex, 1, &e) == PE_EEXPORT);
+    ex.names_rva = 0x3000; ex.ordinals_rva = sizeof big - 2;
+    put32(big + 0x3004, 0x3100); memcpy(big + 0x3100, "x", 2);
+    CHECK(pe_export_name(big, sizeof big, &ex, 1, &e) == PE_EEXPORT);
+}
+
+/* Tests the mutation checks asked for: each isolates one rule that the
+ * earlier tests reached only through another. */
+static void test_mutation_gaps(void) {
+    struct pe_export e;
+    struct pe_exports ex;
+    struct pe_tls t;
+    struct pe_function fn;
+    /* File alignment above section alignment, with everything else fine
+     * for a 0x2000 file alignment (long enough file, aligned headers). */
+    size_t len = build();
+    put32(file + OPT + 36, 0x2000);
+    put32(file + OPT + 60, 0x2000);
+    CHECK(pe_parse(file, 0x4000, &img) == PE_EHEADER);
+    /* Relocations: a target running off the image in a well-formed block;
+     * a block of 4 bytes followed by bytes that would read as a block; two
+     * 10-byte blocks (not multiples of 4) tiling the directory. */
+    uint16_t far[] = { 0xaffc, 0x0000 };
+    len = reloc_image(far, 2, 0x4000, 0);
+    CHECK(relocate(len, BASE + 0x10000) == PE_ERELOC);
+    len = build();
+    put32(file + 0xa00, 0x2000); put32(file + 0xa04, 4); put32(file + 0xa08, 8);
+    dir(PE_DIR_BASERELOC, 0x3000, 12);
+    CHECK(relocate(len, BASE + 0x10000) == PE_ERELOC);
+    len = build();
+    put32(file + 0xa00, 0x2000); put32(file + 0xa04, 10); put16(file + 0xa08, 0);
+    put32(file + 0xa0a, 0x2000); put32(file + 0xa0e, 10); put16(file + 0xa12, 0);
+    dir(PE_DIR_BASERELOC, 0x3000, 20);
+    CHECK(relocate(len, BASE + 0x10000) == PE_ERELOC);
+    /* A forwarder string that starts inside the export directory and runs
+     * past its end. */
+    len = export_image();
+    put32(R(0x2044), 0x2178);
+    memcpy(R(0x2178), "KERNEL32.Exit", 14);
+    CHECK(load_view(len) == PE_OK);
+    CHECK(pe_exports(view, IMG_SIZE, &img, &ex) == PE_OK);
+    CHECK(pe_export_by_ordinal(view, IMG_SIZE, &ex, 6, &e) == PE_EEXPORT);
+    /* Zeroed after errors raised half-way through filling the output: a
+     * name whose slot is empty (the ordinal was already set), a TLS index
+     * outside the image (the template RVAs were already set). */
+    len = export_image();
+    put16(R(0x2074), 2);                          /* Gamma -> the empty slot */
+    CHECK(load_view(len) == PE_OK);
+    CHECK(pe_exports(view, IMG_SIZE, &img, &ex) == PE_OK);
+    ZERO_ON_ERROR(e, pe_export_by_name(view, IMG_SIZE, &ex, "Gamma", 9, &e));
+    len = tls_image(BASE);
+    put64(R(0x2010), BASE + 0x9000);
+    CHECK(load_view(len) == PE_OK);
+    ZERO_ON_ERROR(t, pe_tls(view, IMG_SIZE, &img, BASE, &t));
+    /* .pdata lengths that use the top bits of their fields: packed 2047
+     * words, .xdata 0x3ffff words. */
+    len = pdata_image();
+    CHECK(load_view(len) == PE_OK);
+    put32(view + 0x2004, 1 | (0x7ffu << 2));
+    put32(view + 0x2100, 0x3ffff);
+    CHECK(pe_pdata_entry(view, IMG_SIZE, &img, 0, &fn) == PE_OK && fn.length == 0x7ff * 4);
+    CHECK(pe_pdata_entry(view, IMG_SIZE, &img, 1, &fn) == PE_OK && fn.length == 0x3ffff * 4);
+}
+
+/* Walking a long table costs a constant per entry (a hostile image can't
+ * make the kernel loop quadratically). */
+static void test_walk_cost(void) {
+    enum { N = 1000000 };
+    size_t size = 0x10000 + 8ull * (N + 1);
+    size = (size + 0xfff) & ~(size_t)0xfff;
+    uint8_t *v = calloc(1, size);
+    struct pe_image im;
+    memset(&im, 0, sizeof im);
+    im.size_of_image = (uint32_t)size;
+    im.nsections = 1;
+    im.sec[0].rva = 0x1000; im.sec[0].vsize = (uint32_t)size - 0x1000; im.sec[0].prot = PE_PROT_R | PE_PROT_X;
+    im.dir[PE_DIR_IMPORT].rva = 0x1000; im.dir[PE_DIR_IMPORT].size = 40;
+    put32(v + 0x100c, 0x1100); memcpy(v + 0x1100, "big.dll", 8);
+    put32(v + 0x1010, 0x10000);                   /* IAT = lookup table */
+    for (size_t i = 0; i < N; i++) put64(v + 0x10000 + 8 * i, 0x8000000000000001ull);
+    struct pe_import_dll d;
+    struct pe_import_sym sym;
+    clock_t t0 = clock();
+    CHECK(pe_import_dll(v, size, &im, 0, &d) == PE_OK);
+    unsigned n = 0;
+    while (pe_import_sym(v, size, &d, n, &sym) == PE_OK) n++;
+    CHECK(n == N);
+    /* The same entries as TLS callbacks (VAs of code). */
+    im.dir[PE_DIR_TLS].rva = 0x2000; im.dir[PE_DIR_TLS].size = 40;
+    put64(v + 0x2000, BASE + 0x3000); put64(v + 0x2008, BASE + 0x3000);
+    put64(v + 0x2010, BASE + 0x3000); put64(v + 0x2018, BASE + 0x10000);
+    for (size_t i = 0; i < N; i++) put64(v + 0x10000 + 8 * i, BASE + 0x1000);
+    struct pe_tls t;
+    uint32_t cb;
+    CHECK(pe_tls(v, size, &im, BASE, &t) == PE_OK);
+    unsigned c = 0;
+    while (pe_tls_callback(v, size, &im, BASE, &t, c, &cb) == PE_OK) c++;
+    CHECK(c == N);
+    /* And a million import descriptors, all naming the same DLL. */
+    enum { D = 1000000 };
+    size_t dsize = (0x2000 + 20ull * (D + 1) + 0xfff) & ~(size_t)0xfff;
+    uint8_t *dv = calloc(1, dsize);
+    struct pe_image dim;
+    memset(&dim, 0, sizeof dim);
+    dim.size_of_image = (uint32_t)dsize;
+    dim.dir[PE_DIR_IMPORT].rva = 0x2000; dim.dir[PE_DIR_IMPORT].size = 20;
+    memcpy(dv + 0x1000, "x.dll", 6);
+    for (size_t i = 0; i < D; i++) { put32(dv + 0x2000 + 20 * i + 12, 0x1000); put32(dv + 0x2000 + 20 * i + 16, 0x1100); }
+    unsigned k = 0;
+    while (pe_import_dll(dv, dsize, &dim, k, &d) == PE_OK) k++;
+    CHECK(k == D);
+    free(dv);
+    double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
+    printf("pe walk: 3 x %d entries in %.2f s\n", N, secs);
+    CHECK(secs < 2.0);                            /* quadratic would take hours */
+    free(v);
 }
 
 int main(void) {
@@ -956,10 +1275,15 @@ int main(void) {
     test_exports();
     test_tls();
     test_pdata();
+    test_review_fixes();
+    test_mutation_gaps();
+    test_walk_cost();
 #ifdef WIN_DIR
     test_real("hello.exe", 1);
     test_real("testdll.dll", 0);
     test_real("delaydll.dll", 0);
+    test_real("hello-align.exe", 1);              /* 4 KiB file / 64 KiB section alignment */
+    test_real("hello-stub.exe", 1);               /* PE header at 0x200, past the probe window */
     test_real("hybrid-x.dll", 0);                 /* ARM64X: read as plain ARM64 */
     {   /* ARM64EC: lld-link writes machine 0x8664; refused until the translator */
         size_t len;
@@ -969,5 +1293,6 @@ int main(void) {
     }
 #endif
     test_fuzz();
+    fuzz_structs(20000);
     CHECK_DONE("pe");
 }

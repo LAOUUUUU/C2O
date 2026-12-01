@@ -43,7 +43,9 @@ tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program 
 tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test
 ```
 
-Box needs: clang, lld, llvm (objcopy), make, python3, qemu-system-aarch64.
+Box needs: clang, lld, llvm (objcopy; and lld-link, llvm-dlltool, llvm-lib,
+llvm-readobj for the Windows test kit that `test-host` builds), make,
+python3, qemu-system-aarch64.
 The Mac needs QEMU (`brew install qemu`) and rsync.
 
 Without the box, the Mac can build and test too (Apple clang, plus
@@ -66,7 +68,9 @@ nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
 | `user/` | the shell and the test programs that run at EL0 (they become `/bin`) |
 | `rootfs/` | other files for the initial file system (`/etc/motd`) |
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
-| `tools/` | build-box, run and image-check scripts |
+| `tools/` | build-box, run and image-check scripts; `win/`, the ARM64 Windows test kit |
+| `packs/` | sources of the Hub support packs (not in the base image): the Windows pack's PE parser so far |
+| `mk/` | Makefile fragments the root `Makefile` includes |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -78,12 +82,17 @@ calls are listed in [docs/modules/processes.md](docs/modules/processes.md)
 and [docs/modules/files.md](docs/modules/files.md). Nothing foreign yet:
 the kernel is at milestone K6 of the
 [roadmap](docs/roadmap.md). Windows, Mac and Linux support come later as Hub
-packs.
+packs. The Windows track has started with W0: a PE parser for ARM64
+`.exe`/`.dll` files and a test kit that builds Windows test programs with
+no Microsoft files ([docs/modules/pe.md](docs/modules/pe.md)); nothing
+runs them yet.
 
 ## Repository map
 - [brand/](brand/README.md): logo directions.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
 - [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
+- [mk/](mk/README.md): Makefile fragments (the Windows test kit's rules).
+- [packs/](packs/README.md): Hub support pack sources (Windows: the PE parser, W0).
 - [rootfs/](rootfs/README.md): extra files for the initial file system.
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.

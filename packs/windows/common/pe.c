@@ -82,7 +82,9 @@ int pe_parse(const void *file, size_t len, struct pe_image *img) {
     if (img->image_base + size < img->image_base) return PE_EHEADER;
     uint32_t hdr = img->size_of_headers;
     if (hdr < table_end || (hdr & (fa - 1)) || hdr > len) return PE_EHEADER;
-    if (img->stack_commit > img->stack_reserve || img->heap_commit > img->heap_reserve) return PE_EHEADER;
+    /* A commit larger than its reserve is clamped to it (not refused). */
+    if (img->stack_commit > img->stack_reserve) img->stack_commit = img->stack_reserve;
+    if (img->heap_commit > img->heap_reserve) img->heap_commit = img->heap_reserve;
 
     const uint8_t *st = f + table;
     img->nsections = nsec;
@@ -150,10 +152,11 @@ int pe_map(const void *file, size_t len, const struct pe_image *img, void *view,
     /* img came from pe_parse() on this file, but check every copy against
      * len anyway: a caller passing a shorter buffer must not make us overread. */
     if (img->size_of_headers > len || img->size_of_headers > view_len) return PE_ESHORT;
+    if (img->nsections > PE_MAX_SECTIONS) return PE_ESECTION;
     for (unsigned i = 0; i < img->nsections; i++) {
         const struct pe_section *s = &img->sec[i];
         if ((uint64_t)s->raw_off + s->raw_size > len) return PE_ESHORT;
-        if ((uint64_t)s->rva + s->vsize > view_len) return PE_ESECTION;
+        if (s->raw_size > s->vsize || (uint64_t)s->rva + s->vsize > view_len) return PE_ESECTION;
     }
     zero(v, view_len);
     copy(v, f, img->size_of_headers);
@@ -186,6 +189,8 @@ static int walk_relocs(uint8_t *v, size_t vlen, const struct pe_image *img, int 
             uint64_t target = (uint64_t)page + (ent & 0xfff);
             if (type == REL_ABSOLUTE) continue;
             if (type != REL_DIR64 || target + 8 > vlen) return PE_ERELOC;
+            /* Never a field of the table itself: the apply pass re-reads it. */
+            if (target + 8 > d->rva && target < end) return PE_ERELOC;
             if (apply) wr64(v + target, rd64(v + target) + delta);
         }
         at += bsize;
@@ -226,26 +231,25 @@ static int all_zero(const uint8_t *p, unsigned n) {
 #define DELAY_DESC 32
 
 /* The idx-th descriptor of a table of n-byte entries ending in an all-zero
- * one: PE_END if the table ends before idx, PE_EIMPORT if it runs off. */
+ * one: PE_END at the terminator, PE_EIMPORT if the table runs off the view.
+ * Constant time: callers walk idx = 0, 1, ... and stop at PE_END (an idx
+ * past the terminator reads whatever follows, still inside the view). */
 static int descriptor(const uint8_t *v, size_t vlen, const struct pe_dir *d, unsigned n, unsigned idx,
                       const uint8_t **out) {
     if (!d->size) return PE_END;
-    for (uint64_t i = 0; i <= idx; i++) {
-        uint64_t at = d->rva + n * i;
-        if (at + n > vlen) return PE_EIMPORT;
-        if (all_zero(v + at, n)) return PE_END;
-        *out = v + at;
-    }
+    uint64_t at = d->rva + (uint64_t)n * idx;
+    if (at + n > vlen) return PE_EIMPORT;
+    if (all_zero(v + at, n)) return PE_END;
+    *out = v + at;
     return PE_OK;
 }
 
-int pe_import_dll(const void *view, size_t view_len, const struct pe_image *img, unsigned idx,
-                  struct pe_import_dll *out) {
-    const uint8_t *v = view, *e;
+static int import_dll(const uint8_t *v, size_t view_len, const struct pe_image *img, unsigned idx,
+                      struct pe_import_dll *out) {
+    const uint8_t *e;
     if (view_len != img->size_of_image) return PE_EVIEW;
     int r = descriptor(v, view_len, &img->dir[PE_DIR_IMPORT], IMPORT_DESC, idx, &e);
     if (r) return r;
-    zero(out, sizeof *out);
     uint32_t ilt = rd32(e), name = rd32(e + 12), iat = rd32(e + 16);
     if (!name || !iat || (uint64_t)iat + 8 > view_len) return PE_EIMPORT;
     out->lookup_rva = ilt ? ilt : iat;
@@ -253,13 +257,12 @@ int pe_import_dll(const void *view, size_t view_len, const struct pe_image *img,
     return name_at(v, view_len, name, &out->name);
 }
 
-int pe_delay_dll(const void *view, size_t view_len, const struct pe_image *img, unsigned idx,
-                 struct pe_import_dll *out) {
-    const uint8_t *v = view, *e;
+static int delay_dll(const uint8_t *v, size_t view_len, const struct pe_image *img, unsigned idx,
+                     struct pe_import_dll *out) {
+    const uint8_t *e;
     if (view_len != img->size_of_image) return PE_EVIEW;
     int r = descriptor(v, view_len, &img->dir[PE_DIR_DELAY_IMPORT], DELAY_DESC, idx, &e);
     if (r) return r;
-    zero(out, sizeof *out);
     /* Attributes: bit 0 (RvaBased) set, the rest reserved. We take only
      * the RVA-based form (the old VA-based one predates PE32+). */
     uint32_t attr = rd32(e), name = rd32(e + 4), handle = rd32(e + 8), iat = rd32(e + 12), names = rd32(e + 16);
@@ -272,17 +275,13 @@ int pe_delay_dll(const void *view, size_t view_len, const struct pe_image *img, 
     return name_at(v, view_len, name, &out->name);
 }
 
-int pe_import_sym(const void *view, size_t view_len, const struct pe_import_dll *dll, unsigned idx,
-                  struct pe_import_sym *out) {
-    const uint8_t *v = view;
-    zero(out, sizeof *out);
-    uint64_t ent = 0;
-    for (uint64_t i = 0; i <= idx; i++) {
-        uint64_t at = dll->lookup_rva + 8 * i, slot = dll->iat_rva + 8 * i;
-        if (at + 8 > view_len || slot + 8 > view_len) return PE_EIMPORT;
-        ent = rd64(v + at);
-        if (!ent) return PE_END;
-    }
+static int import_sym(const uint8_t *v, size_t view_len, const struct pe_import_dll *dll, unsigned idx,
+                      struct pe_import_sym *out) {
+    /* Constant time, like descriptor(): walk idx = 0, 1, ... to PE_END. */
+    uint64_t at = dll->lookup_rva + 8ull * idx, slot = dll->iat_rva + 8ull * idx;
+    if (at + 8 > view_len || slot + 8 > view_len) return PE_EIMPORT;
+    uint64_t ent = rd64(v + at);
+    if (!ent) return PE_END;
     out->iat_slot_rva = (uint32_t)(dll->iat_rva + 8ull * idx);
     if (ent >> 63) {
         /* By ordinal: the low 16 bits (the spec's "bits 62-15 must be 0"
@@ -298,6 +297,31 @@ int pe_import_sym(const void *view, size_t view_len, const struct pe_import_dll 
     return name_at(v, view_len, rva + 2, &out->name);
 }
 
+/* Public entry points: out is all zero unless the call returns PE_OK. */
+int pe_import_dll(const void *view, size_t view_len, const struct pe_image *img, unsigned idx,
+                  struct pe_import_dll *out) {
+    zero(out, sizeof *out);
+    int r = import_dll(view, view_len, img, idx, out);
+    if (r) zero(out, sizeof *out);
+    return r;
+}
+
+int pe_delay_dll(const void *view, size_t view_len, const struct pe_image *img, unsigned idx,
+                 struct pe_import_dll *out) {
+    zero(out, sizeof *out);
+    int r = delay_dll(view, view_len, img, idx, out);
+    if (r) zero(out, sizeof *out);
+    return r;
+}
+
+int pe_import_sym(const void *view, size_t view_len, const struct pe_import_dll *dll, unsigned idx,
+                  struct pe_import_sym *out) {
+    zero(out, sizeof *out);
+    int r = import_sym(view, view_len, dll, idx, out);
+    if (r) zero(out, sizeof *out);
+    return r;
+}
+
 #define EXPORT_DIR 40
 
 static int str_cmp(const char *a, const char *b) {
@@ -305,11 +329,9 @@ static int str_cmp(const char *a, const char *b) {
     return (unsigned char)*a - (unsigned char)*b;
 }
 
-int pe_exports(const void *view, size_t view_len, const struct pe_image *img, struct pe_exports *out) {
-    const uint8_t *v = view;
+static int exports(const uint8_t *v, size_t view_len, const struct pe_image *img, struct pe_exports *out) {
     const struct pe_dir *d = &img->dir[PE_DIR_EXPORT];
     if (view_len != img->size_of_image) return PE_EVIEW;
-    zero(out, sizeof *out);
     if (!d->size) return PE_END;
     if (d->size < EXPORT_DIR || (uint64_t)d->rva + d->size > view_len) return PE_EEXPORT;
     const uint8_t *e = v + d->rva;
@@ -331,19 +353,21 @@ int pe_exports(const void *view, size_t view_len, const struct pe_image *img, st
     return name ? name_at(v, view_len, name, &out->dll_name) : PE_OK;
 }
 
-/* Address-table slot idx: the symbol's RVA, or a forwarder string. */
+/* Address-table slot idx: the symbol's RVA, or a forwarder string. Every
+ * table read is re-checked against the view, so a pe_exports struct that
+ * didn't come from this view can't make us read outside it. */
 static int export_slot(const uint8_t *v, size_t vlen, const struct pe_exports *ex, uint32_t idx,
                        struct pe_export *out) {
-    zero(out, sizeof *out);
     if (idx >= ex->nfuncs) return PE_ENOTFOUND;
-    uint32_t rva = rd32(v + ex->funcs_rva + 4ull * idx);
+    uint64_t at = (uint64_t)ex->funcs_rva + 4ull * idx;
+    if (at + 4 > vlen) return PE_EEXPORT;
+    uint32_t rva = rd32(v + at);
     out->ordinal = ex->ordinal_base + idx;
     if (!rva) return PE_ENOTFOUND;              /* an unused ordinal */
     if (rva >= ex->dir_rva && rva - ex->dir_rva < ex->dir_size) {
         /* A forwarder: "DLL.name" or "DLL.#ordinal", inside the directory. */
         const char *f;
-        int r = name_at(v, vlen, rva, &f);
-        if (r) return PE_EEXPORT;
+        if (name_at(v, vlen, rva, &f)) return PE_EEXPORT;
         uint64_t n = 0;
         int dot = 0;
         while (f[n]) dot |= f[n++] == '.';
@@ -356,50 +380,74 @@ static int export_slot(const uint8_t *v, size_t vlen, const struct pe_exports *e
     return PE_OK;
 }
 
-int pe_export_by_ordinal(const void *view, size_t view_len, const struct pe_exports *ex,
-                         uint32_t ordinal, struct pe_export *out) {
-    zero(out, sizeof *out);
-    if (ordinal < ex->ordinal_base) return PE_ENOTFOUND;
-    return export_slot(view, view_len, ex, ordinal - ex->ordinal_base, out);
-}
-
-int pe_export_name(const void *view, size_t view_len, const struct pe_exports *ex, unsigned idx,
-                   struct pe_export *out) {
-    const uint8_t *v = view;
+/* The idx-th name and its slot. */
+static int export_name(const uint8_t *v, size_t vlen, const struct pe_exports *ex, unsigned idx,
+                       struct pe_export *out) {
     const char *name;
-    zero(out, sizeof *out);
     if (idx >= ex->nnames) return PE_END;
-    int r = name_at(v, view_len, rd32(v + ex->names_rva + 4ull * idx), &name);
+    uint64_t at = (uint64_t)ex->names_rva + 4ull * idx, ord = (uint64_t)ex->ordinals_rva + 2ull * idx;
+    if (at + 4 > vlen || ord + 2 > vlen) return PE_EEXPORT;
+    int r = name_at(v, vlen, rd32(v + at), &name);
     if (r) return r;
-    uint16_t slot = rd16(v + ex->ordinals_rva + 2ull * idx);
-    r = export_slot(v, view_len, ex, slot, out);
+    r = export_slot(v, vlen, ex, rd16(v + ord), out);
     if (r == PE_ENOTFOUND) return PE_EEXPORT;  /* a name for a slot that isn't there */
     out->name = name;
     return r;
 }
 
-int pe_export_by_name(const void *view, size_t view_len, const struct pe_exports *ex,
-                      const char *name, uint16_t hint, struct pe_export *out) {
-    int r;
-    zero(out, sizeof *out);
+static int export_by_name(const uint8_t *v, size_t vlen, const struct pe_exports *ex, const char *name,
+                          uint16_t hint, struct pe_export *out) {
     /* The hint first (the importer's guess of the name-table index), then
      * a binary search: the name table is sorted. */
-    if (hint < ex->nnames) {
-        r = pe_export_name(view, view_len, ex, hint, out);
-        if (r == PE_OK && !str_cmp(out->name, name)) return PE_OK;
-    }
+    if (hint < ex->nnames && export_name(v, vlen, ex, hint, out) == PE_OK && !str_cmp(out->name, name))
+        return PE_OK;
+    zero(out, sizeof *out);
     uint32_t lo = 0, hi = ex->nnames;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
+        uint64_t at = (uint64_t)ex->names_rva + 4ull * mid;
         const char *probe;
-        r = name_at(view, view_len, rd32((const uint8_t *)view + ex->names_rva + 4ull * mid), &probe);
+        if (at + 4 > vlen) return PE_EEXPORT;
+        int r = name_at(v, vlen, rd32(v + at), &probe);
         if (r) return r;
         int c = str_cmp(name, probe);
-        if (!c) return pe_export_name(view, view_len, ex, mid, out);
+        if (!c) return export_name(v, vlen, ex, mid, out);
         if (c < 0) hi = mid; else lo = mid + 1;
     }
-    zero(out, sizeof *out);
     return PE_ENOTFOUND;
+}
+
+/* Public entry points: out is all zero unless the call returns PE_OK. */
+int pe_exports(const void *view, size_t view_len, const struct pe_image *img, struct pe_exports *out) {
+    zero(out, sizeof *out);
+    int r = exports(view, view_len, img, out);
+    if (r) zero(out, sizeof *out);
+    return r;
+}
+
+int pe_export_by_ordinal(const void *view, size_t view_len, const struct pe_exports *ex,
+                         uint32_t ordinal, struct pe_export *out) {
+    zero(out, sizeof *out);
+    int r = ordinal < ex->ordinal_base ? PE_ENOTFOUND
+                                       : export_slot(view, view_len, ex, ordinal - ex->ordinal_base, out);
+    if (r) zero(out, sizeof *out);
+    return r;
+}
+
+int pe_export_name(const void *view, size_t view_len, const struct pe_exports *ex, unsigned idx,
+                   struct pe_export *out) {
+    zero(out, sizeof *out);
+    int r = export_name(view, view_len, ex, idx, out);
+    if (r) zero(out, sizeof *out);
+    return r;
+}
+
+int pe_export_by_name(const void *view, size_t view_len, const struct pe_exports *ex,
+                      const char *name, uint16_t hint, struct pe_export *out) {
+    zero(out, sizeof *out);
+    int r = export_by_name(view, view_len, ex, name, hint, out);
+    if (r) zero(out, sizeof *out);
+    return r;
 }
 
 #define TLS_DIR 40
@@ -412,28 +460,29 @@ static int va_rva(uint64_t va, uint64_t n, uint64_t base, size_t vlen, uint32_t 
 }
 
 static int in_exec_section(const struct pe_image *img, uint32_t rva) {
-    for (unsigned i = 0; i < img->nsections; i++) {
+    unsigned n = img->nsections < PE_MAX_SECTIONS ? img->nsections : PE_MAX_SECTIONS;
+    for (unsigned i = 0; i < n; i++) {
         const struct pe_section *s = &img->sec[i];
         if (rva >= s->rva && rva - s->rva < s->vsize) return (s->prot & PE_PROT_X) != 0;
     }
     return 0;
 }
 
-int pe_tls(const void *view, size_t view_len, const struct pe_image *img, uint64_t base,
-           struct pe_tls *out) {
-    const uint8_t *v = view;
+static int tls(const uint8_t *v, size_t view_len, const struct pe_image *img, uint64_t base, struct pe_tls *out) {
     const struct pe_dir *d = &img->dir[PE_DIR_TLS];
     if (view_len != img->size_of_image) return PE_EVIEW;
-    zero(out, sizeof *out);
     if (!d->size) return PE_END;
     if (d->size < TLS_DIR || (uint64_t)d->rva + TLS_DIR > view_len) return PE_ETLS;
     const uint8_t *t = v + d->rva;
     uint64_t start = rd64(t), end = rd64(t + 8), index = rd64(t + 16), callbacks = rd64(t + 24);
     uint32_t zero_fill = rd32(t + 32);
-    /* The template [start, end) lies in the image; the whole per-thread
-     * block (template plus zero fill) stays under our image cap. */
-    if (start > end || !va_rva(start, end - start, base, view_len, &out->start_rva)) return PE_ETLS;
-    out->end_rva = out->start_rva + (uint32_t)(end - start);
+    /* The template [start, end) lies in the image (start = end = 0: no
+     * template, only callbacks); the whole per-thread block (template plus
+     * zero fill) stays under our image cap. */
+    if (start || end) {
+        if (start > end || !va_rva(start, end - start, base, view_len, &out->start_rva)) return PE_ETLS;
+        out->end_rva = out->start_rva + (uint32_t)(end - start);
+    }
     if ((end - start) + zero_fill > PE_IMAGE_MAX) return PE_ETLS;
     out->zero_fill = zero_fill;
     if (!va_rva(index, 4, base, view_len, &out->index_rva)) return PE_ETLS;
@@ -441,21 +490,27 @@ int pe_tls(const void *view, size_t view_len, const struct pe_image *img, uint64
     return PE_OK;
 }
 
+int pe_tls(const void *view, size_t view_len, const struct pe_image *img, uint64_t base,
+           struct pe_tls *out) {
+    zero(out, sizeof *out);
+    int r = tls(view, view_len, img, base, out);
+    if (r) zero(out, sizeof *out);
+    return r;
+}
+
 int pe_tls_callback(const void *view, size_t view_len, const struct pe_image *img, uint64_t base,
-                    const struct pe_tls *tls, unsigned idx, uint32_t *rva) {
+                    const struct pe_tls *t, unsigned idx, uint32_t *rva) {
     const uint8_t *v = view;
+    *rva = 0;
     if (view_len != img->size_of_image) return PE_EVIEW;
-    if (!tls->callbacks_rva) return PE_END;
-    for (uint64_t i = 0; i <= idx; i++) {
-        uint64_t at = tls->callbacks_rva + 8 * i;
-        if (at + 8 > view_len) return PE_ETLS;  /* no NULL before the image ends */
-        uint64_t va = rd64(v + at);
-        if (!va) return PE_END;
-        if (i == idx) {
-            /* Each callback is code in this image. */
-            if (!va_rva(va, 4, base, view_len, rva) || !in_exec_section(img, *rva)) return PE_ETLS;
-        }
-    }
+    if (!t->callbacks_rva) return PE_END;
+    /* Constant time: callers walk idx = 0, 1, ... to PE_END. */
+    uint64_t at = t->callbacks_rva + 8ull * idx;
+    if (at + 8 > view_len) return PE_ETLS;      /* no NULL before the image ends */
+    uint64_t va = rd64(v + at);
+    if (!va) return PE_END;
+    /* Each callback is code in this image. */
+    if (!va_rva(va, 4, base, view_len, rva) || !in_exec_section(img, *rva)) { *rva = 0; return PE_ETLS; }
     return PE_OK;
 }
 
@@ -494,11 +549,14 @@ static int pdata_decode(const uint8_t *v, size_t vlen, const struct pe_image *im
 int pe_pdata_entry(const void *view, size_t view_len, const struct pe_image *img, unsigned idx,
                    struct pe_function *out) {
     unsigned n;
+    zero(out, sizeof *out);
     if (view_len != img->size_of_image) return PE_EVIEW;
     int r = pe_pdata_count(img, &n);
     if (r) return r;
     if (idx >= n) { zero(out, sizeof *out); return PE_END; }
-    return pdata_decode(view, view_len, img, idx, out);
+    r = pdata_decode(view, view_len, img, idx, out);
+    if (r) zero(out, sizeof *out);
+    return r;
 }
 
 int pe_pdata_find(const void *view, size_t view_len, const struct pe_image *img, uint32_t rva,
@@ -519,13 +577,16 @@ int pe_pdata_find(const void *view, size_t view_len, const struct pe_image *img,
     }
     if (!lo) return PE_ENOTFOUND;
     r = pdata_decode(view, view_len, img, lo - 1, out);
-    if (r) return r;
+    if (r) { zero(out, sizeof *out); return r; }
     if (out->flag == 3) {
         /* A link record (a jump island): its parent entry, inside .pdata. */
         uint32_t parent = out->unwind & ~3u;
-        if (parent < d->rva || parent - d->rva >= d->size || (parent - d->rva) % PDATA_ENTRY) return PE_EPDATA;
+        if (parent < d->rva || parent - d->rva >= d->size || (parent - d->rva) % PDATA_ENTRY) {
+            zero(out, sizeof *out);
+            return PE_EPDATA;
+        }
         r = pdata_decode(view, view_len, img, (parent - d->rva) / PDATA_ENTRY, out);
-        if (r) return r;
+        if (r) { zero(out, sizeof *out); return r; }
         if (out->flag == 3) { zero(out, sizeof *out); return PE_EPDATA; }
         return PE_OK;
     }

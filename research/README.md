@@ -7,4 +7,5 @@ Research briefs written before each phase of the [roadmap](../docs/roadmap.md), 
 | [windows-layer](windows-layer/RESEARCH.md) | PE loader, x86-64 translation, Win32, MSI |
 | [mac-linux-layers](mac-linux-layers/RESEARCH.md) | Mach-O, Darwin syscalls, Linux personality, bare-metal Apple Silicon |
 | [kernel-foundation](kernel-foundation/RESEARCH.md) | boot, toolchain, personalities, binfmt, K1-K6 |
+| [windows-track](windows-track/RESEARCH.md) | Windows track plan (phase 4, approved 2026-12-01): PE for ARM64, NT personality, kernel32/CRT/registry, user32/gdi32, .msi; milestones W0-W9 |
 | [file-formats](file-formats/RESEARCH.md) | formats, patents, packages, plugin design |
