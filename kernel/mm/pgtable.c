@@ -138,3 +138,23 @@ int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *
     *flags = f;
     return 0;
 }
+
+/* The level 3 entry for va if it holds a page mapping, else 0. */
+static uint64_t *page_entry(const struct pgtable *pt, uint64_t va) {
+    uint64_t *t = table(pt, pt->root);
+    for (int l = 0; l < 3; l++) {
+        uint64_t e = t[index_of(va, l)];
+        if ((e & 3) != DESC_TABLE) return 0;   /* invalid, or a block */
+        t = table(pt, e & ADDR_MASK);
+    }
+    uint64_t *e = &t[index_of(va, 3)];
+    return (*e & 3) == DESC_PAGE ? e : 0;
+}
+
+int pt_unmap(struct pgtable *pt, uint64_t va, uint64_t size) {
+    if (!size || ((va | size) & 0xfff) || va + size < va) return -1;
+    for (uint64_t a = va; a < va + size; a += 0x1000)
+        if (!page_entry(pt, a)) return -1;
+    for (uint64_t a = va; a < va + size; a += 0x1000) *page_entry(pt, a) = 0;
+    return 0;
+}

@@ -25,6 +25,10 @@ int pt_init(struct pgtable *pt, uint64_t (*alloc)(void), uint64_t va_offset);
  * identical existing mapping is fine; anything else already there fails.
  * Returns 0 or -1 (bad arguments, W+X, conflict, out of table memory). */
 int pt_map(struct pgtable *pt, uint64_t va, uint64_t pa, uint64_t size, unsigned flags);
+/* Remove the 4 KiB page mappings in [va, va+size). Every page in the range
+ * must be mapped as a page (not inside a block), or nothing is changed and
+ * -1 returned. Tables are kept. The caller does the TLB maintenance. */
+int pt_unmap(struct pgtable *pt, uint64_t va, uint64_t size);
 /* 0 and the physical address and flags if va is mapped, else -1. */
 int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *flags);
 /* The raw leaf descriptor for va and its level (for tests and debugging). */

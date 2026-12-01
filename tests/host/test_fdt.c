@@ -193,6 +193,17 @@ int main(void) {
         }
         fdt_find_path(&f, "/psci");
         fdt_find_path(&f, "/cpus/cpu@1");
+        uint64_t junk[4];
+        fdt_cpu_ids(&f, junk, 4);
+    }
+    /* CPU ids (MPIDR affinity from reg) of the enabled cpus, in order. */
+    {
+        uint64_t ids[8];
+        CHECK(fdt_open(&f, dtb, len) == 0);
+        CHECK(fdt_cpu_ids(&f, ids, 8) == 4);
+        CHECK(ids[0] == 0 && ids[1] == 1 && ids[2] == 2 && ids[3] == 3);
+        CHECK(fdt_cpu_ids(&f, ids, 2) == 2);          /* capped at max */
+        CHECK(ids[1] == 1);
     }
     CHECK_DONE("fdt");
 }

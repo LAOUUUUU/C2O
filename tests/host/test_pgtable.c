@@ -89,6 +89,28 @@ int main(void) {
     CHECK(pt_map(&pt, 0xfffe000000000000ull, 0x1000, 0x1000, PT_R) == -1);
     CHECK(pt_map(&pt, 0xffff000000001000ull, 0x0001000000000000ull, 0x1000, PT_R) == -1);
 
+    /* Unmapping pages (thread stacks): the pages go, neighbours stay; a
+     * range with an unmapped page or a block in it is refused untouched. */
+    uint64_t stk = 0xffff700000008000ull;
+    CHECK(pt_map(&pt, stk, 0x41000000, 0x4000, PT_R | PT_W) == 0);
+    CHECK(pt_map(&pt, stk + 0x8000, 0x41008000, 0x1000, PT_R | PT_W) == 0);
+    CHECK(pt_unmap(&pt, stk + 0x1000, 0x2000) == 0);
+    CHECK(pt_translate(&pt, stk + 0x1000, &pa, &f) == -1);
+    CHECK(pt_translate(&pt, stk + 0x2ff8, &pa, &f) == -1);
+    CHECK(pt_translate(&pt, stk, &pa, &f) == 0 && pa == 0x41000000);
+    CHECK(pt_translate(&pt, stk + 0x3000, &pa, &f) == 0 && pa == 0x41003000);
+    CHECK(pt_unmap(&pt, stk + 0x2000, 0x2000) == -1);            /* 0x2000 already gone */
+    CHECK(pt_translate(&pt, stk + 0x3000, &pa, &f) == 0);        /* untouched */
+    CHECK(pt_unmap(&pt, stk + 0x100, 0x1000) == -1);             /* unaligned */
+    CHECK(pt_unmap(&pt, stk, 0) == -1);
+    CHECK(pt_unmap(&pt, lin + 2 * MiB, 0x1000) == -1);           /* inside a block */
+    CHECK(pt_translate(&pt, lin + 2 * MiB, &pa, &f) == 0);
+    CHECK(pt_unmap(&pt, stk + 0x6000, 0x1000) == -1);            /* never mapped */
+    CHECK(pt_unmap(&pt, stk, 0x1000) == 0 && pt_unmap(&pt, stk + 0x3000, 0x1000) == 0);
+    CHECK(pt_map(&pt, stk, 0x42000000, 0x4000, PT_R | PT_W) == 0);   /* reusable */
+    CHECK(pt_translate(&pt, stk + 0x2008, &pa, &f) == 0 && pa == 0x42002008);
+    CHECK(pt_translate(&pt, stk + 0x8000, &pa, &f) == 0 && pa == 0x41008000);
+
     /* Out of table memory: fails cleanly, and translation still works. */
     while (pmm_alloc(0)) {}
     CHECK(pt_map(&pt, 0xffff100000000000ull, 0x80000000, 0x1000, PT_R) == -1);

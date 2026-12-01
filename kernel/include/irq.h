@@ -7,7 +7,8 @@
 extern "C" {
 #endif
 
-#define IRQ_MAX 1020           /* INTIDs 1020-1023 are special in GICv3 */
+#define IRQ_MAX 1020
+#define IRQ_PER_CPU 32         /* INTIDs 0-15 SGIs, 16-31 PPIs: one per CPU */           /* INTIDs 1020-1023 are special in GICv3 */
 #define IRQ_SPURIOUS 1023
 
 typedef void (*irq_handler)(void *ctx);
@@ -18,6 +19,8 @@ struct irq_chip {
     void (*eoi)(uint32_t intid);
     int (*enable)(uint32_t intid, int edge);        /* 0, or -1 if not valid */
     void (*disable)(uint32_t intid);
+    int (*cpu_init)(void);                          /* this CPU's interface; 0 or -1 */
+    void (*send_sgi)(uint64_t mpidr, uint32_t intid);   /* mpidr ~0: all others */
 };
 
 #define IRQ_LEVEL 0
@@ -29,6 +32,12 @@ int irq_has_chip(void);
 int irq_register(uint32_t intid, int edge, irq_handler h, void *ctx);
 void irq_handle(void);
 uint64_t irq_unhandled(void);
+/* On each CPU as it starts (not the boot CPU, which the driver sets up):
+ * its interrupt interface, then every SGI/PPI handler registered so far
+ * is enabled here too. SGIs and PPIs are per CPU; SPIs go to the boot CPU. */
+int irq_cpu_init(void);
+void irq_send_ipi(unsigned cpu, uint32_t sgi);
+void irq_send_ipi_others(uint32_t sgi);
 
 #ifdef __cplusplus
 }

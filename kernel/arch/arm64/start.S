@@ -26,6 +26,8 @@
 #define SCTLR_MMU_C      (SCTLR_EL1_RES1 | (1 << 0) | (1 << 2) | (1 << 3)) /* M C SA */
 #define SCTLR_MMU_ON     (SCTLR_MMU_C | (1 << 12))                         /* + I */
 #define HCRX_EL2         S3_4_C1_C2_2
+#define CPU_AREA         1024               /* percpu.h */
+#define TCR_EPD0         (1 << 7)
 
 .section .text.head, "ax"
 .globl _start
@@ -46,63 +48,7 @@ real_start:
 
     cmp     x20, #2
     b.ne    at_el1
-
-    /* EL2 -> EL1. Every EL2 register that changes what EL1 sees gets a
-     * known value: firmware may leave them UNKNOWN (Arm ARM, D1/D19). */
-    mov     x0, #HCR_EL2_RW
-    msr     hcr_el2, x0
-    isb
-    mrs     x0, midr_el1                /* EL1 reads MIDR/MPIDR through these */
-    msr     vpidr_el2, x0
-    mrs     x0, mpidr_el1
-    msr     vmpidr_el2, x0
-    mov     x0, #(CNTHCTL_EL1PCTEN | CNTHCTL_EL1PCEN)
-    msr     cnthctl_el2, x0             /* whole register: no timer traps */
-    msr     cntvoff_el2, xzr
-
-    ldr     x0, =CPTR_EL2_RES1          /* FP/SIMD, SVE, SME untrapped */
-    mrs     x1, id_aa64pfr0_el1
-    ubfx    x2, x1, #32, #4             /* SVE */
-    cbnz    x2, 1f
-    orr     x0, x0, #CPTR_EL2_TZ
-1:  mrs     x1, id_aa64pfr1_el1
-    ubfx    x2, x1, #24, #4             /* SME */
-    cbnz    x2, 2f
-    orr     x0, x0, #CPTR_EL2_TSM
-2:  msr     cptr_el2, x0
-
-    mov     x0, #0                      /* MDCR_EL2: no debug/PMU traps */
-    mrs     x1, id_aa64dfr0_el1
-    ubfx    x2, x1, #8, #4              /* PMUVer */
-    cbz     x2, 3f
-    cmp     x2, #0xf
-    b.eq    3f
-    mrs     x1, pmcr_el0
-    ubfx    x0, x1, #11, #5             /* HPMN = all counters to EL1 */
-3:  msr     mdcr_el2, x0
-
-    mrs     x1, id_aa64pfr0_el1
-    ubfx    x2, x1, #24, #4             /* GIC system registers? */
-    cbz     x2, 4f
-    mrs     x0, ICC_SRE_EL2
-    orr     x0, x0, #0x1                /* SRE */
-    orr     x0, x0, #0x8                /* Enable: EL1 may use them */
-    msr     ICC_SRE_EL2, x0
-    isb
-4:  mrs     x1, id_aa64mmfr1_el1
-    ubfx    x2, x1, #40, #4             /* HCRX_EL2 present? */
-    cbz     x2, 5f
-    msr     HCRX_EL2, xzr
-5:  msr     hstr_el2, xzr
-    msr     vttbr_el2, xzr
-    adr     x0, el2_vectors             /* a stray HVC returns an error */
-    msr     vbar_el2, x0
-
-    mov     x0, #SPSR_EL1H_MASKED
-    msr     spsr_el2, x0
-    adr     x0, at_el1
-    msr     elr_el2, x0
-    eret
+    bl      drop_to_el1                 /* returns at EL1, to at_el1 */
 
 at_el1:
     msr     spsel, #1                   /* use SP_EL1 */
@@ -195,6 +141,8 @@ at_el1:
 high_entry:
     ldr     x0, =__stack_top
     mov     sp, x0
+    ldr     x0, =(__exc_slots + 32768 - CPU_AREA)
+    msr     tpidr_el1, x0               /* boot CPU's struct cpu (percpu.h) */
     ldr     x0, =el1_vectors
     msr     vbar_el1, x0
     isb
@@ -203,6 +151,129 @@ high_entry:
     bl      kmain
 4:  wfe
     b       4b
+
+/* Secondary CPUs start here from PSCI CPU_ON, at EL2 or EL1, MMU and
+ * caches off, with x0 = the physical address of their struct smp_boot
+ * (smp.c): 0 ttbr1, 8 tcr, 16 mair, 24 stack top, 32 struct cpu, all
+ * cleaned to memory by the boot CPU. TTBR0 uses the boot tables' identity
+ * map for the jump to the high half, then low walks go off again. */
+.globl secondary_entry
+secondary_entry:
+    mov     x19, x0
+    mrs     x0, CurrentEL
+    ubfx    x0, x0, #2, #2
+    cmp     x0, #2
+    b.ne    1f
+    bl      drop_to_el1
+1:  msr     spsel, #1
+    ldr     x0, =SCTLR_EL1_RES1
+    msr     sctlr_el1, x0
+    adr     x0, el1_vectors_phys
+    ldr     x0, [x0]
+    msr     vbar_el1, x0
+    isb
+    ldr     x1, [x19, #0]
+    ldr     x2, [x19, #8]
+    ldr     x3, [x19, #16]
+    msr     mair_el1, x3
+    msr     tcr_el1, x2
+    adrp    x0, boot_l0
+    msr     ttbr0_el1, x0
+    msr     ttbr1_el1, x1
+    isb
+    tlbi    vmalle1                     /* nothing stale from before */
+    dsb     nsh
+    isb
+    ic      iallu
+    dsb     nsh
+    isb
+    ldr     x3, =SCTLR_MMU_ON
+    msr     sctlr_el1, x3
+    isb
+    ldr     x3, =secondary_high
+    br      x3
+
+secondary_high:
+    ldr     x0, =KERNEL_VBASE
+    add     x19, x19, x0                /* the struct through the linear map */
+    ldr     x0, [x19, #24]
+    mov     sp, x0
+    ldr     x0, [x19, #32]
+    msr     tpidr_el1, x0
+    ldr     x0, =el1_vectors
+    msr     vbar_el1, x0
+    mrs     x0, tcr_el1                 /* low addresses fault again */
+    orr     x0, x0, #TCR_EPD0
+    msr     tcr_el1, x0
+    isb
+    tlbi    vmalle1
+    dsb     nsh
+    isb
+    ldr     x0, [x19, #32]
+    bl      secondary_main
+2:  wfe
+    b       2b
+
+/* Called at EL2 with the MMU off (boot CPU and secondaries): set up EL2
+ * and drop to EL1h, returning to the caller there. Uses x0-x2 only.
+ */
+drop_to_el1:
+    /* EL2 -> EL1. Every EL2 register that changes what EL1 sees gets a
+     * known value: firmware may leave them UNKNOWN (Arm ARM, D1/D19). */
+    mov     x0, #HCR_EL2_RW
+    msr     hcr_el2, x0
+    isb
+    mrs     x0, midr_el1                /* EL1 reads MIDR/MPIDR through these */
+    msr     vpidr_el2, x0
+    mrs     x0, mpidr_el1
+    msr     vmpidr_el2, x0
+    mov     x0, #(CNTHCTL_EL1PCTEN | CNTHCTL_EL1PCEN)
+    msr     cnthctl_el2, x0             /* whole register: no timer traps */
+    msr     cntvoff_el2, xzr
+
+    ldr     x0, =CPTR_EL2_RES1          /* FP/SIMD, SVE, SME untrapped */
+    mrs     x1, id_aa64pfr0_el1
+    ubfx    x2, x1, #32, #4             /* SVE */
+    cbnz    x2, 1f
+    orr     x0, x0, #CPTR_EL2_TZ
+1:  mrs     x1, id_aa64pfr1_el1
+    ubfx    x2, x1, #24, #4             /* SME */
+    cbnz    x2, 2f
+    orr     x0, x0, #CPTR_EL2_TSM
+2:  msr     cptr_el2, x0
+
+    mov     x0, #0                      /* MDCR_EL2: no debug/PMU traps */
+    mrs     x1, id_aa64dfr0_el1
+    ubfx    x2, x1, #8, #4              /* PMUVer */
+    cbz     x2, 3f
+    cmp     x2, #0xf
+    b.eq    3f
+    mrs     x1, pmcr_el0
+    ubfx    x0, x1, #11, #5             /* HPMN = all counters to EL1 */
+3:  msr     mdcr_el2, x0
+
+    mrs     x1, id_aa64pfr0_el1
+    ubfx    x2, x1, #24, #4             /* GIC system registers? */
+    cbz     x2, 4f
+    mrs     x0, ICC_SRE_EL2
+    orr     x0, x0, #0x1                /* SRE */
+    orr     x0, x0, #0x8                /* Enable: EL1 may use them */
+    msr     ICC_SRE_EL2, x0
+    isb
+4:  mrs     x1, id_aa64mmfr1_el1
+    ubfx    x2, x1, #40, #4             /* HCRX_EL2 present? */
+    cbz     x2, 5f
+    msr     HCRX_EL2, xzr
+5:  msr     hstr_el2, xzr
+    msr     vttbr_el2, xzr
+    adr     x0, el2_vectors             /* a stray HVC returns an error */
+    msr     vbar_el2, x0
+
+    mov     x0, #SPSR_EL1H_MASKED
+    msr     spsr_el2, x0
+    msr     elr_el2, x30                /* "return" to the caller, at EL1 */
+    eret
+
 
 wrong_address:
 #ifdef C2O_EARLY_UART

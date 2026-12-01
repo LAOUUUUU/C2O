@@ -48,16 +48,21 @@ run_case el1 "virt,gic-version=3" 4 \
   "c2o: gicv3: cpu 0 redistributor 0x00000000080a0000" \
   "c2o: psci 1.1 (hvc)" \
   "c2o: timer ok" \
+  "c2o: sched: on (20 ms slices)" \
+  "c2o: smp: cpu 3 up (mpidr 0x3)" \
+  "c2o: smp: 4 cpus online" \
   "c2o: powering off (psci hvc)"
 
 run_case el2-drop "virt,gic-version=3,virtualization=on" 4 \
   "Hello from C2O" \
   "c2o: entered at EL2, running at EL1" \
   "c2o: timer ok" \
+  "c2o: smp: 4 cpus online" \
   "c2o: powering off (psci smc)"
 
 run_case one-cpu "virt,gic-version=3" 1 \
   "Hello from C2O" \
+  "c2o: smp: 1 cpu online" \
   "c2o: powering off (psci hvc)"
 
 # -cpu max has VHE, PAuth, SVE, SME and HCX: EL2 state the drop must reset.
@@ -66,6 +71,7 @@ run_case el2-max "virt,gic-version=3,virtualization=on" 2 \
   "c2o: entered at EL2, running at EL1" \
   "c2o: cpu id" \
   "c2o: timer ok" \
+  "c2o: smp: 2 cpus online" \
   "c2o: powering off (psci smc)"
 CPU=cortex-a76
 
@@ -117,6 +123,54 @@ APPEND="c2o.test=frame"
 run_case trap-frame "virt,gic-version=3" 1 \
   "c2o: test: trap frame ok" \
   "c2o: powering off"
+
+# Threads on every CPU: pinned ones stay put, the rest spread out, sleep
+# lasts as long as asked, joins free every stack.
+APPEND="c2o.test=threads"
+run_case threads "virt,gic-version=3" 4 \
+  "c2o: test: sleep 50 ms took" \
+  "c2o: test: threads ran on 4 of 4 cpus, 13 joined" \
+  "c2o: test: wake ipis" \
+  "c2o: test: thread stacks freed" \
+  "c2o: powering off"
+run_case threads-1cpu "virt,gic-version=3" 1 \
+  "c2o: test: threads ran on 1 of 1 cpus, 10 joined" \
+  "c2o: test: thread stacks freed" \
+  "c2o: powering off"
+# Threads that never give the CPU up still share it (timer preemption).
+APPEND="c2o.test=preempt"
+run_case preempt "virt,gic-version=3" 4 \
+  "c2o: test: preempt ok on cpu 1" \
+  "c2o: powering off"
+run_case preempt-1cpu "virt,gic-version=3" 1 \
+  "c2o: test: preempt ok on cpu 0" \
+  "c2o: powering off"
+# One lock and the page allocator hammered from all CPUs at once.
+APPEND="c2o.test=smp-lock"
+run_case smp-lock "virt,gic-version=3" 4 \
+  "c2o: test: smp lock ok (80000 increments on 4 cpus)" \
+  "c2o: test: smp pmm ok" \
+  "c2o: powering off"
+# Starting at EL2, every CPU drops to EL1 and runs threads.
+APPEND="c2o.test=threads"
+run_case threads-el2 "virt,gic-version=3,virtualization=on" 4 \
+  "c2o: test: threads ran on 4 of 4 cpus, 13 joined" \
+  "c2o: powering off (psci smc)"
+APPEND=""
+
+# Taking locks against their ranks panics, naming both.
+APPEND="c2o.test=lock-order" EXPECT_FAULT=1
+run_case lock-order "virt,gic-version=3" 4 \
+  "c2o: test: lock order: taking test-low inside test-high" \
+  "C2O PANIC: lock order violation: cpu 0 takes test-low (rank 1) while holding test-high (rank 2)"
+# A thread overflowing its stack is reported from the exception stack.
+APPEND="c2o.test=stack-overflow"
+run_case stack-overflow "virt,gic-version=3" 4 \
+  "c2o: test: stack overflow in a thread" \
+  "C2O EXCEPTION: kernel stack overflow on cpu 1 in thread 'overflow'" \
+  "C2O EXCEPTION: sync from EL1h" \
+  "C2O PANIC: unhandled exception"
+APPEND="" EXPECT_FAULT=0
 
 # A byte typed on the serial line must arrive through the GIC (SPI 33).
 APPEND="c2o.test=uart-irq" INPUT="x"

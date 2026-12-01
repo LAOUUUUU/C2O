@@ -4,12 +4,14 @@
 #include "kernel.h"
 #include "memory.h"
 #include "pgtable.h"
+#include "percpu.h"
 #include "pmm.h"
+#include "spinlock.h"
 #include "sysreg.h"
 #include "vm.h"
 
 extern char __text_start[], __text_end[], __rodata_start[], __rodata_end[];
-extern char __data_start[], __stack_guard[], __stack_bottom[], __kernel_end[];
+extern char __data_start[], __stacks_start[], __stacks_end[], __kernel_end[];
 
 #define TCR_EPD0 (1ull << 7)
 #define MAX_IOMAPS 32
@@ -18,6 +20,9 @@ static struct pgtable kpt;
 static int ready;
 static struct { uint64_t pa, size; } iomaps[MAX_IOMAPS];
 static int niomaps;
+/* Page tables, stack slots and iomaps after boot. */
+static struct spinlock vm_lock = SPINLOCK_INIT("vm", LOCK_RANK_VM);
+static uint8_t stack_used[STACK_SLOTS];
 
 static uint64_t page_down(uint64_t a) { return a & ~0xfffull; }
 static uint64_t page_up(uint64_t a) { return (a + 0xfff) & ~0xfffull; }
@@ -42,9 +47,47 @@ uintptr_t ioremap(uint64_t pa, uint64_t size) {
         iomaps[niomaps++].size = end - start;
         return DEVICE_VBASE + pa;
     }
-    if (pt_map(&kpt, DEVICE_VBASE + start, start, end - start, PT_R | PT_W | PT_DEVICE)) return 0;
+    uint64_t f = spin_lock_irqsave(&vm_lock);
+    int bad = pt_map(&kpt, DEVICE_VBASE + start, start, end - start, PT_R | PT_W | PT_DEVICE);
     sync_tables();
-    return DEVICE_VBASE + pa;
+    spin_unlock_irqrestore(&vm_lock, f);
+    return bad ? 0 : DEVICE_VBASE + pa;
+}
+
+static uint64_t slot_base(int slot) { return STACK_VBASE + (uint64_t)slot * STACK_SLOT; }
+
+uintptr_t vm_stack_alloc(int *slot) {
+    if (!ready) return 0;
+    uint64_t f = spin_lock_irqsave(&vm_lock);
+    int s = 0;
+    while (s < STACK_SLOTS && stack_used[s]) s++;
+    uint64_t pa = s < STACK_SLOTS ? pmm_alloc(2) : 0;   /* 16 KiB */
+    if (!pa || pt_map(&kpt, slot_base(s) + STACK_SLOT - STACK_SIZE, pa, STACK_SIZE, PT_R | PT_W)) {
+        if (pa) pmm_free(pa, 2);
+        spin_unlock_irqrestore(&vm_lock, f);
+        return 0;
+    }
+    stack_used[s] = 1;
+    sync_tables();
+    spin_unlock_irqrestore(&vm_lock, f);
+    *slot = s;
+    return (uintptr_t)(slot_base(s) + STACK_SLOT);
+}
+
+void vm_stack_free(int slot) {
+    if (slot < 0 || slot >= STACK_SLOTS) panic("vm_stack_free: bad slot %d", slot);
+    uint64_t va = slot_base(slot) + STACK_SLOT - STACK_SIZE, pa, fl;
+    uint64_t f = spin_lock_irqsave(&vm_lock);
+    if (!stack_used[slot] || pt_translate(&kpt, va, &pa, &fl) || pt_unmap(&kpt, va, STACK_SIZE))
+        panic("vm_stack_free: slot %d isn't mapped", slot);
+    /* Break before reuse: no CPU may keep a translation for these pages. */
+    __asm__ volatile("dsb ishst" : : : "memory");
+    for (uint64_t a = va; a < va + STACK_SIZE; a += PAGE_SIZE)
+        __asm__ volatile("tlbi vaae1is, %0" : : "r"((a >> 12) & 0xfffffffffffull) : "memory");
+    __asm__ volatile("dsb ish\n isb" : : : "memory");
+    stack_used[slot] = 0;
+    spin_unlock_irqrestore(&vm_lock, f);
+    pmm_free(pa, 2);
 }
 
 static int map_kernel(uint64_t from, uint64_t to, unsigned flags) {
@@ -59,9 +102,13 @@ int vm_init(void) {
     uint64_t kstart = virt_to_phys((uint64_t)__text_start), kend = virt_to_phys((uint64_t)__kernel_end);
     if (map_kernel((uint64_t)__text_start, (uint64_t)__text_end, PT_R | PT_X) ||
         map_kernel((uint64_t)__rodata_start, (uint64_t)__rodata_end, PT_R) ||
-        map_kernel((uint64_t)__data_start, (uint64_t)__stack_guard, PT_R | PT_W) ||
-        map_kernel((uint64_t)__stack_bottom, (uint64_t)__kernel_end, PT_R | PT_W))
+        map_kernel((uint64_t)__data_start, (uint64_t)__stacks_start, PT_R | PT_W) ||
+        map_kernel((uint64_t)__stacks_end, (uint64_t)__kernel_end, PT_R | PT_W))
         return -1;
+    /* The boot and exception stacks: the upper half of each 32 KiB slot;
+     * the lower half stays unmapped as its guard. */
+    for (uint64_t at = (uint64_t)__stacks_start; at < (uint64_t)__stacks_end; at += STACK_SLOT)
+        if (map_kernel(at + STACK_SLOT - STACK_SIZE, at + STACK_SLOT, PT_R | PT_W)) return -1;
 
     /* All other RAM: read-write, never executable, 2 MiB blocks where
      * possible; minus the kernel (mapped above) and no-map regions. */
@@ -74,6 +121,7 @@ int vm_init(void) {
     for (int i = 0; i < nno && nholes < 65; i++) holes[nholes++] = nomap[i];
     for (int i = 0; i < nram; i++) {
         uint64_t at = page_up(ram[i].base), e = page_down(ram[i].base + ram[i].size);
+        if (e > STACK_VBASE - KERNEL_VBASE) e = STACK_VBASE - KERNEL_VBASE;   /* 112 TiB */
         while (at < e) {
             /* Inside a hole: jump past it. */
             int moved = 0;

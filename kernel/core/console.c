@@ -1,7 +1,11 @@
 /* kprintf and panic on top of whichever console driver registered. */
 #include "kernel.h"
+#include "percpu.h"
 #include "kfmt.h"
+#include "irq.h"
 #include "mmio.h"
+#include "spinlock.h"
+#include "thread.h"
 #include "vm.h"
 
 static void (*console_putc)(char c);
@@ -9,20 +13,24 @@ static void (*console_putc)(char c);
 void console_set(void (*putc)(char c)) { console_putc = putc; }
 int console_ready(void) { return console_putc != 0; }
 
-/* Input queue: filled by the console's interrupt handler, read with
- * interrupts masked so both sides never run at once (one CPU until K4). */
+/* Input queue: filled by the console's interrupt handler (on the CPU the
+ * UART's SPI is routed to), read from any CPU; both sides take in_lock. */
+static struct spinlock in_lock = SPINLOCK_INIT("console-in", LOCK_RANK_CONSOLE_IN);
+static struct spinlock out_lock = SPINLOCK_INIT("console-out", LOCK_RANK_CONSOLE_OUT);
 static char inbuf[256];
-static volatile unsigned in_head, in_tail;
+static unsigned in_head, in_tail;
+static volatile int panicking = -1;   /* the CPU that panicked */
 
 void console_input(char c) {
+    uint64_t f = spin_lock_irqsave(&in_lock);
     if (in_head - in_tail < sizeof inbuf) inbuf[in_head++ % sizeof inbuf] = c;
+    spin_unlock_irqrestore(&in_lock, f);
 }
 
 int console_trygetc(void) {
-    uint64_t daif;
-    __asm__ volatile("mrs %0, daif\n msr daifset, #2" : "=r"(daif) : : "memory");
+    uint64_t f = spin_lock_irqsave(&in_lock);
     int c = in_tail != in_head ? (unsigned char)inbuf[in_tail++ % sizeof inbuf] : -1;
-    __asm__ volatile("msr daif, %0" : : "r"(daif) : "memory");   /* as the caller had it */
+    spin_unlock_irqrestore(&in_lock, f);
     return c;
 }
 
@@ -42,10 +50,19 @@ static void sink(void *ctx, char c) {
     out(c);
 }
 
+/* One kprintf's output stays together. After a panic only the panicking
+ * CPU prints, without the lock (it may have died holding it). */
 int kprintf(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
-    int n = kvfmt(sink, 0, fmt, ap);
+    int n;
+    if (panicking >= 0) {
+        n = (panicking == (int)this_cpu()->id) ? kvfmt(sink, 0, fmt, ap) : 0;
+    } else {
+        uint64_t f = spin_lock_irqsave(&out_lock);
+        n = kvfmt(sink, 0, fmt, ap);
+        spin_unlock_irqrestore(&out_lock, f);
+    }
     va_end(ap);
     return n;
 }
@@ -54,8 +71,22 @@ static __attribute__((noreturn)) void halt(void) {
     for (;;) __asm__ volatile("msr daifset, #0xf\n wfe");
 }
 
+/* Stop the other CPUs (SGI_STOP) and keep the console to ourselves. If two
+ * CPUs fail at once, the second just stops. */
+void panic_begin(void) {
+    __asm__ volatile("msr daifset, #0xf" : : : "memory");
+    int me = (int)this_cpu()->id, none = -1;
+    if (!__atomic_compare_exchange_n(&panicking, &none, me, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) &&
+        none != me)
+        halt();
+    if (sched_running()) irq_send_ipi_others(SGI_STOP);
+}
+
+void stop_this_cpu(void) { halt(); }
+
 void panic(const char *fmt, ...) {
     va_list ap;
+    panic_begin();
     kprintf("\nC2O PANIC: ");
     va_start(ap, fmt);
     kvfmt(sink, 0, fmt, ap);

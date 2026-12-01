@@ -2,6 +2,17 @@
  * textbook one (Knuth, TAOCP vol. 1, 2.5). See pmm.h. */
 #include "pmm.h"
 
+#ifdef C2O_KERNEL
+/* In the kernel every entry point after init takes the allocator lock
+ * (interrupts masked); the host tests run single-threaded without it. */
+#include "spinlock.h"
+static struct spinlock pmm_lock = SPINLOCK_INIT("pmm", LOCK_RANK_PMM);
+#define LOCKED(expr) do { uint64_t f_ = spin_lock_irqsave(&pmm_lock); expr; \
+                          spin_unlock_irqrestore(&pmm_lock, f_); } while (0)
+#else
+#define LOCKED(expr) do { expr; } while (0)
+#endif
+
 #define META_TAIL     0x00   /* inside a block, not its head */
 #define META_ALLOC    0x40   /* | order: head of an allocated block */
 #define META_FREE     0x80   /* | order: head of a free block */
@@ -132,7 +143,7 @@ int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res,
     return 0;
 }
 
-uint64_t pmm_alloc(unsigned order) {
+static uint64_t pmm_unlocked_alloc(unsigned order) {
     if (order > PMM_MAX_ORDER || !meta) return 0;
     unsigned k = order;
     while (k <= PMM_MAX_ORDER && !lists[k]) k++;
@@ -151,7 +162,7 @@ uint64_t pmm_alloc(unsigned order) {
     return lo + page * PAGE_SIZE;
 }
 
-int pmm_free(uint64_t addr, unsigned order) {
+static int pmm_unlocked_free(uint64_t addr, unsigned order) {
     if (!meta || order > PMM_MAX_ORDER || addr < lo || (addr & (PAGE_SIZE - 1))) return -1;
     uint64_t page = (addr - lo) / PAGE_SIZE;
     if (page >= npages || meta[page] != (META_ALLOC | order)) return -1;
@@ -161,7 +172,7 @@ int pmm_free(uint64_t addr, unsigned order) {
     return 0;
 }
 
-uint64_t pmm_release_held(void) {
+static uint64_t pmm_unlocked_release_held(void) {
     uint64_t added = 0;
     for (uint64_t p = 0; held && p < npages; p++) {
         if (meta[p] != META_HELD) continue;
@@ -174,6 +185,24 @@ uint64_t pmm_release_held(void) {
     return added;
 }
 
-uint64_t pmm_free_pages(void) { return free_pages; }
+uint64_t pmm_free_pages(void) { return __atomic_load_n(&free_pages, __ATOMIC_RELAXED); }
 uint64_t pmm_total_pages(void) { return ram_pages; }
 uint64_t pmm_meta_bytes(void) { return meta_bytes; }
+
+uint64_t pmm_alloc(unsigned order) {
+    uint64_t r;
+    LOCKED(r = pmm_unlocked_alloc(order));
+    return r;
+}
+
+int pmm_free(uint64_t addr, unsigned order) {
+    int r;
+    LOCKED(r = pmm_unlocked_free(addr, order));
+    return r;
+}
+
+uint64_t pmm_release_held(void) {
+    uint64_t r;
+    LOCKED(r = pmm_unlocked_release_held());
+    return r;
+}

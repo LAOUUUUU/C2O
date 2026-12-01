@@ -4,8 +4,9 @@
  * directly addressable (identity-mapped, or the kernel's linear map once the
  * MMU is on) because free lists live inside the free pages.
  * Page 0 is never used (0 means "none").
- * Not thread-safe and not interrupt-safe: nothing may allocate from an
- * interrupt handler. K4 adds a lock that also masks interrupts.
+ * In the kernel, alloc/free/release take a spinlock (interrupts masked),
+ * so any CPU may call them, also from interrupt handlers. pmm_init runs
+ * once, on the boot CPU, before anything else uses it.
  * Limit: metadata spans lowest to highest RAM address in one piece, so RAM
  * banks far apart waste metadata (init fails if it can't fit). */
 #ifndef C2O_PMM_H
