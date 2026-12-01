@@ -16,7 +16,13 @@ enum {
     NT_ESYM = -3,        /* an import ntdll doesn't export (or forwards) */
     NT_EPE = -4,         /* a table the parser refused */
     NT_ENOENTRY = -5,    /* ntdll has no C2oLdrStart */
+    NT_EMANY = -6,       /* more than NT_MAX_IMPORTS import slots */
 };
+
+/* Binding is bounded: descriptors only as far as the import directory's
+ * size says, and at most this many slots in all (each is an export lookup
+ * in the kernel, so a hostile table can't make exec spin). */
+#define NT_MAX_IMPORTS 65536
 
 /* Fill the program's import slots: every import must name ntdll.dll (any
  * case) and resolve to a symbol ntdll exports itself. On an error *what
@@ -33,7 +39,7 @@ int nt_entry(const uint8_t *nt_view, const struct pe_image *nt, uint64_t nt_base
 #define NT_BLOCK_PEB    0x0000ull
 #define NT_BLOCK_TEB    0x1000ull
 #define NT_BLOCK_PARAMS 0x3000ull
-#define NT_STRING_MAX   32767      /* UTF-16 units in a UNICODE_STRING (0xFFFE bytes) */
+#define NT_STRING_MAX   32766      /* UTF-16 units in a UNICODE_STRING: MaximumLength (2n + 2) fits 16 bits */
 
 struct nt_block_in {
     uint64_t va;                 /* where the block will be mapped (page-aligned) */

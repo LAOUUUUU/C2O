@@ -25,8 +25,9 @@ int nt_bind_imports(uint8_t *exe_view, const struct pe_image *exe, const uint8_t
     int r = pe_exports(nt_view, nlen, nt, &ex);
     if (r && r != PE_END) return NT_EPE;
     int have_exports = r == PE_OK;
+    uint32_t ndesc = exe->dir[PE_DIR_IMPORT].size / 20, slots = 0;
     for (unsigned i = 0;; i++) {
-        r = pe_import_dll(exe_view, elen, exe, i, &d);
+        r = i < ndesc ? pe_import_dll(exe_view, elen, exe, i, &d) : PE_END;
         if (r == PE_END) return NT_OK;
         if (r) return NT_EPE;
         if (!same_dll(d.name, "ntdll.dll")) { *what = d.name; return NT_EDLL; }
@@ -34,6 +35,7 @@ int nt_bind_imports(uint8_t *exe_view, const struct pe_image *exe, const uint8_t
             r = pe_import_sym(exe_view, elen, &d, k, &s);
             if (r == PE_END) break;
             if (r) return NT_EPE;
+            if (++slots > NT_MAX_IMPORTS) return NT_EMANY;
             r = !have_exports ? PE_ENOTFOUND
                 : s.name ? pe_export_by_name(nt_view, nlen, &ex, s.name, s.hint, &e)
                          : pe_export_by_ordinal(nt_view, nlen, &ex, s.hint, &e);
@@ -203,6 +205,7 @@ int nt_build_block(const struct nt_block_in *in, uint8_t *out, uint64_t out_len)
     teb->client_id_thread = in->pid;              /* one thread per process for now */
     teb->peb = in->va + NT_BLOCK_PEB;
     pp->maximum_length = pp->length = sizeof *pp;
+    pp->flags = 1;                    /* RTL_USER_PROC_PARAMS_NORMALIZED: the pointers are addresses */
     pp->standard_input = NT_HANDLE_STDIN;
     pp->standard_output = NT_HANDLE_STDOUT;
     pp->standard_error = NT_HANDLE_STDERR;

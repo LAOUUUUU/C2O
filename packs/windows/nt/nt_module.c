@@ -37,11 +37,15 @@ static int pe_fmt_load(const void *file, size_t len, struct exec_image *img) {
     if (!pe) return C2O_ENOMEM;
     int r = pe_parse(file, len, pe) ? C2O_ENOEXEC : 0;
     if (!r && pe->nsections + 1 > EXEC_MAX_SEGS) r = C2O_ENOEXEC;
+    /* exec_setup and ntdll read the headers as one page. */
+    if (!r && pe->size_of_headers > PE_PAGE) r = C2O_ENOEXEC;
     if (!r) {
         bzero8(img, sizeof *img);
         const char *name = "nt";
         for (int i = 0; name[i]; i++) img->personality[i] = name[i];
-        img->flags = (pe->characteristics & PE_FILE_RELOCS_STRIPPED) ? 0 : IMG_RELOC;
+        /* Movable only with relocations to apply: an image without any
+         * (stripped, or simply none) stays at its own base or isn't run. */
+        img->flags = (pe->characteristics & PE_FILE_RELOCS_STRIPPED) || !pe->dir[PE_DIR_BASERELOC].size ? 0 : IMG_RELOC;
         img->align = 0x10000;
         /* A DLL with no entry point (our ntdll) still needs a start inside
          * its code for the kernel's check; the first executable section's. */
@@ -138,8 +142,14 @@ static int nt_exec_setup(struct exec_ctx *x) {
     if (!r) r = S->exec_load_image(x, NTDLL_PATH, NTDLL_HINT, &ld);
     if (!r && (!(ev = read_view(x, exe_base, exe)) || !(nv = read_view(x, ld.lo, nt)))) r = C2O_ENOEXEC;
     /* Bind the program's imports (all from ntdll in W1) and write them back. */
-    const char *what;
-    if (!r && nt_bind_imports(ev, exe, nv, nt, ld.lo, &what)) r = C2O_ENOEXEC;
+    const char *what = 0;
+    int b = r ? 0 : nt_bind_imports(ev, exe, nv, nt, ld.lo, &what);
+    if (b) {
+        S->kprintf("c2o: nt: %s: %s %s\n", x->path,
+                   b == NT_EDLL ? "imports from a DLL W1 can't load:" : b == NT_ESYM ? "imports what ntdll doesn't export:"
+                   : b == NT_EMANY ? "has too many imports" : "has a damaged import table", what ? what : "");
+        r = C2O_ENOEXEC;
+    }
     for (unsigned i = 0; !r && i < exe->nsections; i++)
         r = S->exec_write(x, exe_base + exe->sec[i].rva, ev + exe->sec[i].rva, exe->sec[i].vsize);
     uint64_t entry;
@@ -214,20 +224,34 @@ static int handle_fd(uint64_t h) {
     }
 }
 
+static uint32_t nt_status(long err) {
+    return err == C2O_EFAULT ? NT_STATUS_ACCESS_VIOLATION : err == C2O_EBADF ? NT_STATUS_INVALID_HANDLE
+                                                                             : NT_STATUS_UNSUCCESSFUL;
+}
+
+/* Windows callers expect the whole buffer written: native writes move at
+ * most C2O_IO_MAX at a time, so loop. The I/O status block is checked
+ * before anything is written. */
 static uint32_t nt_write_file(struct trap_frame *f) {
     int fd = handle_fd(f->x[0]);
     uint64_t iosb = f->x[4], buf = f->x[5], len = (uint32_t)f->x[6];
     if (fd < 0) return NT_STATUS_INVALID_HANDLE;
+    uint64_t io[2] = { 0, 0 };
+    if (iosb && S->copy_to_user(iosb, io, sizeof io)) return NT_STATUS_ACCESS_VIOLATION;
     /* The native write on our own frame copy: its arguments, nothing else. */
     struct trap_frame t;
     bzero8(&t, sizeof t);
-    t.x[0] = (uint64_t)fd; t.x[1] = buf; t.x[2] = len;
-    long n = S->svc_native(&t, SYS_WRITE);
-    uint32_t status = n >= 0 ? NT_STATUS_SUCCESS : n == C2O_EFAULT ? NT_STATUS_ACCESS_VIOLATION : NT_STATUS_INVALID_HANDLE;
-    if (iosb) {
-        uint64_t io[2] = { status, n >= 0 ? (uint64_t)n : 0 };
-        if (S->copy_to_user(iosb, io, sizeof io)) return NT_STATUS_ACCESS_VIOLATION;
+    uint64_t done = 0;
+    long n = 0;
+    while (done < len) {
+        t.x[0] = (uint64_t)fd; t.x[1] = buf + done; t.x[2] = len - done;
+        if ((n = S->svc_native(&t, SYS_WRITE)) <= 0) break;
+        done += (uint64_t)n;
     }
+    uint32_t status = n < 0 ? nt_status(n) : NT_STATUS_SUCCESS;
+    io[0] = status;
+    io[1] = done;
+    if (iosb && S->copy_to_user(iosb, io, sizeof io)) return NT_STATUS_ACCESS_VIOLATION;
     return status;
 }
 

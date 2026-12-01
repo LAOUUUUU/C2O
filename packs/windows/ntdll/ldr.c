@@ -33,7 +33,8 @@ static void copy(uint8_t *d, const uint8_t *s, uint64_t n) { while (n--) *d++ = 
 static void fill0(uint8_t *d, uint64_t n) { while (n--) *d++ = 0; }
 
 typedef void (*tls_callback)(void *module, unsigned long reason, void *reserved);
-typedef int (*exe_entry)(void);
+/* The program's entry gets the PEB, as Windows' entry points do. */
+typedef int (*exe_entry)(struct nt_peb *peb);
 
 __attribute__((noreturn)) static void die(uint32_t status) {
     NtTerminateProcess(NT_CURRENT_PROCESS, (long)(int32_t)status);
@@ -59,11 +60,19 @@ static void setup_tls(uint8_t *base, size_t size) {
     if (r != PE_END) die(NT_STATUS_INVALID_PARAMETER);
 }
 
+/* Reached through a pointer in writable data, so ntdll always has a base
+ * relocation: when the kernel moves ntdll, starting a program at all proves
+ * the relocation was applied (the W1 boot cases move it). */
+static void (*volatile tls_step)(uint8_t *base, size_t size) = setup_tls;
+
 __attribute__((noreturn)) void C2oLdrStart(struct nt_peb *peb) {
+    uint64_t sp;
+    __asm__("mov %0, sp" : "=r"(sp));
+    if (sp & 15) die(NT_STATUS_INVALID_PARAMETER);       /* the ABI's 16-byte stack */
     uint8_t *base = (uint8_t *)(uintptr_t)peb->image_base_address;
-    /* The headers are mapped (SizeOfHeaders, at least one page). */
-    if (pe_parse_view(base, PE_PAGE, &exe) != PE_OK) die(NT_STATUS_INVALID_PARAMETER);
-    setup_tls(base, exe.size_of_image);
-    int status = ((exe_entry)(void *)(base + exe.entry_rva))();
+    /* The headers are mapped (the kernel refuses SizeOfHeaders over a page). */
+    if (pe_parse_view(base, PE_PAGE, &exe) != PE_OK || !exe.entry_rva) die(NT_STATUS_INVALID_PARAMETER);
+    tls_step(base, exe.size_of_image);
+    int status = ((exe_entry)(void *)(base + exe.entry_rva))(peb);
     die((uint32_t)status);
 }

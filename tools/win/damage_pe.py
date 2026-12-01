@@ -7,6 +7,10 @@ Usage: damage_pe.py IN OUT KIND
   wx      the first section made writable as well as executable
   x64     machine 0x8664 (x64, refused until the translator)
   reloc   a base relocation of an unknown type (and the image can't stay put)
+  dll     its import names a DLL other than ntdll (W1 binds ntdll only)
+  sym     one imported name changed to a symbol ntdll doesn't export
+  noreloc the base relocation directory emptied (use a program that has
+          absolute pointers and must move: it must not run unrelocated)
 """
 import struct
 import sys
@@ -43,6 +47,15 @@ def main():
             sys.exit("damage_pe: no relocation block")
         # Base 0, below the lowest user address, so the image must move (and relocate).
         struct.pack_into("<Q", b, opt + 24, 0)
+    elif kind == "noreloc":
+        struct.pack_into("<II", b, opt + 112 + 8 * 5, 0, 0)
+    elif kind in ("dll", "sym"):
+        # The names are plain ASCII in .rdata: change one, same length.
+        old, new = (b"ntdll.dll\0", b"ntxyz.dll\0") if kind == "dll" else (b"NtWriteFile\0", b"NtWriteFilx\0")
+        at = b.find(old)
+        if at < 0 or b.find(old, at + 1) >= 0:
+            sys.exit(f"damage_pe: {old!r} not found exactly once")
+        b[at:at + len(new)] = new
     else:
         sys.exit(f"damage_pe: unknown kind {kind}")
     open(dst, "wb").write(bytes(b))

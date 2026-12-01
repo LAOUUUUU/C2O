@@ -291,6 +291,58 @@ static void test_block(void) {
     CHECK(nt_block_size(&in, &size) == NT_E2BIG);
     in.path_len = NT_STRING_MAX - 2;          /* fits as a path; the command line adds quotes? no spaces: fits */
     CHECK(nt_block_size(&in, &size) == NT_OK);
+    /* The longest that fits: MaximumLength (the terminator too) must not wrap. */
+    in.path_len = NT_STRING_MAX;
+    CHECK(nt_block_size(&in, &size) == NT_OK);
+    b = malloc(size);
+    CHECK(nt_build_block(&in, b, size) == NT_OK);
+    const struct nt_process_parameters *lp = (const void *)(b + NT_BLOCK_PARAMS);
+    CHECK(lp->image_path_name.length == 2 * NT_STRING_MAX && lp->image_path_name.maximum_length == 2 * NT_STRING_MAX + 2);
+    CHECK(lp->command_line.length == 2 * NT_STRING_MAX && lp->command_line.maximum_length == 2 * NT_STRING_MAX + 2);
+    free(b);
+    in.path_len = NT_STRING_MAX + 1;
+    CHECK(nt_block_size(&in, &size) == NT_E2BIG);
+    CHECK(0xFFFF >= 2 * NT_STRING_MAX + 2);
+}
+
+/* ---- a hostile import table: binding must stay bounded ---- */
+static void put32(uint8_t *p, uint32_t v) { for (int i = 0; i < 4; i++) p[i] = (uint8_t)(v >> (8 * i)); }
+
+/* ndesc descriptors (the directory covering ncover of them), all sharing
+ * one lookup table of nsym "NtClose" entries and one IAT. */
+static int hostile(struct loaded *nt, unsigned ndesc, unsigned ncover, unsigned nsym) {
+    struct loaded exe;
+    CHECK(load("w1/w1-hello.exe", &exe) == 0);
+    struct pe_image im = exe.img;
+    unload(&exe);
+    im.size_of_image = 2u << 20;
+    im.dir[PE_DIR_IMPORT].rva = 0x1000;
+    im.dir[PE_DIR_IMPORT].size = 20 * ncover;
+    uint8_t *v = calloc(1, im.size_of_image);
+    memcpy(v + 0x800, "ntdll.dll", 10);
+    memcpy(v + 0x902, "NtClose", 8);
+    for (unsigned i = 0; i < ndesc; i++) {
+        put32(v + 0x1000 + 20 * i, 0x10000);         /* lookup table */
+        put32(v + 0x1000 + 20 * i + 12, 0x800);      /* name */
+        put32(v + 0x1000 + 20 * i + 16, 0x100000);   /* IAT, past the largest lookup table */
+    }
+    for (unsigned k = 0; k < nsym; k++) put32(v + 0x10000 + 8 * k, 0x900);
+    const char *what;
+    int r = nt_bind_imports(v, &im, nt->view, &nt->img, 0x180000000ull, &what);
+    free(v);
+    return r;
+}
+
+static void test_hostile(void) {
+    struct loaded nt;
+    CHECK(load("ntdll.dll", &nt) == 0);
+    CHECK(hostile(&nt, 1, 1, 1000) == NT_OK);
+    CHECK(hostile(&nt, 60, 60, 1000) == NT_OK);                    /* 60,000 slots */
+    CHECK(hostile(&nt, 100, 60, 1000) == NT_OK);                   /* only the 60 the directory covers */
+    CHECK(hostile(&nt, 100, 100, 1000) == NT_EMANY);               /* 100,000 slots: refused */
+    CHECK(hostile(&nt, 1, 1, NT_MAX_IMPORTS) == NT_OK);
+    CHECK(hostile(&nt, 2, 2, NT_MAX_IMPORTS / 2 + 1) == NT_EMANY);
+    unload(&nt);
 }
 
 /* ---- the damaged copies the boot cases feed the kernel ---- */
@@ -327,5 +379,6 @@ int main(void) {
     test_cmdline();
     test_block();
     test_bad();
+    test_hostile();
     CHECK_DONE("ntimage");
 }

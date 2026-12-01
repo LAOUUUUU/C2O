@@ -8,4 +8,4 @@ wildcards only look under `kernel/`).
 ## Folders
 | Folder | What |
 |---|---|
-| [windows/](windows/README.md) | Windows Support: so far the PE parser its kernel module and ntdll will share (W0). |
+| [windows/](windows/README.md) | Windows Support: the PE parser (W0), the `nt` kernel module and our ntdll (W1); runs ARM64 console `.exe` files. |

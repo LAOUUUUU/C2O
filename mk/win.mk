@@ -109,9 +109,10 @@ $(WIN_B)/ntdll.dll: $(NTDLL_OBJS) packs/windows/ntdll/ntdll.def
 	  /out:$@ /implib:$(WIN_B)/ntdll-v0.lib $(NTDLL_OBJS)
 $(WIN_B)/ntdll-v0.lib: $(WIN_B)/ntdll.dll
 
-W1_PROGS := w1-hello w1-exit w1-tls w1-x18 w1-stack w1-reloc-nt w1-reloc-zero w1-gate-nt w1-gate-native
+W1_PROGS := w1-hello w1-exit w1-tls w1-tlsbig w1-x18 w1-stack w1-calls w1-reloc-nt w1-reloc-zero w1-gate-nt \
+            w1-gate-high w1-gate-native
 W1_EXES  := $(W1_PROGS:%=$(WIN_B)/w1/%.exe)
-W1_BAD   := $(foreach k,trunc wx x64 reloc,$(WIN_B)/w1/bad-$(k).exe)
+W1_BAD   := $(foreach k,trunc wx x64 reloc dll sym noreloc,$(WIN_B)/w1/bad-$(k).exe)
 W1FLAGS  := $(NTFLAGS) -Itools/win/w1
 W1_LIBS  := $(WIN_B)/c2o-crt0.lib $(WIN_B)/ntdll-v0.lib
 W1LINK   := $(WINLINK) /machine:arm64 /subsystem:console /entry:mainCRTStartup
@@ -135,6 +136,9 @@ $(WIN_B)/w1/w1-reloc-zero.exe: $(WIN_B)/w1/w1-reloc-zero.o $(W1_LIBS)
 $(WIN_B)/w1/w1-gate-nt.o: tools/win/w1/w1-gate.c tools/win/w1/w1lib.h mk/win.mk
 	@mkdir -p $(dir $@)
 	$(WINCC) $(W1FLAGS) -DGATE=0x4E -c $< -o $@
+# The same SVC from above ntdll (linked at 0x200000000, ntdll at 0x180000000).
+$(WIN_B)/w1/w1-gate-high.exe: $(WIN_B)/w1/w1-gate-nt.o $(W1_LIBS)
+	$(W1LINK) /base:0x200000000 /out:$@ $^
 $(WIN_B)/w1/w1-gate-native.o: tools/win/w1/w1-gate.c tools/win/w1/w1lib.h mk/win.mk
 	@mkdir -p $(dir $@)
 	$(WINCC) $(W1FLAGS) -DGATE=0xC2 -c $< -o $@
@@ -142,7 +146,10 @@ $(WIN_B)/w1/w1-gate-native.o: tools/win/w1/w1-gate.c tools/win/w1/w1lib.h mk/win
 .PHONY: win-w1
 win-w1: $(WIN_B)/ntdll.dll $(W1_EXES) $(W1_BAD)
 
-# Damaged copies of w1-hello.exe: each must be refused with ENOEXEC.
+# Damaged copies of w1-hello.exe (and of w1-reloc-zero.exe, which must
+# move): each must be refused with ENOEXEC.
+$(WIN_B)/w1/bad-noreloc.exe: $(WIN_B)/w1/w1-reloc-zero.exe tools/win/damage_pe.py
+	python3 tools/win/damage_pe.py $< $@ noreloc
 $(WIN_B)/w1/bad-%.exe: $(WIN_B)/w1/w1-hello.exe tools/win/damage_pe.py
 	python3 tools/win/damage_pe.py $< $@ $*
 
@@ -158,6 +165,10 @@ $(WIN_B)/mod/%.o: %.c mk/win.mk Makefile
 # One relocatable object for the module loader.
 $(WIN_B)/nt.o: $(NT_MOD_OBJ)
 	$(LD) -r -o $@ $^
+	@# Modules reach the kernel only through the service table: nothing
+	@# else may be undefined (a compiler-made memset would fail at load).
+	@test "$$($(LLVM_NM) -u $@ | awk '{print $$2}')" = "c2o_services" || \
+	  { $(LLVM_NM) -u $@; echo "nt.o needs more than c2o_services"; exit 1; }
 # The same key the Makefile's K7 rules sign test packs with (K7_KEY is
 # set after this file is included, so it can't be a prerequisite here).
 WIN_KEY = $(firstword $(wildcard keys/dev.key) $(B)/keys/dev.key)
@@ -167,11 +178,11 @@ $(WIN_B)/windows-support.c2pack: $(WIN_B)/nt.o $(WIN_B)/ntdll.dll $(WIN_KEY) too
 win-w1: $(WIN_B)/windows-support.c2pack
 # For the boot cases (dev-key builds only, like the K7 test packs: the
 # pack is signed with the dev key, and /share/packs comes from K7's
-# arguments): the pack in /share/packs, the programs in /win/w1.
+# arguments): the pack in /share/packs, the programs in /share/win/w1.
 ifeq ($(C2O_DEV_KEYS),1)
 $(B)/initfs.img: $(WIN_B)/windows-support.c2pack $(W1_EXES) $(W1_BAD)
 INITFS_EXTRA_ARGS += file:share/packs/windows-support.c2pack=$(WIN_B)/windows-support.c2pack \
-  dir:win dir:win/w1 $(foreach f,$(W1_EXES) $(W1_BAD),file:win/w1/$(notdir $(f))=$(f))
+  dir:share/win dir:share/win/w1 $(foreach f,$(W1_EXES) $(W1_BAD),file:share/win/w1/$(notdir $(f))=$(f))
 endif
 endif
 
