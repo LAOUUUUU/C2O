@@ -1,4 +1,4 @@
-# 008: Mach-O loading and the Darwin personality as a pack (Mac track M1)
+# 011: Mach-O loading and the Darwin personality as a pack (Mac track M1)
 
 **Date:** 2026-12-01 · **Status:** accepted (M1; the Mac track plan was approved by Lao)
 

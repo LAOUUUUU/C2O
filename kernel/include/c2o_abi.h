@@ -37,7 +37,10 @@
 #define SYS_PACK_INSTALL 20  /* pack_install(path, path_len): 0 */
 #define SYS_PACK_REMOVE  21  /* pack_remove(name, name_len): 0 */
 #define SYS_PACK_LIST    22  /* pack_list(struct c2o_packinfo *, max): how many */
-#define SYS_COUNT     23
+/* K8: spawn and exec with an environment and a start-up block. */
+#define SYS_SPAWNX    23  /* spawnx(const struct c2o_spawnx *): child pid */
+#define SYS_EXECX     24  /* execx(const struct c2o_spawnx *): only returns on error */
+#define SYS_COUNT     25
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -45,6 +48,25 @@
  * starts with x0 = argc, x1 = argv (on its stack, NULL-terminated). */
 #define C2O_ARGS_MAX  1024
 #define C2O_ARGC_MAX  32
+
+/* spawnx and execx (K8): one request in user memory. args and env are in
+ * the spawn format (env_len 0: an empty environment); startup is an opaque
+ * block the new program's personality reads at exec (native programs
+ * ignore it). Native programs start with x0 = argc, x1 = argv, x2 = envp
+ * (both NULL-terminated, envp right after argv's NULL, on the stack). The
+ * old spawn/exec pass an empty environment. */
+#ifndef __ASSEMBLER__
+struct c2o_spawnx {
+    uint64_t path, path_len;
+    uint64_t args, args_len;
+    uint64_t env, env_len;
+    uint64_t startup, startup_len;
+    uint64_t flags;           /* 0 */
+};
+#endif
+#define C2O_ARGSX_MAX    65536   /* args, and env, bytes each */
+#define C2O_ARGCX_MAX    4096    /* args, and env, strings each */
+#define C2O_STARTUP_MAX  65536
 
 #define C2O_WNOHANG   1   /* wait: return 0 instead of blocking */
 
@@ -126,6 +148,7 @@ struct c2o_dirent {
  * 0-255, so these can't be forged. */
 #define C2O_STATUS_FAULT (-128)   /* a fault (bad access, undefined instruction...) */
 #define C2O_STATUS_GATE  (-129)   /* svc with another personality's immediate */
+#define C2O_STATUS_BADSYS (-130)  /* K8: a call number its personality doesn't have (personalities kill with it) */
 
 /* Programs name their personality in an ELF note: owner "C2O", type 1,
  * the description a NUL-terminated personality name ("c2o" for native). */

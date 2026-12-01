@@ -3,7 +3,7 @@
 The `mac` pack (Mac track M1): a kernel module that adds the Mach-O binary
 format and the Darwin personality (`svc #0x80`, number in x16). Built by
 [mk/mac.mk](../../mk/mac.mk); see [docs/modules/mac-darwin.md](../../docs/modules/mac-darwin.md)
-and [decision 008](../../docs/decisions/008-mach-o-and-darwin-personality.md).
+and [decision 011](../../docs/decisions/011-mach-o-and-darwin-personality.md).
 
 ## Files
 | File | What |

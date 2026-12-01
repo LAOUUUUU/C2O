@@ -28,13 +28,19 @@ checks a signed `.c2pack` (our own Ed25519) against the keys built into
 the kernel, refuses older versions, installs its files under
 `/packs/<name>/` and loads its kernel module (which can add a personality
 or a binary format); `hub remove NAME` undoes it, refused while a program
-still uses the module. The plan is in
+still uses the module.
+K8 part a (also on its own branch) gives those modules more to work with:
+module API 2 and a versioned service table, exec hooks on a personality
+(extra mappings, an interpreter image, its own stack layout, thread and
+exit hooks), static PIE ELF files placed at a slide, and `spawnx`/`execx`
+(calls 23 and 24) that pass an environment, so native programs start with
+x2 = envp. User memory (mmap and demand paging) is part b. The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
-The Mac track has begun (M1, on its own branch): a `mac` pack whose kernel
-module adds the Mach-O format and the Darwin personality (`svc #0x80`,
-number in x16), so static arm64 Mach-O programs that make raw Darwin
-system calls run. Ordinary Mac programs need dyld (M2 onward); see
+The Mac track has begun (M1): a `mac` pack whose kernel module adds the
+Mach-O format and the Darwin personality (`svc #0x80`, number in x16), so
+static arm64 Mach-O programs that make raw Darwin system calls run.
+Ordinary Mac programs need dyld (M2 onward); see
 [docs/modules/mac-darwin.md](docs/modules/mac-darwin.md).
 
 ## Building and running
@@ -61,8 +67,10 @@ only rebuilding them needs a Mac (`tools/mac/mkfixtures.sh`, Apple's `ld`).
 `python3 tools/mac/macho_oracle.py` compares the Mach-O parser with
 `llvm-objdump`.
 
-Box needs: clang, lld, llvm (objcopy, nm, readelf), make, python3,
-qemu-system-aarch64, and openssl 3 or later for the K7 tests. The first
+Box needs: clang, lld, llvm (objcopy, nm, readelf; and lld-link,
+llvm-dlltool, llvm-lib, llvm-readobj for the Windows test kit that
+`test-host` builds), make, python3, qemu-system-aarch64, and openssl 3 or
+later for the K7 tests. The first
 build makes a signing key in `build/keys/dev.key` (never committed) that
 the kernel trusts and the test packs are signed with; put your own in
 `keys/dev.key` to use that instead (`python3 tools/mkpack.py keygen keys/dev.key`).
@@ -89,8 +97,9 @@ nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, abo
 | `user/` | the shell and the test programs that run at EL0 (they become `/bin`) |
 | `rootfs/` | other files for the initial file system (`/etc/motd`) |
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
-| `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs) |
-| `mk/` | make fragments (`k7.mk`: module and pack tests) |
+| `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
+| `packs/` | sources of the Hub support packs (not in the base image): the Windows pack's PE parser so far |
+| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit and PE parser test) |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -103,23 +112,28 @@ and [docs/modules/files.md](docs/modules/files.md). On the K7 branch,
 `hub list`, `hub install /share/packs/pktest-2.c2pack` and
 `hub remove pktest` install and remove a signed test pack whose kernel
 module adds a personality (`/packs/pktest/bin/pktest` runs through it);
-see [docs/modules/modules-packs.md](docs/modules/modules-packs.md).
-On the M1 branch, `hub install /share/packs/mac.c2pack` (in images built
-with `C2O_MAC_PACK=1`, such as `make test-mac-boot`'s) installs the Mac
-pack, and `/packs/mac/test/hello` is a Mach-O program running through the
-Darwin personality. Everything else foreign comes later as Hub packs (see
-the [roadmap](docs/roadmap.md)).
+see [docs/modules/modules-packs.md](docs/modules/modules-packs.md). The K8
+exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md).
+The Mac track runs its first programs (M1): `hub install
+/share/packs/mac.c2pack` installs the Mac pack, and `/packs/mac/test/hello`
+is a static Mach-O program running through the Darwin personality
+([docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)); ordinary Mac
+programs need dyld (M2 onward). The Windows track has started with W0: a
+PE parser for ARM64 `.exe`/`.dll` files and a test kit that builds Windows
+test programs with no Microsoft files ([docs/modules/pe.md](docs/modules/pe.md));
+nothing runs them yet. Linux support comes later as a Hub pack (see the
+[roadmap](docs/roadmap.md)).
 
 ## Repository map
 - [brand/](brand/README.md): logo directions.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
 - [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
+- [packs/](packs/README.md): Hub support pack sources (Mac: the `mac` pack, M1; Windows: the PE parser, W0).
 - [rootfs/](rootfs/README.md): extra files for the initial file system.
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
-- [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`.
-- [mk/](mk/README.md): make fragments (K7 tests, the Mac track).
-- [packs/](packs/README.md): sources of support packs (the Mac pack).
+- [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit), `mac/` (Mac track tools).
+- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, the Mac track).
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules

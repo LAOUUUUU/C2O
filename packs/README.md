@@ -1,9 +1,14 @@
 # packs/
 
-Sources of C2O support packs: signed `.c2pack` files the hub installs
-(K7, [decision 006](../docs/decisions/006-modules-and-packs.md)). Each
-subfolder is one pack: its kernel module (if any) and what goes in it. The
-make rules live in `mk/<pack>.mk`; packs are signed with the build's key.
+Source code for the Hub support packs (`.c2pack` files, K7,
+[decision 006](../docs/decisions/006-modules-and-packs.md)): the parts of
+C2O that are not in the base image. Each pack has its own folder; nothing
+here is built into the kernel (the kernel's Makefile wildcards only look
+under `kernel/`). The make rules live in `mk/<pack>.mk`; packs are signed
+with the build's key.
 
-## Subfolders
-- [mac/](mac/README.md): the `mac` pack: Mach-O format and Darwin personality (Mac track, M1).
+## Folders
+| Folder | What |
+|---|---|
+| [mac/](mac/README.md) | Mac Support (`mac` pack): the Mach-O format and the Darwin personality (Mac track, M1). |
+| [windows/](windows/README.md) | Windows Support: so far the PE parser its kernel module and ntdll will share (W0). |

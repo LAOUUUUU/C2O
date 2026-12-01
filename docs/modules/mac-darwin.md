@@ -5,7 +5,7 @@ recommendation 10). A signed support pack, `mac`, carries a kernel module
 that teaches the kernel one new binary format (Mach-O) and one new
 personality (Darwin: `svc #0x80`, call number in x16). With it installed
 through the hub, a static arm64 Mach-O program that makes raw Darwin system
-calls runs on C2O. See [decision 008](../decisions/008-mach-o-and-darwin-personality.md)
+calls runs on C2O. See [decision 011](../decisions/011-mach-o-and-darwin-personality.md)
 for the choices.
 
 M1 is **scaffolding**: nothing real ships static (macOS itself refuses to
