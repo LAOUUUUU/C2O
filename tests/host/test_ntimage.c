@@ -90,7 +90,7 @@ static void test_real(void) {
     CHECK(nt_entry(nt.view, &nt.img, nb, &va) == NT_OK && va == nb + 0x1000);
     unload(&exe); unload(&nt);
     CHECK(load("ntdll.dll", &nt) == 0);
-    CHECK(load("w1/w1-reloc-high.exe", &exe) == 0);
+    CHECK(load("w1/w1-reloc-zero.exe", &exe) == 0);
     eb = 0x10000ull; nb = 0x20000ull;
     CHECK(prepare(&exe, &nt, &eb, &nb, &what) == NT_OK);
     check_slots(&exe, &nt, nb);

@@ -3,7 +3,7 @@
  * the parsing is pe.c, the image preparation nt_image.c, and everything
  * else happens in our ntdll in user space. Kernel services come through the
  * K8 service table (services.h). Our own code; see docs/modules/nt.md and
- * docs/decisions/008-nt-personality-w1.md. */
+ * docs/decisions/011-nt-personality-w1.md. */
 #include "binfmt.h"
 #include "c2o_abi.h"
 #include "exec.h"

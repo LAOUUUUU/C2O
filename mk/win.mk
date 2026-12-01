@@ -15,7 +15,8 @@
 WINCC        ?= clang
 LLD_LINK     ?= lld-link
 LLVM_DLLTOOL ?= llvm-dlltool
-LLVM_LIB     ?= llvm-lib
+# lld-link's librarian mode (llvm-lib is often not on PATH).
+LLVM_LIB     ?= $(LLD_LINK) /lib
 LLVM_READOBJ ?= llvm-readobj
 LLVM_NM      ?= llvm-nm
 
@@ -108,7 +109,7 @@ $(WIN_B)/ntdll.dll: $(NTDLL_OBJS) packs/windows/ntdll/ntdll.def
 	  /out:$@ /implib:$(WIN_B)/ntdll-v0.lib $(NTDLL_OBJS)
 $(WIN_B)/ntdll-v0.lib: $(WIN_B)/ntdll.dll
 
-W1_PROGS := w1-hello w1-exit w1-tls w1-x18 w1-stack w1-reloc-nt w1-reloc-high w1-gate-nt w1-gate-native
+W1_PROGS := w1-hello w1-exit w1-tls w1-x18 w1-stack w1-reloc-nt w1-reloc-zero w1-gate-nt w1-gate-native
 W1_EXES  := $(W1_PROGS:%=$(WIN_B)/w1/%.exe)
 W1_BAD   := $(foreach k,trunc wx x64 reloc,$(WIN_B)/w1/bad-$(k).exe)
 W1FLAGS  := $(NTFLAGS) -Itools/win/w1
@@ -119,18 +120,18 @@ $(WIN_B)/w1/%.o: tools/win/w1/%.c tools/win/w1/w1lib.h mk/win.mk
 	$(WINCC) $(W1FLAGS) -c $< -o $@
 $(WIN_B)/w1/%.exe: $(WIN_B)/w1/%.o $(W1_LIBS)
 	$(W1LINK) /out:$@ $^
-# Linked at ntdll's own base (ntdll must move) and above the user image
-# range (the program must move).
+# Linked at ntdll's own base (ntdll must move) and at 0, below the lowest
+# user address (the program must move; the kernel only slides upward).
 $(WIN_B)/w1/w1-reloc-nt.o: tools/win/w1/w1-reloc.c tools/win/w1/w1lib.h mk/win.mk
 	@mkdir -p $(dir $@)
 	$(WINCC) $(W1FLAGS) -DLINK_BASE=0x180000000ull -c $< -o $@
 $(WIN_B)/w1/w1-reloc-nt.exe: $(WIN_B)/w1/w1-reloc-nt.o $(W1_LIBS)
 	$(W1LINK) /base:0x180000000 /out:$@ $^
-$(WIN_B)/w1/w1-reloc-high.o: tools/win/w1/w1-reloc.c tools/win/w1/w1lib.h mk/win.mk
+$(WIN_B)/w1/w1-reloc-zero.o: tools/win/w1/w1-reloc.c tools/win/w1/w1lib.h mk/win.mk
 	@mkdir -p $(dir $@)
-	$(WINCC) $(W1FLAGS) -DLINK_BASE=0x7f0000000000ull -c $< -o $@
-$(WIN_B)/w1/w1-reloc-high.exe: $(WIN_B)/w1/w1-reloc-high.o $(W1_LIBS)
-	$(W1LINK) /base:0x7f0000000000 /out:$@ $^
+	$(WINCC) $(W1FLAGS) -DLINK_BASE=0ull -c $< -o $@
+$(WIN_B)/w1/w1-reloc-zero.exe: $(WIN_B)/w1/w1-reloc-zero.o $(W1_LIBS)
+	$(W1LINK) /base:0 /out:$@ $^
 $(WIN_B)/w1/w1-gate-nt.o: tools/win/w1/w1-gate.c tools/win/w1/w1lib.h mk/win.mk
 	@mkdir -p $(dir $@)
 	$(WINCC) $(W1FLAGS) -DGATE=0x4E -c $< -o $@
@@ -160,15 +161,18 @@ $(WIN_B)/nt.o: $(NT_MOD_OBJ)
 # The same key the Makefile's K7 rules sign test packs with (K7_KEY is
 # set after this file is included, so it can't be a prerequisite here).
 WIN_KEY = $(firstword $(wildcard keys/dev.key) $(B)/keys/dev.key)
-$(WIN_B)/windows-support.c2pack: $(WIN_B)/nt.o $(WIN_B)/ntdll.dll tools/mkpack.py
+$(WIN_B)/windows-support.c2pack: $(WIN_B)/nt.o $(WIN_B)/ntdll.dll $(WIN_KEY) tools/mkpack.py
 	python3 tools/mkpack.py build --key $(WIN_KEY) --api 2 --name windows-support --version 0.1 --serial 1 \
 	  --module $(WIN_B)/nt.o --lib $(WIN_B)/ntdll.dll:lib/ntdll.dll -o $@
 win-w1: $(WIN_B)/windows-support.c2pack
-# For the boot cases: the pack in /share/packs, the programs in /win/w1
-# (the Makefile's initfs rule takes these; see the request in STATUS.md).
-INITFS_EXTRA += $(WIN_B)/windows-support.c2pack $(W1_EXES) $(W1_BAD)
+# For the boot cases (dev-key builds only, like the K7 test packs: the
+# pack is signed with the dev key, and /share/packs comes from K7's
+# arguments): the pack in /share/packs, the programs in /win/w1.
+ifeq ($(C2O_DEV_KEYS),1)
+$(B)/initfs.img: $(WIN_B)/windows-support.c2pack $(W1_EXES) $(W1_BAD)
 INITFS_EXTRA_ARGS += file:share/packs/windows-support.c2pack=$(WIN_B)/windows-support.c2pack \
   dir:win dir:win/w1 $(foreach f,$(W1_EXES) $(W1_BAD),file:win/w1/$(notdir $(f))=$(f))
+endif
 endif
 
 # What llvm-readobj (the oracle) sees, as plain fact lines test_pe compares.

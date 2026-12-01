@@ -1,5 +1,5 @@
 /* W1: built twice with bases the kernel can't use as they are (ntdll's own
- * base, and one above the user image range), so the program or ntdll must
+ * base, and 0, below the lowest user address), so ntdll or the program must
  * move: every relocated pointer must still point at its target. LINK_BASE
  * is the base it was linked at. Our own code. */
 #include "w1lib.h"

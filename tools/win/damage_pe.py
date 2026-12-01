@@ -41,8 +41,8 @@ def main():
                 break
         else:
             sys.exit("damage_pe: no relocation block")
-        # Base far above the user range, so the image must move (and relocate).
-        struct.pack_into("<Q", b, opt + 24, 0x7F0000000000)
+        # Base 0, below the lowest user address, so the image must move (and relocate).
+        struct.pack_into("<Q", b, opt + 24, 0)
     else:
         sys.exit(f"damage_pe: unknown kind {kind}")
     open(dst, "wb").write(bytes(b))
