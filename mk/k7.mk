@@ -1,6 +1,6 @@
 # K7 (modules and packs) host tests and kernel compile checks.
-# Works on its own (`make -f mk/k7.mk test-k7`) and, once the root Makefile
-# has `-include mk/k7.mk`, from there too. Runs on the box, never the Mac.
+# Included by the root Makefile (`make test-k7`); also works on its own
+# (`make -f mk/k7.mk test-k7`). Runs on the box, never the Mac.
 K7_CC   ?= clang
 K7_B    ?= build
 K7_HOSTFLAGS := -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-format-security \
@@ -12,7 +12,9 @@ K7_KFLAGS := --target=aarch64-none-elf -ffreestanding -fno-builtin -nostdlib -mg
              -fno-stack-protector -fno-pic -mcmodel=small -mno-outline-atomics -DC2O_KERNEL \
              -O2 -Wall -Wextra -Werror -Ikernel/include -Wframe-larger-than=4096 -Wvla -ffixed-x18 -std=c11
 
-K7_KSRC := $(wildcard kernel/lib/crypto/*.c kernel/module/*.c)
+# The pure files (no kernel services): the rest of kernel/module/ is
+# kernel code built by the root Makefile.
+K7_KSRC := $(wildcard kernel/lib/crypto/*.c) kernel/module/c2sig.c kernel/module/c2pack.c kernel/module/modload.c
 K7_KOBJ := $(K7_KSRC:%.c=$(K7_B)/k7/kobj/%.o)
 
 K7_TESTS := $(K7_B)/k7/test_sha512

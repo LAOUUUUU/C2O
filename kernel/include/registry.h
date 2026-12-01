@@ -16,6 +16,12 @@ void registry_set_owner(struct kmodule *m);
 int registry_count(const struct kmodule *m);    /* entries m owns */
 int registry_in_use(const struct kmodule *m);   /* uses of m's entries */
 void registry_drop(const struct kmodule *m);    /* remove m's entries (m != 0) */
+/* Unloading m: if none of its entries is in use, hide them from every
+ * lookup (find and get) and return 0; else return the uses and change
+ * nothing. registry_reopen ends it. One module at a time. */
+int registry_close(const struct kmodule *m);
+void registry_reopen(void);
+int registry_hidden(const struct kmodule *owner);   /* lock held: owner is closing */
 
 /* For binfmt.c and personality.c. */
 void registry_lock(void);

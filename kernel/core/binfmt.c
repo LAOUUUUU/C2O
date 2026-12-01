@@ -36,7 +36,7 @@ static int find(const void *head, size_t len) {
     if (!head) return -1;
     if (len > BINFMT_PROBE_BYTES) len = BINFMT_PROBE_BYTES;
     for (int i = 0; i < nformats; i++)
-        if (formats[i].fmt->probe(head, len)) return i;
+        if (!registry_hidden(formats[i].owner) && formats[i].fmt->probe(head, len)) return i;
     return -1;
 }
 

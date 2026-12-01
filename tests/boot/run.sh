@@ -127,6 +127,23 @@ run_case wx-data "virt,gic-version=3" 1 \
   "C2O EXCEPTION: sync from EL1h" \
   "instruction abort"
 
+# K7: a loaded module's text and rodata can't be written, its data can't run.
+APPEND="c2o.test=module-wx-text"
+run_case module-wx-text "virt,gic-version=3" 1 \
+  "c2o: test: module-wx-text" \
+  "C2O EXCEPTION: sync from EL1h" \
+  "data abort (write"
+APPEND="c2o.test=module-wx-rodata"
+run_case module-wx-rodata "virt,gic-version=3" 1 \
+  "c2o: test: module-wx-rodata" \
+  "C2O EXCEPTION: sync from EL1h" \
+  "data abort (write"
+APPEND="c2o.test=module-wx-data"
+run_case module-wx-data "virt,gic-version=3" 1 \
+  "c2o: test: module-wx-data" \
+  "C2O EXCEPTION: sync from EL1h" \
+  "instruction abort"
+
 APPEND="c2o.test=stack-guard"
 run_case stack-guard "virt,gic-version=3" 1 \
   "C2O EXCEPTION: sync from EL1h" \
@@ -362,6 +379,60 @@ run_case fs-all-max "virt,gic-version=3" 2 \
   "c2o: powering off"
 CPU=cortex-a76
 APPEND=""
+# K7: loadable kernel modules and signed support packs (the packs and the
+# raw test module are in /share, signed with the build's key).
+INPUT=""
+APPEND="c2o.test=module-kernel"
+run_case module-kernel "virt,gic-version=3" 4 \
+  "c2o: pktest module: init, registering personality pktest (svc #0x7d)" \
+  "c2o: test: module pktest loaded in the window" \
+  "pktest: hello through the pack's personality" \
+  "c2o: test: module refused to unload while in use" \
+  "c2o: pktest module: exit after" \
+  "c2o: test: module-kernel ok" \
+  "c2o: test: module-kernel: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=pack-kernel"
+run_case pack-kernel "virt,gic-version=3" 4 \
+  "c2o: pack: /share/packs/pktest-unsigned.c2pack: not signed by a trusted key" \
+  "c2o: pktest module: init refuses to load" \
+  "c2o: module: 'other' isn't the module its pack names" \
+  "c2o: pack: pkdep needs pktest (serial 2 or later)" \
+  "c2o: test: unsigned, foreign-key, tampered, mismatched and failing packs refused" \
+  "c2o: pack: installed pktest 2.0 (serial 2, 3 files, module loaded)" \
+  "c2o: test: remove refused while used or needed" \
+  "c2o: pack: pktest serial 1 is older than 2" \
+  "c2o: test: removed packs leave no files; older serials stay refused" \
+  "c2o: test: pack-kernel ok" \
+  "c2o: test: pack-kernel: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=pack-shell"
+run_case pack-shell "virt,gic-version=3" 4 \
+  "hub: no packs installed" \
+  "hub: installed /share/packs/pktest-2.c2pack" \
+  "pktest 2.0 (serial 2, 3 files, kernel module loaded)" \
+  "pktest: hello through the pack's personality" \
+  "hub: /share/packs/pktest-unsigned.c2pack: not signed by a key this system trusts" \
+  "hub: /share/packs/pktest-1.c2pack: already installed (remove it first)" \
+  "hub: removed pktest" \
+  "usage: hub list | hub install FILE | hub remove NAME" \
+  "c2o: init: ended with status 0, 0 orphans reaped, all pages back" \
+  "c2o: test: pack-shell ok" \
+  "c2o: powering off"
+APPEND="c2o.test=pack-all"
+run_case pack-all-1cpu "virt,gic-version=3" 1 \
+  "c2o: test: module-kernel ok" \
+  "c2o: test: pack-kernel ok" \
+  "c2o: test: pack-all ok"
+run_case pack-all-el2 "virt,gic-version=3,virtualization=on" 4 \
+  "c2o: test: pack-all ok" \
+  "c2o: powering off (psci smc)"
+CPU=max
+run_case pack-all-max "virt,gic-version=3" 2 \
+  "c2o: test: pack-all ok"
+CPU=cortex-a76
+APPEND=""
+
 # The shell over the real serial line (UART interrupts).
 INPUT=$(printf 'echo "ua"rt" sh"ell\rls /bin\rexit 0\r')
 run_case uart-shell "virt,gic-version=3" 2 \

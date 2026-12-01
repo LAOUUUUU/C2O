@@ -56,6 +56,26 @@ int registry_in_use(const struct kmodule *m) {
     return uses;
 }
 
+static const struct kmodule *closing;
+
+int registry_close(const struct kmodule *m) {
+    int uses = 0;
+    registry_lock();
+    binfmt_owned(m, &uses);
+    personality_owned(m, &uses);
+    if (!uses && m) closing = m;
+    registry_unlock();
+    return uses;
+}
+
+void registry_reopen(void) {
+    registry_lock();
+    closing = 0;
+    registry_unlock();
+}
+
+int registry_hidden(const struct kmodule *owner) { return owner && owner == closing; }
+
 void registry_drop(const struct kmodule *m) {
     if (!m) return;   /* the kernel's own entries stay */
     registry_lock();

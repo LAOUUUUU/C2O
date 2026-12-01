@@ -5,13 +5,21 @@
 #include <stdint.h>
 #include "c2o_abi.h"
 
+/* The gate this library calls: the native one, unless built for another
+ * personality with the same numbering (-DC2O_USER_SVC=0x7D for pktest). */
+#ifndef C2O_USER_SVC
+#define C2O_USER_SVC 0xC2
+#endif
+#define C2O_STR2(x) #x
+#define C2O_STR(x) C2O_STR2(x)
+
 static inline long c2o_syscall4(long nr, long a0, long a1, long a2, long a3) {
     register long x8 __asm__("x8") = nr;
     register long x0 __asm__("x0") = a0;
     register long x1 __asm__("x1") = a1;
     register long x2 __asm__("x2") = a2;
     register long x3 __asm__("x3") = a3;
-    __asm__ volatile("svc #0xC2" : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
+    __asm__ volatile("svc #" C2O_STR(C2O_USER_SVC) : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3) : "memory");
     return x0;
 }
 static inline long c2o_syscall(long nr, long a0, long a1, long a2) { return c2o_syscall4(nr, a0, a1, a2, 0); }
@@ -43,6 +51,9 @@ static inline long sys_mkdir(const char *path, size_t len) { return c2o_syscall(
 static inline long sys_unlink(const char *path, size_t len) { return c2o_syscall(SYS_UNLINK, (long)path, (long)len, 0); }
 static inline long sys_chdir(const char *path, size_t len) { return c2o_syscall(SYS_CHDIR, (long)path, (long)len, 0); }
 static inline long sys_getcwd(char *buf, size_t len) { return c2o_syscall(SYS_GETCWD, (long)buf, (long)len, 0); }
+static inline long sys_pack_install(const char *path, size_t len) { return c2o_syscall(SYS_PACK_INSTALL, (long)path, (long)len, 0); }
+static inline long sys_pack_remove(const char *name, size_t len) { return c2o_syscall(SYS_PACK_REMOVE, (long)name, (long)len, 0); }
+static inline long sys_pack_list(struct c2o_packinfo *buf, long max) { return c2o_syscall(SYS_PACK_LIST, (long)buf, max, 0); }
 
 size_t strlen(const char *s);
 void *memset(void *d, int c, size_t n);

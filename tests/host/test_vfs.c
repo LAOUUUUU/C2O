@@ -500,7 +500,7 @@ int main(void) {
         printf("vfs: unpacked %d entries, %llu bytes\n", entries, (unsigned long long)bytes);
         CHECK(initfs_unpack(img, n - 1, "/", &bytes) < 0);
         CHECK(initfs_unpack(img, n, "/nope", &bytes) == C2O_ENOENT);
-        rm_rf("/bin"); rm_rf("/etc"); rm_rf("/tmp");
+        rm_rf("/bin"); rm_rf("/etc"); rm_rf("/tmp"); rm_rf("/share");   /* /share: K7's test packs */
         CHECK(count_dir("/") == 1);
     }
     CHECK(max_depth == 1);

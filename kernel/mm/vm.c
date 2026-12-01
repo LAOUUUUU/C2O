@@ -91,6 +91,100 @@ void vm_stack_free(int slot) {
     pmm_free(pa, 2);
 }
 
+/* ---- the module window (K7) ---- */
+#define MODULE_PAGES (MODULE_WINDOW / PAGE_SIZE)
+static uint8_t module_used[MODULE_PAGES / 8];   /* one bit per window page */
+static uint64_t module_pages;
+
+static int mod_bit(uint64_t i) { return module_used[i / 8] >> (i % 8) & 1; }
+static void mod_set(uint64_t i, int on) {
+    if (on) module_used[i / 8] |= (uint8_t)(1u << (i % 8));
+    else module_used[i / 8] &= (uint8_t)~(1u << (i % 8));
+}
+
+/* Drop the translations for [va, va+size) on every CPU (lock held). */
+static void tlb_drop(uint64_t va, uint64_t size) {
+    __asm__ volatile("dsb ishst" : : : "memory");
+    for (uint64_t a = va; a < va + size; a += PAGE_SIZE)
+        __asm__ volatile("tlbi vaae1is, %0" : : "r"((a >> 12) & 0xfffffffffffull) : "memory");
+    __asm__ volatile("dsb ish\n isb" : : : "memory");
+}
+
+static void module_unmap_free(uint64_t va, uint64_t size) {
+    for (uint64_t a = va; a < va + size; a += PAGE_SIZE) {
+        uint64_t pa, fl;
+        if (pt_translate(&kpt, a, &pa, &fl) == 0) {
+            pt_unmap(&kpt, a, PAGE_SIZE);
+            tlb_drop(a, PAGE_SIZE);
+            pmm_free(pa, 0);
+            module_pages--;
+        }
+        mod_set((a - MODULE_VBASE) / PAGE_SIZE, 0);
+    }
+}
+
+uint64_t vm_module_alloc(uint64_t size) {
+    if (!ready || !size || size % PAGE_SIZE || size > MODULE_WINDOW) return 0;
+    uint64_t want = size / PAGE_SIZE, run = 0, start = 0;
+    uint64_t f = spin_lock_irqsave(&vm_lock);
+    for (uint64_t i = 0; i < MODULE_PAGES && run < want; i++) {   /* first fit */
+        if (mod_bit(i)) { run = 0; continue; }
+        if (!run) start = i;
+        run++;
+    }
+    if (run < want) {
+        spin_unlock_irqrestore(&vm_lock, f);
+        return 0;
+    }
+    uint64_t va = MODULE_VBASE + start * PAGE_SIZE;
+    for (uint64_t i = 0; i < want; i++) mod_set(start + i, 1);
+    for (uint64_t i = 0; i < want; i++) {
+        uint64_t pa = pmm_alloc(0);
+        if (!pa || pt_map(&kpt, va + i * PAGE_SIZE, pa, PAGE_SIZE, PT_R | PT_W)) {
+            if (pa) pmm_free(pa, 0);
+            module_unmap_free(va, size);
+            spin_unlock_irqrestore(&vm_lock, f);
+            return 0;
+        }
+        memset((void *)(uintptr_t)phys_to_virt(pa), 0, PAGE_SIZE);
+        module_pages++;
+    }
+    sync_tables();
+    spin_unlock_irqrestore(&vm_lock, f);
+    return va;
+}
+
+int vm_module_protect(uint64_t va, uint64_t size, unsigned flags) {
+    if (va < MODULE_VBASE || va % PAGE_SIZE || size % PAGE_SIZE || size > MODULE_WINDOW ||
+        va - MODULE_VBASE > MODULE_WINDOW - size || (flags & (PT_W | PT_DEVICE | PT_U)))
+        return -1;
+    uint64_t f = spin_lock_irqsave(&vm_lock);
+    int bad = 0;
+    for (uint64_t a = va; a < va + size && !bad; a += PAGE_SIZE) {
+        uint64_t pa, fl;
+        /* Break before make: unmap, drop it from every TLB, map again. */
+        if (pt_translate(&kpt, a, &pa, &fl) || pt_unmap(&kpt, a, PAGE_SIZE)) bad = 1;
+        else {
+            tlb_drop(a, PAGE_SIZE);
+            bad = pt_map(&kpt, a, pa, PAGE_SIZE, flags | PT_R);
+        }
+    }
+    sync_tables();
+    spin_unlock_irqrestore(&vm_lock, f);
+    return bad ? -1 : 0;
+}
+
+void vm_module_free(uint64_t va, uint64_t size) {
+    if (va < MODULE_VBASE || va % PAGE_SIZE || size % PAGE_SIZE || size > MODULE_WINDOW ||
+        va - MODULE_VBASE > MODULE_WINDOW - size)
+        panic("vm_module_free: bad range %lx+%lx", (unsigned long)va, (unsigned long)size);
+    uint64_t f = spin_lock_irqsave(&vm_lock);
+    module_unmap_free(va, size);
+    spin_unlock_irqrestore(&vm_lock, f);
+}
+
+uint64_t vm_module_pages(void) { return module_pages; }
+
 static int map_kernel(uint64_t from, uint64_t to, unsigned flags) {
     if (to <= from) return 0;
     return pt_map(&kpt, from, virt_to_phys(from), to - from, flags);

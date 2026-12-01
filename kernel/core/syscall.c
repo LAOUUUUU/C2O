@@ -10,6 +10,8 @@
  * paths and arguments are copied in first (never used in place). */
 #include "c2o_abi.h"
 #include "kernel.h"
+#include "kmalloc.h"
+#include "pack.h"
 #include "personality.h"
 #include "process.h"
 #include "sysreg.h"
@@ -198,6 +200,33 @@ static long sys_wait(struct process *p, struct trap_frame *f) {
 
 static long sys_clock_ms(struct process *p, struct trap_frame *f) { (void)p; (void)f; return (long)ms_now(); }
 
+/* ---- support packs (K7) ---- */
+static long sys_pack_install(struct process *p, struct trap_frame *f) {
+    char path[C2O_PATH_MAX];
+    int r = copy_path(p, f->x[0], f->x[1], path);
+    return r < 0 ? r : pack_install(p->cwd, path);
+}
+
+static long sys_pack_remove(struct process *p, struct trap_frame *f) {
+    char name[C2O_PATH_MAX];
+    int r = copy_path(p, f->x[0], f->x[1], name);
+    if (r < 0) return r;
+    return r >= C2PACK_NAME_MAX ? C2O_ENOENT : pack_remove(name);
+}
+
+static long sys_pack_list(struct process *p, struct trap_frame *f) {
+    uint64_t at = f->x[0], max = f->x[1];
+    if (max > PACK_MAX) max = PACK_MAX;
+    if (max && uaccess_check(&p->pt, at, max * sizeof(struct c2o_packinfo), 1)) return C2O_EFAULT;
+    struct c2o_packinfo *buf = kmalloc(PACK_MAX * sizeof *buf);
+    if (!buf) return C2O_ENOMEM;
+    int n = pack_list(buf, PACK_MAX);
+    uint64_t give = (uint64_t)n < max ? (uint64_t)n : max;
+    int bad = give && copy_to_user(&p->pt, at, buf, give * sizeof *buf);
+    kfree(buf);
+    return bad ? C2O_EFAULT : n;
+}
+
 static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame *) = {
     [SYS_EXIT] = sys_exit,         [SYS_WRITE] = sys_write,   [SYS_YIELD] = sys_yield,
     [SYS_SLEEP_MS] = sys_sleep_ms, [SYS_GETPID] = sys_getpid, [SYS_SPAWN] = sys_spawn,
@@ -206,6 +235,8 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_STAT] = sys_stat,         [SYS_FSTAT] = sys_fstat,   [SYS_READDIR] = sys_readdir,
     [SYS_MKDIR] = sys_mkdir,       [SYS_UNLINK] = sys_unlink, [SYS_CHDIR] = sys_chdir,
     [SYS_GETCWD] = sys_getcwd,     [SYS_EXEC] = sys_exec,
+    [SYS_PACK_INSTALL] = sys_pack_install, [SYS_PACK_REMOVE] = sys_pack_remove,
+    [SYS_PACK_LIST] = sys_pack_list,
 };
 
 static void native_dispatch(struct trap_frame *f) {

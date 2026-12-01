@@ -40,7 +40,7 @@ int personality_register(const struct personality *p) {
 static int find(const char *name) {
     if (!name || !name[0]) return -1;
     for (int i = 0; i < count; i++)
-        if (same_name(table[i].p->name, name)) return i;
+        if (!registry_hidden(table[i].owner) && same_name(table[i].p->name, name)) return i;
     return -1;
 }
 

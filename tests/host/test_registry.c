@@ -102,6 +102,26 @@ int main(void) {
     binfmt_put(&fa);
     CHECK(registry_in_use(M1) == 0);
 
+    /* Closing a module for unload: refused while used; once closed its
+     * entries can't be found or taken, others still can, and it can still
+     * unregister them (its exit runs while closed). */
+    CHECK(personality_get("pk1") == &p1);
+    CHECK(registry_close(M1) == 1);
+    CHECK(personality_find("pk1") == &p1);   /* not closed: still there */
+    personality_put(&p1);
+    CHECK(registry_close(M1) == 0);
+    CHECK(personality_find("pk1") == 0 && personality_get("pk1") == 0);
+    CHECK(personality_find("c2o") == &builtin);
+    CHECK(registry_in_use(M1) == 0 && registry_count(M1) == 1);
+    CHECK(personality_unregister(&p1) == 0);
+    registry_reopen();
+    CHECK(registry_count(M1) == 0);
+    registry_set_owner(M1);
+    CHECK(personality_register(&p1) == 0);
+    registry_set_owner(0);
+    CHECK(registry_close(0) == 0 && personality_find("c2o") == &builtin);   /* the kernel never closes */
+    registry_reopen();
+
     /* Use counts survive many processes. */
     for (int i = 0; i < 1000; i++) CHECK(personality_get("pk1") == &p1);
     CHECK(registry_in_use(M1) == 1000);
