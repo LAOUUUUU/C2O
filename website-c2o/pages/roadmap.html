@@ -1,0 +1,37 @@
+<!--
+title: Roadmap | C2O
+description: The phases of C2O in order, from the kernel to Mac, Windows and Linux support, and where each one stands today. There are no dates.
+-->
+<div class="wrap intro">
+<h1>Roadmap</h1>
+<p class="lead">Each milestone has to run something real and testable, and each layer reuses the one before it. There are no dates.</p>
+<p><a href="/docs/roadmap">The full roadmap document</a> and <a href="/docs/state">the current state</a>.</p>
+</div>
+<div class="wrap">
+<ol class="steps">
+<li id="phase-0"><span class="step-number">0</span><div><h2>Setup</h2><p><span class="tag works">Done</span></p><p>Repository, plan, research and clean-room rules.</p></div></li>
+<li id="phase-1"><span class="step-number">1</span><div><h2>Brand</h2><p><span class="tag">Parked</span></p><p>The Twin hex logo is picked; the final mark and wordmark are still to be drawn.</p></div></li>
+<li id="phase-2"><span class="step-number">2</span><div><h2>Kernel foundation</h2><p><span class="tag">In progress</span></p><p>Milestone K1 is done. K2 is on the development branch and still being checked. The rest are planned.</p>
+<table class="stack">
+<thead><tr><th scope="col">Milestone</th><th scope="col">What</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="row">K1</th><td data-label="What">Boot, serial message, device tree, drop to exception level 1</td><td data-label="Status"><span class="tag works">Done</span></td></tr>
+<tr><th scope="row">K2</th><td data-label="What">Fault reports, interrupt controller, timer, serial input</td><td data-label="Status"><span class="tag">In progress</span></td></tr>
+<tr><th scope="row">K3</th><td data-label="What">Page allocator and memory protection</td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">K4</th><td data-label="What">Threads, scheduler, all processor cores</td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">K5</th><td data-label="What">Programs, per-program personalities, system calls, ELF</td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">K6</th><td data-label="What">File system, RAM disk, console input, a shell</td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">K7</th><td data-label="What">Loadable modules, signed packs, the <code>hub</code> command</td><td data-label="Status">Planned</td></tr>
+</tbody>
+</table>
+</div></li>
+<li id="phase-3"><span class="step-number">3</span><div><h2>Mac track, ARM64 first</h2><p><span class="tag">Planned</span></p><p>Program loader, system calls and libraries, then our own Objective-C runtime and a subset of the app frameworks.</p></div></li>
+<li id="phase-4"><span class="step-number">4</span><div><h2>Windows track, ARM64 first</h2><p><span class="tag">Planned</span></p><p>Program loader, the core Windows libraries, windows and controls, then <code>.msi</code> installers.</p></div></li>
+<li id="phase-5"><span class="step-number">5</span><div><h2>Shared x86-64 translator</h2><p><span class="tag">Planned</span></p><p>One translator for both Intel Windows programs and Intel Mac apps.</p></div></li>
+<li id="phase-6"><span class="step-number">6</span><div><h2>Linux personality</h2><p><span class="tag">Planned</span></p><p>Static programs, then dynamic ones, a Wayland compositor and common package types.</p></div></li>
+<li id="phase-7"><span class="step-number">7</span><div><h2>Formats everywhere</h2><p><span class="tag">Planned</span></p><p>Recognise files by their contents and decode them with plug-ins.</p></div></li>
+<li id="phase-8"><span class="step-number">8</span><div><h2>Graphics and games</h2><p><span class="tag">Planned</span></p><p>A graphics driver for virtual machines, our own 2D and 3D interface, then Direct3D and Metal on top of it.</p></div></li>
+<li id="phase-9"><span class="step-number">9</span><div><h2>Bare-metal Apple Silicon</h2><p><span class="tag">Planned</span></p><p>M1 and M2 first, with our own boot stage and drivers.</p></div></li>
+<li id="phase-10"><span class="step-number">10</span><div><h2>getc2o.com</h2><p><span class="tag">Started</span></p><p>This website and the download server. The signed indexes and the files they point to do not exist yet.</p></div></li>
+</ol>
+</div>

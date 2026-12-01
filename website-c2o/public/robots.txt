@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://getc2o.com/sitemap.xml

@@ -1,0 +1,67 @@
+<!--
+title: C2O: an operating system written from scratch
+description: A small operating system in C and C++ for ARM64 and Apple Silicon Macs. Today its kernel boots; Windows, Mac and Linux support are planned as packs.
+-->
+<div class="wrap hero">
+<div>
+<h1>A small system from scratch. Everything else on demand.</h1>
+<p class="lead">C2O is an operating system written in C and C++ for ARM64 and Apple Silicon Macs. The plan: a tiny base, and a Hub that adds Windows, Mac and Linux support only when you need it.</p>
+<p><strong>Today the kernel boots and prints <code>Hello from C2O</code>.</strong> It runs no apps yet, and there is nothing to download.</p>
+<div class="actions">
+<a class="button" href="https://github.com/LAOUUUUU/C2O">View the code on GitHub</a>
+<a class="button plain" href="/compatibility">What runs today</a>
+</div>
+</div>
+<img class="hero-mark" src="/assets/logo.svg" alt="C2O logo: two overlapping hexagons with a white C" width="360" height="360">
+</div>
+
+<div class="wrap">
+<pre class="boot"><code>Hello from C2O</code></pre>
+</div>
+
+<section class="band">
+<div class="wrap">
+<h2>Tiny base, plus the Hub</h2>
+<p class="measure">Nothing foreign is built in. Both halves below are the design; neither is finished.</p>
+<div class="blocks">
+<div class="block base">
+<h3>The base <span>(being built)</span></h3>
+<p>A kernel in C with drivers in C++, native C2O programs (ELF), a window server and core apps. So far only the first kernel milestone exists.</p>
+</div>
+<div class="block hub">
+<h3>The Hub <span>(planned)</span></h3>
+<p>An app that installs signed support packs from getc2o.com: Windows, Mac and Linux support, an x86-64 translator, drivers and file formats. <a href="/hub">How packs work</a></p>
+</div>
+</div>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Today and later</h2>
+<div class="columns">
+<div>
+<h3><span class="tag works">Works today</span></h3>
+<ul class="plain-list">
+<li>Boots on QEMU's <code>virt</code> machine, emulated</li>
+<li>Boots on Apple's hypervisor on an M3 Mac (checked by hand)</li>
+<li>Drops from exception level 2 to level 1</li>
+<li>Finds its serial port and memory in the device tree</li>
+<li>Prints <code>Hello from C2O</code> and powers off</li>
+</ul>
+<p>On the development branch and still being checked (milestone K2): fault reports, interrupts, a timer and serial input.</p>
+</div>
+<div>
+<h3><span class="tag">Planned</span></h3>
+<ul class="plain-list">
+<li>Memory protection, threads on every core</li>
+<li>Programs, a file system and a shell</li>
+<li>The Hub and signed support packs</li>
+<li>Mac <code>.app</code> and Windows <code>.exe</code> support, then Linux</li>
+<li>Bare-metal Apple Silicon, starting with M1 and M2</li>
+</ul>
+</div>
+</div>
+<p><a href="/roadmap">The full roadmap</a></p>
+</div>
+</section>

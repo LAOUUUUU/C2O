@@ -2,3 +2,13 @@
 /dist/
 .DS_Store
 /tools/box.conf
+
+# website-c2o: dependencies, local state and generated pages
+/website-c2o/node_modules/
+/website-c2o/.env*
+/website-c2o/.dev.vars*
+/website-c2o/.wrangler/
+/website-c2o/worker-configuration.d.ts
+/website-c2o/public/*.html
+/website-c2o/public/docs/
+/website-c2o/public/sitemap.xml

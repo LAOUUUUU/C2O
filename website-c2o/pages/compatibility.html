@@ -1,0 +1,60 @@
+<!--
+title: Compatibility | C2O
+description: An honest list of what C2O can run today and on which machines. Today it boots on a virtual machine; it runs no apps yet.
+-->
+<div class="wrap intro">
+<h1>Compatibility</h1>
+<p class="lead">C2O runs no applications yet. Nothing below marked Planned works today.</p>
+</div>
+
+<section class="band">
+<div class="wrap">
+<h2>Machines</h2>
+<table class="stack">
+<thead><tr><th scope="col">Machine</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
+<tbody>
+<tr><th scope="row">QEMU virt, emulated</th><td data-label="Status"><span class="tag works">Boots</span></td><td data-label="Detail">Covered by the boot tests (milestone K1)</td></tr>
+<tr><th scope="row">QEMU with Apple's hypervisor, M3 Mac</th><td data-label="Status"><span class="tag works">Boots</span></td><td data-label="Detail">Checked by hand (milestone K1)</td></tr>
+<tr><th scope="row">UTM on Apple Silicon</th><td data-label="Status"><span class="tag">Not tested</span></td><td data-label="Detail">Images for it are planned</td></tr>
+<tr><th scope="row">Apple M1 and M2, bare metal</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Roadmap phase 9</td></tr>
+<tr><th scope="row">Apple M3, bare metal</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Late in phase 9, after M1 and M2</td></tr>
+<tr><th scope="row">Other laptops</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Later; no date or model list</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>Programs</h2>
+<table class="stack">
+<thead><tr><th scope="col">Kind</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
+<tbody>
+<tr><th scope="row">Native C2O programs</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Kernel milestone K5</td></tr>
+<tr><th scope="row">Mac, ARM64 command line</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 3, first step</td></tr>
+<tr><th scope="row">Mac <code>.app</code> with windows</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 3; the largest single job, covering a subset of Apple's frameworks</td></tr>
+<tr><th scope="row">Windows ARM64 command line <code>.exe</code></th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 4, first step</td></tr>
+<tr><th scope="row">Windows programs with windows</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 4, after command line programs</td></tr>
+<tr><th scope="row">Windows <code>.msi</code> installers</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 4</td></tr>
+<tr><th scope="row">Intel (x86-64) Windows and Mac programs</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 5, through the translator</td></tr>
+<tr><th scope="row">Linux programs</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 6, after Mac and Windows</td></tr>
+<tr><th scope="row">3D games</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 8</td></tr>
+</tbody>
+</table>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<h2>File formats</h2>
+<table class="stack">
+<thead><tr><th scope="col">Formats</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
+<tbody>
+<tr><th scope="row">Text, PNG, JPEG, GIF, BMP, ZIP, gzip and tar, WAV, FLAC, MP3, Opus, PDF, WebP, fonts, ISO images</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 7, first group</td></tr>
+<tr><th scope="row">zstd, xz, office document text, MP4 and MKV, AV1 and VP9</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 7, second group</td></tr>
+<tr><th scope="row">H.264, HEVC, AAC</th><td data-label="Status"><span class="tag">Left out</span></td><td data-label="Detail">Patent licences: off in the default build</td></tr>
+<tr><th scope="row">RAR</th><td data-label="Status"><span class="tag">Never</span></td><td data-label="Detail">Its licence does not allow it</td></tr>
+</tbody>
+</table>
+</div>
+</section>

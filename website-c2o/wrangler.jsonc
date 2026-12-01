@@ -1,0 +1,24 @@
+// getc2o.com: the website and the download server in one Worker.
+// Config reference: https://developers.cloudflare.com/workers/wrangler/configuration/
+{
+	"$schema": "./node_modules/wrangler/config-schema.json",
+	"name": "getc2o",
+	"main": "src/index.ts",
+	"compatibility_date": "2026-11-30",
+	"build": {
+		"command": "node scripts/build.mjs",
+		"watch_dir": ["pages", "scripts", "../docs"]
+	},
+	"assets": {
+		"directory": "./public/",
+		"binding": "ASSETS",
+		"html_handling": "auto-trailing-slash",
+		"not_found_handling": "404-page",
+		// Without these, a browser navigating to /dl/... would get the 404 page
+		// instead of reaching the Worker.
+		"run_worker_first": ["/dl/*", "/api/*", "/download"]
+	},
+	"r2_buckets": [{ "binding": "OS_FILES", "bucket_name": "c2o-files" }]
+	// Add when Lao decides to go live (see README.md):
+	// "routes": [{ "pattern": "getc2o.com", "custom_domain": true }]
+}

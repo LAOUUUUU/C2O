@@ -1,0 +1,6 @@
+# Headers for static assets. Keep the same as SECURITY_HEADERS in src/http.ts:
+# this file does not apply to responses made by the Worker.
+/*
+  Content-Security-Policy: default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer

@@ -1,0 +1,21 @@
+<!--
+title: Download C2O images
+description: C2O system images for each device, with their size and SHA-256 hash, read from the getc2o.com download server.
+-->
+<div class="wrap intro">
+<h1>Download</h1>
+<p class="lead">System images for each device, with their size and SHA-256 hash.</p>
+</div>
+<div class="wrap">
+<div id="downloads"></div>
+</div>
+
+<section class="band">
+<div class="wrap">
+<h2>Checking a download</h2>
+<p class="measure">Compare the hash of the file you got with the one listed:</p>
+<pre><code>shasum -a 256 FILE</code></pre>
+<p class="measure">The hashes come from the <a href="/api/images.json">image index</a>, whose <a href="/api/images.json.sig">detached signature</a> is to be made offline. This page shows the index without checking that signature, and no tool that checks it exists yet. Both links answer "not found" while nothing is published.</p>
+<p class="measure">Devices planned: QEMU virt, UTM on Apple Silicon, and Apple M1, M2 and M3. Other laptops come later.</p>
+</div>
+</section>
