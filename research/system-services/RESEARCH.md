@@ -1,6 +1,6 @@
 # Research: C2O system services (network, users and admin, updates)
 
-**Date:** 2026-12-01 · **Status:** plan; questions 1-9 and 11-15 decided by sysplan on Lao's instruction, question 10 waits for Lao · **Author:** session `sysplan`
+**Date:** 2026-12-01 · **Status:** plan; questions 1-9 and 11-15 decided by sysplan on Lao's instruction, question 10 by Lao (90-day expiry, re-signed by hand) · **Author:** session `sysplan`
 
 ## Question
 C2O boots to a shell in QEMU/HVF. It has no network, no users or
@@ -18,7 +18,7 @@ services and the kernel work under them:
 
 Plan only: no code. Output is a numbered milestone list (N, U, S, plus B
 for the base pieces all three share), the order, what runs in parallel,
-the decisions this session made, and the one question left for Lao.
+and the decisions on its questions.
 
 ## Context (what exists, 2026-12-01)
 - **Targets** ([roadmap](../../docs/roadmap.md)): the OS image under
@@ -744,7 +744,7 @@ image): about 2 GiB of disk for two slots (question 11).
   - Later (S5): the payload adds a read-only file system image with a
     Merkle tree, checked block by block as it is read (dm-verity idea),
     the root hash in the signed manifest.
-- **Keys** (TUF's roles, kept minimal; question 10, Lao's):
+- **Keys** (TUF's roles, kept minimal; question 10):
   | Key | Where | Signs | Rotation |
   |---|---|---|---|
   | **Root: three independent keys**, offline, kept apart (Lao) | never online | the **keys manifest** (`"C2O-SIG-1 keys\0"`): which release keys are valid, their roles, a serial; it needs **two of the three** root signatures | one lost or leaked root key can neither block nor forge a keys manifest; replacing root keys themselves needs a loader update or reinstall (3.3) |
@@ -784,10 +784,11 @@ image): about 2 GiB of disk for two slots (question 11).
   serial (as other systems do). `security_floor` is only set on a release
   published to every channel, so a beta can never strand a device above
   stable.
-- **Freshness:** `expires` must be renewed by re-signing; with an offline
-  key that is Lao's job (a 30-day period is proposed). A short-lived
-  online "timestamp" key on a server would remove the chore but would
-  break R2-LAYOUT's rule that the key never touches the build box.
+- **Freshness (decided by Lao, question 10):** `expires` is **90 days**
+  after signing; Lao re-signs the index by hand with the offline release
+  key at every release and at least once per 90 days. No online signing
+  key (R2-LAYOUT's rule holds); a freeze attack works for at most 90
+  days.
 
 #### 3.5 `c2o update` (system side: `updated` + `bootctl`)
 Two processes, so the one that parses network input holds no power:
@@ -1039,9 +1040,9 @@ security-floor release blocks rolling back below it), `upd-data-compat`
 | **All** | **~50-60k lines** | **~2 MB of 700 MB** | **~6-8 MiB of 200 MB** |
 Disk: the second system slot (1 GiB) on installed systems.
 
-## Questions: decided, and the one left for Lao
+## Questions (all decided)
 Lao asked (2026-12-01) that this session decide what it can and ask only
-what it can't. Decided by `sysplan`, 2026-12-01:
+what it can't. Questions 1-9 and 11-15 decided by `sysplan`, 2026-12-01; question 10 answered by Lao (listed last):
 1. **TLS:** our own `c2o-tls` (1.5). Mbed TLS and OpenSSL stay host-side
    test oracles only.
 2. **TLS 1.2 client:** yes, later, ECDHE + AEAD suites only, as N6d after
@@ -1064,7 +1065,6 @@ what it can't. Decided by `sysplan`, 2026-12-01:
    tied to it is the common 8-character case.
 9. **App permissions:** classic user rights for now; the sandbox design
    (U6) is decided when U5 is near, with its own brief.
-10. *(for Lao, below)*
 11. **Disk:** two 1 GiB system slots on installed systems.
 12. **No plain HTTP** from getc2o.com: until `c2o-tls` lands, updates are
     tested only against a local mirror.
@@ -1076,17 +1076,17 @@ what it can't. Decided by `sysplan`, 2026-12-01:
     background; install only when the user restarts and says yes; a
     setting turns background downloads off. Checks send no device id.
 
-**Left for Lao (question 10, it is about your keys and your time):**
-update signing. Three offline root keys (any two sign the keys manifest;
-replacing root keys means reinstalling) and an offline release key. The
-index carries an expiry so a stale copy can't be replayed forever, and
-someone must re-sign it before it runs out. Either **(a)** you re-sign by
-hand (30 days proposed; every client refuses updates if it lapses), or
-**(b)** a separate, low-power "timestamp" key re-signs only the expiry
-automatically on a server (it can't approve new files, but it breaks
-R2-LAYOUT's rule that no signing key is ever online), or **(c)** no
-expiry at all (simplest; freeze attacks, where an attacker keeps serving
-an old but valid index, become possible).
+10. **Update signing (Lao, 2026-12-01: "longer period by hand"):** keys
+    stay fully offline (R2-LAYOUT's rule holds): three offline root keys
+    (any two sign the keys manifest; replacing root keys means
+    reinstalling) and an offline release key. The index **expires after
+    90 days** and Lao re-signs it by hand, at every release and at least
+    once per 90 days. The trade-off accepted: a freeze attack (serving an
+    old but valid index) works for at most 90 days. If the index lapses,
+    `c2o update` says "the update list has expired" and installs nothing
+    until it is re-signed. A reminder: the website session may show the
+    current index's expiry date on the download page, and `tools/mksys.py
+    sign-index` prints it.
 
 ## Checklist (when approved)
 - [ ] Coordinator numbers the kernel prerequisites P1-P15 into K10, K11b,
