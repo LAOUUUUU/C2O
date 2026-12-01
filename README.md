@@ -115,7 +115,7 @@ builds Windows test programs with no Microsoft files
 ([docs/modules/pe.md](docs/modules/pe.md)); nothing runs them yet.
 
 ## Repository map
-- [brand/](brand/README.md): logo directions.
+- [brand/](brand/README.md): the C2O mark (full and small), colours, construction and coordinates, icons.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
 - [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
 - [packs/](packs/README.md): Hub support pack sources (Windows: the PE parser, W0).
