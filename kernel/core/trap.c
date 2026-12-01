@@ -83,5 +83,14 @@ void trap_overflow(struct trap_frame *f, uint64_t vector, uint64_t old_sp) {
             this_cpu()->id, t ? t->name : "boot", (void *)old_sp);
     if (t) kprintf(", stack %p-%p", (void *)t->stack_bottom, (void *)t->stack_top);
     kprintf(")\n");
+    /* Say whether the frame really would have gone past the stack. */
+    uint64_t frame = old_sp - sizeof(struct trap_frame);
+    if (t && frame < t->stack_bottom)
+        kprintf("c2o: the trap frame would start %lu bytes into the guard%s\n",
+                (unsigned long)(t->stack_bottom - frame),
+                /* the first fault in the guard, not one nested inside it */
+                t->stack_bottom - frame <= 2 * sizeof(struct trap_frame) ? " (first frame)" : "");
+    else if (t)
+        kprintf("c2o: but the trap frame fits the stack: wrong overflow check\n");
     report(f, vector);
 }
