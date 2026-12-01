@@ -2,6 +2,9 @@
 /dist/
 .DS_Store
 /tools/box.conf
+# Pack signing keys (tools/mkpack.py keygen): never committed
+/keys/
+*.key
 
 # website-c2o: dependencies, local state and generated pages
 /website-c2o/node_modules/

@@ -62,6 +62,7 @@ k7-oracle: $(K7_B)/k7/modlink
 	python3 -I tests/host/k7/lld_oracle.py $(K7_B)
 
 k7-kcheck: $(K7_KOBJ)
+	python3 -I tests/host/k7/kcheck.py $(K7_KOBJ)
 
 # Last, so every K7_TESTS += above is in the list.
 .PHONY: test-k7 k7-kcheck
@@ -69,3 +70,4 @@ k7-kcheck: $(K7_KOBJ)
 test-k7: k7-kcheck $(K7_TESTS) $(K7_B)/k7/modlink
 	python3 -I tests/host/k7/lld_oracle.py $(K7_B)
 	@for t in $(K7_TESTS); do $$t || exit 1; done
+	python3 -I tests/host/k7/test_mkpack.py $(K7_B)
