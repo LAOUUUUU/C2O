@@ -47,6 +47,15 @@ ULD    := $(LD) -T user/user.ld -nostdlib -static -z max-page-size=4096 --strip-
 .PHONY: all test test-host test-boot clean
 all: $(B)/c2o.img
 
+# User rules first: GNU make 3.81 (macOS) takes the first matching
+# pattern rule; 4.x the most specific. Both pick these for user/.
+$(B)/user/%.o: user/%.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(UFLAGS) -c $< -o $@
+$(B)/user/%.o: user/%.S Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(UFLAGS) -c $< -o $@
+
 $(B)/%.o: %.S
 	@mkdir -p $(dir $@)
 	$(CC) $(KFLAGS) -c $< -o $@
@@ -56,13 +65,6 @@ $(B)/%.o: %.c
 $(B)/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS_K) -c $< -o $@
-
-$(B)/user/%.o: user/%.c Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(UFLAGS) -c $< -o $@
-$(B)/user/%.o: user/%.S Makefile
-	@mkdir -p $(dir $@)
-	$(CC) $(UFLAGS) -c $< -o $@
 $(B)/user/fp.elf: $(B)/user/fp.o $(B)/user/fp_asm.o $(ULIB) user/user.ld
 	$(ULD) -o $@ $(filter %.o,$^)
 $(B)/user/regs.elf: $(B)/user/regs.o $(B)/user/regs_asm.o $(ULIB) user/user.ld
