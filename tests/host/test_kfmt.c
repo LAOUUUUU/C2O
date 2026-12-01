@@ -32,6 +32,22 @@ int main(void) {
     CHECK_STR(F("%-6s|", "ab"), "ab    |");
     CHECK_STR(F("%2s", "abcd"), "abcd");
 
+    /* Edge cases from review. */
+    const char *lz = "%-05d|";
+    CHECK_STR(F(lz, -42), "-42  |");                 /* - wins over 0 */
+    CHECK_STR(F("%*d|", -4, 7), "7   |");           /* negative * = left */
+    CHECK_STR(F("%3c|", 'x'), "  x|");
+    CHECK_STR(F("%8s|", (char *)0), "  (null)|");
+    CHECK_STR(F("%p", (void *)0), "0x0000000000000000");
+    const char *lone = "50%";
+    CHECK_STR(F(lone), "50%");
+    char one[1];
+    CHECK(ksnprintf(one, 1, "abc") == 3 && one[0] == 0);
+    /* Huge widths are clamped to 4096 instead of overflowing. */
+    const char *huge = "%99999999999d";
+    CHECK(ksnprintf(buf, sizeof buf, huge, 1) == 4096);
+    CHECK(ksnprintf(buf, sizeof buf, "%*d", (int)(-2147483647 - 1), 1) == 4096);
+
     /* Truncation: always terminated, returns the full length. */
     char small[5];
     int n = ksnprintf(small, sizeof small, "%s", "abcdefgh");

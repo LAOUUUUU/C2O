@@ -40,7 +40,7 @@ int fdt_open(struct fdt *f, const void *blob, size_t max_len) {
     uint32_t total = fdt_be32(b + 4);
     if (total < 40 || total > max_len) return -2;
     uint32_t version = fdt_be32(b + 20), last_comp = fdt_be32(b + 24);
-    if (version < 16 || last_comp > 17) return -3;
+    if (version < 17 || last_comp > 17) return -3;   /* v17 adds size_dt_struct */
     uint64_t os = fdt_be32(b + 8), ostr = fdt_be32(b + 12);
     uint64_t sstr = fdt_be32(b + 32), ss = fdt_be32(b + 36);
     if (os % 4 || os + ss > total || ostr + sstr > total) return -4;

@@ -13,8 +13,10 @@
 - **K1** (2026-11-30): boot to `Hello from C2O` and power-off. Image header,
   EL2 → EL1 drop, load-address check, DTB reader (bounds-checked, fuzzed),
   kprintf, C++ driver registry with a PL011 console from the DTB, PSCI
-  power-off. Tests: kfmt 28 + fdt 39 host checks, boot cases el1 / el2-drop /
-  one-cpu. Booted by hand under HVF on the M3 at EL1 and at EL2 (dropped to
+  power-off. Tests: kfmt 37 + fdt 43 host checks, boot cases el1 / el2-drop /
+  one-cpu / el2-max / fault-report. Review (Sonnet) fixes: full EL2 reset
+  before the drop, EL1 vectors with fault reports, DTB pointer checks,
+  DTB v17 only, kfmt width clamp, early UART only on QEMU virt. Booted by hand under HVF on the M3 at EL1 and at EL2 (dropped to
   EL1). 10 mutation checks, all caught (two after strengthening the tests).
   See docs/modules/boot.md, decision 001.
 
@@ -37,3 +39,6 @@
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Only the boot CPU runs; others stay off until K4.
 - Built with -mstrict-align until the MMU is on (K3).
+- PAuth stays off (HCR_EL2.API/APK not set); turn on with -mbranch-protection later.
+- fdt_find_compatible restarts from the top each call (fine at DTB sizes).
+- fdt_reg ignores `ranges` and /memreserve/: needed in K2/K3.

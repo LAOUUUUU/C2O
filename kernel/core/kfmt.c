@@ -2,6 +2,9 @@
 #include "kfmt.h"
 #include <stdint.h>
 
+/* Widths above this are clamped, so a bad format can't overflow. */
+#define MAX_WIDTH 4096
+
 struct out { kfmt_sink sink; void *ctx; int n; };
 
 static void put(struct out *o, char c) { o->sink(o->ctx, c); o->n++; }
@@ -44,11 +47,16 @@ int kvfmt(kfmt_sink sink, void *ctx, const char *fmt, va_list ap) {
             else break;
         }
         if (*fmt == '*') {
-            width = va_arg(ap, int);
-            if (width < 0) { left = 1; width = -width; }
+            long w = va_arg(ap, int);
+            if (w < 0) { left = 1; w = -w; }
+            width = w > MAX_WIDTH ? MAX_WIDTH : (int)w;
             fmt++;
         } else {
-            while (*fmt >= '0' && *fmt <= '9') width = width * 10 + (*fmt++ - '0');
+            while (*fmt >= '0' && *fmt <= '9') {
+                if (width <= MAX_WIDTH) width = width * 10 + (*fmt - '0');
+                fmt++;
+            }
+            if (width > MAX_WIDTH) width = MAX_WIDTH;
         }
         if (*fmt == 'l') { lng = 1; fmt++; if (*fmt == 'l') fmt++; }
         else if (*fmt == 'z') { lng = 1; fmt++; }

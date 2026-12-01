@@ -6,6 +6,31 @@
 
 extern void (*__init_array_start[])(void);
 extern void (*__init_array_end[])(void);
+extern char __kernel_start[], __kernel_end[];
+
+#define DTB_MAX_SIZE (2u << 20)   /* the arm64 boot protocol's limit */
+
+static uint64_t sysreg_midr(void) { uint64_t v; __asm__("mrs %0, midr_el1" : "=r"(v)); return v; }
+static uint64_t sysreg_mpidr(void) { uint64_t v; __asm__("mrs %0, mpidr_el1" : "=r"(v)); return v; }
+
+static int contains(const char *hay, uint32_t len, const char *needle) {
+    size_t n = strlen(needle);
+    for (uint32_t i = 0; i + n <= len; i++)
+        if (!memcmp(hay + i, needle, n)) return 1;
+    return 0;
+}
+
+/* Boot-time test hooks from the kernel command line (c2o.test=...). */
+static void run_test_hooks(const struct fdt *f) {
+    int chosen = fdt_find_path(f, "/chosen");
+    uint32_t len;
+    const char *args = chosen >= 0 ? fdt_prop(f, chosen, "bootargs", &len) : 0;
+    if (!args) return;
+    if (contains(args, len, "c2o.test=brk")) {
+        kprintf("c2o: test: brk\n");
+        __asm__ volatile("brk #1000");
+    }
+}
 
 static struct fdt boot_fdt;
 
@@ -14,9 +39,15 @@ void kmain(void *dtb, uint64_t entry_el) {
     for (void (**ctor)(void) = __init_array_start; ctor < __init_array_end; ctor++)
         (*ctor)();
 
+    uintptr_t d = (uintptr_t)dtb;
+    if (!d || (d & 7)) early_panic("device tree pointer in x0 is NULL or not 8-byte aligned");
+    if (d < (uintptr_t)__kernel_end && d + 40 > (uintptr_t)__kernel_start)
+        early_panic("device tree overlaps the kernel");
     uint32_t total = fdt_total_size(dtb);
-    if (!total || fdt_open(&boot_fdt, dtb, total) != 0)
+    if (!total || fdt_open(&boot_fdt, dtb, DTB_MAX_SIZE) != 0)
         early_panic("no usable device tree in x0");
+    if (d < (uintptr_t)__kernel_end && d + total > (uintptr_t)__kernel_start)
+        early_panic("device tree overlaps the kernel");
 
     drivers_probe(&boot_fdt);
     if (!console_ready()) early_panic("no console found in the device tree");
@@ -25,6 +56,8 @@ void kmain(void *dtb, uint64_t entry_el) {
     kprintf("c2o: entered at EL%lu, running at EL%lu\n", (unsigned long)entry_el,
             (unsigned long)current_el());
     if (current_el() != 1) panic("kernel must run at EL1");
+    kprintf("c2o: cpu id midr 0x%lx mpidr 0x%lx\n", (unsigned long)sysreg_midr(),
+            (unsigned long)sysreg_mpidr());
     kprintf("c2o: device tree at %p, %u bytes\n", dtb, total);
 
     int mem = fdt_find_path(&boot_fdt, "/memory");
@@ -34,6 +67,8 @@ void kmain(void *dtb, uint64_t entry_el) {
     kprintf("c2o: memory %p + %lu MiB\n", (void *)base, (unsigned long)(size >> 20));
     kprintf("c2o: c++ constructors ran, %d driver%s registered\n", driver_count(),
             driver_count() == 1 ? "" : "s");
+
+    run_test_hooks(&boot_fdt);
 
     if (psci_init(&boot_fdt) != 0) panic("no PSCI in the device tree");
     kprintf("c2o: powering off (psci %s)\n", psci_method());

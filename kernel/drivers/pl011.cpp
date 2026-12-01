@@ -8,7 +8,7 @@
 namespace {
 
 constexpr uintptr_t DR = 0x00, FR = 0x18, LCR_H = 0x2c, CR = 0x30, IMSC = 0x38, ICR = 0x44;
-constexpr uint32_t FR_TXFF = 1 << 5;
+constexpr uint32_t FR_TXFF = 1 << 5, FR_BUSY = 1 << 3;
 constexpr uint32_t LCR_H_FEN = 1 << 4, LCR_H_WLEN8 = 3 << 5;
 constexpr uint32_t CR_UARTEN = 1 << 0, CR_TXE = 1 << 8, CR_RXE = 1 << 9;
 
@@ -27,6 +27,8 @@ public:
         uint64_t addr, size;
         if (fdt_reg(f, node, 0, &addr, &size) != 0) return -1;
         base = addr;
+        // Let anything still being sent finish before turning it off.
+        for (int i = 0; i < 1000000 && (mmio_read32(base + FR) & FR_BUSY); i++) {}
         mmio_write32(base + CR, 0);
         mmio_write32(base + IMSC, 0);
         mmio_write32(base + ICR, 0x7ff);

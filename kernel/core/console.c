@@ -8,11 +8,19 @@ static void (*console_putc)(char c);
 void console_set(void (*putc)(char c)) { console_putc = putc; }
 int console_ready(void) { return console_putc != 0; }
 
+#ifdef C2O_EARLY_UART
+static void early_putc(char c) { mmio_write32(C2O_EARLY_UART, (uint8_t)c); }
+#endif
+
 static void sink(void *ctx, char c) {
     (void)ctx;
-    if (!console_putc) return;
-    if (c == '\n') console_putc('\r');
-    console_putc(c);
+    void (*out)(char) = console_putc;
+#ifdef C2O_EARLY_UART
+    if (!out) out = early_putc;   /* panics before the console still show */
+#endif
+    if (!out) return;
+    if (c == '\n') out('\r');
+    out(c);
 }
 
 int kprintf(const char *fmt, ...) {
@@ -37,12 +45,16 @@ void panic(const char *fmt, ...) {
     halt();
 }
 
-/* Only for failures before any console exists: QEMU virt's PL011. */
+/* For failures before any console exists. Prints only on boards with a
+ * known early UART (C2O_EARLY_UART, set by the Makefile for QEMU virt). */
 void early_panic(const char *msg) {
-    const uintptr_t uart = 0x09000000;
-    for (const char *p = "\r\nC2O PANIC: "; *p; p++) mmio_write32(uart, (uint8_t)*p);
-    for (const char *p = msg; *p; p++) mmio_write32(uart, (uint8_t)*p);
-    mmio_write32(uart, '\r');
-    mmio_write32(uart, '\n');
+#ifdef C2O_EARLY_UART
+    for (const char *p = "\r\nC2O PANIC: "; *p; p++) early_putc(*p);
+    for (const char *p = msg; *p; p++) early_putc(*p);
+    early_putc('\r');
+    early_putc('\n');
+#else
+    (void)msg;
+#endif
     halt();
 }

@@ -86,6 +86,14 @@ int main(void) {
     put_be32(bad + 20, 3);                           /* version too old */
     CHECK(fdt_open(&f, bad, len) < 0);
     CHECK(fdt_open(&f, dtb, 20) < 0);                /* shorter than a header */
+    memcpy(bad, dtb, len);
+    put_be32(bad + 20, 16);                          /* v16 has no size_dt_struct */
+    CHECK(fdt_open(&f, bad, len) < 0);
+    /* "/memory" must not match a node named "memory2"; an explicit unit
+     * address must match exactly. */
+    CHECK(fdt_find_path(&f, "/memory@40000000") == mem);
+    CHECK(fdt_find_path(&f, "/memory@40000001") < 0);
+    CHECK(fdt_find_path(&f, "/memor") < 0);                /* shorter than a header */
 
     /* A tree cut off mid-way, in a buffer of exactly its own size: walking
      * past the end of the structure block must stop, not read beyond it

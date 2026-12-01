@@ -27,6 +27,17 @@ entry = struct.unpack_from("<Q", elf, 24)[0]
 if entry != 0x40000000 + text_offset:
     errors.append(f"ELF entry {entry:#x}, want {0x40000000 + text_offset:#x}")
 
+# image_size must cover the whole kernel, .bss and boot stack included.
+import subprocess
+syms = {}
+for line in subprocess.run(["llvm-nm", elf_path], capture_output=True, text=True, check=True).stdout.splitlines():
+    parts = line.split()
+    if len(parts) == 3:
+        syms[parts[2]] = int(parts[0], 16)
+want = syms.get("__kernel_end", 0) - syms.get("__kernel_start", 0)
+if image_size != want:
+    errors.append(f"image_size {image_size} != __kernel_end - __kernel_start ({want})")
+
 for e in errors:
     print("check_image:", e)
 if errors:

@@ -8,7 +8,8 @@ HOSTCC  := clang
 TARGET  := --target=aarch64-none-elf
 KFLAGS  := $(TARGET) -ffreestanding -fno-builtin -nostdlib -mgeneral-regs-only \
            -mstrict-align -fno-stack-protector -fno-pic -mcmodel=small \
-           -O2 -g -Wall -Wextra -Werror -MMD -MP -Ikernel/include
+           -O2 -g -Wall -Wextra -Werror -MMD -MP -Ikernel/include \
+           -DC2O_EARLY_UART=0x09000000
 CFLAGS_K   := $(KFLAGS) -std=c11
 CXXFLAGS_K := $(KFLAGS) -std=c++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
               -fno-use-cxa-atexit
@@ -42,6 +43,9 @@ $(B)/c2o.elf: $(KOBJ) kernel/arch/arm64/linker.ld
 $(B)/c2o.img: $(B)/c2o.elf
 	$(OBJCOPY) -O binary $< $@
 	python3 tools/check_image.py $@ $<
+	@# The mem*/str* functions must not have been turned into calls to themselves.
+	@! llvm-objdump -d $(B)/kernel/lib/string.o | grep -E "\sb(l)?\s.*<(memset|memcpy|memmove|memcmp|strlen|strcmp)>$$" || \
+	  { echo "string.o calls a library function"; exit 1; }
 
 $(B)/host/test_kfmt: tests/host/test_kfmt.c kernel/core/kfmt.c
 	@mkdir -p $(dir $@)
