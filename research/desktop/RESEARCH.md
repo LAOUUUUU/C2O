@@ -1,6 +1,6 @@
 # Research: the C2O desktop (design language and GUI stack)
 **Date:** 2026-12-01
-**Status:** Plan only, waiting for Lao's approval. Every open question is decided (Lao named Twinlight; Lao asked the `gui` session to decide the rest, 2026-12-01). No code.
+**Status:** **Approved by Lao (2026-12-01).** Every open question is decided (Lao named Twinlight; Lao asked the `gui` session to decide the rest). No code yet.
 **Researcher:** Claude Code (session `gui`, Opus; web research by Haiku agents; critique by Sonnet, effort high, and its findings fixed)
 
 ## Question
@@ -886,7 +886,7 @@ rest (2026-12-01). Each can still be changed by Lao.
     the headers stay only as a cross-check named in the notes.
 
 ## Next steps
-- [ ] Lao approves (or changes) this plan; the decisions above stand until Lao changes one.
+- [x] Lao approved this plan (2026-12-01); the decisions above stand until Lao changes one.
 - [ ] Coordinator: add G1-G3, G6, G7, G10 (host part), the G8 spec and
       G-utm to "Next up"; propose K11a (after K8 part b), K11b and the
       scheduler item (after K9); assign the virtio-mmio core; tell the
