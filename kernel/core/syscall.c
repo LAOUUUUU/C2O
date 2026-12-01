@@ -7,8 +7,15 @@
  * personality's own table.
  *
  * K6: file calls go through the process's descriptor table to the VFS;
- * paths and arguments are copied in first (never used in place). */
+ * paths and arguments are copied in first (never used in place).
+ *
+ * K8: a dispatcher may change x0-x30 and the SPSR's NZCV flags (Darwin
+ * reports errors in C); every other SPSR bit (the exception level, the
+ * interrupt masks, PAN, single step...) is put back after it returns.
+ * Results go out in the personality's convention (svc_result); after an
+ * exec that worked the frame already holds the new program's registers. */
 #include "c2o_abi.h"
+#include "exec.h"
 #include "kernel.h"
 #include "kmalloc.h"
 #include "pack.h"
@@ -21,6 +28,9 @@
 #include "uaccess.h"
 #include "vfs.h"
 
+#define SPSR_NZCV (0xfull << 28)
+#define SPSR_C    (1ull << 29)
+
 void syscall_entry(struct trap_frame *f) {
     struct process *p = process_current();
     if (!p) panic("SVC from EL0 without a process");
@@ -30,8 +40,13 @@ void syscall_entry(struct trap_frame *f) {
                 "(svc #0x%x)\n", p->pid, p->name, imm, p->pers->name, p->pers->svc_imm);
         process_kill(C2O_STATUS_GATE);
     }
+    uint64_t keep = f->spsr & ~SPSR_NZCV;
+    p->exec_done = 0;
     irq_enable_local();
     p->pers->dispatch(f);
+    if (p->exec_done) keep = 0;              /* a new program: exec built a fresh SPSR */
+    p->exec_done = 0;
+    f->spsr = keep | (f->spsr & SPSR_NZCV);
     /* After an exec, the old personality's dispatch (perhaps a module's
      * code) has returned: only now may its module unload. */
     if (p->old_pers) {
@@ -45,7 +60,7 @@ void syscall_entry(struct trap_frame *f) {
 static long write_console(struct process *p, uint64_t buf, uint64_t len) {
     struct file *f = fd_get(&p->fds, 1);
     if (!f) return C2O_EBADF;
-    struct iobuf io = { &p->pt, buf };
+    struct iobuf io = { &p->vm.pt, buf };
     return vfs_write(f, &io, len > 4096 ? 4096 : len);
 }
 
@@ -53,7 +68,7 @@ static long write_console(struct process *p, uint64_t buf, uint64_t len) {
 static int copy_path(struct process *p, uint64_t at, uint64_t len, char *buf) {
     if (len == 0) return C2O_EINVAL;
     if (len >= C2O_PATH_MAX) return C2O_ENAMETOOLONG;
-    if (copy_from_user(&p->pt, buf, at, len)) return C2O_EFAULT;
+    if (copy_from_user(&p->vm.pt, buf, at, len)) return C2O_EFAULT;
     buf[len] = 0;
     return strlen(buf) == len ? (int)len : C2O_EINVAL;
 }
@@ -64,19 +79,20 @@ static uint64_t ms_now(void) {
 }
 
 /* ---- native C2O: svc #0xC2, number in x8, arguments x0-x5 ---- */
-static long sys_exit(struct process *p, struct trap_frame *f) { (void)p; process_exit((int)(f->x[0] & 0xff)); }
+/* The parent sees code & 0xff; the full 32 bits are kept as its exit value. */
+static long sys_exit(struct process *p, struct trap_frame *f) { (void)p; process_exit_value((uint32_t)f->x[0]); }
 
 static long sys_write(struct process *p, struct trap_frame *f) {
     struct file *fl = fd_get(&p->fds, (long)f->x[0]);
     if (!fl) return C2O_EBADF;
-    struct iobuf io = { &p->pt, f->x[1] };
+    struct iobuf io = { &p->vm.pt, f->x[1] };
     return vfs_write(fl, &io, f->x[2]);
 }
 
 static long sys_read(struct process *p, struct trap_frame *f) {
     struct file *fl = fd_get(&p->fds, (long)f->x[0]);
     if (!fl) return C2O_EBADF;
-    struct iobuf io = { &p->pt, f->x[1] };
+    struct iobuf io = { &p->vm.pt, f->x[1] };
     /* Only the bytes returned must be writable: ramfs copies what it has,
      * the console checks its own (capped) count before taking a line. */
     return vfs_read(fl, &io, f->x[2]);
@@ -107,27 +123,27 @@ static long sys_stat(struct process *p, struct trap_frame *f) {
     struct c2o_stat st;
     int r = copy_path(p, f->x[0], f->x[1], path);
     if (r < 0) return r;
-    if (uaccess_check(&p->pt, f->x[2], sizeof st, 1)) return C2O_EFAULT;
+    if (uaccess_check(&p->vm.pt, f->x[2], sizeof st, 1)) return C2O_EFAULT;
     if ((r = vfs_stat(p->cwd, path, (size_t)r, &st))) return r;
-    return copy_to_user(&p->pt, f->x[2], &st, sizeof st) ? C2O_EFAULT : 0;
+    return copy_to_user(&p->vm.pt, f->x[2], &st, sizeof st) ? C2O_EFAULT : 0;
 }
 
 static long sys_fstat(struct process *p, struct trap_frame *f) {
     struct file *fl = fd_get(&p->fds, (long)f->x[0]);
     struct c2o_stat st;
     if (!fl) return C2O_EBADF;
-    if (uaccess_check(&p->pt, f->x[1], sizeof st, 1)) return C2O_EFAULT;
+    if (uaccess_check(&p->vm.pt, f->x[1], sizeof st, 1)) return C2O_EFAULT;
     vfs_fstat(fl, &st);
-    return copy_to_user(&p->pt, f->x[1], &st, sizeof st) ? C2O_EFAULT : 0;
+    return copy_to_user(&p->vm.pt, f->x[1], &st, sizeof st) ? C2O_EFAULT : 0;
 }
 
 static long sys_readdir(struct process *p, struct trap_frame *f) {
     struct file *fl = fd_get(&p->fds, (long)f->x[0]);
     struct c2o_dirent e;
     if (!fl) return C2O_EBADF;
-    if (uaccess_check(&p->pt, f->x[1], sizeof e, 1)) return C2O_EFAULT;
+    if (uaccess_check(&p->vm.pt, f->x[1], sizeof e, 1)) return C2O_EFAULT;
     int r = vfs_readdir(fl, &e);
-    if (r == 1 && copy_to_user(&p->pt, f->x[1], &e, sizeof e)) return C2O_EFAULT;
+    if (r == 1 && copy_to_user(&p->vm.pt, f->x[1], &e, sizeof e)) return C2O_EFAULT;
     return r;
 }
 
@@ -155,7 +171,7 @@ static long sys_chdir(struct process *p, struct trap_frame *f) {
 static long sys_getcwd(struct process *p, struct trap_frame *f) {
     size_t n = strlen(p->cwd);
     if (f->x[1] < n + 1) return C2O_E2BIG;
-    return copy_to_user(&p->pt, f->x[0], p->cwd, n + 1) ? C2O_EFAULT : (long)n;
+    return copy_to_user(&p->vm.pt, f->x[0], p->cwd, n + 1) ? C2O_EFAULT : (long)n;
 }
 
 static long sys_yield(struct process *p, struct trap_frame *f) { (void)p; (void)f; thread_yield(); return 0; }
@@ -175,7 +191,7 @@ static int copy_prog(struct process *p, struct trap_frame *f, char *path, char *
     int r = copy_path(p, f->x[0], f->x[1], path);
     if (r < 0) return r;
     if (f->x[3] > C2O_ARGS_MAX) return C2O_E2BIG;
-    if (copy_from_user(&p->pt, args, f->x[2], f->x[3])) return C2O_EFAULT;
+    if (copy_from_user(&p->vm.pt, args, f->x[2], f->x[3])) return C2O_EFAULT;
     r = process_args_check(args, f->x[3]);
     return r < 0 ? r : 0;
 }
@@ -192,15 +208,76 @@ static long sys_exec(struct process *p, struct trap_frame *f) {
     return r ? r : process_exec(f, path, args, f->x[3]);
 }
 
+/* ---- K8: spawnx / execx ---- */
+struct xreq {
+    struct spawn_req r;
+    char path[C2O_PATH_MAX];
+    char *args, *env;
+    void *startup;
+};
+
+static void xreq_free(struct xreq *q) {
+    kfree(q->args);
+    kfree(q->env);
+    kfree(q->startup);
+}
+
+/* A user block of len bytes (at most max) into a fresh kernel buffer. */
+static int copy_block(struct process *p, uint64_t at, uint64_t len, uint64_t max, void **out) {
+    *out = 0;
+    if (!len) return 0;
+    if (len > max) return C2O_E2BIG;
+    if (!(*out = kmalloc(len))) return C2O_ENOMEM;
+    return copy_from_user(&p->vm.pt, *out, at, len) ? C2O_EFAULT : 0;
+}
+
+static int copy_xreq(struct process *p, uint64_t at, struct xreq *q) {
+    struct c2o_spawnx u;
+    memset(q, 0, sizeof *q);
+    if (copy_from_user(&p->vm.pt, &u, at, sizeof u)) return C2O_EFAULT;
+    if (u.flags) return C2O_EINVAL;
+    int r = copy_path(p, u.path, u.path_len, q->path);
+    if (r < 0) return r;
+    if ((r = copy_block(p, u.args, u.args_len, C2O_ARGSX_MAX, (void **)&q->args)) ||
+        (r = copy_block(p, u.env, u.env_len, C2O_ARGSX_MAX, (void **)&q->env)) ||
+        (r = copy_block(p, u.startup, u.startup_len, C2O_STARTUP_MAX, &q->startup)))
+        return r;
+    if ((r = exec_strings_check(q->args, u.args_len, C2O_ARGSX_MAX, C2O_ARGCX_MAX)) < 0 ||
+        (r = exec_strings_check(q->env, u.env_len, C2O_ARGSX_MAX, C2O_ARGCX_MAX)) < 0)
+        return r;
+    q->r = (struct spawn_req){ q->path, q->args, u.args_len, q->env, u.env_len, q->startup, u.startup_len };
+    return 0;
+}
+
+static long sys_spawnx(struct process *p, struct trap_frame *f) {
+    struct xreq *q = kmalloc(sizeof *q);
+    if (!q) return C2O_ENOMEM;
+    int r = copy_xreq(p, f->x[0], q);
+    if (!r) r = process_spawnx(&q->r, p);
+    xreq_free(q);
+    kfree(q);
+    return r;
+}
+
+static long sys_execx(struct process *p, struct trap_frame *f) {
+    struct xreq *q = kmalloc(sizeof *q);
+    if (!q) return C2O_ENOMEM;
+    long r = copy_xreq(p, f->x[0], q);
+    if (!r) r = process_execx(f, &q->r);
+    xreq_free(q);
+    kfree(q);
+    return r;
+}
+
 static long sys_wait(struct process *p, struct trap_frame *f) {
     uint64_t at = f->x[1];
     int status;
     long pid = (long)f->x[0];
     if (pid != -1 && (pid <= 0 || pid > 0x7fffffff)) return C2O_ECHILD;
     if (f->x[2] & ~(uint64_t)C2O_WNOHANG) return C2O_EINVAL;
-    if (at && uaccess_check(&p->pt, at, sizeof status, 1)) return C2O_EFAULT;
+    if (at && uaccess_check(&p->vm.pt, at, sizeof status, 1)) return C2O_EFAULT;
     int r = process_wait((int)pid, &status, (int)f->x[2]);
-    if (r > 0 && at && copy_to_user(&p->pt, at, &status, sizeof status)) return C2O_EFAULT;
+    if (r > 0 && at && copy_to_user(&p->vm.pt, at, &status, sizeof status)) return C2O_EFAULT;
     return r;
 }
 
@@ -223,12 +300,12 @@ static long sys_pack_remove(struct process *p, struct trap_frame *f) {
 static long sys_pack_list(struct process *p, struct trap_frame *f) {
     uint64_t at = f->x[0], max = f->x[1];
     if (max > PACK_MAX) max = PACK_MAX;
-    if (max && uaccess_check(&p->pt, at, max * sizeof(struct c2o_packinfo), 1)) return C2O_EFAULT;
+    if (max && uaccess_check(&p->vm.pt, at, max * sizeof(struct c2o_packinfo), 1)) return C2O_EFAULT;
     struct c2o_packinfo *buf = kmalloc(PACK_MAX * sizeof *buf);
     if (!buf) return C2O_ENOMEM;
     int n = pack_list(buf, PACK_MAX);
     uint64_t give = (uint64_t)n < max ? (uint64_t)n : max;
-    int bad = give && copy_to_user(&p->pt, at, buf, give * sizeof *buf);
+    int bad = give && copy_to_user(&p->vm.pt, at, buf, give * sizeof *buf);
     kfree(buf);
     return bad ? C2O_EFAULT : n;
 }
@@ -243,16 +320,37 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_GETCWD] = sys_getcwd,     [SYS_EXEC] = sys_exec,
     [SYS_PACK_INSTALL] = sys_pack_install, [SYS_PACK_REMOVE] = sys_pack_remove,
     [SYS_PACK_LIST] = sys_pack_list,
+    [SYS_SPAWNX] = sys_spawnx,     [SYS_EXECX] = sys_execx,
 };
 
-static void native_dispatch(struct trap_frame *f) {
-    uint64_t nr = f->x[native_personality.nr_reg];
-    long r = C2O_ENOSYS;
-    if (nr < SYS_COUNT && native_calls[nr]) r = native_calls[nr](process_current(), f);
-    f->x[0] = (uint64_t)r;
+long svc_native(struct trap_frame *f, uint64_t nr) {
+    if (nr < SYS_COUNT && native_calls[nr]) return native_calls[nr](process_current(), f);
+    return C2O_ENOSYS;
 }
 
-const struct personality native_personality = { "c2o", C2O_SVC_IMM, 8, native_dispatch };
+void svc_result(struct trap_frame *f, long r) {
+    struct process *p = process_current();
+    if (!p || p->exec_done) return;          /* the frame is the new program's */
+    const struct pers_ops *o = p->pers->ops;
+    if (!o || o->ret != PERS_RET_CARRY) {
+        f->x[0] = (uint64_t)r;
+    } else if (r < 0) {
+        f->x[0] = (uint64_t)o->map_error(r);
+        f->spsr |= SPSR_C;
+    } else {
+        f->x[0] = (uint64_t)r;
+        f->spsr &= ~SPSR_C;
+    }
+}
+
+/* The native table with native results (x0, negative = error), whichever
+ * personality's gate it came through (pktest uses it). */
+static void native_dispatch(struct trap_frame *f) {
+    long r = svc_native(f, f->x[native_personality.nr_reg]);
+    if (!process_current()->exec_done) f->x[0] = (uint64_t)r;
+}
+
+const struct personality native_personality = { "c2o", C2O_SVC_IMM, 8, native_dispatch, 0 };
 
 /* ---- test: a second, deliberately different table (svc #0x7E, number in
  * x16, 1 write, 2 exit, 3 getpid) that proves two ABIs live side by side.
@@ -269,4 +367,4 @@ static void test_dispatch(struct trap_frame *f) {
     f->x[0] = (uint64_t)r;
 }
 
-const struct personality test_personality = { "test", 0x7E, 16, test_dispatch };
+const struct personality test_personality = { "test", 0x7E, 16, test_dispatch, 0 };
