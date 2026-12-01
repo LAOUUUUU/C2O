@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Expected answers for the K7 host tests, made by independent tools on the
 box (Python's hashlib, the OpenSSL command line), written as C headers.
-Usage: gen_vectors.py sha512 | ed25519"""
+Usage: gen_vectors.py sha512 | ed25519 | packs DIR"""
 import hashlib, os, random, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tools"))
@@ -141,5 +141,109 @@ def ed25519():
     print("};")
 
 
+def packs(out):
+    """Packs for test_c2pack.c, written to out/, and pack_cases.h on stdout.
+    The keys are test keys made from fixed strings: nothing trusts them."""
+    os.makedirs(out, exist_ok=True)
+    k1 = hashlib.sha512(b"C2O test key 1").digest()[:32]
+    k2 = hashlib.sha512(b"C2O test key 2").digest()[:32]
+    mod = bytes(range(256)) * 3 + b"module"
+    lib = b"\x7fELF library " * 50
+    cfg = b"setting = 1\n"
+    good_files = [("module", "module.o", mod, 0o644), ("library", "lib/libc2win.so", lib, 0o644),
+                  ("file", "share/c2win/empty", b"", 0o644), ("file", "bin/winver", cfg, 0o755)]
+    cases = []
+
+    def case(name, data, want_open, want_payload="C2PACK_OK"):
+        with open(os.path.join(out, name + ".c2pack"), "wb") as f:
+            f.write(data)
+        cases.append((name, want_open, want_payload))
+
+    def mk(seed=k1, name="windows-support", version="1.0.0", serial=7, files=None, deps=(("x86-translator", 3),),
+           api=1, **kw):
+        return mkpack.build_pack(seed, name, version, serial, good_files if files is None else files, deps, api, **kw)
+
+    def entries(files=None):
+        e, off = [], 0
+        for kind, path, data, mode in (good_files if files is None else files):
+            e.append([mkpack.KIND[kind], path, off, len(data), hashlib.sha512(data).digest(), mode])
+            off += len(data) + (-len(data) % 16)
+        return e
+
+    def with_entry(i, field, value):
+        e = entries()
+        e[i][field] = value
+        return [tuple(x) for x in e]
+
+    case("good", mk(), "C2PACK_OK")
+    case("good-openssl", mk(use_openssl=True), "C2PACK_OK")
+    case("nomodule", mk(files=good_files[1:], api=0, deps=()), "C2PACK_OK")
+    case("otherkey", mk(seed=k2), "C2PACK_EKEY")
+    # Signed correctly, but broken behind the signature.
+    for i, bad in enumerate(["../etc/x", "/abs", "a//b", "a/./b", "a/../b", "dir/", "bad\\x", "sp ace",
+                             "nul", "", "x" * 128]):
+        if bad == "nul":
+            path = "a\0b"
+        else:
+            path = bad
+        if len(path) > 128:
+            continue
+        case("path%d" % i, mk(raw={"files": with_entry(3, 1, path)}), "C2PACK_EPATH")
+    case("path-long", mk(raw={"files": with_entry(3, 1, "y" * 128)}), "C2PACK_EPATH")
+    case("dup-path", mk(raw={"files": with_entry(3, 1, "lib/libc2win.so")}), "C2PACK_EPATH")
+    two = [("module", "a.o", mod, 0o644), ("module", "b.o", mod, 0o644)]
+    case("two-modules", mk(files=two), "C2PACK_EMANIFEST")
+    case("module-no-api", mk(api=0), "C2PACK_EMANIFEST")
+    case("api-no-module", mk(files=good_files[1:], api=1), "C2PACK_EMANIFEST")
+    case("bad-name", mk(name="Windows"), "C2PACK_EMANIFEST")
+    case("dash-name", mk(name="-x"), "C2PACK_EMANIFEST")
+    case("empty-name", mk(name=""), "C2PACK_EMANIFEST")
+    case("empty-version", mk(version=""), "C2PACK_EMANIFEST")
+    case("ctl-version", mk(version="1.0\n"), "C2PACK_EMANIFEST")
+    case("reserved", mk(raw={"reserved": 1}), "C2PACK_EMANIFEST")
+    case("nfiles", mk(raw={"nfiles": 5}), "C2PACK_EMANIFEST")
+    case("no-files", mk(files=[], api=0), "C2PACK_EMANIFEST")
+    case("extra", mk(raw={"manifest_extra": b"\0" * 16}), "C2PACK_EMANIFEST")
+    case("arch", mk(arch=2), "C2PACK_EMANIFEST")
+    case("dep-self", mk(deps=(("windows-support", 1),)), "C2PACK_EMANIFEST")
+    case("dep-name", mk(deps=(("X", 1),)), "C2PACK_EMANIFEST")
+    case("dep-dup", mk(deps=(("a", 1), ("a", 2))), "C2PACK_EMANIFEST")
+    case("deps-9", mk(deps=tuple(("d%d" % i, 1) for i in range(9))), "C2PACK_EMANIFEST")
+    case("mode", mk(raw={"files": with_entry(3, 5, 0o1755)}), "C2PACK_EMANIFEST")
+    case("kind", mk(raw={"files": with_entry(3, 0, 4)}), "C2PACK_EMANIFEST")
+    case("kind0", mk(raw={"files": with_entry(3, 0, 0)}), "C2PACK_EMANIFEST")
+    case("overlap", mk(raw={"files": with_entry(1, 2, 0)}), "C2PACK_ELAYOUT")
+    case("gap", mk(raw={"files": with_entry(3, 2, entries()[3][2] + 16)}), "C2PACK_ELAYOUT")
+    case("misaligned", mk(raw={"files": with_entry(3, 2, entries()[3][2] + 1)}), "C2PACK_ELAYOUT")
+    case("too-big", mk(raw={"files": with_entry(3, 3, 1 << 40)}), "C2PACK_ELAYOUT")
+    case("huge", mk(raw={"files": with_entry(3, 3, (1 << 64) - 8)}), "C2PACK_ELAYOUT")
+    case("short-mid", mk(raw={"files": with_entry(1, 3, entries()[1][3] - 16)}), "C2PACK_ELAYOUT")
+    case("hash", mk(raw={"files": with_entry(1, 4, bytes(64))}), "C2PACK_OK", "C2PACK_EHASH")
+    hdr = lambda at, val: (lambda h: h[:at] + val + h[at + len(val):])
+    case("format2", mk(raw={"header": hdr(8, b"\2\0")}), "C2PACK_EVERSION")
+    case("hdr-flags", mk(raw={"header": hdr(40, b"\1")}), "C2PACK_EHEADER")
+    case("hdr-reserved", mk(raw={"header": hdr(63, b"\1")}), "C2PACK_EHEADER")
+    case("hdr-size", mk(raw={"header": hdr(10, b"\x48\0")}), "C2PACK_EHEADER")
+
+    # A download index and its detached signature.
+    index = b'{"schema":1,"packs":[]}\n'
+    with open(os.path.join(out, "index.json"), "wb") as f:
+        f.write(index)
+    with open(os.path.join(out, "index.json.sig"), "wb") as f:
+        f.write(mkpack.sig_block(k1, mkpack.DOMAIN_INDEX, index))
+
+    print("/* Generated by tests/host/k7/gen_vectors.py: packs in %s. */" % out)
+    print('#define PACK_DIR "%s"' % out)
+    for n, k in (("TEST_KEY1", k1), ("TEST_KEY2", k2)):
+        print("static const uint8_t %s[32] = { %s };" % (n, ", ".join("0x%02x" % x for x in mkpack.public_key(k))))
+    print("static const struct { const char *name; int want_open, want_payload; } pack_cases[] = {")
+    for n, wo, wp in cases:
+        print('    { "%s", %s, %s },' % (n, wo, wp))
+    print("};")
+
+
 if __name__ == "__main__":
-    {"sha512": sha512, "ed25519": ed25519}[sys.argv[1]]()
+    if sys.argv[1] == "packs":
+        packs(sys.argv[2])
+    else:
+        {"sha512": sha512, "ed25519": ed25519}[sys.argv[1]]()

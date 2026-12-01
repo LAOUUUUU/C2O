@@ -128,3 +128,227 @@ def verify(pub, msg, sig):
     lhs = pt_mul(8 * s, BASE)
     rhs = pt_add(pt_mul(8, R), pt_mul(8 * k, A))
     return pt_equal(lhs, rhs)
+
+
+# ---- signature blocks (docs/decisions/005) ----
+SIG_MAGIC = b"C2OSIG\0\1"
+SIG_BLOCK = 80
+DOMAIN_PACK = b"C2O-SIG-1 pack\0"
+DOMAIN_INDEX = b"C2O-SIG-1 index\0"
+
+
+def key_id(pub):
+    return hashlib.sha512(b"C2O-KEYID-1\0" + pub).digest()[:8]
+
+
+def sig_block(seed, domain, body, use_openssl=False):
+    msg = domain + body
+    sig = _openssl_sign(seed, msg) if use_openssl else sign(seed, msg)
+    return SIG_MAGIC + key_id(public_key(seed)) + sig
+
+
+def _openssl_sign(seed, msg):
+    import os, subprocess, tempfile
+    with tempfile.TemporaryDirectory() as tmp:   # created 0700
+        key, m = os.path.join(tmp, "k.der"), os.path.join(tmp, "m.bin")
+        fd = os.open(key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(bytes.fromhex("302e020100300506032b657004220420") + seed)
+        with open(m, "wb") as f:
+            f.write(msg)
+        sig = subprocess.run(["openssl", "pkeyutl", "-sign", "-keyform", "DER", "-inkey", key, "-rawin", "-in", m],
+                             check=True, capture_output=True).stdout
+    if len(sig) != 64 or not verify(public_key(seed), msg, sig):
+        raise SystemExit("openssl produced a bad signature")
+    return sig
+
+
+# ---- the .c2pack container (format 1, little-endian) ----
+PACK_MAGIC = b"C2OPACK\0"
+HEADER_SIZE = 64
+MANIFEST_FIXED = 72
+DEP_SIZE = 48
+FILE_SIZE = 216
+ALIGN = 16
+KIND = {"module": 1, "library": 2, "file": 3}
+ARCH_ARM64 = 1
+
+
+def _pad(b, n):
+    if len(b) > n:
+        raise SystemExit("too long: %r (max %d bytes)" % (b, n))
+    return b + b"\0" * (n - len(b))
+
+
+def _u(v, n):
+    return int(v).to_bytes(n, "little")
+
+
+def build_pack(seed, name, version, serial, files, deps=(), module_api=0, arch=ARCH_ARM64,
+               raw=None, use_openssl=False):
+    """files: list of (kind, path, data, mode). Returns the pack bytes.
+    raw (tests only) may override fields to make deliberately broken packs:
+    keys 'files' (list of (kind, path, offset, size, digest, mode)), 'reserved',
+    'manifest_extra', 'header' (callable on the header bytes), 'nfiles', 'ndeps'."""
+    raw = raw or {}
+    payload = b""
+    entries = []
+    for kind, path, data, mode in files:
+        off = len(payload)
+        entries.append((KIND[kind] if isinstance(kind, str) else kind, path, off, len(data),
+                        hashlib.sha512(data).digest(), mode))
+        payload += data + b"\0" * (-len(data) % ALIGN)
+    entries = raw.get("files", entries)
+    m = _pad(name.encode(), 32) + _pad(version.encode(), 16) + _u(serial, 8) + _u(arch, 2)
+    m += _u(raw.get("nfiles", len(entries)), 2) + _u(raw.get("ndeps", len(deps)), 2) + _u(0, 2)
+    m += _u(module_api, 4) + _u(raw.get("reserved", 0), 4)
+    for dname, dserial in deps:
+        m += _pad(dname.encode(), 32) + _u(dserial, 8) + _u(0, 8)
+    for kind, path, off, size, digest, mode in entries:
+        m += _u(kind, 2) + _u(mode, 2) + _u(0, 4) + _u(off, 8) + _u(size, 8) + digest
+        m += _pad(path.encode(), 128)
+    m += raw.get("manifest_extra", b"")
+    payload_off = HEADER_SIZE + len(m) + (-len(m) % ALIGN)
+    total = payload_off + len(payload) + SIG_BLOCK
+    h = PACK_MAGIC + _u(1, 2) + _u(HEADER_SIZE, 2) + _u(len(m), 4) + _u(payload_off, 8)
+    h += _u(len(payload), 8) + _u(total, 8) + _u(0, 4) + b"\0" * 20
+    if "header" in raw:
+        h = raw["header"](h)
+    assert len(h) == HEADER_SIZE
+    body = h + m + b"\0" * (payload_off - HEADER_SIZE - len(m)) + payload
+    return body + sig_block(seed, DOMAIN_PACK, h + m, use_openssl)
+
+
+def read_key(path):
+    import os, stat
+    st = os.stat(path)
+    if st.st_mode & 0o077:
+        raise SystemExit("%s can be read by others (mode %o): chmod 600 it" % (path, stat.S_IMODE(st.st_mode)))
+    with open(path) as f:
+        seed = bytes.fromhex(f.read().strip())
+    if len(seed) != 32:
+        raise SystemExit("%s does not hold a 32-byte Ed25519 secret key in hex" % path)
+    return seed
+
+
+def keygen(path):
+    import os
+    seed = os.urandom(32)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)   # never overwrite a key
+    with os.fdopen(fd, "w") as f:
+        f.write(seed.hex() + "\n")
+    return seed
+
+
+def parse_pack(data):
+    """Python-side reading of a pack (for `mkpack.py show`); the kernel's C
+    checker is the authority."""
+    if len(data) < HEADER_SIZE + SIG_BLOCK or data[:8] != PACK_MAGIC:
+        raise SystemExit("not a .c2pack")
+    msize = int.from_bytes(data[12:16], "little")
+    m = data[HEADER_SIZE:HEADER_SIZE + msize]
+    info = {
+        "name": m[:32].rstrip(b"\0").decode(), "version": m[32:48].rstrip(b"\0").decode(),
+        "serial": int.from_bytes(m[48:56], "little"), "module_api": int.from_bytes(m[64:68], "little"),
+        "deps": [], "files": [],
+    }
+    nfiles, ndeps = int.from_bytes(m[58:60], "little"), int.from_bytes(m[60:62], "little")
+    o = MANIFEST_FIXED
+    for _ in range(ndeps):
+        info["deps"].append((m[o:o + 32].rstrip(b"\0").decode(), int.from_bytes(m[o + 32:o + 40], "little")))
+        o += DEP_SIZE
+    for _ in range(nfiles):
+        e = m[o:o + FILE_SIZE]
+        info["files"].append({"kind": int.from_bytes(e[0:2], "little"), "mode": int.from_bytes(e[2:4], "little"),
+                              "size": int.from_bytes(e[16:24], "little"), "path": e[88:].rstrip(b"\0").decode()})
+        o += FILE_SIZE
+    blk = data[-SIG_BLOCK:]
+    info["key_id"] = blk[8:16].hex()
+    info["signed"] = (data[:HEADER_SIZE], m, blk)
+    return info
+
+
+def main(argv=None):
+    import argparse, os, sys
+    ap = argparse.ArgumentParser(prog="mkpack.py", description="Make and sign C2O .c2pack support packs.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    k = sub.add_parser("keygen", help="make a new signing key (a file only you can read)")
+    k.add_argument("key")
+    pk = sub.add_parser("pubkey", help="print a key's public half and key id")
+    pk.add_argument("key")
+    pk.add_argument("--c", action="store_true", help="as a C keyring entry")
+    b = sub.add_parser("build", help="build and sign a pack")
+    b.add_argument("--key", required=True)
+    b.add_argument("--name", required=True)
+    b.add_argument("--version", required=True)
+    b.add_argument("--serial", required=True, type=int, help="must go up with every release of this pack")
+    b.add_argument("--module", help="the kernel module (.o, ELF relocatable)")
+    b.add_argument("--api", type=int, default=0, help="module API version the module needs")
+    b.add_argument("--lib", action="append", default=[], metavar="SRC:PATH")
+    b.add_argument("--file", action="append", default=[], metavar="SRC:PATH")
+    b.add_argument("--exec", action="append", default=[], metavar="SRC:PATH", help="a file installed executable")
+    b.add_argument("--dep", action="append", default=[], metavar="NAME:SERIAL")
+    b.add_argument("--openssl", action="store_true", help="sign with `openssl pkeyutl`")
+    b.add_argument("-o", "--out", required=True)
+    s = sub.add_parser("show", help="print a pack's manifest and check its signature")
+    s.add_argument("pack")
+    s.add_argument("--pub", action="append", default=[], help="trusted public key (hex)")
+    si = sub.add_parser("sign-index", help="write INDEX.sig for a download index")
+    si.add_argument("--key", required=True)
+    si.add_argument("--openssl", action="store_true")
+    si.add_argument("index")
+    a = ap.parse_args(argv)
+
+    if a.cmd == "keygen":
+        seed = keygen(a.key)
+        print("public key %s, key id %s" % (public_key(seed).hex(), key_id(public_key(seed)).hex()))
+    elif a.cmd == "pubkey":
+        pub = public_key(read_key(a.key))
+        if a.c:
+            print("{ { %s } },   /* key id %s */" % (", ".join("0x%02x" % x for x in pub), key_id(pub).hex()))
+        else:
+            print("public key %s, key id %s" % (pub.hex(), key_id(pub).hex()))
+    elif a.cmd == "build":
+        seed = read_key(a.key)
+        files = []
+        if a.module:
+            files.append(("module", "module.o", open(a.module, "rb").read(), 0o644))
+        for kind, specs, mode in (("library", a.lib, 0o644), ("file", a.file, 0o644), ("file", a.exec, 0o755)):
+            for spec in specs:
+                src, _, path = spec.partition(":")
+                if not path:
+                    raise SystemExit("--%s wants SRC:PATH" % kind)
+                files.append((kind, path, open(src, "rb").read(), mode))
+        deps = []
+        for d in a.dep:
+            n, _, ser = d.partition(":")
+            deps.append((n, int(ser or 0)))
+        if a.module and not a.api:
+            raise SystemExit("a pack with a module needs --api")
+        data = build_pack(seed, a.name, a.version, a.serial, files, deps, a.api if a.module else 0,
+                          use_openssl=a.openssl)
+        with open(a.out, "wb") as f:
+            f.write(data)
+        print("%s: %d bytes, %d files, key id %s" % (a.out, len(data), len(files), key_id(public_key(seed)).hex()))
+    elif a.cmd == "show":
+        data = open(a.pack, "rb").read()
+        info = parse_pack(data)
+        h, m, blk = info.pop("signed")
+        good = [p for p in a.pub if key_id(bytes.fromhex(p)).hex() == info["key_id"]
+                and verify(bytes.fromhex(p), DOMAIN_PACK + h + m, blk[16:])]
+        for k_, v in info.items():
+            print("%s: %s" % (k_, v))
+        print("signature: %s" % ("good" if good else "NOT checked (no matching --pub)" if not a.pub else "BAD"))
+        if a.pub and not good:
+            sys.exit(1)
+    elif a.cmd == "sign-index":
+        seed = read_key(a.key)
+        body = open(a.index, "rb").read()
+        fd = os.open(a.index + ".sig", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
+        with os.fdopen(fd, "wb") as f:
+            f.write(sig_block(seed, DOMAIN_INDEX, body, a.openssl))
+        print("%s.sig written" % a.index)
+
+
+if __name__ == "__main__":
+    main()
