@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6 and K7 on dev; K8 part a done on branch claude/kernel-k8-1306a8, not merged; part b in progress)
+**Updated:** 2026-12-01 (K6, K7, W0 and K8 part a on dev; hardening merged with dev on branch claude/kernel-harden-c7e229; K8 part b in progress; panic QR code merged with dev on branch claude/kernel-panic-qr-21bc7f)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -247,6 +247,68 @@
   clean isn't needed there; unverified). HVF on the M3: 9 boots (`k8-all` 3x
   at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
   See docs/modules/exec.md and decision 009.
+- **Hardening** (2026-12-01, branch `claude/kernel-harden-c7e229`, merged
+  with dev c30d2f7 there): PAN on every CPU (`SCTLR_EL1.SPAN` clear, `PSTATE.PAN` set
+  before any C runs; user memory only through `uaccess.c`); the kernel,
+  C++ drivers and modules built with `-mbranch-protection=pac-ret`, one
+  kernel APIA key for all CPUs set at bring-up (SHA-512 of RNDR, the DTB's
+  `rng-seed`/`kaslr-seed` and the counters, kept in `.rodata`), and EL0 on
+  its own key, swapped in the vectors on every entry and return, because
+  `SCTLR_EL1.EnIA` covers EL0 too (the brief's "EL0 keys off" can't be
+  had: the kernel key would become a user signing oracle);
+  `HCR_EL2.APK/API` at the EL2 drop; fault reports name a failed PAuth
+  check (FPAC or not) and a PAN fault; `fdt_reg` translates through
+  `ranges` (`fdt_reg_raw` for CPU ids). No BTI yet (needs `vm.c` and the
+  module loader). Host: `test_fdt` gained a hand-built tree with nested
+  and odd buses plus 20,000 damaged copies (93 checks). Boot: 67 cases (7
+  new: `pan`, `pauth-ret` at EL1/EL2/without FPAC/without PAuth,
+  `pauth-cpus` at EL1/EL2 with `preempt` and `user-all` on keys). HVF on
+  the M3 (PAN 3, PAuth with FPAC, no RNDR): 12 boots at EL1/EL2, 1/4/8
+  CPUs, 4 GiB, all as expected. Sonnet review: no critical findings; fixed
+  a race in the EL0 probe, a test that couldn't see the kernel key missing
+  inside a trap, a writable function pointer in `trap.c` (now a mode flag),
+  report hints shown without the feature, cases not checking the tests
+  they ran; a clean-room note (the research agent fetched a Linux header;
+  nothing used) is in the brief. Mutation checks (`tests/boot/harden_mutate.py`,
+  scratch copy): 27 mutants, 25 caught; 2 survive by
+  design (the `ISB` after the key load: TCG has no pipeline to show a stale
+  key; the in-trap key check: a backstop that only fires when the swap is
+  already broken, which `no-kernel-key-on-entry` shows it catches). Two
+  host gaps the first run found (a zero-size region at a window's end,
+  unbuildable mutants) were fixed. See docs/modules/hardening.md, decision 008.
+
+- **Panic QR code** (2026-12-01, branch claude/kernel-panic-qr-21bc7f, not
+  merged): after the usual report, a panic or fatal exception draws a QR
+  code on the serial console (Unicode half blocks, ANSI black on white)
+  holding the whole report as `https://getc2o.com/panic#1.<digits>`: a
+  zlib-compressed record (message, flags, build id, CPU, uptime, thread, the
+  trap frame on a fault, the newest log lines that fit), 13 bits per 4
+  decimal digits in QR numeric mode, in the URL fragment so it never reaches
+  a server. New: `kernel/lib/qr.c` (encoder, versions 1-40, L and M),
+  `deflate.c` (zlib compressor), `panic_payload.c` (record, digits, fitting,
+  rendering), `kernel/core/klog.c` (16 KiB lock-free log ring of kprintf
+  output), `panic_qr.c` (kernel glue, `panic_fault`, nested-panic guard, the
+  `struct panic_screen` hook); `console.c`, `main.c` and `trap.c` changed.
+  No lock and no heap in the panic path. Options `c2o.panic_qr=0|1|plain`,
+  `c2o.panic_qr_max=N` (default 15). Tools: `tools/panic-decode.py`
+  (reference decoder), `tools/qr-oracle.swift` (CoreImage decoder as test
+  oracle). Tests: 19 host test programs green (`test_qr`, `test_deflate`,
+  `test_klog`, `test_panic` are new; symbols compared with CoreImage and
+  Python's `qrcode`, streams with Python's zlib, 250 fuzzed reports under
+  ASan/UBSan); 67 boot cases green (60 + `panic-qr`, `panic-qr-fault`,
+  `panic-qr-locked`, `panic-qr-long`, `panic-qr-plain`, `panic-qr-off`,
+  `panic-qr-nested`),
+  each code decoded off the serial log and compared with the printed report.
+  Review fixed: the message-cut flag (flag 2), decoder limits for untrusted
+  input (digits, inflate size, Adler-32, trailing bytes, ULEB128 length),
+  known-answer symbols in `qr_golden.h` (so the encoder has a check without
+  CoreImage), more tests. Mutation checks (`tests/boot/panic_mutate.py`, on a
+  scratch copy): 59 mutants, 58 caught, 1 equivalent.
+  Merged with dev aa205fb (W0, K8 part a, hardening): 20 host test programs
+  and 82 boot cases green, the kernel built with PAuth (`pac-ret`); the
+  panic cases moved to `tests/boot/cases.d/panic.sh`, plus `panic-qr-pauth`
+  and `panic-qr-pauth-nofpac` (a forged return still draws its code).
+  See docs/modules/panic.md, decision 011 (009 and 010 went to K8).
 
 - **M1, Mac track** (2026-12-01, branch `claude/mac-m1`, on K8 part a): the
   `mac` support pack. Its kernel module (module API 2, K8's service table)
@@ -302,6 +364,12 @@
   come in M2 on K8's hooks); the Mac boot cases can't check that every
   page comes back (installed pack files stay in the RAM file system); the
   shell prints a BADSYS kill as `exited with -130`.
+- Panic QR: no display driver yet (only the `struct panic_screen` hook;
+  QEMU's ramfb through fw_cfg is the likely first user); the CoreImage oracle
+  exists only on macOS (elsewhere the boot cases check the printed URL, and
+  `test_qr` still runs the golden symbols); the website's `/panic` decoder
+  page is not built yet (the website session builds it from
+  docs/modules/panic.md).
 - W0: `pe.c` doesn't read the load configuration, resources, debug data or
   certificates; only lld-link images were checked against the oracle (no
   Microsoft-linked image yet); raw data offsets must be file-aligned
@@ -330,15 +398,23 @@
   one heap block (4 MiB max); the initfs archive stays in the kernel image;
   one global VFS lock; a failed copy after a console line is taken would
   lose it (safe while processes have one thread).
-- K5: one thread per process; no fork/signals/kill-from-outside. PAN is off (all user access goes through
-  uaccess.c, but nothing enforces it). (The registries got their lock in
-  K7.) An ELF
+- K5: one thread per process; no fork/signals/kill-from-outside. (PAN is
+  on since the hardening work; the registries got their lock in K7.) An ELF
   without a C2O note is refused.
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Device interrupts (SPIs) all go to CPU 0; no balancing.
 - One global run queue and lock; no tickless idle (idle CPUs tick at
   100 Hz); at most 8 CPUs; a thread that is never joined keeps its stack.
 - DTB and kernel must be in RAM 1-2 GiB at boot (boot tables).
-- PAuth stays off (HCR_EL2.API/APK not set); turn on with -mbranch-protection later.
+- Hardening (decision 008): the PAuth keys come from RNDR, the DTB's seeds
+  and the counter; where only the counter exists they are guessable (the
+  boot line says "weak"): K10's CSPRNG. One kernel key for the boot and all
+  threads (per-thread keys later); EL0 has one per-boot key, no per-process
+  keys or B/data keys until arm64e; `cpu_switch` contexts and trap frames
+  (saved ELR) are not signed. No BTI (needs the GP bit on kernel text in
+  `vm.c`, landing pads in assembly and K7 veneers, GP on module text). A
+  non-conforming DTB whose `/reserved-memory` lacks `ranges` gets those
+  regions ignored (spec requires `ranges`; fallback to `fdt_reg_raw` is a
+  Request to the memory lane). `fdt_reg` translates at most 2 address
+  cells per level (no PCI).
 - fdt_find_compatible restarts from the top each call (fine at DTB sizes).
-- fdt_reg ignores `ranges` and /memreserve/: needed in K2/K3.

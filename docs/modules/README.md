@@ -11,6 +11,8 @@ One page per kernel module: how the code works, the files and tests that belong 
 | [processes.md](processes.md) | K5. User processes at EL0, the native system calls, personalities, the binary format registry and ELF loader, checked user pointers, FP/SIMD switching; tests. |
 | [modules-packs.md](modules-packs.md) | K7 part 1. The module loader, `.c2pack` checker, signature blocks, SHA-512 and Ed25519, `tools/mkpack.py`; how a pack is checked and a module linked; tests incl. the ld.lld oracle; traps. |
 | [smp.md](smp.md) | K4. Threads, the scheduler, ticket spinlocks and lock ranks, PSCI CPU bring-up, per-CPU data, exception stacks; tests. |
+| [hardening.md](hardening.md) | PAN, kernel pointer authentication (pac-ret, keys, EL0's own key, EL2 drop, fault reports) and `fdt_reg` translating through `ranges`; tests. |
 | [pe.md](pe.md) | W0. The PE32+ parser shared by the Windows pack's kernel module and ntdll (its rules and walkers), the ARM64 PE test kit, tests against `llvm-readobj` and the fuzzer. |
 | [files.md](files.md) | K6. The kernel heap, wait queues and sleeping locks, the VFS, ramfs, devfs and the initfs archive, the console terminal and line discipline, spawn/exec by path with arguments, the new system calls, `/bin/sh` as init; tests. |
 | [exec.md](exec.md) | K8 part a. How a program file becomes an address space (`exec_build`), the personality hooks and service table for pack modules, module API 2, static PIE, `spawnx`/`execx`, 32-bit exit values, the SPSR rule; tests. |
+| [panic.md](panic.md) | The panic QR code. Panics and fatal exceptions draw a QR code on the serial console with the whole report in a URL; the URL format (the spec for the website decoder), boot options, the panic-path safety rules, tests. |

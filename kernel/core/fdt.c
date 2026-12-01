@@ -231,7 +231,63 @@ static uint32_t cells(const struct fdt *f, int node, const char *name, uint32_t 
     return v && len == 4 ? fdt_be32(v) : dflt;
 }
 
+/* Read n (at most 2) big-endian cells. */
+static uint64_t read_cells(const uint8_t *p, uint32_t n) {
+    uint64_t v = 0;
+    for (uint32_t i = 0; i < n; i++) v = v << 32 | fdt_be32(p + 4 * i);
+    return v;
+}
+
+/* Move [*a, *a + size) from bus's address space into its parent's through
+ * bus's "ranges" (Devicetree spec v0.4, 2.3.8): entries of (child address
+ * in bus's #address-cells, parent address in the parent's #address-cells,
+ * length in bus's #size-cells). The region must fit inside one entry.
+ * 0 on success, -1 if bus has no "ranges", a damaged one, or no window. */
+static int translate(const struct fdt *f, int bus, int parent, uint64_t *a, uint64_t size) {
+    uint32_t len;
+    const uint8_t *r = fdt_prop(f, bus, "ranges", &len);
+    if (!r) return -1;                               /* not reachable from the CPU */
+    if (len == 0) return 0;                          /* identity */
+    uint32_t cac = cells(f, bus, "#address-cells", 2), csc = cells(f, bus, "#size-cells", 1);
+    uint32_t pac = cells(f, parent, "#address-cells", 2);
+    if (cac < 1 || cac > 2 || csc < 1 || csc > 2 || pac < 1 || pac > 2) return -1;
+    uint32_t entry = (cac + pac + csc) * 4;
+    if (len % entry) return -1;
+    uint64_t end = *a + size;                        /* exclusive */
+    if (end < *a) return -1;
+    for (uint32_t off = 0; off < len; off += entry) {
+        uint64_t child = read_cells(r + off, cac);
+        uint64_t par = read_cells(r + off + cac * 4, pac);
+        uint64_t wlen = read_cells(r + off + (cac + pac) * 4, csc);
+        /* Unsigned: an address below the window wraps to a huge offset. */
+        if (*a - child >= wlen || end - child > wlen) continue;
+        uint64_t out = par + (*a - child);
+        if (out < par || out + size < out) return -1;   /* wraps */
+        *a = out;
+        return 0;
+    }
+    return -1;
+}
+
 int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *size) {
+    uint64_t a, s;
+    if (fdt_reg_raw(f, node, index, &a, &s)) return -1;
+    /* Walk up: each bus between node and the root translates once. */
+    int bus = fdt_parent(f, node);
+    for (int depth = 0; depth < MAX_DEPTH; depth++) {
+        int up = fdt_parent(f, bus);
+        if (up < 0) {                                /* bus is the root */
+            *addr = a;
+            *size = s;
+            return 0;
+        }
+        if (translate(f, bus, up, &a, s)) return -1;
+        bus = up;
+    }
+    return -1;
+}
+
+int fdt_reg_raw(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *size) {
     int parent = fdt_parent(f, node);
     if (parent < 0 || index < 0) return -1;
     uint32_t ac = cells(f, parent, "#address-cells", 2);
@@ -330,7 +386,7 @@ int fdt_cpu_ids(const struct fdt *f, uint64_t *ids, int max) {
         const char *st = fdt_prop(f, c, "status", &len);
         if (st && (!len || st[len - 1] || (!str_eq(st, "okay") && !str_eq(st, "ok")))) continue;
         uint64_t id, size;
-        if (fdt_reg(f, c, 0, &id, &size)) continue;
+        if (fdt_reg_raw(f, c, 0, &id, &size)) continue;
         ids[n++] = id;
     }
     return n;
