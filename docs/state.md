@@ -20,14 +20,17 @@
   EL1). 10 mutation checks, all caught (two after strengthening the tests).
   See docs/modules/boot.md, decision 001.
 
-- **K2** (2026-11-30/12-01, on dev, not merged yet): full trap frames and fault
-  reports, IRQ layer, GICv3, 100 Hz virtual timer, PL011 receive interrupts,
-  PSCI_VERSION. 9 boot cases pass; boots under HVF on the M3 at EL1 and EL2
-  with 30 ticks / 30 interrupts in 300 ms. See docs/modules/interrupts.md.
+- **K2** (2026-12-01, on dev): full trap frames and fault reports, IRQ layer,
+  GICv3 (both security views, routing after ARE, DTB trigger types), 100 Hz
+  virtual timer, PL011 receive interrupts, PSCI_VERSION. Sonnet review fixed.
+  9 boot cases pass; frame tests cover every register, the flags, sp_el0 and
+  the IRQ path; 16 mutation checks caught. Boots under HVF on the M3 at EL1
+  and EL2 with 30 ticks / 30 interrupts in 300 ms. See
+  docs/modules/interrupts.md.
 
 ## In progress
-- K2 wrap-up: stronger trap-frame test (flip every register) and K2
-  mutation checks waiting for the build box (tailnet was down); Sonnet review.
+- Pushing K2: dev also holds the website session's commits, which Lao hasn't
+  cleared for publishing.
 
 ## Next
 - K3: page allocator, MMU (W^X, high half, null guard).
@@ -45,6 +48,9 @@
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Only the boot CPU runs; others stay off until K4.
 - Built with -mstrict-align until the MMU is on (K3).
+- SMP (K4): GIC redistributor, PPI enable, timer counters and the console
+  ring are boot-CPU only; IROUTER always targets the boot CPU.
+- Kernel stack has no guard page yet (K3).
 - PAuth stays off (HCR_EL2.API/APK not set); turn on with -mbranch-protection later.
 - fdt_find_compatible restarts from the top each call (fine at DTB sizes).
 - fdt_reg ignores `ranges` and /memreserve/: needed in K2/K3.
