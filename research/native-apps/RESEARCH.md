@@ -1,6 +1,6 @@
 # Research: C2O's native apps and its command family
 **Date:** 2026-12-01
-**Status:** Plan only, waiting for Lao's approval. No code. Sonnet (high) critique applied: 25 findings, all real ones fixed.
+**Status:** Plan only, waiting for Lao's approval. No code. Sonnet (high) critique applied: 25 findings, all real ones fixed. The open questions were decided by the `apps` session at Lao's request (2026-12-01, "answer the questions you can yourself"); see **Decisions**. Lao can change any of them.
 **Researcher:** Claude Code (session `apps`, Opus; web research by Haiku agents; critique by Sonnet, effort high, and its findings fixed)
 
 ## Question
@@ -242,13 +242,14 @@ Aliases are a table in the shell (shown by `alias`), not extra binaries:
 | `res` | `resources` | typed often |
 | `ps` | `procs` | the usual short name for listing programs |
 | `top` | `resources` | the usual short name for a live monitor |
-| `up` | `c2o update` | the one system command people type most |
 | `st` | `c2o status` | short check |
 | `ll` | `ls -l` | long listing |
 Users add their own with `alias name = command`. `ps` and `top` accept
 only our own flags (`ps aux` pasted from elsewhere gets a plain error
-naming the C2O form). Whether to ship them (and an `sudo`-style name for
-`admin`) is open question 3.
+naming the C2O form). Decided: `ps` and `top` ship on by default; there
+is **no** `sudo` alias (its rules differ from `admin`'s, so a familiar name
+would mislead): typing `sudo` prints `On C2O this is: admin <command>`. No
+`up` alias either: an update is too big an action for a two-letter word.
 
 #### 1.5 Settings store (shared by `set`/`get` and the Settings app)
 - **Schemas.** Each component ships a schema file (our own small text
@@ -332,7 +333,7 @@ naming the C2O form). Whether to ship them (and an `sudo`-style name for
 
 #### 1.7 The shell
 **Recommendation: write a new shell, `c2sh`, and keep its language
-familiar but its own** (name: open question 1). K6's `sh` stays only until
+familiar but its own** (name decided: `c2sh`). K6's `sh` stays only until
 `c2sh` replaces it; **init** becomes its own program, since init duties
 (reaping, starting services, restarting the window server) don't belong in
 the shell; init and the service manager are `sysplan`'s milestone B1.
@@ -362,14 +363,14 @@ the shell; init and the service manager are `sysplan`'s milestone B1.
   bracketed paste, the prompt showing folder, last exit status and admin
   state, the terminal title set to the folder and running command.
 - **Data:** pipes carry bytes; structure comes from `--json`. An optional
-  tiny `pick` command (A6, open question 6) selects and filters JSON
+  tiny `pick` command (A6, decided) selects and filters JSON
   fields: `procs --json | pick name rss_bytes --where 'cpu_pct > 5'`.
   An object pipeline inside the shell is not planned: large, and the JSON
   convention already gives scripts structure.
 - **Jobs:** Ctrl-C ends the foreground job, Ctrl-Z stops it, `jobs`, `fg`,
   `bg` (K9 signals and process groups).
 - **History:** in RAM until a disk exists, then a per-user file, duplicates
-  dropped, lines starting with a space not saved (open question 9).
+  dropped, lines starting with a space not saved (Decisions, 9).
 - **Budget:** start under 10 ms, under 1 MiB resident, no wake-ups while it
   waits for a key, a keystroke handled in under 0.2 ms, completion of a
   command name in under 20 ms (specs cached).
@@ -483,7 +484,7 @@ says so), no polling where an event exists.**
 - **Budget:** 8 MiB private, first frame under 150 ms warm, zero wake-ups
   idle.
 
-#### 2.3 Resources (the app; working name, open question 13)
+#### 2.3 Resources (the app)
 - The GUI side of `resources`, on a shared `c2o-stats` library (the same
   sampling and CPU % maths, tested once).
 - **Views:** CPU (per core and total, with pressure), Memory (used, cache,
@@ -679,7 +680,7 @@ The one data point is Ladybird's own content process on one heavy social
 page: 1.72 GB in May 2026, cut to 359 MB by early June 2026 (a secondary
 report). Any of these engines with one heavy page open can use more RAM than
 the whole 200 MB base, which is why the browser stays a pack outside the
-base budget. We measure our own build (open question 10).
+base budget. We measure our own build (A16, check 3).
 
 **Recommendation: option 1, Ladybird's engine inside C2O's own browser
 shell, shipped as a Hub pack, with option 2 (WPE WebKit) as the fallback,
@@ -761,40 +762,42 @@ escape sequences, settings files, file types).
 - **Shell language** that is familiar but not POSIX will surprise someone
   pasting a POSIX script; the error should say so.
 
-## Open questions for Lao
-1. **Shell:** a new shell `c2sh` with a familiar but own language
-   (recommended), or a POSIX-compatible `sh`? And the name: `c2sh`, or
-   another?
-2. **Command names:** `procs` (programs), `resources`, `logs`, `what`,
-   `open`, `power`: keep? `kill` or `end` for ending a program?
-3. **Familiar aliases** `ps` and `top` on by default (recommended), and an
-   `sudo`-style name for `admin`: yes, or only `admin`?
-4. **Short aliases** `res`, `up`, `st`, `ll`: keep, change, or drop?
-5. **Units:** decimal (`1.2 GB`, recommended) everywhere, or binary
-   (`1.1 GiB`) for memory?
-6. **`pick`**, a tiny JSON field filter for scripts: build it (A6), or leave
-   JSON to scripts?
-7. **Terminal:** one process for all windows (recommended, less RAM), or one
-   per window (a crash closes fewer windows)? Cursor blink off by default?
-8. **Settings store:** this plan's shape (one writer service, mapped readers,
-   200-change journal), or should `sysplan` own it?
-9. **Shell history** saved to disk by default (lines starting with a space
-   never saved)?
-10. **Browser:** agree to decide later between Ladybird (recommended) and
-    WPE WebKit at A16, with a Linux browser under the Linux personality as an
-    early stop-gap if phase 6 comes first?
-11. **Budgets** in section 4.1: approve as targets, with the scale-2 caveat?
-12. **New kernel items** (K-stats, ptys, a growable process table, power
-    call, probe call, panic store, folder-change notifications, tickless
-    idle with wake-up preemption, audio): fine to propose them to the
-    coordinator?
-13. **App names:** Terminal, Settings, Resources (or "Meter"), Files, Text,
-    Image viewer, Hub: plain names (recommended), or own names like the
-    shell's parts? Settings panels as in section 2.2 ("Permissions" and
-    "Input" instead of longer names)?
+## Decisions
+Decided by the `apps` session at Lao's request (2026-12-01); each is the
+plan's recommendation unless noted, and Lao can change any of them.
+1. **Shell:** a new shell with its own familiar language (not POSIX `sh`);
+   the program is **`c2sh`**. The Linux pack brings a POSIX `sh` for Linux
+   programs.
+2. **Command names** stay as planned: `procs`, `resources`, `logs`, `what`,
+   `open`, `power`, and **`kill`** (the word people know) for ending a
+   program; buttons in apps say "End" and "End now".
+3. **Familiar aliases:** `ps` and `top` on by default; **no `sudo` alias**
+   (typing it prints the `admin` form instead).
+4. **Short aliases:** `res`, `st`, `ll` ship; **`up` is dropped** (too small
+   a word for an update).
+5. **Units:** decimal everywhere in human output (`1.2 GB`, `512 MB`),
+   exact bytes in `--json` and with `--bytes`.
+6. **`pick`:** yes, a small JSON field filter in A6 (select fields,
+   `--where` with `=`, `!=`, `<`, `>`, `~`), no general query language.
+7. **Terminal:** one process for all windows (tabs restore their folders
+   after a crash); the cursor does not blink by default.
+8. **Settings store:** as in section 1.5, owned by this plan (`sysplan`
+   agreed).
+9. **Shell history:** saved to disk per user once a disk exists; lines
+   starting with a space are never saved; `history --clear`; history of an
+   `admin shell` is kept apart from the user's own.
+10. **Browser:** decided at A16 by the three checks in section 6 (Ladybird
+    recommended, WPE WebKit the fallback); a Linux browser under the Linux
+    personality is allowed as an early stop-gap if phase 6 comes first.
+11. **Budgets** in section 4.1 are the targets, with the scale-2 numbers as
+    stated; A1 and A10 report the first measurements.
+12. **New kernel items** are proposed to the coordinator (STATUS row).
+13. **Names:** plain app names: Terminal, Settings, **Resources**, Files,
+    Text, Image viewer, Hub; Settings panels as in section 2.2, with
+    "Permissions" and "Input".
 
 ## Next steps
-- [ ] Lao approves (or changes) this plan and answers the open questions.
+- [ ] Lao approves (or changes) this plan and the Decisions above.
 - [x] `sysplan` answered (2026-12-01): split accepted; section 5.
 - [ ] Coordinator: add A1, A2 (host), A4, A8's format, A10a to "Next up";
       propose K-stats, ptys, the power call, the panic store, tickless idle
