@@ -3,7 +3,11 @@
  * Metadata is one byte per page, carved from free RAM at init. RAM must be
  * directly addressable (identity-mapped, or the kernel's linear map once the
  * MMU is on) because free lists live inside the free pages.
- * Not thread-safe yet: K4 adds a lock. */
+ * Page 0 is never used (0 means "none").
+ * Not thread-safe and not interrupt-safe: nothing may allocate from an
+ * interrupt handler. K4 adds a lock that also masks interrupts.
+ * Limit: metadata spans lowest to highest RAM address in one piece, so RAM
+ * banks far apart waste metadata (init fails if it can't fit). */
 #ifndef C2O_PMM_H
 #define C2O_PMM_H
 #include <stdint.h>

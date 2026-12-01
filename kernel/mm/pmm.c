@@ -49,21 +49,29 @@ static void free_block(uint64_t page, unsigned k) {
     list_push(k, page);
 }
 
-static uint64_t page_up(uint64_t a) { return (a + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1); }
+/* Range ends saturate at the top of the address space instead of wrapping. */
+static uint64_t end_of(uint64_t base, uint64_t size) {
+    return size > ~0ull - base ? ~0ull : base + size;
+}
+static uint64_t page_up(uint64_t a) {
+    return a > ~0ull - (PAGE_SIZE - 1) ? ~0ull & ~(PAGE_SIZE - 1) : (a + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1);
+}
 static uint64_t page_down(uint64_t a) { return a & ~(PAGE_SIZE - 1); }
 
 static int is_ram(uint64_t addr, const struct mem_range *ram, int nram) {
     for (int i = 0; i < nram; i++)
-        if (addr >= page_up(ram[i].base) && addr + PAGE_SIZE <= page_down(ram[i].base + ram[i].size))
+        if (addr >= page_up(ram[i].base) && addr + PAGE_SIZE <= page_down(end_of(ram[i].base, ram[i].size)))
             return 1;
     return 0;
 }
 
 static int is_free_ram(uint64_t addr, const struct mem_range *ram, int nram,
                        const struct mem_range *res, int nres) {
-    if (!is_ram(addr, ram, nram)) return 0;
+    /* Page 0 is never handed out: address 0 means "none" in this API and
+     * ends the free lists. */
+    if (addr == 0 || !is_ram(addr, ram, nram)) return 0;
     for (int i = 0; i < nres; i++)
-        if (addr < res[i].base + res[i].size && res[i].base < addr + PAGE_SIZE) return 0;
+        if (addr < end_of(res[i].base, res[i].size) && res[i].base < addr + PAGE_SIZE) return 0;
     return 1;
 }
 
@@ -74,7 +82,7 @@ int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res,
 
     uint64_t first = ~0ull, last = 0;
     for (int i = 0; i < nram; i++) {
-        uint64_t b = page_up(ram[i].base), e = page_down(ram[i].base + ram[i].size);
+        uint64_t b = page_up(ram[i].base), e = page_down(end_of(ram[i].base, ram[i].size));
         if (b >= e) continue;
         if (b < first) first = b;
         if (e > last) last = e;
@@ -108,7 +116,11 @@ int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res,
         usable_pages++;
         free_block(p, 0);
     }
-    return usable_pages ? 0 : -1;
+    if (!usable_pages) {
+        meta = 0;
+        return -1;
+    }
+    return 0;
 }
 
 uint64_t pmm_alloc(unsigned order) {
@@ -117,6 +129,8 @@ uint64_t pmm_alloc(unsigned order) {
     while (k <= PMM_MAX_ORDER && !lists[k]) k++;
     if (k > PMM_MAX_ORDER) return 0;
     uint64_t page = ((uint64_t)(uintptr_t)lists[k] - lo) / PAGE_SIZE;
+    /* A free list damaged by a stray write must not hand out a bad block. */
+    if (page >= npages || meta[page] != (META_FREE | k)) return 0;
     list_remove(k, page);
     meta[page] = META_TAIL;
     while (k > order) {           /* split, keeping the lower half */

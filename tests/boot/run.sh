@@ -12,6 +12,7 @@ cases=0
 CPU=cortex-a76
 APPEND=""
 INPUT=""
+MEM=512M
 EXPECT_FAULT=0
 run_case() {  # name, machine options, smp, expected lines...
   name="$1"; machine="$2"; smp="$3"; shift 3
@@ -21,7 +22,7 @@ run_case() {  # name, machine options, smp, expected lines...
   # Input is typed repeatedly for a few seconds, so it can't be lost if
   # it arrives before the UART is set up.
   { [ -n "$INPUT" ] && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; printf '%s' "$INPUT" 2>/dev/null || break; done; } | \
-  timeout $limit qemu-system-aarch64 -machine "$machine" -cpu "$CPU" -smp "$smp" -m 512M \
+  timeout $limit qemu-system-aarch64 -machine "$machine" -cpu "$CPU" -smp "$smp" -m "$MEM" \
     -nographic -monitor none -serial stdio -nic none -kernel "$IMG" ${APPEND:+-append "$APPEND"} >"$log" 2>&1
   status=$?
   ok=1
@@ -96,6 +97,15 @@ run_case uart-irq "virt,gic-version=3" 1 \
   "c2o: test: uart interrupt got 'x'" \
   "c2o: powering off"
 APPEND="" INPUT=""
+
+# A tiny machine: the allocator and its self-test must cope without a free
+# 4 MiB block.
+MEM=8M
+run_case small-ram "virt,gic-version=3" 1 \
+  "c2o: memory: 8 MiB RAM" \
+  "c2o: pmm ok" \
+  "c2o: powering off"
+MEM=512M
 
 rm -rf "$OUT"
 echo "boot tests: $cases cases, $fails failed"
