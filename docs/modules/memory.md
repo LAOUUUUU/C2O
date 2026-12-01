@@ -22,8 +22,10 @@ A buddy allocator over 4 KiB pages. A block is 2^order pages (order 0-10,
   out, because 0 means "none" and ends the free lists; `pmm_alloc` checks a
   list head's metadata before trusting it.
 - **Limits:** metadata covers one span from the lowest to the highest RAM
-  address, so two banks far apart waste metadata on the hole; no lock yet
-  (K4), and no allocation from interrupt handlers.
+  address, so two banks far apart waste metadata on the hole.
+- **Locking (K4):** in the kernel build `pmm_alloc`, `pmm_free` and
+  `pmm_release_held` take the `pmm` spinlock (IRQs masked), so any CPU and
+  interrupt handlers may call them.
 
 ## Boot setup (`kernel/mm/memory.c`)
 - RAM: every node under `/` with `device_type = "memory"` or named exactly
@@ -84,3 +86,14 @@ See [decision 002](../decisions/002-kernel-address-space.md) for the layout.
   EL1 and EL2 (`tools/run-mac.sh --hvf [--el2] [--mem 4G]`).
 - Mutation checks caught: TTBR0 left on, guard page mapped, data executable,
   rodata writable.
+
+## K4 additions
+- `pt_unmap(va, size)`: removes 4 KiB page mappings (all or nothing; a
+  range inside a block or with a hole is refused). The caller invalidates
+  the TLB.
+- Stack slots: the boot stack and the 8 per-CPU exception stacks live in
+  `.stacks` (linker script), each the upper 16 KiB of a 32 KiB slot whose
+  lower half `vm_init` leaves unmapped; thread stacks get the same shape at
+  `STACK_VBASE` (`vm_stack_alloc`/`vm_stack_free`). See
+  [smp.md](smp.md).
+- `ioremap` after `vm_init` and the page tables take the `vm` lock.

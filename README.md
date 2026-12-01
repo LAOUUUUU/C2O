@@ -12,9 +12,10 @@ translator, drivers, file formats) only when you need them.
 Website: [getc2o.com](https://getc2o.com) (not live yet).
 
 ## Status
-Kernel milestone K1: boots on QEMU `virt` (emulated, and on Apple's
-hypervisor on an M3 Mac), drops from EL2 to EL1, finds its UART and memory in
-the device tree, prints `Hello from C2O` and powers off. The plan is in
+Kernel milestone K4: boots on QEMU `virt` (emulated, and on Apple's
+hypervisor on an M3 Mac), drops from EL2 to EL1, reads the device tree,
+turns on interrupts, the MMU and a page allocator, starts every CPU and
+runs preemptively scheduled kernel threads on all of them, then powers off. The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
 
@@ -29,6 +30,7 @@ tools/fetch-build.sh       # copy the image to the Mac
 tools/run-mac.sh           # boot it here (emulated)
 tools/run-mac.sh --hvf     # boot on the real CPU (Apple's hypervisor)
 tools/run-mac.sh --hvf --el2   # start at EL2 (QEMU 11.1+, M3 or later)
+tools/run-mac.sh --hvf --smp 8 --append c2o.test=threads   # a boot test
 ```
 
 Box needs: clang, lld, llvm (objcopy), make, python3, qemu-system-aarch64.
