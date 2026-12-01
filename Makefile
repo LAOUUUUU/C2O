@@ -231,3 +231,5 @@ $(KOBJ): Makefile
 
 # K7: module, pack and signature tests (tools/box.sh test-k7).
 include mk/k7.mk
+# Mac track (M1): the darwin pack (mk/mac.mk).
+include mk/mac.mk
