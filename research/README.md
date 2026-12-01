@@ -1,5 +1,7 @@
 # Research
 
+Research briefs written before each phase of the [roadmap](../docs/roadmap.md), each in its own folder as a `RESEARCH.md` with its sources. Briefs are approved before code is written.
+
 | Brief | Topic |
 |---|---|
 | [windows-layer](windows-layer/RESEARCH.md) | PE loader, x86-64 translation, Win32, MSI |
