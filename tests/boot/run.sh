@@ -41,6 +41,8 @@ run_case el1 "virt,gic-version=3" 4 \
   "c2o: console pl011 at 0x0000000009000000 (from the device tree)" \
   "c2o: memory: 512 MiB RAM" \
   "c2o: pmm ok" \
+  "c2o: kernel at 0xffff000040200000" \
+  "c2o: mmu: kernel tables on" \
   "c2o: c++ constructors ran, 3 drivers registered" \
   "c2o: gicv3: distributor 0x0000000008000000, 288 interrupt lines" \
   "c2o: gicv3: cpu 0 redistributor 0x00000000080a0000" \
@@ -83,6 +85,26 @@ run_case fault-abort "virt,gic-version=3" 1 \
   "C2O EXCEPTION: sync from EL1h" \
   "data abort" \
   "FAR 0x0000ff0000000000"
+APPEND="c2o.test=null"
+run_case fault-null "virt,gic-version=3" 1 \
+  "C2O EXCEPTION: sync from EL1h" \
+  "data abort (read" \
+  "FAR 0x0000000000000000"
+
+APPEND="c2o.test=wx-text"
+run_case wx-text "virt,gic-version=3" 1 \
+  "C2O EXCEPTION: sync from EL1h" \
+  "data abort (write"
+
+APPEND="c2o.test=wx-data"
+run_case wx-data "virt,gic-version=3" 1 \
+  "C2O EXCEPTION: sync from EL1h" \
+  "instruction abort"
+
+APPEND="c2o.test=stack-guard"
+run_case stack-guard "virt,gic-version=3" 1 \
+  "C2O EXCEPTION: sync from EL1h" \
+  "data abort (read"
 APPEND="" EXPECT_FAULT=0
 
 # Every general register must survive an exception round trip.

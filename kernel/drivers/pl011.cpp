@@ -5,6 +5,7 @@
 #include "irq.h"
 #include "kernel.h"
 #include "mmio.h"
+#include "vm.h"
 
 namespace {
 
@@ -35,7 +36,8 @@ public:
         if (console_ready()) return -1;          // first UART is the console
         uint64_t addr, size;
         if (fdt_reg(f, node, 0, &addr, &size) != 0) return -1;
-        base = addr;
+        base = ioremap(addr, size);
+        if (!base) return -1;
         // Let anything still being sent finish before turning it off.
         for (int i = 0; i < 1000000 && (mmio_read32(base + FR) & FR_BUSY); i++) {}
         mmio_write32(base + CR, 0);
@@ -49,7 +51,7 @@ public:
         int edge;
         if (fdt_interrupt(f, node, 0, &intid, &edge) == 0 && irq_register(intid, edge, rx_interrupt, nullptr) == 0)
             mmio_write32(base + IMSC, IMSC_RX | IMSC_RT);
-        kprintf("c2o: console pl011 at %p (from the device tree)\n", (void *)base);
+        kprintf("c2o: console pl011 at %p (from the device tree)\n", (void *)addr);
         return 0;
     }
 };

@@ -5,6 +5,7 @@
 #include "kernel.h"
 #include "memory.h"
 #include "pmm.h"
+#include "vm.h"
 
 #define MAX_RANGES 64
 
@@ -51,9 +52,9 @@ int memory_init(const struct fdt *f, const void *dtb, uint32_t dtb_size) {
     }
     if (!nram) return -1;
 
-    add(res, &nres, (uint64_t)(uintptr_t)__kernel_start,
+    add(res, &nres, virt_to_phys((uint64_t)__kernel_start),
         (uint64_t)(__kernel_end - __kernel_start), "reserved");
-    add(res, &nres, (uint64_t)(uintptr_t)dtb, dtb_size, "reserved");
+    add(res, &nres, virt_to_phys((uint64_t)dtb), dtb_size, "reserved");
     for (int i = 0; fdt_memreserve(f, i, &a, &s) == 0; i++) add(res, &nres, a, s, "reserved");
     int rm = fdt_find_path(f, "/reserved-memory");
     for (int i = 0, c; rm >= 0 && (c = fdt_child(f, rm, i)) >= 0; i++) {
@@ -65,7 +66,7 @@ int memory_init(const struct fdt *f, const void *dtb, uint32_t dtb_size) {
                           fdt_node_name(f, c));
     }
 
-    if (pmm_init(ram, nram, res, nres) != 0) {
+    if (pmm_init(ram, nram, res, nres, KERNEL_VBASE) != 0) {
         kprintf("c2o: memory: page allocator found no room (RAM banks too far apart, or all reserved)\n");
         return -1;
     }
@@ -88,15 +89,20 @@ int memory_selftest(void) {
     for (unsigned k = 0; k <= top; k++) {
         blocks[k] = pmm_alloc(k);
         if (!blocks[k] || blocks[k] % (PAGE_SIZE << k)) return -1;
-        volatile uint64_t *first = (uint64_t *)(uintptr_t)blocks[k];
-        volatile uint64_t *last = (uint64_t *)(uintptr_t)(blocks[k] + (PAGE_SIZE << k) - 8);
+        volatile uint64_t *first = (uint64_t *)(uintptr_t)phys_to_virt(blocks[k]);
+        volatile uint64_t *last = (uint64_t *)(uintptr_t)phys_to_virt(blocks[k] + (PAGE_SIZE << k) - 8);
         *first = blocks[k];
         *last = ~blocks[k];
     }
     for (unsigned k = 0; k <= top; k++) {
-        if (*(uint64_t *)(uintptr_t)blocks[k] != blocks[k]) return -1;
-        if (*(uint64_t *)(uintptr_t)(blocks[k] + (PAGE_SIZE << k) - 8) != ~blocks[k]) return -1;
+        if (*(uint64_t *)(uintptr_t)phys_to_virt(blocks[k]) != blocks[k]) return -1;
+        if (*(uint64_t *)(uintptr_t)phys_to_virt(blocks[k] + (PAGE_SIZE << k) - 8) != ~blocks[k]) return -1;
         if (pmm_free(blocks[k], k)) return -1;
     }
     return pmm_free_pages() == before ? 0 : -1;
+}
+
+int memory_ram_ranges(const struct mem_range **out) {
+    *out = ram;
+    return nram;
 }

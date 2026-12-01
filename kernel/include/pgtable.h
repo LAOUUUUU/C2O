@@ -1,0 +1,34 @@
+/* AArch64 stage 1 translation tables: 4 KiB granule, 48-bit addresses,
+ * four levels. Builds and reads tables; switching them is vm.c's job. */
+#ifndef C2O_PGTABLE_H
+#define C2O_PGTABLE_H
+#include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/* Mapping flags */
+#define PT_R      (1u << 0)   /* always set for a mapping */
+#define PT_W      (1u << 1)
+#define PT_X      (1u << 2)   /* kernel-executable; never with PT_W */
+#define PT_DEVICE (1u << 3)   /* Device-nGnRE, never executable */
+#define PT_BLOCKS (1u << 4)   /* map: may use 2 MiB blocks; translate: was a block */
+
+struct pgtable {
+    uint64_t root;                  /* physical address of the level 0 table */
+    uint64_t (*alloc)(void);        /* one zeroable 4 KiB page, physical; 0 = none */
+    uint64_t va_offset;             /* tables are touched at pa + va_offset */
+};
+
+int pt_init(struct pgtable *pt, uint64_t (*alloc)(void), uint64_t va_offset);
+/* Map [va, va+size) to [pa, pa+size). All page-aligned, size > 0. An
+ * identical existing mapping is fine; anything else already there fails.
+ * Returns 0 or -1 (bad arguments, W+X, conflict, out of table memory). */
+int pt_map(struct pgtable *pt, uint64_t va, uint64_t pa, uint64_t size, unsigned flags);
+/* 0 and the physical address and flags if va is mapped, else -1. */
+int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *flags);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

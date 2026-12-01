@@ -7,7 +7,7 @@ HOSTCC  := clang
 
 TARGET  := --target=aarch64-none-elf
 KFLAGS  := $(TARGET) -ffreestanding -fno-builtin -nostdlib -mgeneral-regs-only \
-           -mstrict-align -fno-stack-protector -fno-pic -mcmodel=small \
+           -fno-stack-protector -fno-pic -mcmodel=small \
            -O2 -g -Wall -Wextra -Werror -MMD -MP -Ikernel/include \
            -DC2O_EARLY_UART=0x09000000
 CFLAGS_K   := $(KFLAGS) -std=c11
@@ -23,7 +23,7 @@ KSRC_C   := $(wildcard kernel/core/*.c kernel/mm/*.c kernel/lib/*.c)
 KSRC_CXX := $(wildcard kernel/drivers/*.cpp)
 KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 
-HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm
+HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/host/test_pgtable
 
 .PHONY: all test test-host test-boot clean
 all: $(B)/c2o.img
@@ -54,6 +54,9 @@ $(B)/host/test_fdt: tests/host/test_fdt.c kernel/core/fdt.c $(B)/host/virt.dtb
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -DVIRT_DTB='"$(B)/host/virt.dtb"' tests/host/test_fdt.c kernel/core/fdt.c -o $@
 $(B)/host/test_pmm: tests/host/test_pmm.c kernel/mm/pmm.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+$(B)/host/test_pgtable: tests/host/test_pgtable.c kernel/mm/pgtable.c kernel/mm/pmm.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
 $(B)/host/virt.dtb:

@@ -21,8 +21,12 @@ extern "C" {
 struct mem_range { uint64_t base, size; };
 
 /* RAM minus reserved ranges. Partial pages at range edges are dropped.
+ * Addresses in and out are physical; the allocator touches a page at
+ * physical address p through the pointer p + va_offset (the kernel's linear
+ * map; 0 where memory is identity-mapped).
  * 0 on success, -1 if nothing is usable or there's no room for metadata. */
-int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res, int nres);
+int pmm_init(const struct mem_range *ram, int nram, const struct mem_range *res, int nres,
+             uint64_t va_offset);
 
 uint64_t pmm_alloc(unsigned order);            /* address, or 0 if none */
 int pmm_free(uint64_t addr, unsigned order);   /* 0, or -1 if not an allocated block */

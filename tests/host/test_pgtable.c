@@ -1,0 +1,79 @@
+/* Host tests for the page-table builder (kernel/mm/pgtable.c). Tables come
+ * from the page allocator over a malloc'd arena; table "physical" addresses
+ * are real pointers (va_offset 0). The VAs being mapped are kernel ones
+ * (0xffff...) and are only ever looked up, never touched. */
+#include "check.h"
+#include <stdint.h>
+#include <stdlib.h>
+#include "pgtable.h"
+#include "pmm.h"
+
+#define MiB (1024ull * 1024)
+#define KVA 0xffff000040200000ull
+
+static uint64_t alloc_table(void) { return pmm_alloc(0); }
+
+int main(void) {
+    uint8_t *arena = aligned_alloc(4 * MiB, 16 * MiB);
+    struct mem_range ram[] = { { (uint64_t)(uintptr_t)arena, 16 * MiB } };
+    CHECK(pmm_init(ram, 1, NULL, 0, 0) == 0);
+    uint64_t start_free = pmm_free_pages();
+
+    struct pgtable pt;
+    CHECK(pt_init(&pt, alloc_table, 0) == 0);
+    CHECK(pt.root != 0 && pt.root % 4096 == 0);
+    uint64_t pa, f;
+
+    /* 4 KiB pages with each permission set. */
+    CHECK(pt_map(&pt, KVA, 0x40200000, 0x3000, PT_R | PT_X) == 0);              /* text */
+    CHECK(pt_map(&pt, KVA + 0x3000, 0x40203000, 0x1000, PT_R) == 0);            /* rodata */
+    CHECK(pt_map(&pt, KVA + 0x4000, 0x40204000, 0x2000, PT_R | PT_W) == 0);     /* data */
+    CHECK(pt_translate(&pt, KVA + 0x1234, &pa, &f) == 0 && pa == 0x40201234);
+    CHECK(f == (PT_R | PT_X));
+    CHECK(pt_translate(&pt, KVA + 0x3008, &pa, &f) == 0 && pa == 0x40203008 && f == PT_R);
+    CHECK(pt_translate(&pt, KVA + 0x5ff8, &pa, &f) == 0 && pa == 0x40205ff8 && f == (PT_R | PT_W));
+    CHECK(pt_translate(&pt, KVA + 0x6000, &pa, &f) == -1);                       /* not mapped */
+    CHECK(pt_translate(&pt, KVA - 0x1000, &pa, &f) == -1);
+
+    /* W^X: writable and executable together is refused. */
+    CHECK(pt_map(&pt, KVA + 0x10000, 0x40210000, 0x1000, PT_R | PT_W | PT_X) == -1);
+
+    /* Device memory is never executable. */
+    CHECK(pt_map(&pt, 0xffff800009000000ull, 0x09000000, 0x1000, PT_R | PT_W | PT_DEVICE) == 0);
+    CHECK(pt_translate(&pt, 0xffff800009000018ull, &pa, &f) == 0 && pa == 0x09000018);
+    CHECK(f == (PT_R | PT_W | PT_DEVICE));
+
+    /* Same mapping twice is fine; a different one on top is refused. */
+    CHECK(pt_map(&pt, KVA, 0x40200000, 0x1000, PT_R | PT_X) == 0);
+    CHECK(pt_map(&pt, KVA, 0x40200000, 0x1000, PT_R | PT_W) == -1);
+    CHECK(pt_map(&pt, KVA, 0x50200000, 0x1000, PT_R | PT_X) == -1);
+
+    /* Unaligned or empty requests are refused. */
+    CHECK(pt_map(&pt, KVA + 0x100, 0x40200100, 0x1000, PT_R) == -1);
+    CHECK(pt_map(&pt, KVA + 0x20000, 0x40220001, 0x1000, PT_R) == -1);
+    CHECK(pt_map(&pt, KVA + 0x20000, 0x40220000, 0, PT_R) == -1);
+
+    /* 2 MiB blocks where allowed and aligned; pages at unaligned edges. */
+    uint64_t lin = 0xffff000060000000ull;
+    uint64_t before = pmm_free_pages();
+    CHECK(pt_map(&pt, lin + 0x1000, 0x60001000, 64 * MiB, PT_R | PT_W | PT_BLOCKS) == 0);
+    CHECK(pt_translate(&pt, lin + 0x1000, &pa, &f) == 0 && pa == 0x60001000);
+    CHECK(!(f & PT_BLOCKS));                                     /* edge: pages */
+    CHECK(pt_translate(&pt, lin + 2 * MiB + 0x1234, &pa, &f) == 0 && pa == 0x60201234);
+    CHECK(f == (PT_R | PT_W | PT_BLOCKS));                       /* middle: a block */
+    CHECK(pt_translate(&pt, lin + 64 * MiB + 0x800, &pa, &f) == 0 && pa == 0x64000800);
+    CHECK(pt_translate(&pt, lin + 64 * MiB + 0x1000, &pa, &f) == -1);   /* just past the end */
+    CHECK(before - pmm_free_pages() <= 4);   /* L1, L2 and two L3 tables at most */
+
+    /* A page inside an existing block can't be mapped differently. */
+    CHECK(pt_map(&pt, lin + 4 * MiB, 0x70000000, 0x1000, PT_R) == -1);
+
+    /* Out of table memory: fails cleanly, and translation still works. */
+    while (pmm_alloc(0)) {}
+    CHECK(pt_map(&pt, 0xffff100000000000ull, 0x80000000, 0x1000, PT_R) == -1);
+    CHECK(pt_translate(&pt, KVA + 0x1234, &pa, &f) == 0 && pa == 0x40201234);
+
+    (void)start_free;
+    free(arena);
+    CHECK_DONE("pgtable");
+}
