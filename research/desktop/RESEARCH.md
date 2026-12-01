@@ -1,6 +1,6 @@
 # Research: the C2O desktop (design language and GUI stack)
 **Date:** 2026-12-01
-**Status:** Plan only, waiting for Lao's approval (question 1 answered: Twinlight). No code.
+**Status:** Plan only, waiting for Lao's approval. Every open question is decided (Lao named Twinlight; Lao asked the `gui` session to decide the rest, 2026-12-01). No code.
 **Researcher:** Claude Code (session `gui`, Opus; web research by Haiku agents; critique by Sonnet, effort high, and its findings fixed)
 
 ## Question
@@ -220,8 +220,8 @@ the notes: QEMU's `hw/display/ramfb.c` and Linux UAPI headers
 interface constants, and a Fuchsia driver header was cited.
 [docs/CLEANROOM.md](../../docs/CLEANROOM.md) prefers specs, so G1-G3 start
 by re-deriving every constant from the OASIS virtio spec and QEMU's
-documentation, unless the coordinator records an exception for
-hardware-interface constants (open question 15). No code is taken from any
+documentation (decision 15: no exception is needed or asked for). No code
+is taken from any
 of them, from any compositor, or from any toolkit.
 
 ## Sources
@@ -324,14 +324,14 @@ budget is blown):
   analytic coverage; plain arcs below 6 px.
 - No capsules except truly round controls (a switch knob, an avatar).
 - The Twin hex appears as a mark, not as ornament: the system menu in the
-  top bar, the boot and login screens, and possibly the app-icon tile
-  (open question 8).
+  top bar, the boot and login screens, and the app-icon tile, a soft
+  hexagon (decision 8).
 
 #### 1.4 Type
 - UI family: **Inter** (OFL; opsz axis for small and display sizes; Latin,
-  Cyrillic, Greek, Vietnamese; shipped unmodified under its own name, or
-  renamed if we subset it). Monospace: **JetBrains Mono** (OFL, no reserved
-  name; same scripts). Alternatives and subsetting: open question 3.
+  Cyrillic, Greek, Vietnamese; shipped **unmodified** under its own name;
+  a subset, if ever needed for size, ships renamed). Monospace:
+  **JetBrains Mono** (OFL, no reserved name; same scripts). Decision 3.
 - Scale (logical px, size/line height): caption 11/14, footnote 12/16,
   **body 13/18 (the UI default)**, callout 14/20, headline 15/20 semibold,
   title-3 17/22, title-2 20/26, title-1 24/30, display 32/38. Mono 13/18.
@@ -400,8 +400,7 @@ computed with the WCAG 2.x formula:
 - Each window pushes an accessibility tree (role, name, value, state,
   bounds, actions; stable ids). The server hands trees only to a
   **privileged assistive-technology client** started by the system (the
-  same trust as screen capture), never to ordinary apps (speech: open
-  question 12).
+  same trust as screen capture), never to ordinary apps (speech: decision 12).
 
 #### 1.8 Icons, cursors, sounds, wallpapers
 - **Own icon set** ("C2O Icons"), drawn in Atelier on a 24-unit keyline
@@ -410,8 +409,9 @@ computed with the WCAG 2.x formula:
   Stored in our own small vector format (a spec and a host converter from
   SVG are part of G11), rasterised on demand and cached. First batch about
   120 symbols. Open sets are a checklist of needed symbols, never traced.
-- **App icons:** each app's mark on a tile shape that is C2O's own (open
-  question 8), with one light.
+- **App icons:** each app's mark on C2O's own tile, a **soft hexagon**
+  (rounded corners, flat top and bottom) derived from the Twin hex, with one
+  light (decision 8).
 - **Cursors:** own set (arrow, text, hand, resize ×4, move, busy, not
   allowed, crosshair) at 24/32/48 with hotspots, white with a steel outline
   on dark and the inverse on light.
@@ -500,7 +500,7 @@ it.
   window takes focus only after recent input to that app), positions kept
   on an output, popups clamped below shell levels, nothing over the shell's
   reserved areas, and no client window may take the lock screen's level.
-- **Frames drawn by the server** (open question 6): material, shadow,
+- **Frames drawn by the server** (decision 6): material, shadow,
   corner mask, title and window controls. An app may extend its content
   under the title area and declare **drag regions** and **control regions**;
   apps whose caption is irregular instead call **`begin_move`** or
@@ -534,7 +534,9 @@ it.
 
 **Data and the shell**
 - **Menus exported to the top bar:** an app may publish its menu model;
-  the shell draws it and sends back the chosen item (open question 7).
+  the shell draws it and sends back the chosen item. Native apps and our
+  AppKit always export; Windows programs keep their in-window menus
+  (decision 7).
 - **Clipboard and drag-and-drop:** typed offers (type list, bytes on
   request through a channel, which fits Win32 delayed rendering), owned by
   the server; reads allowed only to the focused app or right after input.
@@ -653,8 +655,8 @@ apps open.
   composites from the one it holds: no third copy), the wallpaper is kept at
   half resolution (it is blurred under glass anyway), and the toolkit uses
   `A8`/16-bit formats where it can. With those, the scale-2 scenario is
-  estimated at ≈ 190 MiB. Both scenarios are budgets from G9 on (open
-  question 5).
+  estimated at ≈ 190 MiB. **Both scenarios are budgets from G9 on**, each
+  under 200 MB (decision 5).
 - Foreign apps hold more than the heap row: GDI DIB sections and AppKit
   backing stores add their own copies; their tracks report them.
 - Every milestone from G9 on reports resident memory per process for both
@@ -729,12 +731,12 @@ Four libraries, each usable alone, all C with C++ wrappers:
     configure model).
 
 ### 5. The shell
-Names are proposals (open question 2).
+Names decided (decision 2).
 | Part | What |
 |---|---|
 | **Top bar** ("Topline") | thin glass along the top: the system menu (Twin hex mark), the focused app's menus when it exports them, status items (network, sound, battery, input method), the clock, buttons for quick settings and notices |
 | **Launcher bar** ("Bay") | glass bar along the bottom: pinned and running apps, a state mark per running app, auto-hide option |
-| **Window chrome** | server-drawn: a glass title area that can merge with the app's toolbar, three monochrome window controls (close, minimise, fill) in one `lens` cluster (side: open question 9); double-click the title to fill; drag to edges to tile halves and quarters |
+| **Window chrome** | server-drawn: a glass title area that can merge with the app's toolbar, three monochrome window controls (close, minimise, fill) in one `lens` cluster at the **left** end of the title area (decision 9); double-click the title to fill; drag to edges to tile halves and quarters |
 | **App switcher** | a key chord shows a glass strip of app tiles; repeat to step, release to switch |
 | **Window overview** ("Spread") | one gesture or key shows every window scaled out, grouped by app, with the virtual desktops; type to filter |
 | **Search and launcher** ("Reach") | a key opens a glass field: apps, settings, files (once a disk exists), Hub packs, calculations; results by keyboard |
@@ -842,45 +844,49 @@ id, queues and QEMU's device names (G3), all speed and memory estimates
 - **Foreign toolkits are unbounded** (AppKit, user32); the G8 review and
   G15's fixtures keep the server's side driven by real needs.
 
-## Open questions for Lao
-1. ~~Name of the design language.~~ **Decided (Lao, 2026-12-01): Twinlight.**
-   (A web check on 2026-12-01 found no conflicting use; not a legal
-   clearance.)
+## Decisions (were the open questions)
+Lao named the design language and asked the `gui` session to decide the
+rest (2026-12-01). Each can still be changed by Lao.
+1. **Name:** **Twinlight** (Lao). A web check on 2026-12-01 found no
+   conflicting use; not a legal clearance.
 2. **Shell names:** Topline (top bar), Bay (launcher bar), Spread
-   (overview), Reach (search), Notices, Quick settings. Keep, or your own?
-3. **Fonts:** Inter + JetBrains Mono (recommended), or Geist + Geist Mono
-   (no reserved names, the website's candidate, but no Greek and no opsz)?
-   May we subset Inter (then it ships renamed, e.g. "C2O Sans")?
-4. **Text libraries:** the whole text stack our own (base: Latin, Cyrillic,
-   Greek), with complex-script shaping in a pack that may use a permissive
-   library such as HarfBuzz? Or own code only?
-5. **RAM target:** 200 MB at outputs up to 1080p only, or also at scale 2
-   (needs the idle-window rule and half-resolution wallpaper)?
-6. **Window frames:** drawn by the server (recommended), or by each app's
-   toolkit?
-7. **Menus in the top bar:** should native apps and our AppKit put their
-   menus in the top bar, or keep menus in each window (Windows programs
-   keep theirs either way)?
-8. **App icon tile:** a soft hexagon from the Twin hex, or a rounded square
-   with our own corner?
-9. **Window controls:** left or right end of the title area?
-10. **GPU:** stay CPU-only until phase 9 (recommended), or start a guest
-    Vulkan-subset driver for virtio-gpu 3D once a Mac-host path is upstream?
-11. **Ownership:** the coordinator assigns the virtio-mmio core (shared with
-    the disk lane), K11a/K11b and the scheduler item, and the PCIe/USB lane.
-    Fine to propose these in STATUS.md?
-12. **Speech for a screen reader:** an own small synthesiser later, or a
-    pack?
-13. **Wallpapers and sounds:** made for C2O in Atelier and by synthesis
-    (recommended), or made or commissioned by you?
-14. **Light theme in the first release:** both themes from G11
-    (recommended), or dark first?
-15. **Interface constants:** may constants read from Linux UAPI headers and
-    QEMU source (event codes, command numbers, struct layouts) stand, with
-    the source noted, or must each be re-derived from the specs first?
+   (overview), Reach (search), Notices, Quick settings. Plain-word names
+   with no conflicting product found in the same role.
+3. **Fonts:** Inter + JetBrains Mono, both shipped unmodified (no
+   subsetting, so no renaming); Greek, Cyrillic and the opsz axis are why
+   Inter wins over Geist. A subset, if ever needed, ships as "C2O Sans".
+4. **Text stack:** our own code only, for the base (Latin, Cyrillic,
+   Greek). Complex-script shaping comes later as a pack; whether that pack
+   may use an outside library is decided when it starts (it would be a new
+   dependency, which needs Lao's yes).
+5. **RAM:** both reference scenarios are budgets, each under 200 MB: 1080p
+   at scale 1, and a 2560x1600 panel at scale 2 with the idle-window rule
+   and the half-resolution wallpaper. The development machine runs guests
+   at scale 2, so that is the one that matters day to day.
+6. **Window frames:** drawn by the server, with drag/control regions and
+   `begin_move`/`begin_resize` for apps that draw their own caption.
+7. **Menus:** native apps and our AppKit put their menus in the top bar;
+   Windows programs keep in-window menus.
+8. **App-icon tile:** a soft hexagon from the Twin hex (flat top and
+   bottom, rounded corners), the same for every app.
+9. **Window controls:** the left end of the title area, monochrome, in one
+   `lens` cluster.
+10. **GPU:** CPU-only until phase 9; the GPU path (G16) is reconsidered
+    when a Mac-host virtio-gpu 3D path is upstream or bare metal starts.
+11. **Ownership:** the coordinator is asked to schedule K11a, K11b and the
+    scheduler item, assign the virtio-mmio core (shared with the disk lane)
+    and open a PCIe/USB drivers lane (STATUS.md, this session's row).
+12. **Speech:** later, as a pack with our own small synthesiser; the
+    accessibility tree from G11 is ready for it.
+13. **Wallpapers and sounds:** made for C2O by us (Atelier, synthesis),
+    shown to Lao before they ship.
+14. **Themes:** dark and light both from G11.
+15. **Interface constants:** no exception. G1-G3 re-derive every constant
+    from the OASIS virtio spec and QEMU's documentation before writing code;
+    the headers stay only as a cross-check named in the notes.
 
 ## Next steps
-- [ ] Lao approves (or changes) this plan and answers the open questions.
+- [ ] Lao approves (or changes) this plan; the decisions above stand until Lao changes one.
 - [ ] Coordinator: add G1-G3, G6, G7, G10 (host part), the G8 spec and
       G-utm to "Next up"; propose K11a (after K8 part b), K11b and the
       scheduler item (after K9); assign the virtio-mmio core; tell the
