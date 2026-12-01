@@ -128,6 +128,7 @@ int main(void) {
     CHECK(pt_translate(&pt, uva + 0x10, &pa, &f) == 0 && pa == 0x43000010 && f == (PT_R | PT_X | PT_U));
     CHECK(pt_translate(&pt, uva + 0x1010, &pa, &f) == 0 && f == (PT_R | PT_U));
     CHECK(pt_translate(&pt, uva + 0x2010, &pa, &f) == 0 && f == (PT_R | PT_W | PT_U));
+    CHECK(pt_translate(&pt, 0x0001000000400000ull, &pa, &f) == -1);   /* non-canonical alias */
     CHECK(pt_map(&pt, uva + 0x3000, 0x43003000, 0x1000, PT_R | PT_W | PT_X | PT_U) == -1);   /* W^X */
     CHECK(pt_map(&pt, uva + 0x3000, 0x09000000, 0x1000, PT_R | PT_W | PT_DEVICE | PT_U) == -1);
     CHECK(pt_map(&pt, uva, 0x43000000, 0x1000, PT_R | PT_X) == -1);   /* kernel view of a user page */

@@ -82,6 +82,7 @@ int elf_load(const void *file, size_t len, struct exec_image *img) {
     if (!in_file(phoff, (uint64_t)phnum * PHDR_SIZE, len)) return ELF_ESHORT;
 
     int nloads = 0;
+    uint64_t total = 0;   /* bytes of memory the segments ask for */
     for (unsigned i = 0; i < phnum; i++) {
         const uint8_t *ph = f + phoff + (uint64_t)i * PHDR_SIZE;
         uint32_t type = rd32(ph), flags = rd32(ph + 4);
@@ -97,6 +98,8 @@ int elf_load(const void *file, size_t len, struct exec_image *img) {
         if (!memsz) continue;
         if (vaddr < USER_MIN || vaddr > USER_IMAGE_TOP || memsz > USER_IMAGE_TOP - vaddr) return ELF_ESEG;
         if ((flags & PF_W) && (flags & PF_X)) return ELF_EWX;
+        total += memsz;   /* each memsz < 2^47: no wrap over 16 segments */
+        if (total > USER_IMAGE_MAX) return ELF_ESEG;
         if (nloads == EXEC_MAX_SEGS) return ELF_ENOSEG;
         /* Each page gets one set of permissions: no two segments may
          * share one. */

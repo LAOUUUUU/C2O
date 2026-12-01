@@ -24,14 +24,14 @@ int memcmp(const void *a, const void *b, size_t n) {
 static char line[256];
 static size_t used;
 
-static void flush(void) {
+void print_flush(void) {
     if (used) sys_write(1, line, used);
     used = 0;
 }
 
 static void put(char c) {
     line[used++] = c;
-    if (c == '\n' || used == sizeof line) flush();
+    if (c == '\n' || used == sizeof line) print_flush();
 }
 
 void print(const char *s) { while (*s) put(*s++); }
@@ -53,6 +53,6 @@ void fail(const char *name, const char *what, long got) {
     print(" (");
     print_num(got);
     print(")\n");
-    flush();
+    print_flush();
     sys_exit(1);
 }

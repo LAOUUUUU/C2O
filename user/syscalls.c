@@ -30,6 +30,9 @@ int main(long arg) {
     if ((r = sys_wait(child, &status)) != child) fail(N, "wait", r);
     if (status != 42) fail(N, "child status", status);
     if ((r = sys_wait(child, &status)) != C2O_ECHILD) fail(N, "wait twice", r);
+    /* A program can't fake a kill status: its codes are 0-255. */
+    child = spawn_str("hello", -128);
+    if ((r = sys_wait(child, &status)) != child || status != 128) fail(N, "exit(-128) status", status);
     if ((r = sys_wait(pid, 0)) != C2O_ECHILD) fail(N, "wait for itself", r);
     if ((r = sys_wait(12345, 0)) != C2O_ECHILD) fail(N, "wait for nobody", r);
     if ((r = spawn_str("no-such-program", 0)) != C2O_ENOENT) fail(N, "spawn missing", r);

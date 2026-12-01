@@ -26,6 +26,7 @@ struct process {
     volatile int state;        /* enum proc_state, under proc_lock */
     struct process *parent;    /* 0: the kernel */
     int waited;                /* someone is waiting for it */
+    int spawned;               /* its spawner has finished with it: it may be waited for */
     struct thread *thread;
     struct pgtable pt;         /* TTBR0 tables */
     uint16_t asid;

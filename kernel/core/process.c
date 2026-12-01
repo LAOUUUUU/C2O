@@ -25,6 +25,8 @@
 #define ASID_COUNT 256           /* TCR_EL1.AS = 0: 8-bit ASIDs; 0 is never given out */
 #define PAGE 0x1000ull
 
+_Static_assert(sizeof(struct trap_frame) == 288, "THREAD_USER_FRAME (thread.h) assumes 288");
+
 void user_return(struct trap_frame *f);   /* vectors.S */
 
 static struct spinlock proc_lock = SPINLOCK_INIT("proc", LOCK_RANK_PROC);
@@ -103,13 +105,18 @@ static void proc_free(struct process *p) {
 }
 
 /* Make freshly written code visible to instruction fetch on every CPU:
- * clean the data cache to the point of unification, then invalidate all
- * instruction caches (HVF runs on real caches; TCG hides this). */
-static void sync_icache(uint64_t kva, uint64_t size) {
+ * clean each line of it to the point of unification (through the kernel's
+ * alias; the data cache is physically addressed for this purpose), then,
+ * once per program, invalidate every instruction cache (HVF runs on real
+ * caches; TCG hides this). */
+static void clean_dcache(uint64_t kva, uint64_t size) {
     uint64_t ctr = read_sysreg(ctr_el0);
     uint64_t line = 4ull << ((ctr >> 16) & 0xf);   /* DminLine, in words */
     for (uint64_t a = kva & ~(line - 1); a < kva + size; a += line)
         __asm__ volatile("dc cvau, %0" : : "r"(a) : "memory");
+}
+
+static void flush_icache(void) {
     __asm__ volatile("dsb ish\n ic ialluis\n dsb ish\n isb" : : : "memory");
 }
 
@@ -130,7 +137,7 @@ static int map_segment(struct process *p, const uint8_t *file, const struct exec
             pmm_free(pa, 0);
             return C2O_ENOMEM;
         }
-        if (flags & PT_X) sync_icache((uint64_t)(uintptr_t)k, PAGE);
+        if (flags & PT_X) clean_dcache((uint64_t)(uintptr_t)k, PAGE);
     }
     return 0;
 }
@@ -199,15 +206,19 @@ int process_spawn(const char *name, uint64_t arg, struct process *parent) {
     for (int i = 0; !r && i < img.nseg; i++) r = map_segment(p, prog->start, &img.seg[i]);
     if (!r) r = map_stack(p);
     __asm__ volatile("dsb ishst" : : : "memory");   /* tables visible to the walker */
+    int pid = p->pid;
+    if (!r) flush_icache();
     struct thread *t = r ? 0 : thread_create_proc(p->name, user_start, p, THREAD_ANY_CPU, p);
     if (!t) {
         proc_free(p);
         return r ? r : C2O_ENOMEM;
     }
+    /* Only now may anyone wait for it (or reap it, if it ended already):
+     * until then the slot is the spawner's. */
     uint64_t f = spin_lock_irqsave(&proc_lock);
     p->thread = t;
-    if (p->state == P_NEW) p->state = P_LIVE;   /* it may have ended already */
-    int pid = p->pid;
+    if (p->state == P_NEW) p->state = P_LIVE;
+    p->spawned = 1;
     spin_unlock_irqrestore(&proc_lock, f);
     return pid;
 }
@@ -217,7 +228,7 @@ int process_wait(int pid, int *status) {
     uint64_t f = spin_lock_irqsave(&proc_lock);
     for (int i = 0; i < PROC_MAX && !p; i++)
         if ((procs[i].state == P_LIVE || procs[i].state == P_ZOMBIE) && procs[i].pid == pid &&
-            procs[i].parent == me && !procs[i].waited && procs[i].thread)
+            procs[i].parent == me && !procs[i].waited && procs[i].spawned)
             p = &procs[i];
     if (p) p->waited = 1;
     spin_unlock_irqrestore(&proc_lock, f);
@@ -236,7 +247,7 @@ int process_reap_kernel_children(void) {
         uint64_t f = spin_lock_irqsave(&proc_lock);
         for (int i = 0; i < PROC_MAX && !pid; i++)
             if ((procs[i].state == P_LIVE || procs[i].state == P_ZOMBIE) && !procs[i].parent &&
-                !procs[i].waited && procs[i].thread)
+                !procs[i].waited && procs[i].spawned)
                 pid = procs[i].pid;
         spin_unlock_irqrestore(&proc_lock, f);
         if (!pid || process_wait(pid, 0) != pid) return n;
@@ -249,7 +260,6 @@ void process_exit(int code) {
     if (!me) panic("process_exit from a kernel thread");
     uint64_t f = spin_lock_irqsave(&proc_lock);
     me->state = P_ZOMBIE;
-    me->thread = thread_current();            /* even before its spawner records it */
     for (int i = 0; i < PROC_MAX; i++)        /* the kernel adopts the children */
         if (procs[i].state != P_FREE && procs[i].parent == me) procs[i].parent = 0;
     spin_unlock_irqrestore(&proc_lock, f);

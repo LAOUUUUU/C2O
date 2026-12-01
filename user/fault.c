@@ -29,6 +29,8 @@ int main(long arg) {
     case 7: *(volatile char *)(uintptr_t)rodata = 'x'; break;           /* write rodata */
     case 8: __asm__ volatile("brk #1"); break;
     case 9: __asm__ volatile("msr daifclr, #2"); break;                 /* privileged */
+    case 10: { uint64_t v; __asm__ volatile("mrs %0, cntvct_el0" : "=r"(v)); return (int)v; }   /* counter */
+    case 11: __asm__ volatile("msr cntv_ctl_el0, xzr"); break;          /* the kernel's timer */
     }
     print("c2o: user: fault: FAIL still alive\n");
     return 1;

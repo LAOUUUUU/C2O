@@ -18,3 +18,4 @@ prog fp
 prog spin
 prog tpers
 prog hog
+prog regs

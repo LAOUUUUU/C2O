@@ -57,6 +57,7 @@ at_el1:
     msr     sctlr_el1, x0
     mov     x0, #CPACR_FPEN_ALL         /* FP/SIMD untrapped (user threads use it) */
     msr     cpacr_el1, x0
+    bl      el0_lockdown
     adr     x0, el1_vectors_phys
     ldr     x0, [x0]
     msr     vbar_el1, x0                /* faults before the MMU is on */
@@ -173,6 +174,7 @@ secondary_entry:
     msr     sctlr_el1, x0
     mov     x0, #CPACR_FPEN_ALL         /* FP/SIMD untrapped (user threads use it) */
     msr     cpacr_el1, x0
+    bl      el0_lockdown
     adr     x0, el1_vectors_phys
     ldr     x0, [x0]
     msr     vbar_el1, x0
@@ -347,3 +349,20 @@ boot_l1_dev: .space 4096
 .section .rodata
 wrong_msg:
     .asciz  "C2O PANIC: loaded at the wrong address (need 0x40200000)\r\n"
+
+/* EL0 gets no timer, counter or PMU access: CNTKCTL_EL1 and PMUSERENR_EL0
+ * reset to UNKNOWN values, and the kernel's tick is the virtual timer, so
+ * a program that could write CNTV_CTL_EL0 could stop preemption on its
+ * CPU. PMUSERENR_EL0 exists only with a PMU (ID_AA64DFR0_EL1.PMUVer).
+ * Clobbers x0 only; runs with the MMU off or on. */
+.section .text
+el0_lockdown:
+    msr     cntkctl_el1, xzr
+    mrs     x0, id_aa64dfr0_el1
+    ubfx    x0, x0, #8, #4              /* PMUVer: 0 none, 0xf IMPLEMENTATION DEFINED */
+    cbz     x0, 1f
+    cmp     x0, #0xf
+    b.eq    1f
+    msr     pmuserenr_el0, xzr
+1:  isb
+    ret

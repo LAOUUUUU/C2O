@@ -140,6 +140,9 @@ static void test_errors(void) {
     CHECK(with_ph64(1, 16, USER_IMAGE_TOP - 0x1000) == ELF_ESEG); /* past the image top */
     CHECK(with_ph64(1, 40, ~0ull - 0x400000) == ELF_ESEG);        /* vaddr + memsz wraps */
     CHECK(with_ph64(0, 16, 0xffff000040200000ull) == ELF_ESEG);   /* kernel half */
+    CHECK(with_ph64(1, 40, USER_IMAGE_MAX) == ELF_ESEG);          /* with text: over the cap */
+    CHECK(with_ph64(1, 40, USER_IMAGE_MAX - 0x100) == ELF_OK);    /* exactly at it */
+    CHECK(with_ph64(1, 40, 0x100000000000ull) == ELF_ESEG);       /* 16 TiB of bss */
     CHECK(with_flags(1, PF_R | PF_W | PF_X) == ELF_EWX);
     CHECK(with_flags(0, PF_W | PF_X) == ELF_EWX);
     CHECK(with_ph64(1, 16, 0x400800) == ELF_EOVERLAP);            /* shares the text page */
@@ -328,7 +331,8 @@ static void fuzz_one(const uint8_t *src, size_t len) {
             const struct exec_seg *s = &img.seg[i];
             ok = s->filesz <= s->memsz && s->memsz && s->offset + s->filesz >= s->offset &&
                  s->offset + s->filesz <= n && s->vaddr >= USER_MIN && s->vaddr + s->memsz > s->vaddr &&
-                 s->vaddr + s->memsz <= USER_IMAGE_TOP && !((s->flags & SEG_W) && (s->flags & SEG_X));
+                 s->vaddr + s->memsz <= USER_IMAGE_TOP && s->memsz <= USER_IMAGE_MAX &&
+                 !((s->flags & SEG_W) && (s->flags & SEG_X));
             if ((s->flags & SEG_X) && img.entry >= s->vaddr && img.entry < s->vaddr + s->memsz) entry_ok = 1;
             for (int j = 0; j < i && ok; j++) {
                 const struct exec_seg *t = &img.seg[j];

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Boot tests: boot c2o.img in QEMU (emulated) and check the serial output.
-# Usage: tests/boot/run.sh build/c2o.img
+# Usage: tests/boot/run.sh build/c2o.img   (ONLY=regex: only matching cases)
 # Each case must print every expected line, power off by itself (QEMU exits
 # 0 before the timeout) and never print PANIC or EXCEPTION.
 IMG="$1"
@@ -16,6 +16,8 @@ MEM=512M
 EXPECT_FAULT=0
 run_case() {  # name, machine options, smp, expected lines...
   name="$1"; machine="$2"; smp="$3"; shift 3
+  # ONLY=regex runs just the matching cases (mutation checks).
+  if [ -n "$ONLY" ] && ! echo "$name" | grep -qE "$ONLY"; then return; fi
   cases=$((cases + 1))
   log="$OUT/$name.log"
   limit=20; [ $EXPECT_FAULT = 1 ] && limit=6
@@ -223,7 +225,7 @@ run_case user-fault "virt,gic-version=3" 4 \
   "killed: system register access" \
   "address 0x00007fffffeef" \
   "(stack overflow)" \
-  "c2o: test: 10 user faults killed only their processes" \
+  "c2o: test: 12 user faults killed only their processes" \
   "c2o: test: user-fault: all pages back" \
   "c2o: powering off"
 APPEND="c2o.test=user-badptr"
@@ -265,6 +267,17 @@ APPEND="c2o.test=user-preempt"
 run_case user-preempt-1cpu "virt,gic-version=3" 1 \
   "c2o: test: a busy process was preempted" \
   "c2o: test: user-preempt: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-regs"
+run_case user-regs-1cpu "virt,gic-version=3" 1 \
+  "c2o: user: registers kept across system calls and preemption" \
+  "c2o: test: user registers kept" \
+  "c2o: test: user-regs: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-limit"
+run_case user-limit "virt,gic-version=3" 4 \
+  "c2o: test: process table full at 64, then ENOMEM" \
+  "c2o: test: user-limit: all pages back" \
   "c2o: powering off"
 # Everything at once from EL2, and on -cpu max (SVE, PAuth, ...).
 APPEND="c2o.test=user-all"
