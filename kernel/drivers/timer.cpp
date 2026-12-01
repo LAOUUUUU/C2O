@@ -18,10 +18,11 @@ volatile uint64_t ticks, interrupts;
 void tick(void *) {
     uint64_t now = counter_now();
     // Count every period that passed, even if the interrupt came late
-    // (slow emulation), so ticks always track real time.
-    while (next_deadline <= now) {
-        next_deadline += interval;
-        ticks = ticks + 1;
+    // (slow emulation, a paused VM), so ticks always track real time.
+    if (next_deadline <= now) {
+        uint64_t missed = (now - next_deadline) / interval + 1;
+        next_deadline += missed * interval;
+        ticks = ticks + missed;
     }
     write_sysreg(cntv_cval_el0, next_deadline);
     isb();   // the new deadline must take effect before the EOI, or the
@@ -34,11 +35,15 @@ public:
     Timer() : Driver("timer", "arm,armv8-timer", 20) {}
     int start(const struct fdt *f, int node) override {
         uint32_t intid;
-        if (fdt_interrupt(f, node, 2, &intid)) return -1;
+        int edge;
+        if (fdt_interrupt(f, node, 2, &intid, &edge)) return -1;
         uint64_t freq = counter_freq();
-        if (!freq) return -1;
+        if (freq < 1000 * TIMER_HZ) {
+            kprintf("c2o: timer: counter frequency %lu Hz is too low\n", static_cast<unsigned long>(freq));
+            return -1;
+        }
         interval = freq / TIMER_HZ;
-        if (irq_register(intid, tick, nullptr)) return -1;
+        if (irq_register(intid, edge, tick, nullptr)) return -1;
         next_deadline = counter_now() + interval;
         write_sysreg(cntv_cval_el0, next_deadline);
         write_sysreg(cntv_ctl_el0, CTL_ENABLE);
@@ -61,14 +66,23 @@ extern "C" uint64_t counter_freq(void) { return read_sysreg(cntfrq_el0); }
 extern "C" uint64_t timer_ticks(void) { return ticks; }
 extern "C" uint64_t timer_interrupts(void) { return interrupts; }
 
-// Wait 300 ms by the counter with interrupts on; the tick count must say
-// 30 (+-1) and real interrupts must have arrived.
+// Wait about 300 ms by the counter with interrupts on. The ticks counted
+// must match the time that really passed (+-1, whatever the host's delays),
+// and real interrupts must have arrived. Gives up after 3 s of no progress.
 extern "C" int timer_selftest(void) {
+    if (!interval) return -1;
     uint64_t start = counter_now(), t0 = ticks, i0 = interrupts;
-    uint64_t span = counter_freq() * 3 / 10;
-    while (counter_now() - start < span) wfi();
-    uint64_t dt = ticks - t0, di = interrupts - i0;
-    kprintf("c2o: timer: %lu ticks in 300 ms (%lu interrupts)\n", static_cast<unsigned long>(dt),
-            static_cast<unsigned long>(di));
-    return (dt >= 29 && dt <= 31 && di >= 5) ? 0 : -1;
+    uint64_t span = counter_freq() * 3 / 10, limit = counter_freq() * 3;
+    while (counter_now() - start < span) {
+        if (counter_now() - start > limit) return -1;
+        wfi();
+    }
+    uint64_t elapsed = counter_now() - start;
+    uint64_t dt = ticks - t0, di = interrupts - i0, want = elapsed / interval;
+    kprintf("c2o: timer: %lu ticks in %lu ms (%lu interrupts)\n", static_cast<unsigned long>(dt),
+            static_cast<unsigned long>(elapsed * 1000 / counter_freq()), static_cast<unsigned long>(di));
+    return (dt + 1 >= want && dt <= want + 1 && di >= 5) ? 0 : -1;
 }
+
+// For the trap-frame IRQ test: the interrupt counter's address.
+extern "C" volatile uint64_t *timer_interrupt_counter(void) { return &interrupts; }

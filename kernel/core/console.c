@@ -18,9 +18,10 @@ void console_input(char c) {
 }
 
 int console_trygetc(void) {
-    __asm__ volatile("msr daifset, #2" : : : "memory");
+    uint64_t daif;
+    __asm__ volatile("mrs %0, daif\n msr daifset, #2" : "=r"(daif) : : "memory");
     int c = in_tail != in_head ? (unsigned char)inbuf[in_tail++ % sizeof inbuf] : -1;
-    __asm__ volatile("msr daifclr, #2" : : : "memory");
+    __asm__ volatile("msr daif, %0" : : "r"(daif) : "memory");   /* as the caller had it */
     return c;
 }
 

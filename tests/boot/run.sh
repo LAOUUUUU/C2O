@@ -18,7 +18,9 @@ run_case() {  # name, machine options, smp, expected lines...
   cases=$((cases + 1))
   log="$OUT/$name.log"
   limit=20; [ $EXPECT_FAULT = 1 ] && limit=6
-  { [ -n "$INPUT" ] && { sleep 1; printf '%s' "$INPUT"; sleep 3; }; } | \
+  # Input is typed repeatedly for a few seconds, so it can't be lost if
+  # it arrives before the UART is set up.
+  { [ -n "$INPUT" ] && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; printf '%s' "$INPUT" 2>/dev/null || break; done; } | \
   timeout $limit qemu-system-aarch64 -machine "$machine" -cpu "$CPU" -smp "$smp" -m 512M \
     -nographic -monitor none -serial stdio -nic none -kernel "$IMG" ${APPEND:+-append "$APPEND"} >"$log" 2>&1
   status=$?

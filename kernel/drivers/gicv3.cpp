@@ -11,36 +11,66 @@
 namespace {
 
 // Distributor
+// Distributor (the same offsets are used in the redistributor's SGI frame
+// for INTIDs 0-31)
 constexpr uintptr_t GICD_CTLR = 0x0000, GICD_TYPER = 0x0004, GICD_IGROUPR = 0x0080,
-                    GICD_ISENABLER = 0x0100, GICD_ICENABLER = 0x0180,
-                    GICD_IPRIORITYR = 0x0400, GICD_IROUTER = 0x6100, GICD_PIDR2 = 0xffe8;
-constexpr uint32_t CTLR_ENABLE_GRP1 = 1 << 1, CTLR_ARE = 1 << 4, CTLR_RWP = 1u << 31;
+                    GICD_ISENABLER = 0x0100, GICD_ICENABLER = 0x0180, GICD_ICPENDR = 0x0280,
+                    GICD_ICACTIVER = 0x0380, GICD_IPRIORITYR = 0x0400, GICD_ICFGR = 0x0c00,
+                    GICD_IROUTER = 0x6000, GICD_PIDR2 = 0xffe8;
+// GICD_CTLR. With DS=1 (one security state, e.g. QEMU without EL3): bit 1
+// EnableGrp1, bit 4 ARE. In the non-secure view of a GIC with two security
+// states (DS=0): bit 0 EnableGrp1, bit 1 EnableGrp1A, bit 4 ARE_NS.
+constexpr uint32_t CTLR_BIT0 = 1 << 0, CTLR_BIT1 = 1 << 1, CTLR_ARE = 1 << 4,
+                   CTLR_DS = 1 << 6, CTLR_RWP = 1u << 31;
 // Redistributor: RD_base, then SGI_base 64 KiB later
-constexpr uintptr_t GICR_TYPER = 0x0008, GICR_WAKER = 0x0014, SGI_BASE = 0x10000;
+constexpr uintptr_t GICR_CTLR = 0x0000, GICR_TYPER = 0x0008, GICR_WAKER = 0x0014,
+                    SGI_BASE = 0x10000;
+constexpr uint32_t GICR_CTLR_RWP = 1 << 3;
 constexpr uint32_t WAKER_PROCESSOR_SLEEP = 1 << 1, WAKER_CHILDREN_ASLEEP = 1 << 2;
 constexpr uint64_t TYPER_VLPIS = 1 << 1, TYPER_LAST = 1 << 4;
-constexpr uint32_t DEFAULT_PRIORITY = 0xa0a0a0a0;   // same middle priority for all
+// Every interrupt gets the same priority for now: 0x80, the middle of the
+// range, below the mask (PMR 0xff) so all are delivered.
+constexpr uint32_t PRIORITY_X4 = 0x80808080;
+constexpr int SPIN = 1000000;
 
 uintptr_t gicd, gicr_cpu;
 uint32_t lines;
 
-void wait_rwp() {
-    for (int i = 0; i < 1000000 && (mmio_read32(gicd + GICD_CTLR) & CTLR_RWP); i++) {}
+// Wait for a register's "write pending" bit to clear; false on timeout.
+bool wait_clear(uintptr_t reg, uint32_t bit) {
+    for (int i = 0; i < SPIN; i++)
+        if (!(mmio_read32(reg) & bit)) return true;
+    return false;
 }
+bool wait_rwp() { return wait_clear(gicd + GICD_CTLR, CTLR_RWP); }
 
 uint32_t ack() { return static_cast<uint32_t>(read_sysreg(S3_0_C12_C12_0) & 0xffffff); } // ICC_IAR1_EL1
 void eoi(uint32_t id) { write_sysreg(S3_0_C12_C12_1, id); }                               // ICC_EOIR1_EL1
 
-void enable(uint32_t id) {
-    if (id < 32) {
-        mmio_write32(gicr_cpu + SGI_BASE + GICD_ISENABLER, 1u << id);
-    } else if (id < lines) {
-        mmio_write32(gicd + GICD_ISENABLER + 4 * (id / 32), 1u << (id % 32));
-        wait_rwp();
-    }
+// The frame holding INTID id's registers: this CPU's SGI frame for 0-31.
+uintptr_t frame_for(uint32_t id) { return id < 32 ? gicr_cpu + SGI_BASE : gicd; }
+
+int enable(uint32_t id, int edge) {
+    if (id >= lines || id < 16) return -1;    // SGIs are not device interrupts
+    uintptr_t fr = frame_for(id);
+    // Trigger: two bits per INTID, the upper one set for edge.
+    uintptr_t cfg = fr + GICD_ICFGR + 4 * (id / 16);
+    uint32_t shift = 2 * (id % 16) + 1;
+    mmio_write32(cfg, (mmio_read32(cfg) & ~(1u << shift)) | (edge ? 1u << shift : 0));
+    mmio_write32(fr + GICD_ISENABLER + 4 * (id / 32), 1u << (id % 32));
+    if (id < 32) wait_clear(gicr_cpu + GICR_CTLR, GICR_CTLR_RWP);
+    else wait_rwp();
+    return 0;
 }
 
-const irq_chip chip = { "gicv3", ack, eoi, enable };
+void disable(uint32_t id) {
+    if (id >= lines) return;
+    mmio_write32(frame_for(id) + GICD_ICENABLER + 4 * (id / 32), 1u << (id % 32));
+    if (id < 32) wait_clear(gicr_cpu + GICR_CTLR, GICR_CTLR_RWP);
+    else wait_rwp();
+}
+
+const irq_chip chip = { "gicv3", ack, eoi, enable, disable };
 
 // MPIDR affinity in the packed form GICR_TYPER uses (Aff3.Aff2.Aff1.Aff0).
 uint32_t my_affinity() {
@@ -51,6 +81,11 @@ uint32_t my_affinity() {
 uint64_t my_irouter() {
     uint64_t m = read_sysreg(mpidr_el1);
     return (m & 0xff00ffffffull);   // Aff3 at 39:32, Aff2.Aff1.Aff0 at 23:0
+}
+
+int fail(const char *why) {
+    kprintf("c2o: gicv3: %s\n", why);
+    return -1;
 }
 
 class Gicv3 final : public Driver {
@@ -67,21 +102,29 @@ public:
         }
         lines = 32 * ((mmio_read32(gicd + GICD_TYPER) & 0x1f) + 1);
         if (lines > IRQ_MAX) lines = IRQ_MAX;
+        bool one_state = mmio_read32(gicd + GICD_CTLR) & CTLR_DS;
+        uint32_t on = one_state ? (CTLR_ARE | CTLR_BIT1) : (CTLR_ARE | CTLR_BIT0 | CTLR_BIT1);
 
-        // Distributor: off, every SPI Group 1, disabled, middle priority,
-        // routed to this CPU; then on with affinity routing.
-        mmio_write32(gicd + GICD_CTLR, 0);
-        wait_rwp();
+        // Distributor: groups off, then affinity routing on (IROUTER only
+        // exists with ARE set), then every SPI: Group 1, disabled, not
+        // pending or active, one priority, routed to this CPU; then groups on.
+        mmio_write32(gicd + GICD_CTLR, mmio_read32(gicd + GICD_CTLR) & ~(CTLR_BIT0 | CTLR_BIT1));
+        if (!wait_rwp()) return fail("distributor didn't settle");
+        mmio_write32(gicd + GICD_CTLR, CTLR_ARE);
+        if (!wait_rwp()) return fail("distributor didn't settle");
         for (uint32_t i = 32; i < lines; i += 32) {
             mmio_write32(gicd + GICD_IGROUPR + i / 8, 0xffffffff);
             mmio_write32(gicd + GICD_ICENABLER + i / 8, 0xffffffff);
+            mmio_write32(gicd + GICD_ICPENDR + i / 8, 0xffffffff);
+            mmio_write32(gicd + GICD_ICACTIVER + i / 8, 0xffffffff);
         }
         for (uint32_t i = 32; i < lines; i += 4)
-            mmio_write32(gicd + GICD_IPRIORITYR + i, DEFAULT_PRIORITY);
+            mmio_write32(gicd + GICD_IPRIORITYR + i, PRIORITY_X4);
         for (uint32_t i = 32; i < lines; i++)
-            mmio_write64(gicd + GICD_IROUTER + 8 * (i - 32), my_irouter());
-        mmio_write32(gicd + GICD_CTLR, CTLR_ARE | CTLR_ENABLE_GRP1);
-        wait_rwp();
+            mmio_write64(gicd + GICD_IROUTER + 8 * i, my_irouter());
+        if (!wait_rwp()) return fail("distributor didn't settle");
+        mmio_write32(gicd + GICD_CTLR, on);
+        if (!wait_rwp()) return fail("distributor didn't settle");
 
         // Find this CPU's redistributor by affinity.
         gicr_cpu = 0;
@@ -91,19 +134,22 @@ public:
             if (typer & TYPER_LAST) break;
             rd += (typer & TYPER_VLPIS) ? 0x40000 : 0x20000;
         }
-        if (!gicr_cpu) {
-            kprintf("c2o: gicv3: no redistributor for this cpu\n");
-            return -1;
-        }
+        if (!gicr_cpu) return fail("no redistributor for this cpu");
         mmio_write32(gicr_cpu + GICR_WAKER,
                      mmio_read32(gicr_cpu + GICR_WAKER) & ~WAKER_PROCESSOR_SLEEP);
-        for (int i = 0; i < 1000000 && (mmio_read32(gicr_cpu + GICR_WAKER) & WAKER_CHILDREN_ASLEEP); i++) {}
+        if (!wait_clear(gicr_cpu + GICR_WAKER, WAKER_CHILDREN_ASLEEP))
+            return fail("redistributor didn't wake");
 
-        // SGIs and PPIs: Group 1, disabled, middle priority.
-        mmio_write32(gicr_cpu + SGI_BASE + GICD_IGROUPR, 0xffffffff);
-        mmio_write32(gicr_cpu + SGI_BASE + GICD_ICENABLER, 0xffffffff);
+        // SGIs and PPIs: Group 1, disabled, not pending or active, one priority.
+        uintptr_t sgi = gicr_cpu + SGI_BASE;
+        mmio_write32(sgi + GICD_IGROUPR, 0xffffffff);
+        mmio_write32(sgi + GICD_ICENABLER, 0xffffffff);
+        mmio_write32(sgi + GICD_ICPENDR, 0xffffffff);
+        mmio_write32(sgi + GICD_ICACTIVER, 0xffffffff);
         for (uint32_t i = 0; i < 32; i += 4)
-            mmio_write32(gicr_cpu + SGI_BASE + GICD_IPRIORITYR + i, DEFAULT_PRIORITY);
+            mmio_write32(sgi + GICD_IPRIORITYR + i, PRIORITY_X4);
+        if (!wait_clear(gicr_cpu + GICR_CTLR, GICR_CTLR_RWP))
+            return fail("redistributor didn't settle");
 
         // CPU interface: system registers on, all priorities let through.
         write_sysreg(S3_0_C12_C12_5, read_sysreg(S3_0_C12_C12_5) | 1);   // ICC_SRE_EL1.SRE
@@ -114,7 +160,8 @@ public:
         write_sysreg(S3_0_C12_C12_7, 1);     // ICC_IGRPEN1_EL1
         isb();
 
-        kprintf("c2o: gicv3: distributor %p, %u interrupt lines\n", (void *)gicd, lines);
+        kprintf("c2o: gicv3: distributor %p, %u interrupt lines%s\n", (void *)gicd, lines,
+                one_state ? "" : ", non-secure view");
         kprintf("c2o: gicv3: cpu 0 redistributor %p\n", (void *)gicr_cpu);
         irq_set_chip(&chip);
         return 0;

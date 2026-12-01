@@ -11,6 +11,7 @@ uint64_t timer_interrupts(void);   /* timer interrupts taken */
 uint64_t counter_now(void);
 uint64_t counter_freq(void);
 int timer_selftest(void);          /* 0 if ticks track the counter */
+volatile uint64_t *timer_interrupt_counter(void);
 #ifdef __cplusplus
 }
 #endif

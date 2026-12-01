@@ -69,27 +69,39 @@ trap_common:
     eret
 
 /* Test helper (c2o.test=frame): load a known value into every general
- * register x0-x30, take a BRK #0x77; the handler flips bits 31:16 of every
- * saved register and steps over it. Every register must come back with
- * exactly the flipped value, which proves each one is restored from the
- * frame. Returns the number of wrong registers in x0. */
+ * register x0-x30, clear the flags and set sp_el0, then take a BRK #0x77.
+ * The handler flips bits 31:16 of every saved register and of sp_el0,
+ * inverts N Z C V, and steps over the BRK. Everything must come back with
+ * exactly the changed value, which proves each piece of state is restored
+ * from the frame. Returns the number of wrong items in x0. */
+#define SP_EL0_TEST 0x0c2f00000000c2ff
 .globl trap_frame_selftest
 trap_frame_selftest:
-    sub     sp, sp, #96
+    sub     sp, sp, #112
     stp     x19, x20, [sp, #0]
     stp     x21, x22, [sp, #16]
     stp     x23, x24, [sp, #32]
     stp     x25, x26, [sp, #48]
     stp     x27, x28, [sp, #64]
     stp     x29, x30, [sp, #80]
+    mrs     x0, sp_el0
+    str     x0, [sp, #96]
+    movz    x0, #0xc2ff
+    movk    x0, #0x0c2f, lsl #48
+    msr     sp_el0, x0
     .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
     movz    x\r, #(0xc200 + \r)
     movk    x\r, #0x0c2f, lsl #48
     .endr
+    msr     nzcv, xzr
     brk     #0x77
-    /* Park x16/x17 on the stack, use them as scratch and counter, then
-     * check the parked values too. */
-    stp     x16, x17, [sp, #-16]!
+    /* Park x16, x17, the flags and sp_el0, then use x16/x17 as scratch and
+     * counter. */
+    stp     x16, x17, [sp, #-32]!
+    mrs     x16, nzcv
+    str     x16, [sp, #16]
+    mrs     x16, sp_el0
+    str     x16, [sp, #24]
     mov     x17, #0
     .irp r, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,18,19,20,21,22,23,24,25,26,27,28,29,30
     movz    x16, #(0xc200 + \r)
@@ -98,7 +110,7 @@ trap_frame_selftest:
     cmp     x\r, x16
     cinc    x17, x17, ne
     .endr
-    ldp     x0, x1, [sp], #16           /* the parked x16, x17 */
+    ldp     x0, x1, [sp, #0]            /* the parked x16, x17 */
     movz    x16, #(0xc200 + 16)
     movk    x16, #0xffff, lsl #16
     movk    x16, #0x0c2f, lsl #48
@@ -109,7 +121,56 @@ trap_frame_selftest:
     movk    x16, #0x0c2f, lsl #48
     cmp     x1, x16
     cinc    x17, x17, ne
+    ldp     x0, x1, [sp, #16]           /* the parked flags and sp_el0 */
+    movz    x16, #0xf000, lsl #16       /* N Z C V all set */
+    cmp     x0, x16
+    cinc    x17, x17, ne
+    movz    x16, #0xc2ff
+    movk    x16, #0xffff, lsl #16
+    movk    x16, #0x0c2f, lsl #48
+    cmp     x1, x16
+    cinc    x17, x17, ne
+    add     sp, sp, #32
     mov     x0, x17
+    ldr     x1, [sp, #96]
+    msr     sp_el0, x1
+    ldp     x19, x20, [sp, #0]
+    ldp     x21, x22, [sp, #16]
+    ldp     x23, x24, [sp, #32]
+    ldp     x25, x26, [sp, #48]
+    ldp     x27, x28, [sp, #64]
+    ldp     x29, x30, [sp, #80]
+    add     sp, sp, #112
+    ret
+
+/* Test helper (c2o.test=frame): with interrupts on, hold a known value in
+ * every register except x0 (counter address), x1 (target) and x3 (scratch),
+ * and spin until *x0 reaches x1, so timer interrupts land in the middle.
+ * Returns the number of registers that changed. */
+.globl irq_frame_selftest
+irq_frame_selftest:
+    sub     sp, sp, #96
+    stp     x19, x20, [sp, #0]
+    stp     x21, x22, [sp, #16]
+    stp     x23, x24, [sp, #32]
+    stp     x25, x26, [sp, #48]
+    stp     x27, x28, [sp, #64]
+    stp     x29, x30, [sp, #80]
+    .irp r, 2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+    movz    x\r, #(0xc200 + \r)
+    movk    x\r, #0x0c2e, lsl #48
+    .endr
+1:  ldr     x3, [x0]
+    cmp     x3, x1
+    b.lo    1b
+    mov     x1, #0
+    .irp r, 2,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+    movz    x3, #(0xc200 + \r)
+    movk    x3, #0x0c2e, lsl #48
+    cmp     x\r, x3
+    cinc    x1, x1, ne
+    .endr
+    mov     x0, x1
     ldp     x19, x20, [sp, #0]
     ldp     x21, x22, [sp, #16]
     ldp     x23, x24, [sp, #32]

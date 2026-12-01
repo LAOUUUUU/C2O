@@ -247,14 +247,41 @@ int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *
     return 0;
 }
 
-int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid) {
+int fdt_by_phandle(const struct fdt *f, uint32_t ph) {
+    uint32_t pos = 0, tok;
+    for (uint32_t guard = 0; guard < f->size_struct; guard++) {
+        uint32_t at = pos;
+        if (step(f, &pos, &tok) || tok == FDT_END) return -1;
+        if (tok != FDT_BEGIN_NODE) continue;
+        uint32_t len;
+        const uint8_t *v = fdt_prop(f, (int)at, "phandle", &len);
+        if (v && len == 4 && fdt_be32(v) == ph) return (int)at;
+    }
+    return -1;
+}
+
+int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid, int *edge) {
     uint32_t len;
     const uint8_t *v = fdt_prop(f, node, "interrupts", &len);
     if (!v || index < 0 || ((uint64_t)index + 1) * 12 > len) return -1;
+
+    /* Find the interrupt parent: the nearest "interrupt-parent". */
+    int parent = -1;
+    for (int n = node, depth = 0; n >= 0 && depth < MAX_DEPTH; n = fdt_parent(f, n), depth++) {
+        uint32_t plen;
+        const uint8_t *p = fdt_prop(f, n, "interrupt-parent", &plen);
+        if (p && plen == 4) { parent = fdt_by_phandle(f, fdt_be32(p)); break; }
+    }
+    if (parent < 0) return -1;
+    uint32_t clen;
+    const uint8_t *cells = fdt_prop(f, parent, "#interrupt-cells", &clen);
+    if (!cells || clen != 4 || fdt_be32(cells) != 3) return -1;
+
     const uint8_t *e = v + (uint64_t)index * 12;
-    uint32_t type = fdt_be32(e), num = fdt_be32(e + 4);
+    uint32_t type = fdt_be32(e), num = fdt_be32(e + 4), flags = fdt_be32(e + 8);
     if (type == 0 && num < 988) *intid = 32 + num;        /* SPI */
     else if (type == 1 && num < 16) *intid = 16 + num;    /* PPI */
     else return -1;
+    if (edge) *edge = (flags & 0x3) ? 1 : 0;              /* 1, 2 = edge; 4, 8 = level */
     return 0;
 }
