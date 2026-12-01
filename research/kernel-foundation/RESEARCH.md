@@ -1,4 +1,4 @@
-# Research: C2O kernel foundation (milestones K1-K6)
+# Research: C2O kernel foundation (milestones K1-K7)
 **Date:** 2026-11-30
 **Status:** Complete, waiting for Lao's approval
 **Researcher:** Claude Code
@@ -70,6 +70,21 @@ change later.
   display, NVMe and GPU are still in progress there. Bare-metal M3 is
   possible but late (phase 9).
 
+### Lao's design goal (2026-11-30): a light base and a Hub
+Lao: the OS must be "super lightweight", and a **hub program** installs
+support for .exe, Linux files, Mac files "and anything else we might add
+like drivers". So nothing foreign is built in: the base system is the
+kernel, the native C2O personality, ELF, the window server and core apps.
+Everything else is a **support pack** installed from the Hub.
+
+How other systems split this (for shape, not code):
+- Linux and FreeBSD load kernel modules at run time (`binfmt_misc`,
+  `linux.ko` for FreeBSD's Linux layer is a loadable module).
+- WSL1 keeps a small kernel hook (the pico provider) and puts the rest in
+  ordinary files.
+- Darling and Wine put almost everything in user space: libraries plus a
+  helper server.
+
 ## Sources
 | Source | URL | Key takeaway |
 |---|---|---|
@@ -130,9 +145,32 @@ change later.
    | K4 | Kernel threads, scheduler, SMP on all cores |
    | K5 | EL0 processes, personality table, native syscalls, ELF via binfmt |
    | K6 | VFS, RAM disk, console input, a shell |
+   | K7 | Loadable modules, signed `.c2pack` packs, the `hub` command |
 
    Each milestone is merged into `main` when its tests pass.
-7. **Workflow:**
+7. **Support packs and the Hub (Lao's goal):**
+   - A pack is one signed file (`.c2pack`: a header, a manifest, then files)
+     that holds:
+     - a small **kernel module**: the personality table and/or binary loader
+       and/or driver, registered through the same `personality` and
+       `binfmt` registries as built-in ones;
+     - the **user-space part**, which is most of it: for example Windows
+       Support = our ntdll/kernel32/user32 + msiexec; Mac Support = libSystem
+       + Foundation/AppKit; Linux Support = the vDSO + a Wayland bridge; the
+       x86-64 translator is its own pack that Windows and Mac packs depend on.
+   - Packs are signed with Ed25519; the kernel refuses an unsigned module.
+     Removing a pack unloads its module once no process uses it.
+   - **The Hub** is a native app (plus a `hub` command): browse, install,
+     update and remove packs, with categories for compatibility, drivers,
+     file formats and apps. Packs come from getc2o.com.
+   - The base image stays small: the same kernel, nothing foreign loaded
+     until a pack asks for it. Double-clicking an `.exe` with no Windows
+     Support installed opens the Hub on that pack.
+   - Order: the registries exist from K5 (built-in entries only); **K7** adds
+     loadable modules, the pack format and signing, and the `hub` command
+     (the GUI Hub follows once the window server exists). The Mac and Windows
+     tracks then ship as packs from their first milestone.
+8. **Workflow:**
    - Edit on the Mac in `~/C2O`.
    - `tools/box.sh <target>` rsyncs to `/root/c2o-work` on the minipc and
      runs make there.
@@ -149,10 +187,17 @@ change later.
 - [ ] EL test: `virtualization=on` under TCG on the box, and `--el2` under
       HVF on the Mac by hand; both report EL1 after the drop.
 - [ ] C++ test: a driver's global constructor prints at boot.
+- [ ] Later (K7): an unsigned or tampered pack is refused; a module can't be
+      unloaded while a process uses its personality; install then remove
+      leaves no files behind.
 - [ ] Later (K5): wrong SVC immediate kills only that process; the binfmt
       probe picks ELF, refuses truncated or garbage headers (host fuzz).
 
 ## Risks & unknowns
+- Kernel modules run with full kernel rights, so signing is the only guard
+  against a bad pack. Keep modules small and the bulk in user space.
+- A stable module interface is a promise: keep it small and versioned so old
+  packs keep loading after kernel updates.
 - EL2 under HVF on M3 is new (QEMU 11.1, nVHE only). One forum report says a
   vCPU still started at EL1. Fallback: test EL2 under TCG only.
 - The Darwin error convention and the NT stub details are unconfirmed; they

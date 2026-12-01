@@ -9,6 +9,12 @@ Mac `.app` and Windows `.exe` before Linux, ARM64-native programs before the
 x86-64 translator.
 
 ## Key design choices
+- **A light base and a Hub** (Lao, 2026-11-30). The base system has no
+  foreign support built in. The Hub app installs signed support packs:
+  Windows Support, Mac Support, Linux Support, the x86-64 translator,
+  drivers, file formats. A pack holds a small kernel module (personality,
+  binary loader or driver) plus its user-space libraries. Opening an `.exe`
+  with no Windows Support offers that pack in the Hub.
 - **Personalities.** Each process carries an ABI tag (native C2O, Darwin, NT,
   Linux) and the kernel routes its system calls to that personality, like
   WSL1 pico processes or FreeBSD's Linux layer. Built in from the first
@@ -43,6 +49,8 @@ Run a research brief first (`/research-first`), then the build:
 - boot on QEMU virt and HVF, exceptions, DTB, GICv3, timer, MMU (W^X), page allocator, SMP threads, processes at EL0, VFS + RAM disk, console
 - **personality table in the process struct from the first syscall:** the native C2O ABI is just personality 0
 - generic binary loader interface: ELF first, with Mach-O and PE plugged in later
+- K7: loadable kernel modules, signed `.c2pack` packs, the `hub` command (GUI Hub once the window server exists)
+- phases 3-9 each ship as Hub packs (Mac Support, Windows Support, x86-64 translator, Linux Support, format and driver packs)
 
 ### 3. Mac track (ARM64 first)
 1. Mach-O loader: static ARM64 console binary, load commands, chained fixups.
