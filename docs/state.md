@@ -25,8 +25,13 @@
 - K2: exception vectors and fault reports, GICv3, timer, PSCI.
 
 ## Open questions
-- GitHub: `LAOUUUUU/C2O` still holds the old MacxOS code. Proposed: rename it
-  back to `LAOUUUUU/MacxOS`, then create a new `LAOUUUUU/C2O` for this repo.
+- No licence file yet: until one is added the public code is all rights
+  reserved. Lao to choose.
+
+## Repo
+- Public: https://github.com/LAOUUUUU/C2O (main + dev), commits as the
+  GitHub no-reply address. The build box is set in `tools/box.conf` (not
+  committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
