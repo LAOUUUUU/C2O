@@ -14,10 +14,12 @@ int driver_count(void);
 
 class Driver {
 public:
-    Driver(const char *name, const char *compatible);
+    // Lower order starts first: console 0, interrupt controller 10, timer 20.
+    Driver(const char *name, const char *compatible, int order = 50);
     virtual int start(const struct fdt *f, int node) = 0;
     const char *name;
     const char *compatible;
+    int order;
     Driver *next;
 protected:
     ~Driver() = default;

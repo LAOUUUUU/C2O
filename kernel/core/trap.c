@@ -1,0 +1,59 @@
+/* Exception dispatch from vectors.S. Our own code, written from the Arm ARM
+ * (ESR_EL1 encoding, D23.2.41; vector offsets, D1.10.2). */
+#include "irq.h"
+#include "kernel.h"
+#include "trap.h"
+
+#define TEST_BRK_RESUME 0x77   /* BRK #0x77: step over it (trap_frame_selftest) */
+
+static const char *const kinds[] = { "sync", "irq", "fiq", "serror" };
+static const char *const sources[] = { "EL1t", "EL1h", "EL0 (AArch64)", "EL0 (AArch32)" };
+
+static const char *ec_name(uint32_t ec) {
+    switch (ec) {
+    case EC_UNKNOWN:    return "unknown reason (undefined instruction)";
+    case EC_SVC64:      return "SVC instruction";
+    case EC_IABT_LOWER:
+    case EC_IABT_SAME:  return "instruction abort";
+    case EC_PC_ALIGN:   return "PC alignment fault";
+    case EC_DABT_LOWER:
+    case EC_DABT_SAME:  return "data abort";
+    case EC_SP_ALIGN:   return "SP alignment fault";
+    case EC_SERROR:     return "SError";
+    case EC_BRK64:      return "BRK instruction";
+    default:            return "other";
+    }
+}
+
+static __attribute__((noreturn)) void report(struct trap_frame *f, uint64_t vector) {
+    uint32_t ec = (uint32_t)(f->esr >> 26);
+    kprintf("\nC2O EXCEPTION: %s from %s\n", kinds[vector & 3], sources[(vector >> 2) & 3]);
+    kprintf("  ESR 0x%016lx ELR %p FAR %p SPSR 0x%lx\n", (unsigned long)f->esr,
+            (void *)f->elr, (void *)f->far, (unsigned long)f->spsr);
+    kprintf("  class 0x%02x: %s", ec, ec_name(ec));
+    if (ec == EC_DABT_SAME || ec == EC_DABT_LOWER)
+        kprintf(" (%s, fault status 0x%02lx)", (f->esr >> 6) & 1 ? "write" : "read",
+                (unsigned long)(f->esr & 0x3f));
+    kprintf("\n");
+    for (int i = 0; i < 31; i += 2) {
+        if (i == 30) kprintf("  x30 %p  sp_el0 %p\n", (void *)f->x[30], (void *)f->sp_el0);
+        else kprintf("  x%-2d %p  x%-2d %p\n", i, (void *)f->x[i], i + 1, (void *)f->x[i + 1]);
+    }
+    panic("unhandled exception");
+}
+
+void trap_entry(struct trap_frame *f, uint64_t vector) {
+    uint64_t kind = vector & 3, src = vector >> 2;
+    if (src == 1 && kind == 1) {          /* IRQ while in the kernel */
+        irq_handle();
+        return;
+    }
+    if (src == 1 && kind == 0) {
+        uint32_t ec = (uint32_t)(f->esr >> 26);
+        if (ec == EC_BRK64 && (f->esr & 0xffff) == TEST_BRK_RESUME) {
+            f->elr += 4;
+            return;
+        }
+    }
+    report(f, vector);
+}

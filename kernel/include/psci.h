@@ -4,5 +4,6 @@
 #include "fdt.h"
 int psci_init(const struct fdt *f);   /* 0 if a usable /psci node exists */
 const char *psci_method(void);        /* "hvc" or "smc" */
+uint32_t psci_version(void);          /* major << 16 | minor */
 __attribute__((noreturn)) void psci_system_off(void);
 #endif

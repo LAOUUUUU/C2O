@@ -2,12 +2,14 @@
 // Reference Manual (Arm DDI 0183). The address comes from the device tree.
 // Baud rate setup waits for clocks from the DTB (K2); QEMU ignores it.
 #include "driver.h"
+#include "irq.h"
 #include "kernel.h"
 #include "mmio.h"
 
 namespace {
 
 constexpr uintptr_t DR = 0x00, FR = 0x18, LCR_H = 0x2c, CR = 0x30, IMSC = 0x38, ICR = 0x44;
+constexpr uint32_t FR_RXFE = 1 << 4, IMSC_RX = 1 << 4, IMSC_RT = 1 << 6;
 constexpr uint32_t FR_TXFF = 1 << 5, FR_BUSY = 1 << 3;
 constexpr uint32_t LCR_H_FEN = 1 << 4, LCR_H_WLEN8 = 3 << 5;
 constexpr uint32_t CR_UARTEN = 1 << 0, CR_TXE = 1 << 8, CR_RXE = 1 << 9;
@@ -17,6 +19,12 @@ uintptr_t base;
 void putc(char c) {
     while (mmio_read32(base + FR) & FR_TXFF) {}
     mmio_write32(base + DR, static_cast<uint8_t>(c));
+}
+
+// Received bytes arrive by interrupt and go to the console input queue.
+void rx_interrupt(void *) {
+    while (!(mmio_read32(base + FR) & FR_RXFE)) console_input(static_cast<char>(mmio_read32(base + DR) & 0xff));
+    mmio_write32(base + ICR, IMSC_RX | IMSC_RT);
 }
 
 class Pl011 final : public Driver {
@@ -35,6 +43,9 @@ public:
         mmio_write32(base + LCR_H, LCR_H_WLEN8 | LCR_H_FEN);
         mmio_write32(base + CR, CR_UARTEN | CR_TXE | CR_RXE);
         console_set(putc);
+        uint32_t intid;
+        if (fdt_interrupt(f, node, 0, &intid) == 0 && irq_register(intid, rx_interrupt, nullptr) == 0)
+            mmio_write32(base + IMSC, IMSC_RX | IMSC_RT);
         kprintf("c2o: console pl011 at %p (from the device tree)\n", (void *)base);
         return 0;
     }

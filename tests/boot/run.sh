@@ -11,12 +11,15 @@ cases=0
 
 CPU=cortex-a76
 APPEND=""
+INPUT=""
 EXPECT_FAULT=0
 run_case() {  # name, machine options, smp, expected lines...
   name="$1"; machine="$2"; smp="$3"; shift 3
   cases=$((cases + 1))
   log="$OUT/$name.log"
-  timeout 20 qemu-system-aarch64 -machine "$machine" -cpu "$CPU" -smp "$smp" -m 512M \
+  limit=20; [ $EXPECT_FAULT = 1 ] && limit=6
+  { [ -n "$INPUT" ] && { sleep 1; printf '%s' "$INPUT"; sleep 3; }; } | \
+  timeout $limit qemu-system-aarch64 -machine "$machine" -cpu "$CPU" -smp "$smp" -m 512M \
     -nographic -monitor none -serial stdio -nic none -kernel "$IMG" ${APPEND:+-append "$APPEND"} >"$log" 2>&1
   status=$?
   ok=1
@@ -34,12 +37,17 @@ run_case el1 "virt,gic-version=3" 4 \
   "c2o: cpu id" \
   "c2o: console pl011 at 0x0000000009000000 (from the device tree)" \
   "c2o: memory 0x0000000040000000 + 512 MiB" \
-  "c2o: c++ constructors ran, 1 driver registered" \
+  "c2o: c++ constructors ran, 3 drivers registered" \
+  "c2o: gicv3: distributor 0x0000000008000000, 288 interrupt lines" \
+  "c2o: gicv3: cpu 0 redistributor 0x00000000080a0000" \
+  "c2o: psci 1.1 (hvc)" \
+  "c2o: timer ok" \
   "c2o: powering off (psci hvc)"
 
 run_case el2-drop "virt,gic-version=3,virtualization=on" 4 \
   "Hello from C2O" \
   "c2o: entered at EL2, running at EL1" \
+  "c2o: timer ok" \
   "c2o: powering off (psci smc)"
 
 run_case one-cpu "virt,gic-version=3" 1 \
@@ -51,6 +59,7 @@ CPU=max
 run_case el2-max "virt,gic-version=3,virtualization=on" 2 \
   "c2o: entered at EL2, running at EL1" \
   "c2o: cpu id" \
+  "c2o: timer ok" \
   "c2o: powering off (psci smc)"
 CPU=cortex-a76
 
@@ -60,7 +69,30 @@ run_case fault-report "virt,gic-version=3" 1 \
   "c2o: test: brk" \
   "C2O EXCEPTION: sync from EL1h" \
   "ESR 0x00000000f20003e8"
+APPEND="c2o.test=udf"
+run_case fault-udf "virt,gic-version=3" 1 \
+  "C2O EXCEPTION: sync from EL1h" \
+  "unknown reason (undefined instruction)"
+
+APPEND="c2o.test=abort"
+run_case fault-abort "virt,gic-version=3" 1 \
+  "C2O EXCEPTION: sync from EL1h" \
+  "data abort" \
+  "FAR 0x0000ff0000000000"
 APPEND="" EXPECT_FAULT=0
+
+# Every general register must survive an exception round trip.
+APPEND="c2o.test=frame"
+run_case trap-frame "virt,gic-version=3" 1 \
+  "c2o: test: trap frame ok" \
+  "c2o: powering off"
+
+# A byte typed on the serial line must arrive through the GIC (SPI 33).
+APPEND="c2o.test=uart-irq" INPUT="x"
+run_case uart-irq "virt,gic-version=3" 1 \
+  "c2o: test: uart interrupt got 'x'" \
+  "c2o: powering off"
+APPEND="" INPUT=""
 
 rm -rf "$OUT"
 echo "boot tests: $cases cases, $fails failed"
