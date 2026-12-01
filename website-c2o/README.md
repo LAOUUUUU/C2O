@@ -64,6 +64,9 @@ Needs Node 22.12 or newer. Only development dependencies: wrangler, vitest,
 - **Colours:** the tokens at the top of `public/assets/style.css`. `--blue` and
   `--deep` are too dark for text on black; a test enforces this.
 - **Security headers:** `src/http.ts` and `public/_headers` must match.
+- **Keep `no-transform`** on pages (`public/_headers`, `src/download-page.ts`).
+  Without it the zone added a Cloudflare analytics beacon and a bot-check
+  script to every page (seen on the first deploy). The CSP blocks scripts too.
 
 ## Cloudflare token
 Deploying needs either `npx wrangler login` or an API token. The script keeps a

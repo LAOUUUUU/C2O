@@ -29,7 +29,7 @@ describe("/download", () => {
 		const res = await get();
 		expect(res.status).toBe(200);
 		expect(res.headers.get("content-type")).toContain("text/html");
-		expect(res.headers.get("cache-control")).toBe("no-cache");
+		expect(res.headers.get("cache-control")).toBe("no-cache, no-transform");
 		expect(res.headers.get("etag")).toBeNull();
 		expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
 		const html = await res.text();

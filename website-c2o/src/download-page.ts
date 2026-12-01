@@ -134,7 +134,7 @@ export async function downloadPage(request: Request, env: Env): Promise<Response
 	}
 	const list = renderImages(images);
 
-	const headers = secure(new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-cache" }));
+	const headers = secure(new Headers({ "content-type": "text/html; charset=utf-8", "cache-control": "no-cache, no-transform" }));
 	const page = new HTMLRewriter()
 		.on("#downloads", {
 			element(element) {

@@ -29,6 +29,13 @@ describe("routing", () => {
 		},
 	);
 
+	// "no-transform" tells Cloudflare not to add scripts to the pages
+	// (https://developers.cloudflare.com/web-analytics/get-started/).
+	it.each(["/", "/hub", "/download", "/docs/state", "/nope"])("forbids changing %s on the way", async (path) => {
+		const res = await server.fetch(path, NAVIGATE);
+		expect(res.headers.get("cache-control")).toContain("no-transform");
+	});
+
 	it("reaches the Worker when a browser opens a download link", async () => {
 		const res = await server.fetch("/dl/images/0.1.0/qemu-virt/a.img", NAVIGATE);
 		expect(res.status).toBe(200);
