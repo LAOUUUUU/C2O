@@ -60,8 +60,8 @@ MUT = [
     ("xreq-flags", S, "    if (u.flags) return C2O_EINVAL;\n", "", BOOT),
     ("exit-value-8bit", S, "process_exit_value((uint32_t)f->x[0]);", "process_exit((int)(f->x[0] & 0xff));", BOOT),
     ("status-unmasked", P, "void process_exit_value(uint32_t value) { do_exit((int)(value & 0xff), value); }", "void process_exit_value(uint32_t value) { do_exit((int)value, value); }", BOOT),
-    ("no-thread-start", P, "    if (p->pers->ops && p->pers->ops->thread_start) p->pers->ops->thread_start(p, f);\n    f->spsr = 0;\n    user_return(f);", "    f->spsr = 0;\n    user_return(f);", BOOT),
-    ("thread-start-spsr", P, "    if (p->pers->ops && p->pers->ops->thread_start) p->pers->ops->thread_start(p, f);\n    f->spsr = 0;\n    user_return(f);", "    if (p->pers->ops && p->pers->ops->thread_start) p->pers->ops->thread_start(p, f);\n    user_return(f);", BOOT),
+    ("no-thread-start", P, "    if (p->pers->ops && p->pers->ops->thread_start) p->pers->ops->thread_start(p, f);\n    f->spsr = 0;                     /* EL0t", "    f->spsr = 0;                     /* EL0t", BOOT),
+    ("thread-start-spsr", P, "    f->spsr = 0;                     /* EL0t, AArch64, interrupts on: whatever the hook did */\n", "", BOOT),
     ("no-exit-hook", P, "    if (data && o && o->exit) o->exit(me, data, PERS_EXIT_PROCESS);", "    (void)data;", BOOT),
     ("no-exec-hook", P, "if (old_data && old_pers->ops && old_pers->ops->exit) old_pers->ops->exit(p, old_data, PERS_EXIT_EXEC);", "(void)old_data;", BOOT),
     ("tpidrro-zero", P, "o && (o->flags & PERS_TPIDRRO_CPU) ? (uint64_t)this_cpu()->id : p->tpidrro", "0", BOOT),
@@ -74,6 +74,9 @@ MUT = [
     ("argc-unlimited", X, "    return n > max_count ? C2O_E2BIG : n;", "    return n;", BOOT),
     ("no-guard-reserve", X, "    if (uvm_reserve(&b->vm, lo - STACK_GUARD, STACK_GUARD, UVM_GUARD)) return C2O_ENOMEM;\n", "", BOOT),
     ("no-dcache-clean", X, "    uvm_clean_exec(&b->vm);\n", "", BOOT),
+    ("exit-recurse", P, "    if (!me->exiting) {\n        me->exiting = 1;", "    if (1) {\n        me->exiting = 1;", BOOT),
+    ("exec-no-thread-exit", P, "    if (old_pers->ops && old_pers->ops->thread_exit) old_pers->ops->thread_exit(p);", "    (void)0;", BOOT),
+    ("exit-data-lost", P, "    void *data = me->pers_data;                /* handed over once, even if thread_exit ended it again */", "    void *data = me->exiting > 1 ? me->pers_data : 0;", BOOT),
 ]
 backups = {}
 def restore():
