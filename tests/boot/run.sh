@@ -141,11 +141,11 @@ run_case threads-1cpu "virt,gic-version=3" 1 \
 # Threads that never give the CPU up still share it (timer preemption).
 APPEND="c2o.test=preempt"
 run_case preempt "virt,gic-version=3" 4 \
-  "c2o: test: registers kept across preemption" \
+  "c2o: test: registers kept across preemption and yields" \
   "c2o: test: preempt ok on cpu 1" \
   "c2o: powering off"
 run_case preempt-1cpu "virt,gic-version=3" 1 \
-  "c2o: test: registers kept across preemption" \
+  "c2o: test: registers kept across preemption and yields" \
   "c2o: test: preempt ok on cpu 0" \
   "c2o: powering off"
 # One lock and the page allocator hammered from all CPUs at once.
@@ -171,6 +171,7 @@ APPEND="c2o.test=stack-overflow"
 run_case stack-overflow "virt,gic-version=3" 4 \
   "c2o: test: stack overflow in a thread" \
   "C2O EXCEPTION: kernel stack overflow on cpu 1 in thread 'overflow'" \
+  "bytes into the guard (first frame)" \
   "C2O EXCEPTION: sync from EL1h" \
   "C2O PANIC: unhandled exception"
 APPEND="" EXPECT_FAULT=0

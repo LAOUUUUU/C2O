@@ -108,9 +108,18 @@
   pinned per CPU must stay there, 8 roaming threads, a 50 ms sleep, wake
   IPIs seen, every stack page back), `preempt` (3 threads that never yield
   share one CPU: ≥ 10 switches in 300 ms; on 1 CPU the sleeping boot thread
-  also needs preemption to come back), `smp-lock` (all CPUs: 20,000 locked
+  also needs preemption to come back; threads holding known values in
+  every register through preemptions and CPU moves, and in x19-x28 through
+  50 yields, must get them all back), `smp-lock` (all CPUs: 20,000 locked
   increments each, plus page allocations), `lock-order` (must panic naming
   both locks), `stack-overflow` (a recursing thread must be reported from
-  the exception stack). Every normal case checks `c2o: smp: N cpus online`.
+  the exception stack, at the first frame into the guard). Every normal case checks `c2o: smp: N cpus online`.
+- Mutation checks (scratch copy on the box): 17 mutants, all caught:
+  ticket take, equal ranks allowed, rank release, pins ignored, sleep order,
+  no wake IPI, slices never end, no preemption at IRQ exit, join not
+  waiting, wrong guard bit, secondaries without PPIs/SGIs, stack pages
+  leaked, spinlock not waiting, SGIs refused, allocator unlocked, unmap
+  short by a page, cpu_switch losing x21/x22. The last two of those needed
+  stronger tests first (first-frame check, the yield register test).
 - Checked under Apple's hypervisor on an M3: 4 and 8 CPUs, EL1 and EL2,
   512 MiB and 4 GiB, threads/preempt/smp-lock/lock-order/stack-overflow.

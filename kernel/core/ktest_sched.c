@@ -102,6 +102,17 @@ static int hog(void *arg) {
 int irq_frame_selftest(volatile uint64_t *counter, uint64_t until);
 static volatile uint64_t release_regs;
 
+int callee_saved_selftest(void (*fn)(void));
+
+/* Yields many times holding values in x19-x28: each yield really switches
+ * (the hogs share its CPU), so cpu_switch must give them back. */
+static int yielder(void *arg) {
+    (void)arg;
+    int bad = 0;
+    for (int i = 0; i < 50; i++) bad += callee_saved_selftest(thread_yield);
+    return bad;
+}
+
 /* Holds known values in every register while being preempted (and, when
  * not pinned, moved between CPUs); returns how many changed. */
 static int regkeeper(void *arg) {
@@ -116,14 +127,18 @@ static void test_preempt(void) {
     stop = 0;
     for (int i = 0; i < 3; i++)
         if (!(t[i] = thread_create("hog", hog, (void *)(uintptr_t)i, cpu))) panic("preempt: can't create");
-    struct thread *keep[4];
+    struct thread *keep[4], *yl;
     release_regs = 0;
     for (int i = 0; i < 4; i++)
         if (!(keep[i] = thread_create("regs", regkeeper, 0, i % 2 ? cpu : THREAD_ANY_CPU)))
             panic("preempt: can't create");
+    if (!(yl = thread_create("yielder", yielder, 0, cpu))) panic("preempt: can't create");
     uint64_t sw0 = c->switches;
     thread_sleep_ms(300);
     release_regs = 1;
+    int ybad;
+    thread_join(yl, &ybad);
+    if (ybad) panic("preempt: %d callee-saved registers changed across thread_yield", ybad);
     for (int i = 0; i < 4; i++) {
         int bad;
         thread_join(keep[i], &bad);
@@ -135,7 +150,7 @@ static void test_preempt(void) {
     for (int i = 0; i < 3; i++)
         if (!spins[i]) panic("preempt: hog %d never ran", i);
     if (sw < 10) panic("preempt: only %lu switches in 300 ms", (unsigned long)sw);
-    kprintf("c2o: test: registers kept across preemption\n");
+    kprintf("c2o: test: registers kept across preemption and yields\n");
     kprintf("c2o: test: preempt ok on cpu %d (%lu switches in 300 ms)\n", cpu, (unsigned long)sw);
 }
 

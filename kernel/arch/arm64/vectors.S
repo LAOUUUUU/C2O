@@ -248,3 +248,36 @@ vm_switch_ttbr1:
     msr     tcr_el1, x1
     isb
     ret
+
+/* Test helper (c2o.test=preempt): hold known values in x19-x28 (the
+ * registers a called function must preserve) across a call to fn, which
+ * switches threads; returns how many came back changed. */
+.globl callee_saved_selftest
+callee_saved_selftest:
+    sub     sp, sp, #96
+    stp     x19, x20, [sp, #0]
+    stp     x21, x22, [sp, #16]
+    stp     x23, x24, [sp, #32]
+    stp     x25, x26, [sp, #48]
+    stp     x27, x28, [sp, #64]
+    stp     x29, x30, [sp, #80]
+    .irp r, 19,20,21,22,23,24,25,26,27,28
+    movz    x\r, #(0xc500 + \r)
+    movk    x\r, #0x0c25, lsl #48
+    .endr
+    blr     x0
+    mov     x0, #0
+    .irp r, 19,20,21,22,23,24,25,26,27,28
+    movz    x1, #(0xc500 + \r)
+    movk    x1, #0x0c25, lsl #48
+    cmp     x\r, x1
+    cinc    x0, x0, ne
+    .endr
+    ldp     x19, x20, [sp, #0]
+    ldp     x21, x22, [sp, #16]
+    ldp     x23, x24, [sp, #32]
+    ldp     x25, x26, [sp, #48]
+    ldp     x27, x28, [sp, #64]
+    ldp     x29, x30, [sp, #80]
+    add     sp, sp, #96
+    ret
