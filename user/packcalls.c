@@ -12,6 +12,7 @@ int main(void) {
     long n = sys_pack_list(info, 40);                       /* over PACK_MAX: capped */
     if (n < 0) fail("packcalls", "list", n);
     expect("list max 0", sys_pack_list(0, 0), n);           /* just the count */
+    expect("list, a huge max", sys_pack_list(info, 1L << 40), n);   /* capped, not refused */
     expect("list to an unmapped pointer", sys_pack_list((struct c2o_packinfo *)0x10, 1), C2O_EFAULT);
     expect("list to the kernel", sys_pack_list((struct c2o_packinfo *)0xffff000040200000ull, 1), C2O_EFAULT);
     expect("list to read-only text", sys_pack_list((struct c2o_packinfo *)(uintptr_t)main, 1), C2O_EFAULT);

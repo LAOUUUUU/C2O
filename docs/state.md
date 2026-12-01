@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6 on dev; K7 part 1 on its own branch, part 2 in progress)
+**Updated:** 2026-12-01 (K6 on dev; K7 parts 1 and 2 on branch claude/kernel-k7-cf1986, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -145,18 +145,53 @@
   verdict). The first loader version also spilled ADR/ADRP sign bits into
   immlo; the negative-edge tests caught it. Decision 006, docs/modules/modules-packs.md.
 
+- **K7 part 2** (2026-12-01, same branch, rebased onto dev f94747f, built
+  and tested on the Mac while the box was off the tailnet): registry lock
+  (rank 25) with an owner module and a use count per binfmt/personality
+  entry (a process holds its personality for its life; after an exec the
+  old one is given back only once its `dispatch` has returned); module
+  window at `0xffff600000000000` (256 MiB, page by page, outside the
+  linear map), modules linked in place, cleaned to the PoU and I-cache
+  invalidated, then text R-X and rodata R; entries hidden while `init`
+  runs and while unloading (`registry_close`), unload refused while used;
+  export table (functions only: modules are >4 GiB from kernel data);
+  keyring with the build's key in development builds only
+  (`C2O_DEV_KEYS=0` = release); packs installed under `/packs/<name>/`
+  with anti-rollback (older serial refused, this boot), dependencies at
+  minimum serials, nothing left on failure; calls 20-22
+  (`pack_install`, `pack_remove`, `pack_list`), errors `EBADPACK`, `ESIG`,
+  `ESTALE`; `/bin/hub list|install|remove`. Host: `test_registry`; 14 host
+  test programs plus the K7 suite (`make test-k7`). Boot: 60 cases (11
+  new: module-kernel, pack-kernel, pack-shell, pack-stress, pack-all at 1
+  CPU / EL2 / `-cpu max`, module-wx-text/-rodata/-data), each checking
+  every page comes back. Sonnet review fixes: a use-after-free window when
+  a process exec'd out of a module personality while another CPU removed
+  the pack; a module usable while its `init` could still fail; the dev key
+  trusted in every build; a page lost on a failed remap; remove not
+  atomic; plus tests it asked for (racing installs, bad syscall arguments,
+  a dependency too old, upgrade after remove, fault addresses). HVF on the
+  M3: 13 boots passed (pack-all at EL1 x3, EL2, 8 CPUs + 4 GiB, 8 CPUs at
+  EL2, 1 CPU; pack-shell at EL1 and EL2; module-wx-text/-data; user-all;
+  fs-all), then after the fixes 8 more (pack-stress x5 incl. 8 CPUs and
+  EL2: about 1,400 programs per run, half exec'ing out, while the pack is
+  installed and removed; pack-all at EL1 and 8 CPUs/4 GiB/EL2;
+  pack-shell). The first stress test raced nothing (its programs were done
+  before the first install); it now runs until the installer stops and
+  fails if fewer than 4 programs ran. 20 kernel-side mutation checks
+  (`tests/boot/k7_mutate.py`, scratch copy): 19 caught, 1 equivalent (the
+  window's own page zeroing: `mod_link` zeroes every region it uses). See docs/modules/modules-packs.md and
+  decision 006.
+
 ## In progress
 - Nothing.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- K7 part 2 (after K6 is on `dev`): `-include mk/k7.mk` in the Makefile,
-  registry locks + `*_unregister` + owner modules + busy refcount from
-  processes, the export table, a module window near the kernel and its
-  mapping (W^X, I-cache sync), the keyring in the build, loading packs from
-  the VFS, highest-serial store, syscalls (from 20), the `hub` command,
-  boot cases and HVF runs.
+- Merge K7 (branch `claude/kernel-k7-cf1986`) into `dev`: Lao's call.
+- Before the first real pack: a streaming install (packs over 4 MiB), the
+  release key (made offline by Lao), keeping the highest-serial table on
+  disk, the index `serial`/`expires` (website, schema 2).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -168,11 +203,18 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
-- K7 part 1: modules import kernel symbols only (no module-to-module
-  exports); veneers have no BTI landing pad (BTI is off kernel-wide);
-  `mkpack.py`'s Python Ed25519 is not constant-time (`--openssl` exists).
-  The index needs a `serial` and `expires` (schema 2) before the first
-  release, for the website session.
+- K7: modules import kernel functions only (no module-to-module exports,
+  no kernel data); veneers have no BTI landing pad (BTI is off
+  kernel-wide); module pages keep a RW alias in the linear map (W^X per
+  address, as for user pages); format probes run under the registry
+  spinlock; packs are read whole (4 MiB at most); the highest-serial table
+  is in RAM (anti-rollback for one boot) and keeps every name ever seen
+  (32 at most); no permission check on install/remove (no users yet);
+  `mkpack.py`'s Python Ed25519 is not constant-time (`--openssl` exists);
+  the index needs `serial` and `expires` (schema 2) before the first
+  release, for the website session. Not in K7 (Mac/Windows asks): path
+  overlays, case-insensitive mounts, personality hooks, post-map fixups,
+  mmap, threads, signals.
 - K6: no links, permissions, owners or times; no dup, pipes or general
   redirection; no signals (Ctrl-C only clears the line, a console read
   can't be interrupted, zombies handed to the shell while it waits for
@@ -181,8 +223,8 @@
   one global VFS lock; a failed copy after a console line is taken would
   lose it (safe while processes have one thread).
 - K5: one thread per process; no fork/signals/kill-from-outside. PAN is off (all user access goes through
-  uaccess.c, but nothing enforces it). The binfmt and personality
-  registries have no lock (boot-time registration only until K7). An ELF
+  uaccess.c, but nothing enforces it). (The registries got their lock in
+  K7.) An ELF
   without a C2O note is refused.
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Device interrupts (SPIs) all go to CPU 0; no balancing.

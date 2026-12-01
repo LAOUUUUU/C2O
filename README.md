@@ -87,10 +87,13 @@ first process. It has `cd`, `pwd`, `ls`, `cat`, `echo` (with `>` and `>>`),
 own test programs (hello, system calls, faults, FP/SIMD, files, exec).
 Files you make live in RAM and are gone at power-off. The native system
 calls are listed in [docs/modules/processes.md](docs/modules/processes.md)
-and [docs/modules/files.md](docs/modules/files.md). Nothing foreign yet:
-the kernel is at milestone K6 of the
-[roadmap](docs/roadmap.md). Windows, Mac and Linux support come later as Hub
-packs.
+and [docs/modules/files.md](docs/modules/files.md). On the K7 branch,
+`hub list`, `hub install /share/packs/pktest-2.c2pack` and
+`hub remove pktest` install and remove a signed test pack whose kernel
+module adds a personality (`/packs/pktest/bin/pktest` runs through it);
+see [docs/modules/modules-packs.md](docs/modules/modules-packs.md).
+Nothing foreign yet: Windows, Mac and Linux support come later as Hub
+packs (see the [roadmap](docs/roadmap.md)).
 
 ## Repository map
 - [brand/](brand/README.md): logo directions.

@@ -194,6 +194,10 @@ the Makefile with the build's key and put in `/share/packs`.
   `syscall_entry` does it, and `pack-stress` races exec against removes).
 - **Hide a module until its `init` succeeds**, or a process could pick up
   a personality whose module then fails and is freed.
+- **A stress test must prove it raced:** the first `pack-stress` passed
+  with 0 programs run (they were done before the first install). It now
+  runs until the installer stops and fails unless programs ran and
+  exec'd during it.
 - **Kernel stack frames stay under 4 KiB:** two `pack_list` buffers in
   one test function went over; they are static.
 - **Mutation-check survivors** and why: see `docs/state.md`.

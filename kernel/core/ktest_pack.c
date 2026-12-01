@@ -196,7 +196,8 @@ static void test_packs(void) {
 }
 
 /* ---- installs and removes racing programs that use the pack ---- */
-struct stress { int id, runs, refused, bad; };
+struct stress { int id, runs, execs, refused, bad; };
+static volatile int stress_done;
 
 static int installer(void *arg) {
     struct stress *s = arg;
@@ -208,13 +209,16 @@ static int installer(void *arg) {
         if (r && r != C2O_EBUSY && r != C2O_ENOENT) s->bad++;
         thread_sleep_ms(5);
     }
+    stress_done = 1;
     return 0;
 }
 
 static int spawner(void *arg) {
     struct stress *s = arg;
     static const char a0[] = "pktest", aexec[] = "pktest\0" "exec";
-    for (int i = 0; i < 25; i++) {
+    /* Until the installer is done, so programs start (and exec out of the
+     * pack's personality) while it installs and removes. */
+    for (int i = 0; !stress_done && i < 100000; i++) {
         int ex = (s->id + i) % 2;   /* half of them exec out of the pack's personality */
         int pid = ex ? process_spawn("/packs/pktest/bin/pktest", aexec, sizeof aexec, 0)
                      : process_spawn("/packs/pktest/bin/pktest", a0, sizeof a0, 0);
@@ -222,19 +226,21 @@ static int spawner(void *arg) {
             int st = -1;
             if (process_wait(pid, &st, 0) != pid || st != (ex ? 5 : 7)) s->bad++;
             s->runs++;
+            s->execs += ex;
         } else if (pid == C2O_ENOENT || pid == C2O_ENOEXEC) {
             s->refused++;               /* not installed, or its module just went */
+            thread_sleep_ms(1);
         } else {
             s->bad++;
         }
-        thread_yield();
     }
     return 0;
 }
 
 static void test_stress(void) {
     begin();
-    struct stress st[3] = { { 0, 0, 0, 0 }, { 1, 0, 0, 0 }, { 2, 0, 0, 0 } };
+    struct stress st[3] = { { 0, 0, 0, 0, 0 }, { 1, 0, 0, 0, 0 }, { 2, 0, 0, 0, 0 } };
+    stress_done = 0;
     struct thread *t[3];
     t[0] = thread_create("installer", installer, &st[0], THREAD_ANY_CPU);
     t[1] = thread_create("spawner1", spawner, &st[1], THREAD_ANY_CPU);
@@ -242,13 +248,16 @@ static void test_stress(void) {
     for (int i = 0; i < 3; i++) check(t[i] != 0 && thread_join(t[i], 0) == 0, "stress thread");
     for (int i = 0; i < 3; i++)
         if (st[i].bad) panic("pack stress: thread %d: %d wrong answers", i, st[i].bad);
+    if (st[1].runs + st[2].runs < 4 || st[1].execs + st[2].execs < 2)
+        panic("pack stress: only %d programs ran (%d exec'd): nothing raced", st[1].runs + st[2].runs,
+              st[1].execs + st[2].execs);
     int r = pack_remove("pktest");
     check(r == 0 || r == C2O_ENOENT, "final remove");
     struct c2o_stat s;
     check(vfs_stat("/", S("/packs/pktest"), &s) == C2O_ENOENT, "no files left");
     check(vfs_unlink("/", S(PACK_ROOT)) == 0, "/packs empty");
-    kprintf("c2o: test: pack-stress: %d programs ran, %d found no pack or module\n", st[1].runs + st[2].runs,
-            st[1].refused + st[2].refused);
+    kprintf("c2o: test: pack-stress: %d programs ran (%d exec'd out), %d found no pack or module\n",
+            st[1].runs + st[2].runs, st[1].execs + st[2].execs, st[1].refused + st[2].refused);
     kprintf("c2o: test: pack-stress ok\n");
     end("pack-stress");
 }
