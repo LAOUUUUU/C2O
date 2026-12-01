@@ -8,4 +8,5 @@ One page per kernel module: how the code works, the files and tests that belong 
 | [boot.md](boot.md) | K1. The boot path from `start.S` to `kmain`: Image header, EL2 to EL1 drop, DTB checks, driver start, banner, PSCI power-off; file list and tests. |
 | [interrupts.md](interrupts.md) | K2. Exception vectors and trap frames, the IRQ layer, the GICv3 driver, the 100 Hz virtual timer and UART receive interrupts; tests and the HVF timer trap. |
 | [memory.md](memory.md) | K3a and K3b, plus K4 additions. The buddy page allocator, boot memory setup from the DTB, page-table builder, kernel address space, W^X, stack slots; host and boot tests. |
+| [processes.md](processes.md) | K5. User processes at EL0, the native system calls, personalities, the binary format registry and ELF loader, checked user pointers, FP/SIMD switching; tests. |
 | [smp.md](smp.md) | K4. Threads, the scheduler, ticket spinlocks and lock ranks, PSCI CPU bring-up, per-CPU data, exception stacks; tests. |

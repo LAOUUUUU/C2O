@@ -9,6 +9,8 @@
 - [modules/interrupts.md](modules/interrupts.md): exceptions, GICv3, timer, console input (K2)
 - [modules/memory.md](modules/memory.md): page allocator, page tables, MMU (K3a, K3b)
 - [modules/smp.md](modules/smp.md): threads, scheduler, spinlocks, SMP, exception stacks (K4)
+- [modules/processes.md](modules/processes.md): user processes, system calls, personalities, ELF/binfmt (K5)
+- [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP
 - [decisions/002](decisions/002-kernel-address-space.md): kernel address space, MMU bring-up
 - [decisions/001](decisions/001-toolchain-boot-and-drivers.md): toolchain, Image format, driver model
