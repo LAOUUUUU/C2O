@@ -194,6 +194,35 @@ void thread_sleep_ms(uint64_t ms) {
     spin_unlock_irqrestore(&sched_lock, f);
 }
 
+uint32_t waitq_seq(struct waitq *q) { return __atomic_load_n(&q->seq, __ATOMIC_ACQUIRE); }
+
+void waitq_wait(struct waitq *q, uint32_t seq) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    struct thread *cur = this_cpu()->current;
+    if (cur == this_cpu()->idle) panic("the idle thread may not block");
+    if (q->seq == seq) {
+        cur->state = T_BLOCKED;
+        cur->wq_next = q->head;
+        q->head = cur;
+        schedule_locked();             /* back once waitq_wake_all readied us */
+    }
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+void waitq_wake_all(struct waitq *q) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    __atomic_store_n(&q->seq, q->seq + 1, __ATOMIC_RELEASE);
+    struct thread *t = q->head;
+    q->head = 0;
+    while (t) {
+        struct thread *n = t->wq_next;
+        t->wq_next = 0;
+        make_ready(t);
+        t = n;
+    }
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
 /* Timer interrupt, every CPU: wake sleepers that are due, and ask for a
  * switch when the slice is used up and someone else can run here. */
 void sched_tick(void) {

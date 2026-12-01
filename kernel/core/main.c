@@ -12,6 +12,9 @@
 #include "process.h"
 #include "sysreg.h"
 #include "timer.h"
+#include "pmm.h"
+#include "tty.h"
+#include "vfs.h"
 
 int trap_frame_selftest(void);
 int irq_frame_selftest(volatile uint64_t *counter, uint64_t until);
@@ -34,12 +37,13 @@ static int contains(const char *hay, uint32_t len, const char *needle) {
     return 0;
 }
 
-/* Boot-time test hooks from the kernel command line (c2o.test=...). */
-static void run_test_hooks(const struct fdt *f) {
+/* Boot-time test hooks from the kernel command line (c2o.test=...).
+ * Returns 1 if any test was asked for (then no init runs). */
+static int run_test_hooks(const struct fdt *f) {
     int chosen = fdt_find_path(f, "/chosen");
     uint32_t len;
     const char *args = chosen >= 0 ? fdt_prop(f, chosen, "bootargs", &len) : 0;
-    if (!args) return;
+    if (!args || !contains(args, len, "c2o.test=")) return 0;
     if (contains(args, len, "c2o.test=brk")) {
         kprintf("c2o: test: brk\n");
         __asm__ volatile("brk #1000");
@@ -95,7 +99,8 @@ static void run_test_hooks(const struct fdt *f) {
     static const char *const user_tests[] = { "user-hello", "user-syscalls", "user-gate", "user-fault",
                                               "user-badptr", "user-fp", "user-two", "user-pers",
                                               "user-repeat", "user-preempt", "user-regs",
-                                              "user-limit", "user-all" };
+                                              "user-limit", "user-exec", "user-args", "user-orphans",
+                                              "user-all" };
     for (unsigned i = 0; i < sizeof user_tests / sizeof user_tests[0]; i++) {
         char want[40] = "c2o.test=";
         size_t n = strlen(want), m = strlen(user_tests[i]);
@@ -103,15 +108,44 @@ static void run_test_hooks(const struct fdt *f) {
         if (contains(args, len, want)) ktest_user(user_tests[i]);
     }
     if (contains(args, len, "c2o.test=uart-irq")) {
-        uint64_t start = counter_now(), limit = counter_freq() * 5;
-        int c = -1;
-        while (c < 0 && counter_now() - start < limit) {
-            wfi();
-            c = console_trygetc();
-        }
-        if (c < 0) panic("uart-irq: nothing arrived");
-        kprintf("c2o: test: uart interrupt got '%c'\n", c);
+        /* A typed line, through the GIC, the line discipline and a
+         * blocked reader's wakeup. */
+        char line[8] = { 0 };
+        struct iobuf io = IOBUF_KERNEL(line);
+        long n = tty_read(&io, sizeof line - 1);
+        if (n < 1) panic("uart-irq: read gave %ld", n);
+        kprintf("c2o: test: uart interrupt got '%c'\n", line[0]);
     }
+    static const char *const fs_tests[] = { "fs-kernel", "user-fs", "user-tty", "shell", "fs-all" };
+    for (unsigned i = 0; i < sizeof fs_tests / sizeof fs_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(fs_tests[i]);
+        memcpy(want + n, fs_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_fs(fs_tests[i]);
+    }
+    return 1;
+}
+
+/* The first program, /bin/sh. When it ends, the kernel reaps what's left
+ * and powers off. */
+void run_init(void) {
+    uint64_t free0 = pmm_free_pages(), files0 = ramfs_data_pages();
+    static const char args[] = "sh";
+    int pid = process_spawn("/bin/sh", args, sizeof args, 0);
+    if (pid <= 0) panic("init: can't start /bin/sh (%d)", pid);
+    process_set_init(pid);
+    kprintf("c2o: init: /bin/sh started (pid %d)\n", pid);
+    int st;
+    if (process_wait(pid, &st, 0) != pid) panic("init: can't wait for /bin/sh");
+    int orphans = process_reap_kernel_children();
+    uint64_t now = pmm_free_pages(), files = ramfs_data_pages();
+    long kept = (long)(free0 - now);
+    if (kept == 0)
+        kprintf("c2o: init: ended with status %d, %d orphan%s reaped, all pages back\n", st, orphans,
+                orphans == 1 ? "" : "s");
+    else
+        kprintf("c2o: init: ended with status %d, %d orphan%s reaped, %ld pages kept (%ld in new file data)\n",
+                st, orphans, orphans == 1 ? "" : "s", kept, (long)(files - files0));
 }
 
 static struct fdt boot_fdt;
@@ -172,8 +206,9 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     kprintf("c2o: sched: on (%d ms slices)\n", SCHED_SLICE_TICKS * 1000 / TIMER_HZ);
     smp_start(&boot_fdt);
     process_init();
+    vfs_init();
 
-    run_test_hooks(&boot_fdt);
+    if (!run_test_hooks(&boot_fdt)) run_init();
 
     irq_disable_local();
     kprintf("c2o: powering off (psci %s)\n", psci_method());

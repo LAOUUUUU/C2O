@@ -10,3 +10,4 @@ One page per kernel module: how the code works, the files and tests that belong 
 | [memory.md](memory.md) | K3a and K3b, plus K4 additions. The buddy page allocator, boot memory setup from the DTB, page-table builder, kernel address space, W^X, stack slots; host and boot tests. |
 | [processes.md](processes.md) | K5. User processes at EL0, the native system calls, personalities, the binary format registry and ELF loader, checked user pointers, FP/SIMD switching; tests. |
 | [smp.md](smp.md) | K4. Threads, the scheduler, ticket spinlocks and lock ranks, PSCI CPU bring-up, per-CPU data, exception stacks; tests. |
+| [files.md](files.md) | K6. The kernel heap, wait queues and sleeping locks, the VFS, ramfs, devfs and the initfs archive, the console terminal and line discipline, spawn/exec by path with arguments, the new system calls, `/bin/sh` as init; tests. |

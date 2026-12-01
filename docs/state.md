@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K5)
+**Updated:** 2026-12-01 (K6)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -80,14 +80,53 @@
   (7), EL2 (2), 8 CPUs with 4 GiB (2), 8 CPUs at EL2, 1 CPU (2). See
   docs/modules/processes.md, decision 004.
 
+- **K6** (2026-12-01): files, the console terminal and a shell. A kernel
+  heap (size classes, empty pages returned at once), eventcount wait
+  queues and sleeping locks, a VFS (vnodes, mount table by longest path,
+  lexically canonical paths, open files, 32 fds per process, one sleeping
+  lock with device I/O outside it), ramfs as `/` (64 MiB per file, half of
+  RAM in all), devfs at `/dev` (`console`), our own `C2OINIT1` archive
+  built by `tools/mkinitfs.py` and unpacked at boot (the programs moved out
+  of the kernel image into `/bin`), a line discipline (echo, Backspace,
+  Ctrl-U/C/D, escape sequences dropped, CR LF = one Enter) with blocking
+  reads woken from the UART interrupt, spawn/exec by path with an argument
+  block on the stack (x0 = argc, x1 = argv), fd 0-2 and the working
+  directory inherited, `wait(-1)` and `C2O_WNOHANG`, orphans adopted by
+  init, native calls 8-19 (open close read seek stat fstat readdir mkdir
+  unlink chdir getcwd exec), and `/bin/sh` as init when no `c2o.test=` is
+  given (cd pwd ls cat echo with > and >>, mkdir rm exec exit help;
+  programs from /bin; reaps orphans while it waits). Host: 5 new test
+  programs (kmalloc, path with a 300,000-input fuzz against a model,
+  ldisc, initfs with a 300,000-input ASan fuzz, vfs with 200,000
+  model-checked operations); 13 host test programs in all. Boot: 50 cases
+  (11 new: user-exec, user-args, user-orphans, fs-kernel, user-fs,
+  user-tty, shell, shell-1cpu, fs-all-el2, fs-all-max, uart-shell; the
+  default boots now boot to the shell and type `exit`), each checking
+  every page comes back. Sonnet review: no critical findings; fixed an
+  unlock that always took the scheduler lock (waiter count), no total
+  ramfs limit (half of RAM), `read` demanding the whole length be mapped,
+  the 4 MiB exec buffer made under the VFS lock, escape sequences and CR
+  LF in the line discipline, missing source notes; documented that a
+  console read can't be interrupted and that `..` is lexical. 47 mutation
+  checks on scratch copies: 43 caught (4 after adding tests: NUL inside
+  a spawn path, WNOHANG with a running child, a stale wait-queue count,
+  the tty's own user-buffer check). 4 survive: `kfree`'s in-use check
+  (equivalent: the poison scan catches every double free first), closing
+  files at exit (equivalent: `proc_free` closes leftovers at reap), the
+  kmutex waiter count and `vfs_read_file`'s size re-check (both guard
+  race windows no test reaches deterministically). HVF on the M3:
+  `fs-all` and `user-all` at EL1 and EL2, 1, 4 and 8 CPUs, 4 GiB, plus the
+  shell over the serial line (23 boots, all passed). See
+  docs/modules/files.md, decision 005.
+
 ## In progress
 - Nothing.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- K6: VFS, RAM disk, console input, a shell (programs move out of the
-  kernel image).
+- K7: loadable modules, signed `.c2pack` packs, the `hub` command (part 1
+  started by session `k7`, see STATUS.md).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -99,11 +138,17 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
-- K5: one thread per process; no fork/exec/signals/kill-from-outside; the
-  console is the only file. PAN is off (all user access goes through
+- K6: no links, permissions, owners or times; no dup, pipes or general
+  redirection; no signals (Ctrl-C only clears the line, a console read
+  can't be interrupted, zombies handed to the shell while it waits for
+  typing are reaped at the next command); exec reads the whole program into
+  one heap block (4 MiB max); the initfs archive stays in the kernel image;
+  one global VFS lock; a failed copy after a console line is taken would
+  lose it (safe while processes have one thread).
+- K5: one thread per process; no fork/signals/kill-from-outside. PAN is off (all user access goes through
   uaccess.c, but nothing enforces it). The binfmt and personality
   registries have no lock (boot-time registration only until K7). An ELF
-  without a C2O note is refused. User programs live in the kernel image.
+  without a C2O note is refused.
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Device interrupts (SPIs) all go to CPU 0; no balancing.
 - One global run queue and lock; no tickless idle (idle CPUs tick at

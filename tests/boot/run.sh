@@ -12,6 +12,9 @@ cases=0
 CPU=cortex-a76
 APPEND=""
 INPUT=""
+# With no c2o.test= the kernel starts /bin/sh as init; typing "exit" ends
+# it and the kernel powers off.
+EXIT=$(printf 'exit\r')
 MEM=512M
 EXPECT_FAULT=0
 run_case() {  # name, machine options, smp, expected lines...
@@ -37,6 +40,7 @@ run_case() {  # name, machine options, smp, expected lines...
   if [ $ok = 1 ]; then echo "ok   $name"; else fails=$((fails + 1)); sed 's/^/     | /' "$log"; fi
 }
 
+INPUT="$EXIT"
 run_case el1 "virt,gic-version=3" 4 \
   "Hello from C2O" \
   "c2o: entered at EL1, running at EL1" \
@@ -54,6 +58,12 @@ run_case el1 "virt,gic-version=3" 4 \
   "c2o: sched: on (20 ms slices)" \
   "c2o: smp: cpu 3 up (mpidr 0x3)" \
   "c2o: smp: 4 cpus online" \
+  "c2o: vfs: ramfs at /, 22 entries from the initfs" \
+  "devfs at /dev" \
+  "c2o: init: /bin/sh started (pid 1)" \
+  "C2O shell. Type help for the commands." \
+  "c2o:/$ " \
+  "c2o: init: ended with status 0, 0 orphans reaped, all pages back" \
   "c2o: powering off (psci hvc)"
 
 run_case el2-drop "virt,gic-version=3,virtualization=on" 4 \
@@ -75,8 +85,10 @@ run_case el2-max "virt,gic-version=3,virtualization=on" 2 \
   "c2o: cpu id" \
   "c2o: timer ok" \
   "c2o: smp: 2 cpus online" \
+  "c2o: init: ended with status 0" \
   "c2o: powering off (psci smc)"
 CPU=cortex-a76
+INPUT=""
 
 # A deliberate fault must be reported, not hang silently.
 APPEND="c2o.test=brk" EXPECT_FAULT=1
@@ -180,7 +192,7 @@ run_case stack-overflow "virt,gic-version=3" 4 \
 APPEND="" EXPECT_FAULT=0
 
 # A byte typed on the serial line must arrive through the GIC (SPI 33).
-APPEND="c2o.test=uart-irq" INPUT="x"
+APPEND="c2o.test=uart-irq" INPUT=$(printf 'x\r')
 run_case uart-irq "virt,gic-version=3" 1 \
   "c2o: test: uart interrupt got 'x'" \
   "c2o: powering off"
@@ -289,11 +301,79 @@ run_case user-all-max "virt,gic-version=3" 2 \
   "c2o: test: user-all ok" \
   "c2o: powering off"
 CPU=cortex-a76
+
+# exec, arguments, orphans going to init (K6).
+APPEND="c2o.test=user-exec"
+run_case user-exec "virt,gic-version=3" 4 \
+  "c2o: user: hello from EL0" \
+  "c2o: user: exectest: failed execs left the program alone" \
+  "c2o: user: hello from the test personality" \
+  "c2o: test: exec replaced programs, kept pids, failed cleanly" \
+  "c2o: test: user-exec: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-args"
+run_case user-args "virt,gic-version=3" 4 \
+  "c2o: user: args: 4 strings ok" \
+  "c2o: user: args: 32 strings ok" \
+  "c2o: test: arguments passed, limits kept" \
+  "c2o: test: user-args: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-orphans"
+run_case user-orphans "virt,gic-version=3" 4 \
+  "c2o: user: orphan: reaped my child and its 3 orphans" \
+  "c2o: test: orphans reaped by init" \
+  "c2o: test: user-orphans: all pages back" \
+  "c2o: powering off"
+
+# Files (K6): the VFS from kernel threads, every file call from user
+# space, console lines with edits, and the shell as init driven by typed
+# commands (fed through the same path as the UART's interrupt).
+APPEND="c2o.test=fs-kernel"
+run_case fs-kernel "virt,gic-version=3" 4 \
+  "c2o: test: a wakeup before the wait is kept" \
+  "c2o: test: vfs from 4 threads at once ok" \
+  "c2o: test: fs-kernel ok" \
+  "c2o: test: fs-kernel: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-fs"
+run_case user-fs "virt,gic-version=3" 4 \
+  "c2o: user: fstest: console through open()" \
+  "c2o: user: fstest ok" \
+  "c2o: test: user file calls ok" \
+  "c2o: test: user-fs: all pages back" \
+  "c2o: powering off"
+APPEND="c2o.test=user-tty"
+run_case user-tty "virt,gic-version=3" 4 \
+  "c2o: user: ttytest ok" \
+  "c2o: test: console lines read with edits, blocking and end of input" \
+  "c2o: test: user-tty: all pages back" \
+  "c2o: powering off"
+SHELL_LINES='"c2o: init: /bin/sh started (pid" "shell works" "c2o:/tmp$ mkdir d" "-        6 f" "Welcome to C2O." "exectest" "sh: hello: exited with 3" "sh: reaped orphan pid" "sh: nosuch: not found" "sh: cd: /nope: no such file or directory" "c2o: init: ended with status 0, 0 orphans reaped, all pages back" "c2o: test: shell ok" "c2o: powering off"'
+APPEND="c2o.test=shell"
+eval run_case shell '"virt,gic-version=3"' 4 "$SHELL_LINES"
+eval run_case shell-1cpu '"virt,gic-version=3"' 1 "$SHELL_LINES"
+APPEND="c2o.test=fs-all"
+run_case fs-all-el2 "virt,gic-version=3,virtualization=on" 4 \
+  "c2o: test: fs-all ok" \
+  "c2o: powering off (psci smc)"
+CPU=max
+run_case fs-all-max "virt,gic-version=3" 2 \
+  "c2o: test: fs-all ok" \
+  "c2o: powering off"
+CPU=cortex-a76
 APPEND=""
+# The shell over the real serial line (UART interrupts).
+INPUT=$(printf 'echo "ua"rt" sh"ell\rls /bin\rexit 0\r')
+run_case uart-shell "virt,gic-version=3" 2 \
+  "uart shell" \
+  "exectest" \
+  "c2o: init: ended with status 0" \
+  "c2o: powering off"
+INPUT=""
 
 # A tiny machine: the allocator and its self-test must cope without a free
 # 4 MiB block.
-MEM=8M
+MEM=8M INPUT="$EXIT"
 run_case small-ram "virt,gic-version=3" 1 \
   "c2o: memory: 8 MiB RAM" \
   "c2o: pmm ok" \
@@ -306,7 +386,7 @@ run_case big-ram "virt,gic-version=3" 2 \
   "c2o: memory: added 3072 MiB above the boot map" \
   "c2o: pmm ok" \
   "c2o: powering off"
-MEM=512M
+MEM=512M INPUT=""
 
 rm -rf "$OUT"
 echo "boot tests: $cases cases, $fails failed"

@@ -10,7 +10,8 @@ static int recurse(int n) {
     return recurse(n + 1) + pad[0];
 }
 
-int main(long arg) {
+int main(int argc, char **argv) {
+    long arg = arg_num(argc, argv);
     print("c2o: user: fault: case ");
     print_num(arg);
     print("\n");

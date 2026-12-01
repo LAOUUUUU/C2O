@@ -1,5 +1,5 @@
-/* Native C2O program entry: x0 = the argument spawn passed, sp = the top of
- * a 16-byte-aligned stack. main's return value is the exit code; output
+/* Native C2O program entry: x0 = argc, x1 = argv (on the stack), sp just
+ * below argv, 16-byte aligned: main(argc, argv). main's return value is the exit code; output
  * still buffered (lib.c) is written first. */
 #include "c2o_abi.h"
 .section .text.start, "ax"

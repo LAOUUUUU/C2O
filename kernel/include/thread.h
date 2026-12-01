@@ -29,6 +29,7 @@ struct thread {
     void *arg;
     int exit_code;
     struct thread *joiner;
+    struct thread *wq_next;      /* in a waitq's list while blocked on it */
     uintptr_t stack_bottom, stack_top;
     struct process *proc;        /* the user process it runs, or 0 */
     char name[24];
@@ -57,6 +58,21 @@ int thread_join(struct thread *t, int *code);
 void thread_yield(void);
 void thread_sleep_ms(uint64_t ms);
 struct thread *thread_current(void);
+
+/* Wait queues (eventcounts, after Reed and Kanodia, "Synchronization with
+ * Eventcounts and Sequencers", CACM 1979): read the count, check your condition, and
+ * if it doesn't hold yet, wait for the count to move. A waker changes the
+ * condition first, then calls waitq_wake_all, which bumps the count and
+ * readies every waiter, so a wakeup between the check and the wait is
+ * never lost. Waiters re-check their condition after waking. */
+struct waitq {
+    volatile uint32_t seq;
+    struct thread *head;
+};
+#define WAITQ_INIT { 0, 0 }
+uint32_t waitq_seq(struct waitq *q);
+void waitq_wait(struct waitq *q, uint32_t seq);   /* returns at once if seq is stale */
+void waitq_wake_all(struct waitq *q);             /* any context, also interrupts */
 
 void sched_init(void);                       /* boot CPU, after vm_init */
 struct thread *sched_new_idle(unsigned cpu); /* for a CPU about to start */

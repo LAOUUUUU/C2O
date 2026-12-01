@@ -3,29 +3,104 @@
  * arguments in x0-x5; the result comes back in x0 (negative = error). */
 #ifndef C2O_ABI_H
 #define C2O_ABI_H
+#ifndef __ASSEMBLER__
+#include <stdint.h>
+#endif
 
 #define C2O_SVC_IMM 0xC2
 
-/* Call numbers (x8). */
+/* Call numbers (x8). Paths are (pointer, length) pairs: no NUL needed,
+ * none allowed inside, at most C2O_PATH_MAX - 1 bytes; relative paths
+ * start at the process's working directory. */
 #define SYS_EXIT      0   /* exit(code): never returns; the parent sees code & 0xff */
-#define SYS_WRITE     1   /* write(fd, buf, len): fd 1 and 2 are the console; bytes written */
+#define SYS_WRITE     1   /* write(fd, buf, len): bytes written */
 #define SYS_YIELD     2   /* yield(): 0 */
 #define SYS_SLEEP_MS  3   /* sleep_ms(ms): 0 */
 #define SYS_GETPID    4   /* getpid(): pid */
-#define SYS_SPAWN     5   /* spawn(name, name_len, arg): child pid; arg arrives in its x0 */
-#define SYS_WAIT      6   /* wait(pid, status_ptr or 0): pid */
+#define SYS_SPAWN     5   /* spawn(path, path_len, args, args_len): child pid */
+#define SYS_WAIT      6   /* wait(pid or -1, status_ptr or 0, flags): pid, or 0 (C2O_WNOHANG) */
 #define SYS_CLOCK_MS  7   /* clock_ms(): milliseconds since boot */
-#define SYS_COUNT     8
+#define SYS_OPEN      8   /* open(path, path_len, flags): fd */
+#define SYS_CLOSE     9   /* close(fd): 0 */
+#define SYS_READ      10  /* read(fd, buf, len): bytes read, 0 at the end */
+#define SYS_SEEK      11  /* seek(fd, offset, whence): the new offset */
+#define SYS_STAT      12  /* stat(path, path_len, struct c2o_stat *): 0 */
+#define SYS_FSTAT     13  /* fstat(fd, struct c2o_stat *): 0 */
+#define SYS_READDIR   14  /* readdir(fd, struct c2o_dirent *): 1, or 0 after the last */
+#define SYS_MKDIR     15  /* mkdir(path, path_len): 0 */
+#define SYS_UNLINK    16  /* unlink(path, path_len): a file or an empty directory; 0 */
+#define SYS_CHDIR     17  /* chdir(path, path_len): 0 */
+#define SYS_GETCWD    18  /* getcwd(buf, len): length without the NUL it writes */
+#define SYS_EXEC      19  /* exec(path, path_len, args, args_len): only returns on error */
+#define SYS_COUNT     20
+
+/* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
+ * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
+ * C2O_ARGC_MAX strings. args_len 0 means argv = { path }. The program
+ * starts with x0 = argc, x1 = argv (on its stack, NULL-terminated). */
+#define C2O_ARGS_MAX  1024
+#define C2O_ARGC_MAX  32
+
+#define C2O_WNOHANG   1   /* wait: return 0 instead of blocking */
+
+/* open flags */
+#define C2O_O_READ    0x01
+#define C2O_O_WRITE   0x02
+#define C2O_O_CREATE  0x04   /* make the file if it isn't there */
+#define C2O_O_EXCL    0x08   /* with CREATE: fail if it is there */
+#define C2O_O_TRUNC   0x10   /* with WRITE: cut a file to 0 bytes */
+#define C2O_O_APPEND  0x20   /* every write goes to the end */
+
+/* seek whence */
+#define C2O_SEEK_SET  0
+#define C2O_SEEK_CUR  1
+#define C2O_SEEK_END  2
+
+#define C2O_PATH_MAX  256    /* bytes with the NUL */
+#define C2O_NAME_MAX  63     /* bytes in one path component */
+#define C2O_FD_MAX    32     /* open files per process */
+#define C2O_IO_MAX    65536  /* bytes per read or write call; callers loop */
+
+/* File types */
+#define C2O_T_FILE 1
+#define C2O_T_DIR  2
+#define C2O_T_DEV  3
+
+#ifndef __ASSEMBLER__
+struct c2o_stat {
+    uint32_t type;          /* C2O_T_* */
+    uint32_t nlink;         /* 0 once unlinked (still open) */
+    uint64_t size;
+    uint64_t ino;           /* unique within its file system */
+};
+
+struct c2o_dirent {
+    uint32_t type;
+    uint32_t name_len;
+    uint64_t size;
+    char name[C2O_NAME_MAX + 1];   /* NUL-terminated */
+};
+#endif
 
 /* Errors (negative results). */
 #define C2O_ENOSYS  (-1)  /* no such call */
 #define C2O_EFAULT  (-2)  /* a pointer isn't mapped for this access in the process */
-#define C2O_EBADF   (-3)
+#define C2O_EBADF   (-3)  /* not an open fd, or not open for this */
 #define C2O_EINVAL  (-4)
-#define C2O_ENOENT  (-5)  /* no such program */
+#define C2O_ENOENT  (-5)  /* no such file or directory */
 #define C2O_ECHILD  (-6)  /* not a child, or already being waited for */
 #define C2O_ENOMEM  (-7)
 #define C2O_ENOEXEC (-8)  /* not a format or personality the kernel knows */
+#define C2O_ENOTDIR (-9)  /* a path component isn't a directory */
+#define C2O_EISDIR  (-10)
+#define C2O_EEXIST  (-11)
+#define C2O_ENOTEMPTY (-12)
+#define C2O_ENAMETOOLONG (-13)
+#define C2O_EMFILE  (-14) /* the process has C2O_FD_MAX files open */
+#define C2O_EBUSY   (-15) /* a mount point */
+#define C2O_E2BIG   (-16) /* arguments or program too big */
+#define C2O_ENOSPC  (-17) /* file too big, or no memory for its data */
+#define C2O_EROFS   (-18) /* the file system doesn't allow this */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */

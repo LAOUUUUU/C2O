@@ -13,26 +13,9 @@ static void (*console_putc)(char c);
 void console_set(void (*putc)(char c)) { console_putc = putc; }
 int console_ready(void) { return console_putc != 0; }
 
-/* Input queue: filled by the console's interrupt handler (on the CPU the
- * UART's SPI is routed to), read from any CPU; both sides take in_lock. */
-static struct spinlock in_lock = SPINLOCK_INIT("console-in", LOCK_RANK_CONSOLE_IN);
+/* Input goes to tty.c (console_input). */
 static struct spinlock out_lock = SPINLOCK_INIT("console-out", LOCK_RANK_CONSOLE_OUT);
-static char inbuf[256];
-static unsigned in_head, in_tail;
 static volatile int panicking = -1;   /* the CPU that panicked */
-
-void console_input(char c) {
-    uint64_t f = spin_lock_irqsave(&in_lock);
-    if (in_head - in_tail < sizeof inbuf) inbuf[in_head++ % sizeof inbuf] = c;
-    spin_unlock_irqrestore(&in_lock, f);
-}
-
-int console_trygetc(void) {
-    uint64_t f = spin_lock_irqsave(&in_lock);
-    int c = in_tail != in_head ? (unsigned char)inbuf[in_tail++ % sizeof inbuf] : -1;
-    spin_unlock_irqrestore(&in_lock, f);
-    return c;
-}
 
 #ifdef C2O_EARLY_UART
 /* Through the boot tables' device window (kmain runs with the MMU on). */
