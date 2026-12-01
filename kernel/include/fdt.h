@@ -1,0 +1,44 @@
+/* Flattened device tree (DTB) reader. Our own code, written from the
+ * Devicetree Specification (devicetree.org, v0.4), chapter 5. Every read is
+ * bounds-checked: a damaged blob gives errors, never a crash. */
+#ifndef C2O_FDT_H
+#define C2O_FDT_H
+#include <stddef.h>
+#include <stdint.h>
+
+struct fdt {
+    const uint8_t *blob;
+    uint32_t size;
+    uint32_t off_struct, size_struct;
+    uint32_t off_strings, size_strings;
+};
+
+/* totalsize from the header, or 0 if the magic is wrong. */
+uint32_t fdt_total_size(const void *blob);
+
+/* 0 on success, negative if the blob is not a usable DTB within max_len. */
+int fdt_open(struct fdt *f, const void *blob, size_t max_len);
+
+/* Node offsets are >= 0; -1 means not found. start = -1 searches from the
+ * beginning; otherwise the search continues after node start. */
+int fdt_find_compatible(const struct fdt *f, const char *compat, int start);
+
+/* "/", "/chosen", "/psci", "/memory" (a unit address after '@' may be left
+ * out of any path component). */
+int fdt_find_path(const struct fdt *f, const char *path);
+
+int fdt_parent(const struct fdt *f, int node);
+const char *fdt_node_name(const struct fdt *f, int node);
+
+/* Property value and length, or NULL. */
+const void *fdt_prop(const struct fdt *f, int node, const char *name, uint32_t *len);
+
+/* index-th (address, size) pair of "reg", using the parent's
+ * #address-cells / #size-cells. 0 on success. */
+int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *size);
+
+/* Does the node's "compatible" list contain compat? */
+int fdt_is_compatible(const struct fdt *f, int node, const char *compat);
+
+uint32_t fdt_be32(const void *p);
+#endif

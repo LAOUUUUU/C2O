@@ -1,0 +1,65 @@
+# C2O build. Runs on the minipc (tools/box.sh), not on the Mac.
+CC      := clang
+CXX     := clang++
+LD      := ld.lld
+OBJCOPY := llvm-objcopy
+HOSTCC  := clang
+
+TARGET  := --target=aarch64-none-elf
+KFLAGS  := $(TARGET) -ffreestanding -fno-builtin -nostdlib -mgeneral-regs-only \
+           -mstrict-align -fno-stack-protector -fno-pic -mcmodel=small \
+           -O2 -g -Wall -Wextra -Werror -Ikernel/include
+CFLAGS_K   := $(KFLAGS) -std=c11
+CXXFLAGS_K := $(KFLAGS) -std=c++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+              -fno-use-cxa-atexit
+HOSTFLAGS  := -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-format-security -fsanitize=address,undefined \
+              -Ikernel/include -Itests/host
+
+B := build
+
+KSRC_S   := $(wildcard kernel/arch/arm64/*.S)
+KSRC_C   := $(wildcard kernel/core/*.c kernel/lib/*.c)
+KSRC_CXX := $(wildcard kernel/drivers/*.cpp)
+KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
+
+HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt
+
+.PHONY: all test test-host test-boot clean
+all: $(B)/c2o.img
+
+$(B)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) $(KFLAGS) -c $< -o $@
+$(B)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_K) -c $< -o $@
+$(B)/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS_K) -c $< -o $@
+
+$(B)/c2o.elf: $(KOBJ) kernel/arch/arm64/linker.ld
+	$(LD) -T kernel/arch/arm64/linker.ld -nostdlib -o $@ $(KOBJ)
+$(B)/c2o.img: $(B)/c2o.elf
+	$(OBJCOPY) -O binary $< $@
+	python3 tools/check_image.py $@ $<
+
+$(B)/host/test_kfmt: tests/host/test_kfmt.c kernel/core/kfmt.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+$(B)/host/test_fdt: tests/host/test_fdt.c kernel/core/fdt.c $(B)/host/virt.dtb
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) -DVIRT_DTB='"$(B)/host/virt.dtb"' tests/host/test_fdt.c kernel/core/fdt.c -o $@
+$(B)/host/virt.dtb:
+	@mkdir -p $(dir $@)
+	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic >/dev/null
+
+test-host: $(HOST_TESTS)
+	@for t in $(HOST_TESTS); do $$t || exit 1; done
+
+test-boot: $(B)/c2o.img
+	sh tests/boot/run.sh $(B)/c2o.img
+
+test: test-host test-boot
+
+clean:
+	rm -rf $(B)

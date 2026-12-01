@@ -1,0 +1,248 @@
+/* Flattened device tree reader. Our own code, written from the
+ * Devicetree Specification v0.4, chapter 5 (header, structure block tokens,
+ * strings block). See fdt.h. */
+#include "fdt.h"
+
+#define FDT_MAGIC      0xd00dfeedu
+#define FDT_BEGIN_NODE 1u
+#define FDT_END_NODE   2u
+#define FDT_PROP       3u
+#define FDT_NOP        4u
+#define FDT_END        9u
+#define MAX_DEPTH      32
+
+uint32_t fdt_be32(const void *p) {
+    const uint8_t *b = p;
+    return (uint32_t)b[0] << 24 | (uint32_t)b[1] << 16 | (uint32_t)b[2] << 8 | b[3];
+}
+
+static int str_eq(const char *a, const char *b) {
+    while (*a && *a == *b) { a++; b++; }
+    return *a == *b;
+}
+
+/* Length of a NUL-terminated string starting at p, which must end before
+ * limit; -1 if there is no NUL in range. */
+static long bounded_len(const uint8_t *p, const uint8_t *limit) {
+    for (const uint8_t *q = p; q < limit; q++)
+        if (!*q) return q - p;
+    return -1;
+}
+
+uint32_t fdt_total_size(const void *blob) {
+    if (fdt_be32(blob) != FDT_MAGIC) return 0;
+    return fdt_be32((const uint8_t *)blob + 4);
+}
+
+int fdt_open(struct fdt *f, const void *blob, size_t max_len) {
+    const uint8_t *b = blob;
+    if (max_len < 40 || fdt_be32(b) != FDT_MAGIC) return -1;
+    uint32_t total = fdt_be32(b + 4);
+    if (total < 40 || total > max_len) return -2;
+    uint32_t version = fdt_be32(b + 20), last_comp = fdt_be32(b + 24);
+    if (version < 16 || last_comp > 17) return -3;
+    uint64_t os = fdt_be32(b + 8), ostr = fdt_be32(b + 12);
+    uint64_t sstr = fdt_be32(b + 32), ss = fdt_be32(b + 36);
+    if (os % 4 || os + ss > total || ostr + sstr > total) return -4;
+    f->blob = b;
+    f->size = total;
+    f->off_struct = (uint32_t)os;
+    f->size_struct = (uint32_t)ss;
+    f->off_strings = (uint32_t)ostr;
+    f->size_strings = (uint32_t)sstr;
+    return 0;
+}
+
+static const uint8_t *sb(const struct fdt *f) { return f->blob + f->off_struct; }
+
+static int rd32(const struct fdt *f, uint32_t pos, uint32_t *v) {
+    if ((uint64_t)pos + 4 > f->size_struct) return -1;
+    *v = fdt_be32(sb(f) + pos);
+    return 0;
+}
+
+/* Read the token at *pos and move *pos to the next one. */
+static int step(const struct fdt *f, uint32_t *pos, uint32_t *tok) {
+    if (rd32(f, *pos, tok)) return -1;
+    uint64_t next = (uint64_t)*pos + 4;
+    switch (*tok) {
+    case FDT_BEGIN_NODE: {
+        long n = bounded_len(sb(f) + next, sb(f) + f->size_struct);
+        if (n < 0) return -1;
+        next += ((uint64_t)n + 1 + 3) & ~3ull;
+        break;
+    }
+    case FDT_PROP: {
+        uint32_t len;
+        if (rd32(f, *pos + 4, &len)) return -1;
+        next += 8 + (((uint64_t)len + 3) & ~3ull);
+        break;
+    }
+    case FDT_END_NODE: case FDT_NOP: break;
+    case FDT_END: return 0;
+    default: return -1;
+    }
+    if (next > f->size_struct) return -1;
+    *pos = (uint32_t)next;
+    return 0;
+}
+
+static int is_node(const struct fdt *f, int node) {
+    uint32_t tok;
+    return node >= 0 && !rd32(f, (uint32_t)node, &tok) && tok == FDT_BEGIN_NODE;
+}
+
+const char *fdt_node_name(const struct fdt *f, int node) {
+    if (!is_node(f, node)) return 0;
+    const char *name = (const char *)sb(f) + node + 4;
+    if (bounded_len((const uint8_t *)name, sb(f) + f->size_struct) < 0) return 0;
+    return name;
+}
+
+const void *fdt_prop(const struct fdt *f, int node, const char *name, uint32_t *len) {
+    if (!is_node(f, node)) return 0;
+    uint32_t pos = (uint32_t)node, tok;
+    if (step(f, &pos, &tok)) return 0;
+    for (uint32_t guard = 0; guard < f->size_struct; guard++) {
+        uint32_t at = pos;
+        if (step(f, &pos, &tok)) return 0;
+        if (tok == FDT_NOP) continue;
+        if (tok != FDT_PROP) return 0;   /* properties come before children */
+        uint32_t plen, nameoff;
+        rd32(f, at + 4, &plen);
+        rd32(f, at + 8, &nameoff);
+        if (nameoff >= f->size_strings) return 0;
+        const uint8_t *strs = f->blob + f->off_strings;
+        if (bounded_len(strs + nameoff, strs + f->size_strings) < 0) return 0;
+        if (str_eq((const char *)strs + nameoff, name)) {
+            if (len) *len = plen;
+            return sb(f) + at + 12;
+        }
+    }
+    return 0;
+}
+
+int fdt_is_compatible(const struct fdt *f, int node, const char *compat) {
+    uint32_t len;
+    const char *list = fdt_prop(f, node, "compatible", &len);
+    if (!list) return 0;
+    uint32_t i = 0;
+    while (i < len) {
+        long n = bounded_len((const uint8_t *)list + i, (const uint8_t *)list + len);
+        if (n < 0) return 0;
+        if (str_eq(list + i, compat)) return 1;
+        i += (uint32_t)n + 1;
+    }
+    return 0;
+}
+
+int fdt_find_compatible(const struct fdt *f, const char *compat, int start) {
+    uint32_t pos = 0, tok;
+    for (uint32_t guard = 0; guard < f->size_struct; guard++) {
+        uint32_t at = pos;
+        if (step(f, &pos, &tok) || tok == FDT_END) return -1;
+        if (tok == FDT_BEGIN_NODE && (int)at > start && fdt_is_compatible(f, (int)at, compat))
+            return (int)at;
+    }
+    return -1;
+}
+
+int fdt_parent(const struct fdt *f, int node) {
+    int stack[MAX_DEPTH];
+    int depth = 0;
+    uint32_t pos = 0, tok;
+    for (uint32_t guard = 0; guard < f->size_struct; guard++) {
+        uint32_t at = pos;
+        if (step(f, &pos, &tok) || tok == FDT_END) return -1;
+        if (tok == FDT_BEGIN_NODE) {
+            if ((int)at == node) return depth ? stack[depth - 1] : -1;
+            if (depth == MAX_DEPTH) return -1;
+            stack[depth++] = (int)at;
+        } else if (tok == FDT_END_NODE) {
+            if (!depth) return -1;
+            depth--;
+        }
+    }
+    return -1;
+}
+
+/* Does node name "memory@40000000" match path component "memory" (len n)? */
+static int name_matches(const char *name, const char *comp, long n) {
+    int comp_has_unit = 0;
+    long i = 0;
+    for (; i < n; i++) {
+        if (name[i] != comp[i]) return 0;
+        if (comp[i] == '@') comp_has_unit = 1;
+    }
+    return name[i] == '\0' || (name[i] == '@' && !comp_has_unit);
+}
+
+static int find_child(const struct fdt *f, int node, const char *comp, long n) {
+    uint32_t pos = (uint32_t)node, tok;
+    int depth = 0;
+    if (step(f, &pos, &tok)) return -1;
+    for (uint32_t guard = 0; guard < f->size_struct; guard++) {
+        uint32_t at = pos;
+        if (step(f, &pos, &tok) || tok == FDT_END) return -1;
+        if (tok == FDT_BEGIN_NODE) {
+            if (depth == 0) {
+                const char *name = fdt_node_name(f, (int)at);
+                if (name && name_matches(name, comp, n)) return (int)at;
+            }
+            depth++;
+        } else if (tok == FDT_END_NODE) {
+            if (depth == 0) return -1;
+            depth--;
+        }
+    }
+    return -1;
+}
+
+int fdt_find_path(const struct fdt *f, const char *path) {
+    uint32_t pos = 0, tok;
+    int node = -1;
+    for (uint32_t guard = 0; guard < f->size_struct && node < 0; guard++) {
+        uint32_t at = pos;
+        if (step(f, &pos, &tok) || tok == FDT_END) return -1;
+        if (tok == FDT_BEGIN_NODE) node = (int)at;
+        else if (tok != FDT_NOP) return -1;
+    }
+    if (node < 0 || path[0] != '/') return -1;
+    const char *p = path + 1;
+    while (*p) {
+        long n = 0;
+        while (p[n] && p[n] != '/') n++;
+        if (n) {
+            node = find_child(f, node, p, n);
+            if (node < 0) return -1;
+        }
+        p += n;
+        if (*p == '/') p++;
+    }
+    return node;
+}
+
+static uint32_t cells(const struct fdt *f, int node, const char *name, uint32_t dflt) {
+    uint32_t len;
+    const uint8_t *v = fdt_prop(f, node, name, &len);
+    return v && len == 4 ? fdt_be32(v) : dflt;
+}
+
+int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *size) {
+    int parent = fdt_parent(f, node);
+    if (parent < 0 || index < 0) return -1;
+    uint32_t ac = cells(f, parent, "#address-cells", 2);
+    uint32_t sc = cells(f, parent, "#size-cells", 1);
+    if (ac < 1 || ac > 2 || sc > 2) return -1;
+    uint32_t len;
+    const uint8_t *reg = fdt_prop(f, node, "reg", &len);
+    uint64_t entry = (uint64_t)(ac + sc) * 4;
+    if (!reg || ((uint64_t)index + 1) * entry > len) return -1;
+    const uint8_t *e = reg + (uint64_t)index * entry;
+    uint64_t a = 0, s = 0;
+    for (uint32_t i = 0; i < ac; i++) a = a << 32 | fdt_be32(e + 4 * i);
+    for (uint32_t i = 0; i < sc; i++) s = s << 32 | fdt_be32(e + 4 * (ac + i));
+    *addr = a;
+    *size = s;
+    return 0;
+}

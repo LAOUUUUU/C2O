@@ -1,0 +1,106 @@
+/* Host tests for the DTB reader, against QEMU virt's own DTB (dumped with
+ * -machine dumpdtb) plus damaged copies of it. */
+#include "check.h"
+#include <stdint.h>
+#include <stdlib.h>
+#include "fdt.h"
+
+static uint8_t *load(const char *path, size_t *len) {
+    FILE *fp = fopen(path, "rb");
+    if (!fp) { perror(path); exit(2); }
+    static uint8_t data[1 << 20];
+    *len = fread(data, 1, sizeof data, fp);
+    fclose(fp);
+    return data;
+}
+
+static void put_be32(uint8_t *p, uint32_t v) {
+    p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v;
+}
+
+int main(void) {
+    size_t len;
+    uint8_t *dtb = load(VIRT_DTB, &len);
+    struct fdt f;
+    uint64_t addr, size;
+
+    CHECK(fdt_total_size(dtb) == len);
+    CHECK(fdt_open(&f, dtb, len) == 0);
+
+    /* UART */
+    int uart = fdt_find_compatible(&f, "arm,pl011", -1);
+    CHECK(uart >= 0);
+    CHECK(fdt_reg(&f, uart, 0, &addr, &size) == 0);
+    CHECK(addr == 0x9000000 && size == 0x1000);
+    CHECK(fdt_reg(&f, uart, 1, &addr, &size) != 0);
+
+    /* Memory: /memory matches memory@40000000 */
+    int mem = fdt_find_path(&f, "/memory");
+    CHECK(mem >= 0);
+    CHECK(fdt_reg(&f, mem, 0, &addr, &size) == 0);
+    CHECK(addr == 0x40000000 && size == 512u * 1024 * 1024);
+
+    /* PSCI method */
+    int psci = fdt_find_path(&f, "/psci");
+    CHECK(psci >= 0);
+    uint32_t plen;
+    const char *method = fdt_prop(&f, psci, "method", &plen);
+    CHECK(method && plen == 4);
+    if (method) CHECK_STR(method, "hvc");
+    CHECK(fdt_find_path(&f, "/chosen") >= 0);
+    CHECK(fdt_find_path(&f, "/") == 0);
+    CHECK(fdt_find_path(&f, "/no-such-node") < 0);
+
+    /* Four CPUs, all children of /cpus */
+    int cpus = fdt_find_path(&f, "/cpus");
+    int count = 0;
+    for (int n = fdt_find_compatible(&f, "arm,cortex-a76", -1); n >= 0;
+         n = fdt_find_compatible(&f, "arm,cortex-a76", n)) {
+        count++;
+        CHECK(fdt_parent(&f, n) == cpus);
+    }
+    CHECK(count == 4);
+
+    /* GICv3: distributor, then redistributor */
+    int gic = fdt_find_compatible(&f, "arm,gic-v3", -1);
+    CHECK(gic >= 0);
+    CHECK(fdt_reg(&f, gic, 0, &addr, &size) == 0 && addr == 0x8000000);
+    CHECK(fdt_reg(&f, gic, 1, &addr, &size) == 0 && addr == 0x80a0000);
+    CHECK(fdt_is_compatible(&f, gic, "arm,gic-v3"));
+    CHECK(!fdt_is_compatible(&f, gic, "arm,gic"));   /* whole entries only */
+    CHECK(fdt_prop(&f, gic, "no-such-prop", &plen) == NULL);
+    CHECK_STR(fdt_node_name(&f, uart), "pl011@9000000");
+    CHECK(fdt_parent(&f, 0) == -1);
+
+    /* Damaged headers are refused. */
+    static uint8_t bad[1 << 20];
+    memcpy(bad, dtb, len);
+    bad[0] ^= 0xff;
+    CHECK(fdt_total_size(bad) == 0);
+    CHECK(fdt_open(&f, bad, len) < 0);
+    CHECK(fdt_open(&f, dtb, len - 1) < 0);           /* totalsize > buffer */
+    memcpy(bad, dtb, len);
+    put_be32(bad + 8, (uint32_t)len);                /* struct block past end */
+    CHECK(fdt_open(&f, bad, len) < 0);
+    memcpy(bad, dtb, len);
+    put_be32(bad + 20, 3);                           /* version too old */
+    CHECK(fdt_open(&f, bad, len) < 0);
+    CHECK(fdt_open(&f, dtb, 20) < 0);                /* shorter than a header */
+
+    /* Random damage inside the blocks must never crash (ASan watches). */
+    srand(1);
+    for (int round = 0; round < 3000; round++) {
+        memcpy(bad, dtb, len);
+        for (int k = 0; k < 8; k++) bad[40 + rand() % (len - 40)] = (uint8_t)rand();
+        if (fdt_open(&f, bad, len) != 0) continue;
+        for (int n = fdt_find_compatible(&f, "arm,pl011", -1), guard = 0; n >= 0 && guard < 64;
+             n = fdt_find_compatible(&f, "arm,pl011", n), guard++) {
+            fdt_reg(&f, n, 0, &addr, &size);
+            fdt_parent(&f, n);
+            fdt_node_name(&f, n);
+        }
+        fdt_find_path(&f, "/psci");
+        fdt_find_path(&f, "/cpus/cpu@1");
+    }
+    CHECK_DONE("fdt");
+}
