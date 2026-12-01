@@ -1,6 +1,6 @@
 # Research: the Mac track (roadmap phase 3)
 **Date:** 2026-12-01
-**Status:** Complete, waiting for Lao's approval
+**Status:** Approved by Lao (2026-12-01); the open questions below are still open, and the recommended answer stands until Lao says otherwise
 **Researcher:** Claude Code (session `mac`, Opus; web research by Haiku agents; reviewed by Sonnet, effort high, and its findings fixed)
 
 ## Question
@@ -813,11 +813,11 @@ symlinks), damaged plists/dmg/xar fuzzed under ASan, never a script run.
     processes (a deliberate, narrow W^X exception), and when?
 
 ## Next steps
-- [ ] Lao approves or changes this plan and answers the open questions.
+- [x] Lao approves the plan (2026-12-01). Open questions still to answer.
 - [ ] Coordinator: assign the Darwin gate in the registry; schedule K-a to
       K-e with the Windows track's needs; add the module-API needs of
       recommendation 9 to K7's export table discussion.
-- [ ] Add section 12 to `docs/CLEANROOM.md` once approved.
+- [x] Section 12 added to `docs/CLEANROOM.md` (2026-12-01).
 - [ ] After K7 part 2: M1 with `/tdd-cycle`, starting from a failing
       `test_macho` and the `mac-hello` boot case; Opus for the loader
       (rule 8), Sonnet for fixtures and docs.
