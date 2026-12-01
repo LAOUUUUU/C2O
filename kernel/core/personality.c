@@ -21,8 +21,17 @@ static int same_name(const char *a, const char *b) {
     return *a == *b;
 }
 
+/* K8: hooks of the version this kernel speaks, a known return convention,
+ * and a way to map errors if it reports them through the carry flag. */
+static int ops_ok(const struct pers_ops *o) {
+    if (!o) return 1;
+    if (o->version != PERS_OPS_VERSION || o->reserved || (o->flags & ~(uint32_t)PERS_TPIDRRO_CPU)) return 0;
+    if (o->ret != PERS_RET_NATIVE && o->ret != PERS_RET_CARRY) return 0;
+    return o->ret != PERS_RET_CARRY || o->map_error;
+}
+
 int personality_register(const struct personality *p) {
-    if (!p || !p->name || !p->name[0] || !p->dispatch || p->nr_reg > 30) return -1;
+    if (!p || !p->name || !p->name[0] || !p->dispatch || p->nr_reg > 30 || !ops_ok(p->ops)) return -1;
     registry_lock();
     int r = count == PERSONALITY_MAX ? -1 : 0;
     for (int i = 0; i < count && !r; i++)
