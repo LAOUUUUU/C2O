@@ -71,6 +71,9 @@ describe("routing", () => {
 		["/assets/style.css", "text/css"],
 		["/assets/og.png", "image/png"],
 		["/assets/apple-touch-icon.png", "image/png"],
+		["/assets/site.js", "javascript"],
+		["/assets/search.mjs", "javascript"],
+		["/search.json", "application/json"],
 	])("serves %s", async (path, type) => {
 		const res = await server.fetch(path);
 		expect(res.status).toBe(200);

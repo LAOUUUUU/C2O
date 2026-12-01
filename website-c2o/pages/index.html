@@ -1,63 +1,98 @@
 <!--
 title: C2O: an operating system written from scratch
-description: A small operating system in C and C++ for ARM64 and Apple Silicon Macs. Today its kernel boots; Windows, Mac and Linux support are planned as packs.
+description: A small operating system in C and C++ for ARM64 and Apple Silicon Macs. The kernel boots and runs processes; Windows, Mac and Linux support come as packs.
 -->
 <div class="wrap hero">
-<div>
+<p class="eyebrow">ARM64 &middot; C and C++ &middot; written from scratch</p>
 <h1>A small system from scratch. Everything else on demand.</h1>
-<p class="lead">C2O is an operating system written in C and C++ for ARM64 and Apple Silicon Macs. The plan: a tiny base, and a Hub that adds Windows, Mac and Linux support only when you need it.</p>
-<p><strong>Today the kernel boots and prints <code>Hello from C2O</code>.</strong> It runs no apps yet, and there is nothing to download.</p>
+<p class="lead">C2O is an operating system for ARM64 and Apple Silicon Macs. The base stays tiny; a Hub is meant to add Windows, Mac and Linux support only when you need it.</p>
+<p class="measure">Today the kernel boots on every core, protects memory and runs programs in user mode. It runs no apps yet, and there is nothing to download.</p>
 <div class="actions">
-<a class="button" href="https://github.com/LAOUUUUU/C2O">View the code on GitHub</a>
-<a class="button plain" href="/compatibility">What runs today</a>
+<a class="button" href="/docs/">Read the docs</a>
+<a class="button plain" href="https://github.com/LAOUUUUU/C2O">Source on GitHub</a>
 </div>
-</div>
-<img class="hero-mark" src="/assets/logo.svg" alt="C2O logo: two overlapping hexagons with a white C" width="360" height="360">
 </div>
 
-<div class="wrap">
-<pre class="boot"><code>Hello from C2O</code></pre>
+<figure class="wrap term">
+<div class="term-frame">
+<p class="term-cmd">$ <span>qemu-system-aarch64</span> -machine virt,gic-version=3,virtualization=on -cpu cortex-a76 -smp 4 -m 512M -nographic -kernel c2o.img</p>
+<pre class="no-copy"><code><span class="ln">c2o: console pl011 at 0x0000000009000000 (from the device tree)</span><span class="ln">c2o: gicv3: distributor 0x0000000008000000, 288 interrupt lines</span><span class="ln">c2o: gicv3: cpu 0 redistributor 0x00000000080a0000</span><span class="ln">c2o: timer: virtual timer INTID 27, counter 62500000 Hz, 100 Hz tick</span><span class="ln hi">Hello from C2O</span><span class="ln">c2o: entered at EL2, running at EL1</span><span class="ln">c2o: cpu id midr 0x414fd0b1 mpidr 0x80000000</span><span class="ln">c2o: kernel at 0xffff000040200000, device tree at 0x0000000048000000, 1048576 bytes</span><span class="ln">c2o: memory: 512 MiB RAM, 510 MiB free; kernel 608 KiB, page metadata 128 KiB</span><span class="ln ok">c2o: pmm ok</span><span class="ln ok">c2o: mmu: kernel tables on (text RX, rodata R, data RW, RAM linear map, null guard)</span><span class="ln">c2o: c++ constructors ran, 3 drivers registered</span><span class="ln">c2o: psci 1.1 (smc)</span><span class="ln">c2o: timer: 31 ticks in 305 ms (31 interrupts)</span><span class="ln ok">c2o: timer ok</span><span class="ln ok">c2o: sched: on (20 ms slices)</span><span class="ln">c2o: smp: cpu 1 up (mpidr 0x1)</span><span class="ln">c2o: smp: cpu 2 up (mpidr 0x2)</span><span class="ln">c2o: smp: cpu 3 up (mpidr 0x3)</span><span class="ln ok">c2o: smp: 4 cpus online</span><span class="ln">c2o: proc: formats elf; personalities c2o (svc #0xc2), test (svc #0x7e)</span><span class="ln">c2o: powering off (psci smc)</span></code></pre>
 </div>
+<figcaption><b>Fig. 1.</b> The kernel booting, unedited. QEMU 11.1 on an M3 Mac, 4 emulated Cortex-A76 cores, 2026-12-01. It finds its hardware in the device tree, drops from EL2 to EL1, turns on the MMU, starts the other three cores and powers off.</figcaption>
+</figure>
 
 <section class="band">
 <div class="wrap">
-<h2>Tiny base, plus the Hub</h2>
-<p class="measure">Nothing foreign is built in. Both halves below are the design; neither is finished.</p>
-<div class="blocks">
-<div class="block base">
-<h3>The base <span>(being built)</span></h3>
-<p>A kernel in C with drivers in C++, native C2O programs (ELF), a window server and core apps. So far only the first kernel milestone exists.</p>
-</div>
-<div class="block hub">
-<h3>The Hub <span>(planned)</span></h3>
-<p>An app that installs signed support packs from getc2o.com: Windows, Mac and Linux support, an x86-64 translator, drivers and file formats. <a href="/hub">How packs work</a></p>
-</div>
-</div>
+<dl class="stats">
+<div><dt>Kernel milestones done</dt><dd>5<span>/7</span></dd></div>
+<div><dt>Boot test cases (K5)</dt><dd>39</dd></div>
+<div><dt>Mutation checks caught (K5)</dt><dd>34<span>/36</span></dd></div>
+<div><dt>Apps it runs today</dt><dd>0</dd></div>
+</dl>
 </div>
 </section>
 
 <section class="band">
 <div class="wrap">
+<div class="band-head">
+<h2>Kernel milestones</h2>
+<p>Each one has to run something real and testable before the next starts. Every done milestone has a page in the docs.</p>
+</div>
+<ol class="milestones">
+<li><a href="/docs/modules/boot"><span class="ms-id">K1</span><span class="ms-name">Boot</span><span class="ms-what">EL2 to EL1, device tree, serial console, C++ drivers, power-off</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
+<li><a href="/docs/modules/interrupts"><span class="ms-id">K2</span><span class="ms-name">Interrupts</span><span class="ms-what">Fault reports, GICv3, 100 Hz timer, serial input</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
+<li><a href="/docs/modules/memory"><span class="ms-id">K3</span><span class="ms-name">Memory</span><span class="ms-what">Page allocator, MMU on, W^X, null and stack guards</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
+<li><a href="/docs/modules/smp"><span class="ms-id">K4</span><span class="ms-name">Threads and SMP</span><span class="ms-what">Preemptive scheduler, spinlocks, every CPU core</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
+<li><a href="/docs/modules/processes"><span class="ms-id">K5</span><span class="ms-name">Processes</span><span class="ms-what">User mode, system calls, personalities, ELF loader</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
+<li class="planned"><a href="/roadmap#phase-2"><span class="ms-id">K6</span><span class="ms-name">Files and a shell</span><span class="ms-what">File system, RAM disk, console input, <code>/bin/sh</code></span><span class="ms-state"><span class="tag now">In progress</span></span></a></li>
+<li class="planned"><a href="/hub"><span class="ms-id">K7</span><span class="ms-name">Modules and packs</span><span class="ms-what">Loadable modules, signed packs, the <code>hub</code> command</span><span class="ms-state"><span class="tag">Planned</span></span></a></li>
+</ol>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<div class="band-head">
+<h2>Tiny base, plus the Hub</h2>
+<p>Nothing foreign is built in. Each program gets a personality from its first system call, so other systems' programs can come later as packs.</p>
+</div>
+<figure>
+<div class="stack-layers">
+<div class="layer planned"><p class="layer-name">Hub packs <small>planned: K7, phases 3-9</small></p><ul><li>Windows Support</li><li>Mac Support</li><li>Linux Support</li><li>x86-64 translator</li><li>Drivers</li><li>File formats</li></ul></div>
+<div class="layer partial"><p class="layer-name">Personalities <small>native done in K5</small></p><ul><li class="on">C2O native, <code>svc #0xC2</code></li><li>Darwin</li><li>NT</li><li>Linux</li></ul></div>
+<div class="layer"><p class="layer-name">Kernel, in C <small>K1-K5 done</small></p><ul><li class="on">Boot</li><li class="on">Traps and interrupts</li><li class="on">Pages and MMU</li><li class="on">Threads, all cores</li><li class="on">Processes and ELF</li><li>Files (K6)</li></ul></div>
+<div class="layer"><p class="layer-name">Drivers, in C++ <small>found in the device tree</small></p><ul><li class="on">PL011 serial</li><li class="on">GICv3</li><li class="on">Arm timer</li></ul></div>
+<div class="layer partial"><p class="layer-name">Machines</p><ul><li class="on">QEMU virt</li><li class="on">M3 Mac, Apple's hypervisor</li><li>M1, M2 bare metal</li></ul></div>
+</div>
+<figcaption><b>Fig. 2.</b> The layers, top to bottom. Bright items run today; the rest are planned. <a href="/hub">How packs are meant to work</a>.</figcaption>
+</figure>
+</div>
+</section>
+
+<section class="band">
+<div class="wrap">
+<div class="band-head">
 <h2>Today and later</h2>
+<p>An honest list. <a href="/compatibility">What runs on which machine</a>.</p>
+</div>
 <div class="columns">
 <div>
 <h3><span class="tag works">Works today</span></h3>
 <ul class="plain-list">
-<li>Boots on QEMU's <code>virt</code> machine, emulated</li>
-<li>Boots on Apple's hypervisor on an M3 Mac (checked by hand)</li>
-<li>Drops from exception level 2 to level 1</li>
-<li>Finds its serial port and memory in the device tree</li>
-<li>Prints <code>Hello from C2O</code> and powers off</li>
+<li>Boots on QEMU's <code>virt</code> machine and on Apple's hypervisor on an M3 Mac</li>
+<li>Fault reports, interrupts, a 100 Hz timer and serial input</li>
+<li>Memory protection: the MMU, write-or-execute pages, guard pages</li>
+<li>Threads on up to 8 cores with a preemptive scheduler</li>
+<li>Test programs in user mode, each in its own address space</li>
 </ul>
-<p>On the development branch and still being checked (milestone K2): fault reports, interrupts, a timer and serial input.</p>
 </div>
 <div>
 <h3><span class="tag">Planned</span></h3>
 <ul class="plain-list">
-<li>Memory protection, threads on every core</li>
-<li>Programs, a file system and a shell</li>
-<li>The Hub and signed support packs</li>
+<li>A file system and a shell (K6, in progress)</li>
+<li>The Hub and signed support packs (K7)</li>
 <li>Mac <code>.app</code> and Windows <code>.exe</code> support, then Linux</li>
+<li>Graphics, then a desktop: C2O is meant to boot to a GUI</li>
 <li>Bare-metal Apple Silicon, starting with M1 and M2</li>
 </ul>
 </div>

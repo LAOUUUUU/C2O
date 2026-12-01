@@ -26,8 +26,8 @@ describe("built pages", () => {
 	it("has the pages of the brief and one per file in docs/", () => {
 		for (const route of ["/", "/hub", "/download", "/compatibility", "/roadmap", "/docs/", "/404"])
 			expect(routes.has(route), route).toBe(true);
-		const generated = Object.keys(pages).filter((f) => f.startsWith("docs/"));
-		expect(generated.length).toBe(docFiles.length);
+		// One page per document is checked in docs.test.mjs.
+		expect(Object.keys(pages).filter((f) => f.startsWith("docs/")).length).toBeGreaterThanOrEqual(docFiles.length);
 		expect(pages["docs/roadmap.html"]).toContain("Personalities");
 		expect(pages["docs/index.html"]).toContain('href="/docs/state"');
 	});
@@ -74,9 +74,14 @@ describe("built pages", () => {
 		expect(broken).toEqual([]);
 	});
 
-	it("loads nothing from other sites and runs no script", () => {
+	it("loads nothing from other sites and runs only the site's own script file", () => {
 		for (const [file, html] of Object.entries(pages)) {
-			expect(html, file).not.toMatch(/<(script|iframe|style)[ >]/);
+			// Exactly one script: same origin, a file (no inline code), so the CSP needs no hashes.
+			expect([...html.matchAll(/<script\b[^>]*>[^<]*<\/script>/g)].map((m) => m[0]), file).toEqual([
+				'<script src="/assets/site.js"></script>',
+			]);
+			expect(html.match(/<script\b/g), file).toHaveLength(1);
+			expect(html, file).not.toMatch(/<(iframe|style)[ >]/);
 			expect(html, file).not.toMatch(/ (style|on[a-z]+)="/);
 			expect(html, file).not.toMatch(/src="https?:/);
 			for (const [, url] of html.matchAll(/<link [^>]*href="(https?:[^"]*)"/g))
@@ -123,10 +128,10 @@ describe("rebuilding", () => {
 
 	it("links ./other.md to its page", () => {
 		const [source, target] = [scratch(), scratch()];
-		writeFileSync(join(source, "state.md"), "# State\n");
-		writeFileSync(join(source, "TABLEOFCONTENTS.md"), "# Docs\n\n[s](./state.md#x)\n");
+		writeFileSync(join(source, "roadmap.md"), "# Roadmap\n\n## X\n");
+		writeFileSync(join(source, "state.md"), "# State\n\n[r](./roadmap.md#x)\n");
 		build({ out: target, docs: source });
-		expect(readFileSync(join(target, "docs/index.html"), "utf8")).toContain('href="/docs/state#x"');
+		expect(readFileSync(join(target, "docs/state.html"), "utf8")).toContain('href="/docs/roadmap#x"');
 		for (const dir of [source, target]) rmSync(dir, { recursive: true, force: true });
 	});
 
@@ -173,8 +178,17 @@ describe("the look", () => {
 	});
 
 	it("stays flat and square, with system fonts", () => {
-		expect(css).not.toMatch(/gradient|blur|box-shadow|text-shadow|backdrop|filter:|@import|@font-face|url\(/i);
+		expect(css).not.toMatch(/gradient|blur|box-shadow|text-shadow|backdrop-filter|filter:|@import|@font-face|url\(/i);
 		expect(css).not.toMatch(/border-radius/);
+	});
+
+	it("lets pages run and fetch only from their own origin", () => {
+		const source = readFileSync(join(root, "src/http.ts"), "utf8");
+		const csp = one(source, /"content-security-policy":\s*"([^"]+)"/);
+		expect(csp).toContain("default-src 'none'");
+		expect(csp).toContain("script-src 'self';");
+		expect(csp).toContain("connect-src 'self';");
+		expect(csp).not.toMatch(/unsafe|\*|https?:/);
 	});
 
 	it("sends the same security headers for assets as the Worker does", () => {

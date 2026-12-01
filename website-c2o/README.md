@@ -21,20 +21,50 @@ Nothing connects to your Cloudflare account.
 | `npm run typecheck` | generate types and type-check |
 
 Needs Node 22.12 or newer. Only development dependencies: wrangler, vitest,
-`@cloudflare/vitest-plugin` and TypeScript.
+`@cloudflare/vitest-plugin` and TypeScript. The pages use no framework and no
+runtime packages.
 
 ## Layout
 | Path | What |
 |---|---|
 | `src/` | the Worker: `/dl/*`, `/api/*`, `/download` |
 | `pages/` | page contents; each starts with a title and description comment |
-| `scripts/build.mjs` | layout, docs pages from `../docs/*.md`, sitemap |
+| `scripts/build.mjs` | layout, docs pages from `../docs/**/*.md`, search index, sitemap |
 | `scripts/markdown.mjs` | the Markdown converter (build time only) |
+| `public/assets/style.css` | the whole look; colour tokens at the top |
+| `public/assets/site.js` | the only script: search, copy buttons, docs menu, contents highlight |
+| `public/assets/search.mjs` | search ranking over `/search.json` (loaded when search opens) |
 | `scripts/cf-token.sh` | keeps a Cloudflare API token in the Keychain |
-| `public/` | static files; generated pages are not committed |
+| `public/` | static files; generated pages, `search.json` and the sitemap are not committed |
 | `test/` | `*.test.ts` run in `workerd`, `*.test.mjs` in Node |
 | `R2-LAYOUT.md` | bucket layout, index format, signature rules |
 | `../research/website/RESEARCH.md` | what Cloudflare's docs said, with links |
+| `../research/website-design/RESEARCH.md` | the design and docs research behind the current look |
+
+## Docs pages
+Every Markdown file under `../docs/` becomes a page:
+- `docs/x.md` is `/docs/x`, `docs/modules/x.md` is `/docs/modules/x`, and so on
+  for any subfolder. A folder's `README.md` is its overview page
+  (`/docs/modules/`); the top-level `README.md` and `TABLEOFCONTENTS.md` are
+  replaced by a generated `/docs/` index.
+- The sidebar groups pages by folder: Project, Kernel modules (ordered by the
+  milestone in the title, `(K1)` first), Decisions (by number). Page
+  descriptions come from the tables in the folder `README.md` files.
+- Each page gets breadcrumbs, an "On this page" list of its h2/h3 headings,
+  a link on every heading, previous/next links in sidebar order, and a link
+  to its source on GitHub. Relative links between docs go to the pages;
+  links to code go to the `main` branch on GitHub.
+- `search.json` holds one entry per page section (title, heading, URL, text)
+  for every page except the 404.
+
+## Script and search
+Pages read fully without JavaScript. `site.js` adds:
+- **Search:** a header button or Ctrl+K / Cmd+K opens a dialog; up and down
+  move through results, Enter opens one, Esc closes. There is no single-key
+  shortcut (WCAG 2.1.4). The first open loads `search.mjs` and `search.json`.
+- Copy buttons on code blocks (not on the boot log, class `no-copy`).
+- On narrow screens, the docs menu folds behind a button.
+- The "On this page" entry for the section being read is highlighted.
 
 ## Worker behaviour
 - `GET`/`HEAD /dl/<key>`: streams the object. Content-Type by extension, always
@@ -52,6 +82,12 @@ Needs Node 22.12 or newer. Only development dependencies: wrangler, vitest,
   `../README.md`; label anything else "planned". The roadmap page is written by
   hand; a test fails if `docs/roadmap.md` gains or loses a phase, but not if a
   status changes, so update it with each milestone.
+- **At each kernel milestone:** the milestone rows, the numbers (milestones
+  done, boot cases, mutation checks) and Fig. 2 in `pages/index.html`; the K
+  table in `pages/roadmap.html`; `pages/compatibility.html`. The boot log in
+  Fig. 1 is real output (QEMU 11.1, `-cpu cortex-a76 -smp 4 -m 512M`,
+  virtualization on, 2026-12-01): replace it with a fresh capture, never edit
+  it by hand.
 - **At the first release:** `pages/index.html` ("nothing to download"), the
   footer in `scripts/build.mjs`, and the compatibility and Hub pages state what
   exists today.
@@ -62,11 +98,16 @@ Needs Node 22.12 or newer. Only development dependencies: wrangler, vitest,
   `public/assets/og.png` (1200x630) and `apple-touch-icon.png` (180x180), which
   are flat PNG copies of the mark.
 - **Colours:** the tokens at the top of `public/assets/style.css`. `--blue` and
-  `--deep` are too dark for text on black; a test enforces this.
+  `--deep` are too dark for text on black; a test enforces this. Tests also
+  keep the CSS flat (no gradients, shadows, blur, rounded corners) and on
+  system fonts.
 - **Security headers:** `src/http.ts` and `public/_headers` must match.
 - **Keep `no-transform`** on pages (`public/_headers`, `src/download-page.ts`).
   Without it the zone added a Cloudflare analytics beacon and a bot-check
-  script to every page (seen on the first deploy). The CSP blocks scripts too.
+  script to every page (seen on the first deploy). The CSP allows scripts and
+  fetches from this site only (`script-src 'self'; connect-src 'self'`), so
+  injected scripts are blocked too. Pages may load only `/assets/site.js`, as
+  a file (a test checks): no inline scripts, styles or event attributes.
 
 ## Cloudflare token
 Deploying needs either `npx wrangler login` or an API token. The script keeps a
