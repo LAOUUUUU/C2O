@@ -13,6 +13,8 @@
 - [modules/processes.md](modules/processes.md): user processes, system calls, personalities, ELF/binfmt (K5)
 - [modules/files.md](modules/files.md): heap, wait queues, VFS, ramfs, devfs, initfs, console terminal, shell (K6)
 - [decisions/005](decisions/005-vfs-ramfs-initfs-tty.md): VFS, RAM file system, initial archive, console terminal
+- [modules/modules-packs.md](modules/modules-packs.md): module loader, `.c2pack` packs, signatures, mkpack (K7 part 1)
+- [decisions/005](decisions/005-modules-and-packs.md): modules, support packs and C2O signatures
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP
 - [decisions/002](decisions/002-kernel-address-space.md): kernel address space, MMU bring-up

@@ -1,6 +1,6 @@
 # tests/host/
 
-Unit tests for kernel code that has no hardware dependency. Each test is one program with a `main`, built by the root `Makefile` from the test file plus the kernel source it covers, and run by `make test-host`. They use the `CHECK` macros from `check.h` and print `name: N checks, M failed`.
+Unit tests for kernel code that has no hardware dependency. Each test is one program with a `main`, built by the root `Makefile` from the test file plus the kernel source it covers, and run by `make test-host`. They use the `CHECK` macros from `check.h` and print `name: N checks, M failed`. The K7 tests (`test_sha512`, `test_ed25519`, `test_c2pack`, `test_module`) are built and run instead by `tools/box.sh -f mk/k7.mk test-k7` ([mk/k7.mk](../../mk/README.md)), with helpers in [k7/](k7/README.md).
 
 ## Files
 | File | What |
@@ -13,6 +13,10 @@ Unit tests for kernel code that has no hardware dependency. Each test is one pro
 | [test_elf.c](test_elf.c) | `kernel/core/elf.c`, `binfmt.c`, `personality.c`: a hand-built good image, probe answers, every load error code, personality notes (other owners, conflicts, bad sizes), the format and personality registries, the real `build/user/hello.elf`, and 300,000 mutated images under ASan/UBSan, each accepted one checked against the rules the process code relies on. |
 | [test_uaccess.c](test_uaccess.c) | `kernel/mm/uaccess.c`: read/write permissions, holes, kernel-only pages, the kernel half, wrap-around, `USER_TOP`, copies across a page boundary, nothing copied on a bad range. |
 | [test_runq.c](test_runq.c) | `kernel/core/runq.c`: round-robin order, CPU pinning, removal of queued and unqueued nodes, and the sleep queue (due nodes in deadline order, the rest kept). |
+| [test_sha512.c](test_sha512.c) | `kernel/lib/crypto/sha512.c` against hashlib's digests (every length 0-299, up to 1 MiB, whole and in random pieces) and FIPS "abc". K7, run by `mk/k7.mk`. |
+| [test_ed25519.c](test_ed25519.c) | `kernel/lib/crypto/ed25519.c`: RFC 8032 vectors, every bit flipped, S + L, refused keys, 240 OpenSSL cases and the edge cases of our strict policy (mixed-order accepted, small-order and non-canonical refused). K7. |
+| [test_c2pack.c](test_c2pack.c) | `kernel/module/c2pack.c` and `c2sig.c` on packs made by `tools/mkpack.py`: each broken pack's error, contents, damage, keyrings, every signed bit, every truncation, the index signature, 300,000 mutated packs (only unchanged copies may pass). K7. |
+| [test_module.c](test_module.c) | `kernel/module/modload.c` on hand-built objects: layout, all 28 relocations with encodings and range edges, veneers, refusals, descriptor rules, and 600,000 mutated objects (hand-built and clang-built). K7. |
 | [test_sync.c](test_sync.c) | `ticket.h`, `kernel/core/lockrank.c` and `gic_sgi.h`: FIFO fairness under four pthreads, 16-bit counter wrap, rank violations and too-deep nesting, out-of-order release, and the SGI register value for a known MPIDR. |
 | [test_kmalloc.c](test_kmalloc.c) | `kernel/mm/kmalloc.c` on the real page allocator: every size from 1 byte to the largest block, zeroed and aligned memory, objects sharing pages, 200,000 random allocations and frees with contents checked, running out, panics for foreign, interior and double frees, every page back. |
 | [test_path.c](test_path.c) | `kernel/fs/path.c`: fixed cases (".", "..", "//", trailing slashes, the 63-byte component and 256-byte path limits, cwd + path overflowing) and 300,000 fuzzed paths compared with an independent component-stack model; every result canonical. |

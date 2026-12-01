@@ -465,6 +465,11 @@ static void refusals(void) {
     REFUSE(o.rel[0].sym = Y_DATA, MOD_EDESC);                               /* init points at data */
     REFUSE(o.nrel = 1, MOD_EDESC);                                          /* exit left 0 */
     REFUSE((o.sym[Y_DESC].shndx = S_TEXT, o.sym[Y_DESC].value = 0), MOD_EDESC);   /* in text */
+    /* A complete, valid descriptor placed in .text is still refused: only
+     * rodata and data may hold it. */
+    REFUSE((memcpy(o.text + 8, o.data, 40), o.sym[Y_DESC].shndx = S_TEXT, o.sym[Y_DESC].value = 8,
+            o.rel[0] = (struct trel){ S_TEXT, 48, Y_INIT, 257, 0 }, o.rel[1] = (struct trel){ S_TEXT, 56, Y_EXIT, 257, 0 }),
+           MOD_EDESC);
     REFUSE(o.sym[Y_DESC].shndx = S_BSS, MOD_EDESC);
     REFUSE(add_sym(&o, (struct tsym){ "c2o_module", STB_GLOBAL, STT_OBJECT, S_DATA, 0, 56 }), MOD_EDESC);
     /* A descriptor in .rodata is fine. */

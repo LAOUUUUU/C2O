@@ -44,6 +44,11 @@ static void cases(void) {
         if (r != pack_cases[i].want_open)
             fprintf(stderr, "pack %s: open %d, want %d\n", pack_cases[i].name, r, pack_cases[i].want_open);
         CHECK(r == pack_cases[i].want_open);
+        if (r != C2PACK_OK) {
+            /* Nothing half-checked is left to use after a refusal. */
+            struct c2pack_file f;
+            CHECK(c2pack_file(&p, 0, &f) == C2PACK_EARG && c2pack_check_payload(&p) == C2PACK_EARG);
+        }
         if (r == C2PACK_OK) {
             int q = c2pack_check_payload(&p);
             if (q != pack_cases[i].want_payload)

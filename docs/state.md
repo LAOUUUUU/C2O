@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6)
+**Updated:** 2026-12-01 (K6 on dev; K7 part 1 on its own branch, part 2 in progress)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -118,6 +118,23 @@
   `fs-all` and `user-all` at EL1 and EL2, 1, 4 and 8 CPUs, 4 GiB, plus the
   shell over the serial line (23 boots, all passed). See
   docs/modules/files.md, decision 005.
+- **K7 part 1** (2026-12-01, branch `claude/kernel-k7-cf1986`, not merged):
+  brief approved by Lao; SHA-512 and strict Ed25519 verify (our own, RFC
+  8032: S < L, canonical and not-small-order A/R, cofactored), C2O
+  signature blocks (80 bytes, key ids, domain strings) shared by packs and
+  the download indexes, the `.c2pack` format 1 checker, the AArch64
+  `ET_REL` module loader (three W^X regions, imports only from an export
+  table, 28 relocations, veneers for far calls, `c2o_module` descriptor),
+  `tools/mkpack.py`. Host tests via `mk/k7.mk` (not yet in the root
+  Makefile): RFC 8032 vectors, OpenSSL cross-checks, 48 signed packs with
+  known answers, every truncation and signed bit, 300,000 mutated packs and
+  600,000 mutated objects under ASan/UBSan, and an `ld.lld` oracle (six
+  clang builds of a sample module link byte-identical). All five files
+  build with the kernel's aarch64 flags and call only `mem*`/`strcmp`.
+  54 mutation checks (scratch copy on the box): 53 caught; one equivalent
+  (negating every decoded point, B included, can't change a verdict). The
+  first loader version spilled ADR/ADRP sign bits into immlo; the
+  negative-edge tests caught it. Decision 005, docs/modules/modules-packs.md.
 
 ## In progress
 - Nothing.
@@ -125,8 +142,12 @@
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- K7: loadable modules, signed `.c2pack` packs, the `hub` command (part 1
-  started by session `k7`, see STATUS.md).
+- K7 part 2 (after K6 is on `dev`): `-include mk/k7.mk` in the Makefile,
+  registry locks + `*_unregister` + owner modules + busy refcount from
+  processes, the export table, a module window near the kernel and its
+  mapping (W^X, I-cache sync), the keyring in the build, loading packs from
+  the VFS, highest-serial store, syscalls (from 20), the `hub` command,
+  boot cases and HVF runs.
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -138,6 +159,11 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- K7 part 1: modules import kernel symbols only (no module-to-module
+  exports); veneers have no BTI landing pad (BTI is off kernel-wide);
+  `mkpack.py`'s Python Ed25519 is not constant-time (`--openssl` exists).
+  The index needs a `serial` and `expires` (schema 2) before the first
+  release, for the website session.
 - K6: no links, permissions, owners or times; no dup, pipes or general
   redirection; no signals (Ctrl-C only clears the line, a console read
   can't be interrupted, zombies handed to the shell while it waits for

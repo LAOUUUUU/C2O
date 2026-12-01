@@ -22,8 +22,10 @@ ABI it speaks; native C2O is `svc #0xC2`). A program that faults or uses
 another ABI's system call gate is killed and reported; the kernel carries
 on. Programs are files: a RAM file system (unpacked at boot from an archive
 in the kernel image) holds `/bin`, `/etc` and `/tmp`, `/dev/console` is a
-terminal with line editing, and the first program is a small shell. The
-plan is in
+terminal with line editing, and the first program is a small shell.
+on. K7 has started: the code that checks signed `.c2pack` support packs
+(our own Ed25519) and links kernel modules is written and tested on the
+host; loading packs from files and the `hub` command come next. The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
 
@@ -41,9 +43,11 @@ tools/run-mac.sh --hvf --el2   # start at EL2 (QEMU 11.1+, M3 or later)
 tools/run-mac.sh --hvf --smp 8 --append c2o.test=threads   # a boot test
 tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program test
 tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test
+tools/box.sh -f mk/k7.mk test-k7   # module loader, packs and signature tests (K7)
 ```
 
-Box needs: clang, lld, llvm (objcopy), make, python3, qemu-system-aarch64.
+Box needs: clang, lld, llvm (objcopy), make, python3, qemu-system-aarch64,
+and openssl for the K7 tests.
 The Mac needs QEMU (`brew install qemu`) and rsync.
 
 Without the box, the Mac can build and test too (Apple clang, plus
@@ -66,7 +70,8 @@ nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
 | `user/` | the shell and the test programs that run at EL0 (they become `/bin`) |
 | `rootfs/` | other files for the initial file system (`/etc/motd`) |
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
-| `tools/` | build-box, run and image-check scripts |
+| `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs) |
+| `mk/` | make fragments (`k7.mk`: module and pack tests) |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -87,7 +92,8 @@ packs.
 - [rootfs/](rootfs/README.md): extra files for the initial file system.
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
-- [tools/](tools/README.md): build-box, run and image-check scripts.
+- [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`.
+- [mk/](mk/README.md): make fragments (K7 tests).
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules
