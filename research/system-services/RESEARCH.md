@@ -1,6 +1,6 @@
 # Research: C2O system services (network, users and admin, updates)
 
-**Date:** 2026-12-01 · **Status:** plan, waiting for Lao's approval · **Author:** session `sysplan`
+**Date:** 2026-12-01 · **Status:** plan; questions 1-9 and 11-15 decided by sysplan on Lao's instruction, question 10 waits for Lao · **Author:** session `sysplan`
 
 ## Question
 C2O boots to a shell in QEMU/HVF. It has no network, no users or
@@ -18,7 +18,7 @@ services and the kernel work under them:
 
 Plan only: no code. Output is a numbered milestone list (N, U, S, plus B
 for the base pieces all three share), the order, what runs in parallel,
-and open questions for Lao.
+the decisions this session made, and the one question left for Lao.
 
 ## Context (what exists, 2026-12-01)
 - **Targets** ([roadmap](../../docs/roadmap.md)): the OS image under
@@ -287,12 +287,12 @@ side gives them service-table entries):
 | Darwin | BSD socket calls map almost one to one (`svc #0x80`, numbers from the Mac track's checked table); `kqueue`/`kevent` on wait-many (M8); `getaddrinfo` in our libSystem talks to `netd`'s stub listener |
 | Linux | socket calls one to one; `epoll` on wait-many; `/etc/resolv.conf` → `nameserver 127.0.0.53`-style local stub; `getifaddrs` via a small read-only interface call (no netlink clone at first) |
 | NT | our `ws2_32.dll`/`mswsock.dll` call **private ntdll calls** (`svc #0x4E` numbers the nt module owns), which reach the kernel through new `S->sock_*` service-table entries; IOCP and overlapped I/O built in the nt module on readiness callbacks; `WSAPoll`/`select` on wait-many. No `\Device\Afd` clone (undocumented; keep it out of the ABI) |
-| All | TLS for foreign programs (Schannel/SSPI, Security.framework, OpenSSL-shaped APIs) is a later layer over `c2o-tls`; a TLS 1.2 client may be needed for arbitrary servers (open question 2) |
+| All | TLS for foreign programs (Schannel/SSPI, Security.framework, OpenSSL-shaped APIs) is a later layer over `c2o-tls`; a TLS 1.2 client is added later (question 2: yes, N6d) |
 
 #### 1.5 TLS, certificates, root store
 **Recommendation: our own clean-room TLS 1.3 library, `c2o-tls`, in user
 space, with Mbed TLS and OpenSSL used only as host-side test oracles
-(never shipped).** Lao decides (open question 1).
+(never shipped).** Decided (question 1).
 - **Crypto speed and safety:** AES-GCM uses the AES and PMULL
   instructions when the CPU (as the guest sees it) reports them, with a
   constant-time software fallback otherwise. If ML-KEM is not ready when
@@ -342,7 +342,7 @@ space, with Mbed TLS and OpenSSL used only as host-side test oracles
   timeouts). HTTP/2 later, for the browser question (apps session).
 
 #### 1.6 Firewall
-- **Default (open question 4):** drop unsolicited inbound connections and
+- **Default (question 4, decided):** drop unsolicited inbound connections and
   datagrams, allow outbound, allow replies to established flows, keep the
   ICMPv6 types RFC 4890 says must pass (and ICMPv4 errors for PMTU). The
   same default as Windows Firewall's inbound/outbound split.
@@ -379,16 +379,16 @@ cannot push the floor into the future.
 - **Per CPU:** with `MQ`, one queue pair per CPU and flows steered by hash
   so a connection stays on one CPU; locks per socket, never a global stack
   lock.
-- **Targets (set by measurement, open question 5):** QEMU's backends, not
+- **Targets (set by measurement; question 5: no `sudo`):** QEMU's backends, not
   the guest, set the ceiling, and nobody publishes HVF numbers. N2
   measures a baseline table; N5 must then reach (a) **≥ 90 % of the
   link's ceiling**, where the ceiling is measured by a raw-frame "blast"
   program on the same netdev (so the ratio is the stack's overhead), (b)
   **TCP over loopback ≥ 10 Gbit/s on one M3 core** (estimate; pure stack
   plus copy cost), and (c) a cycles-per-byte figure kept in every report.
-  Backends: `user` (slirp: hermetic, no root, likely slow), `stream`/`dgram`
-  between two guests, `vmnet-shared` (closest to real; may need `sudo` or
-  an entitlement).
+  Backends: `user` (slirp: hermetic, no root, likely slow) and
+  `stream`/`dgram` between two guests; `vmnet-shared` (closest to real;
+  may need `sudo`) only as an optional check by hand.
 
 #### 1.9 Cost (estimates until measured)
 | Piece | Code (lines) | On disk | Resident RAM |
@@ -407,7 +407,7 @@ cannot push the floor into the future.
 - **Ids:** 32-bit uid/gid. 0 = `root` (the system itself), 1-999 system
   services (e.g. `netd`, `updated`), people from 1000. Group `admin` lists
   who may elevate. **No usable root login** and no root password: root is
-  reached only through `admin` (open question 6).
+  reached only through `admin` (question 6).
 - **Credentials** are an immutable, reference-counted kernel object on
   every process: uid, gid, up to 32 groups, a **privilege set** (64 bits:
   `PACKS`, `NET_ADMIN`, `USERS`, `FILES_ANY` (bypass file modes), `UPDATE`,
@@ -450,10 +450,9 @@ cannot push the floor into the future.
   re-hashes at the next successful login. Target ≤ 1 s per check on the
   M3 (measured in U0). At most **one** hash runs at a time (64 MiB is a
   short peak inside the 200 MB budget, freed at once).
-- **Policy (open question 8):** NIST SP 800-63B-4: no composition rules,
+- **Policy (question 8):** after NIST SP 800-63B-4: no composition rules,
   no forced expiry, a blocklist of common and breached passwords (a small
-  compressed list on disk), length minimum 15 for password-only, or 8 if
-  Lao prefers the desktop norm; maximum at least 64.
+  compressed list on disk), **minimum 8 characters**, maximum at least 64.
 - **Throttling:** a growing delay after each failure (1, 2, 4 ... capped
   at 30 s), counted **per account and per source** (the console, each
   login session), and after 100 consecutive failures from one source a
@@ -509,7 +508,7 @@ admin --status                 ticket state (apps shows it)
      unexpectedly; `authd`'s own prompt names the command being elevated.
    - **In the desktop** the prompt is drawn by the window server on a
      level no app can reach (with U5/G13), never inside the asking app.
-3. **Tickets** (open question 7): kept only in `authd`'s memory (gone at
+3. **Tickets** (question 7): kept only in `authd`'s memory (gone at
    reboot or when `authd` restarts), bound to **(uid, login session, the
    controlling terminal object)**: a call from another terminal, from a
    new pty the caller opened itself, or from a process with no terminal
@@ -574,7 +573,7 @@ admin --status                 ticket state (apps shows it)
   set_password` prompts), so argv is logged as given, and the help pages
   say never to put secrets on a command line.
 
-#### 2.6 App permissions (sketch; decide later, open question 9)
+#### 2.6 App permissions (sketch; decide later, question 9)
 - **Identity:** a Hub app's identity is its pack's signing key id + pack
   name; locally built programs are "unidentified". The identity is set at
   exec (from the pack it came from) and lives in the credentials.
@@ -624,7 +623,7 @@ GPT on the system disk (the disk lane's virtio-blk):
 
 On UTM/EDK2 an EFI system partition holds the UEFI build of the loader
 (S6). A/B doubles the system's **installed** footprint (not the download
-image): about 2 GiB of disk for two slots (open question 11).
+image): about 2 GiB of disk for two slots (question 11).
 
 #### 3.2 The boot control block
 - Two 4 KiB copies at fixed offsets. Each: magic, format version,
@@ -717,7 +716,7 @@ image): about 2 GiB of disk for two slots (open question 11).
   one stalls for N seconds) covers most hangs; a single CPU stuck with
   interrupts masked is only caught by a power cut (which counts as a
   failed try) until real hardware brings a hardware watchdog.
-- **The loader is outside A/B** (open question 14): on QEMU it is a file
+- **The loader is outside A/B** (question 14): on QEMU it is a file
   next to the disk image, on UTM it lives on the EFI partition. It changes
   rarely, holds only the **root public keys**, and is updated only by
   reinstalling or by a separate, careful step later. So **replacing the
@@ -745,7 +744,7 @@ image): about 2 GiB of disk for two slots (open question 11).
   - Later (S5): the payload adds a read-only file system image with a
     Merkle tree, checked block by block as it is read (dm-verity idea),
     the root hash in the signed manifest.
-- **Keys** (TUF's roles, kept minimal; open question 10):
+- **Keys** (TUF's roles, kept minimal; question 10, Lao's):
   | Key | Where | Signs | Rotation |
   |---|---|---|---|
   | **Root: three independent keys**, offline, kept apart (Lao) | never online | the **keys manifest** (`"C2O-SIG-1 keys\0"`): which release keys are valid, their roles, a serial; it needs **two of the three** root signatures | one lost or leaked root key can neither block nor forge a keys manifest; replacing root keys themselves needs a loader update or reinstall (3.3) |
@@ -974,7 +973,7 @@ that isn't on dev.
 | **N3** | **`netd` and names:** DHCPv4, the DNS stub listener + cache, `libc2o-net` resolver (Happy Eyeballs v2), hosts file, SNTP + time floor, interface info and events (apps' `net`), local sockets | N2, B1, P2, P5 | host: DHCP and DNS against recorded and fuzzed answers; boot: DHCP from slirp, names from a host test DNS server (hermetic, no internet) | M | after K10, K11b |
 | **N4** | **IPv6:** ND, SLAAC (RFC 4862/9762, 7217, 8981), ICMPv6, RDNSS/DNSSL, DHCPv6 stateless (RFC 9915), address selection | N3 | `netsim` v6 cases; boot on slirp with IPv6 on | M | after N3 |
 | **N5** | **Speed:** offloads (CSUM, TSO/GSO, MRG_RXBUF), `EVENT_IDX`, poll budget, page pool, receive coalescing, batch calls, `MQ` + per-CPU queues; N5b: completion ring | N2 | the targets in 1.8 on this Mac, cycles per byte; no regression in `netsim` | M (+M for N5b) | after N2 |
-| **N6** | **`c2o-tls` + `c2o-http`:** a) crypto (X25519, ML-KEM-768, AES-GCM with AES/PMULL, ChaCha20-Poly1305, SHA-256/384, HKDF, ECDSA P-256/384 and RSA verify), b) TLS 1.3 client + X.509 + root store + HTTP/1.1, c) server mode | a/b: none (host); live use after N2 | Wycheproof; RFC 9846 and RFC 10024 vectors; interop with OpenSSL/BoringSSL/Mbed TLS servers on the host; path-validation suite; fuzzing; constant-time checks; Opus review | XL | **now** (host) |
+| **N6** | **`c2o-tls` + `c2o-http`:** a) crypto (X25519, ML-KEM-768, AES-GCM with AES/PMULL, ChaCha20-Poly1305, SHA-256/384, HKDF, ECDSA P-256/384 and RSA verify), b) TLS 1.3 client + X.509 + root store + HTTP/1.1, c) server mode, d) TLS 1.2 client (ECDHE + AEAD only) | a/b: none (host); live use after N2 | Wycheproof; RFC 9846 and RFC 10024 vectors; interop with OpenSSL/BoringSSL/Mbed TLS servers on the host; path-validation suite; fuzzing; constant-time checks; Opus review | XL | **now** (host) |
 | **N7** | **Firewall + encrypted DNS + NTS:** stateful filter, default policy, per-app hook; DoT/DoH with DDR/DNR; NTS | N3, N6 | rule matrix on `netsim`; unsolicited inbound dropped; RFC 4890 types pass | M | after N3 + N6 |
 | **N8** | **Personality sockets (system side):** `S->sock_*` entries, readiness callbacks, credential and fd passing on local sockets; the tracks build Darwin/Linux/NT on them | N3, P10 | a test module using every entry | S | with M3+/W5+ |
 | **N9** | **Real NICs:** virtio-net-pci (UTM, with G-utm), USB CDC-NCM/ECM (after xHCI), `igb`/`e1000e` (QEMU-testable); Wi-Fi with phase 9 | N5, G-utm | per driver | L each | later |
@@ -1040,41 +1039,57 @@ security-floor release blocks rolling back below it), `upd-data-compat`
 | **All** | **~50-60k lines** | **~2 MB of 700 MB** | **~6-8 MiB of 200 MB** |
 Disk: the second system slot (1 GiB) on installed systems.
 
-## Open questions for Lao
-1. **TLS:** our own `c2o-tls` (recommended) or vendored Mbed TLS 4.1 LTS?
-2. **TLS 1.2 client** later (only ECDHE + AEAD), for foreign programs and
-   older servers? Recommended: yes, as an add-on after N6b.
+## Questions: decided, and the one left for Lao
+Lao asked (2026-12-01) that this session decide what it can and ask only
+what it can't. Decided by `sysplan`, 2026-12-01:
+1. **TLS:** our own `c2o-tls` (1.5). Mbed TLS and OpenSSL stay host-side
+   test oracles only.
+2. **TLS 1.2 client:** yes, later, ECDHE + AEAD suites only, as N6d after
+   the TLS 1.3 client; needed for foreign programs and older servers.
 3. **DNS default:** the network's resolver, upgraded to encrypted when the
-   network advertises it (DDR/DNR), with an optional DoH/DoT provider the
-   user picks; **no** third-party resolver by default. OK?
+   network advertises it (DDR/DNR); a DoH/DoT provider is an opt-in
+   setting; **no** third-party resolver by default.
 4. **Firewall default:** drop unsolicited inbound, allow outbound, the RFC
-   4890 ICMPv6 types open. OK?
-5. **Benchmarks:** may performance tests run QEMU with `vmnet-shared`
-   (may need `sudo`), or stay on `-netdev user` and guest↔guest links?
-6. **No root login, no setuid bits ever:** root only through `admin`. OK?
-7. **`admin` ticket:** 5 minutes per login session, not extended by use,
-   dropped on lock/logout/`--forget`. OK, or sudo-style (extended)?
-8. **Password minimum length:** NIST's 15 (password-only) or 8 with a
-   blocklist (desktop norm)?
-9. **App permissions:** classic user rights for now, sandbox decision
-   later (U6). OK?
-10. **Update keys:** three offline root keys (any two sign the keys
-    manifest; replacing root keys means reinstalling) → release key
-    (offline) → files, with a **30-day index expiry** that you re-sign; or
-    a short-lived online timestamp key (would need an exception to
-    R2-LAYOUT's "never on the build box")?
-11. **Disk:** two 1 GiB system slots (A/B) on installed systems. OK?
-12. **No plain HTTP** for `c2o update` from getc2o.com: until `c2o-tls`
-    lands, updates are tested only against a local mirror. OK?
-13. **`c2o rollback`** allowed to any successful older slot, except below
-    a security floor raised by releases marked as security fixes. OK?
-14. **The loader** (`c2o-boot`) is updated only by reinstalling (QEMU
-    file, UTM bundle), not by `c2o update`, for now. OK?
-15. **Automatic updates:** check daily and download in the background,
-    install only after the user says restart? Or check only when asked?
+   4890 ICMPv6 types open (1.6).
+5. **Benchmarks:** `-netdev user` and guest↔guest (`stream`/`dgram`) only;
+   nothing runs QEMU with `sudo`. `vmnet-shared` stays an optional by-hand
+   check if a test can't do without it.
+6. **No root login, no setuid bits ever:** root only through `admin`.
+7. **`admin` ticket:** 5 minutes per (session, terminal), not extended by
+   use, dropped on lock, logout and `admin --forget` (2.4).
+8. **Password minimum:** 8 characters, maximum at least 64, no
+   composition rules, no forced changes, a blocklist of common and
+   breached passwords. NIST's 15 is for password-only access to remote
+   services; a desktop login with throttling and (later) disk encryption
+   tied to it is the common 8-character case.
+9. **App permissions:** classic user rights for now; the sandbox design
+   (U6) is decided when U5 is near, with its own brief.
+10. *(for Lao, below)*
+11. **Disk:** two 1 GiB system slots on installed systems.
+12. **No plain HTTP** from getc2o.com: until `c2o-tls` lands, updates are
+    tested only against a local mirror.
+13. **`c2o rollback`:** allowed to any successful older slot, except below
+    a security floor raised by releases marked as security fixes.
+14. **The loader** is updated only by reinstalling for now; a safe loader
+    update step is planned with S6.
+15. **Automatic updates:** check once a day and download in the
+    background; install only when the user restarts and says yes; a
+    setting turns background downloads off. Checks send no device id.
+
+**Left for Lao (question 10, it is about your keys and your time):**
+update signing. Three offline root keys (any two sign the keys manifest;
+replacing root keys means reinstalling) and an offline release key. The
+index carries an expiry so a stale copy can't be replayed forever, and
+someone must re-sign it before it runs out. Either **(a)** you re-sign by
+hand (30 days proposed; every client refuses updates if it lapses), or
+**(b)** a separate, low-power "timestamp" key re-signs only the expiry
+automatically on a server (it can't approve new files, but it breaks
+R2-LAYOUT's rule that no signing key is ever online), or **(c)** no
+expiry at all (simplest; freeze attacks, where an attacker keeps serving
+an old but valid index, become possible).
 
 ## Checklist (when approved)
-- [ ] Coordinator numbers the kernel prerequisites P1-P12 into K10, K11b,
+- [ ] Coordinator numbers the kernel prerequisites P1-P15 into K10, K11b,
       the disk lane, the kernel lane, and assigns the virtio core.
 - [ ] Website session: index schema 2 and the new R2 keys (3.4).
 - [ ] k7's files: streaming install, serials on disk, reload at boot,
