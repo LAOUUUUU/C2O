@@ -10,8 +10,12 @@ KFLAGS  := $(TARGET) -ffreestanding -fno-builtin -nostdlib -mgeneral-regs-only \
            -fno-stack-protector -fno-pic -mcmodel=small -mno-outline-atomics -DC2O_KERNEL \
            -O2 -g -Wall -Wextra -Werror -MMD -MP -Ikernel/include \
            -DC2O_EARLY_UART=0x09000000
-CFLAGS_K   := $(KFLAGS) -std=c11
-CXXFLAGS_K := $(KFLAGS) -std=c++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
+# Stack safety (K4): no frame can jump the 16 KiB stack guard (clang has no
+# -fstack-clash-protection for bare-metal targets), no VLAs, and x18 stays
+# free for the exception vectors' stack check (vectors.S).
+KSTACK     := -Wframe-larger-than=4096 -Wvla -ffixed-x18
+CFLAGS_K   := $(KFLAGS) $(KSTACK) -std=c11
+CXXFLAGS_K := $(KFLAGS) $(KSTACK) -std=c++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
               -fno-use-cxa-atexit
 HOSTFLAGS  := -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-format-security -fsanitize=address,undefined \
               -Ikernel/include -Itests/host
@@ -80,5 +84,8 @@ test: test-host test-boot
 
 clean:
 	rm -rf $(B)
+
+# Flags live here: a change must rebuild everything.
+$(KOBJ): Makefile
 
 -include $(KOBJ:.o=.d)

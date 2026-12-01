@@ -130,6 +130,7 @@ APPEND="c2o.test=threads"
 run_case threads "virt,gic-version=3" 4 \
   "c2o: test: sleep 50 ms took" \
   "c2o: test: threads ran on 4 of 4 cpus, 13 joined" \
+  "c2o: test: unpinned threads used" \
   "c2o: test: wake ipis" \
   "c2o: test: thread stacks freed" \
   "c2o: powering off"
@@ -140,9 +141,11 @@ run_case threads-1cpu "virt,gic-version=3" 1 \
 # Threads that never give the CPU up still share it (timer preemption).
 APPEND="c2o.test=preempt"
 run_case preempt "virt,gic-version=3" 4 \
+  "c2o: test: registers kept across preemption" \
   "c2o: test: preempt ok on cpu 1" \
   "c2o: powering off"
 run_case preempt-1cpu "virt,gic-version=3" 1 \
+  "c2o: test: registers kept across preemption" \
   "c2o: test: preempt ok on cpu 0" \
   "c2o: powering off"
 # One lock and the page allocator hammered from all CPUs at once.

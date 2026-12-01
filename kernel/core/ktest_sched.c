@@ -10,7 +10,7 @@
 #include "timer.h"
 #include "vm.h"
 
-static volatile uint32_t seen_cpus;
+static volatile uint32_t seen_cpus, roamer_cpus;
 static volatile int stop;
 
 static uint64_t ms_now(void) { return counter_now() * 1000 / counter_freq(); }
@@ -34,8 +34,10 @@ static int pinned(void *arg) {
 
 static int roamer(void *arg) {
     spin_ms(30);
+    __atomic_or_fetch(&roamer_cpus, 1u << cpu_id(), __ATOMIC_RELAXED);
     thread_sleep_ms(5);
     spin_ms(30);
+    __atomic_or_fetch(&roamer_cpus, 1u << cpu_id(), __ATOMIC_RELAXED);
     return (int)(uintptr_t)arg;
 }
 
@@ -78,6 +80,10 @@ static void test_threads(void) {
     for (unsigned i = 0; i < n; i++) ran += (seen_cpus >> i) & 1;
     for (unsigned i = 0; i < n; i++) ipis1 += cpu_by_id(i)->ipis;
     kprintf("c2o: test: threads ran on %u of %u cpus, %d joined\n", ran, n, k + 1);
+    unsigned spread = 0;
+    for (unsigned i = 0; i < n; i++) spread += (roamer_cpus >> i) & 1;
+    if (n > 1 && spread < 2) panic("threads: unpinned threads all stayed on one cpu");
+    kprintf("c2o: test: unpinned threads used %u cpus\n", spread);
     if (n > 1 && ipis1 == ipis0) panic("threads: no wake-up IPI arrived");
     if (n > 1) kprintf("c2o: test: wake ipis %lu\n", (unsigned long)(ipis1 - ipis0));
     if (pmm_free_pages() != free0) panic("threads: %ld pages not freed", (long)(free0 - pmm_free_pages()));
@@ -93,6 +99,16 @@ static int hog(void *arg) {
     return 0;
 }
 
+int irq_frame_selftest(volatile uint64_t *counter, uint64_t until);
+static volatile uint64_t release_regs;
+
+/* Holds known values in every register while being preempted (and, when
+ * not pinned, moved between CPUs); returns how many changed. */
+static int regkeeper(void *arg) {
+    (void)arg;
+    return irq_frame_selftest(&release_regs, 1);
+}
+
 static void test_preempt(void) {
     int cpu = cpus_online() > 1 ? 1 : 0;
     struct cpu *c = cpu_by_id((unsigned)cpu);
@@ -100,14 +116,26 @@ static void test_preempt(void) {
     stop = 0;
     for (int i = 0; i < 3; i++)
         if (!(t[i] = thread_create("hog", hog, (void *)(uintptr_t)i, cpu))) panic("preempt: can't create");
+    struct thread *keep[4];
+    release_regs = 0;
+    for (int i = 0; i < 4; i++)
+        if (!(keep[i] = thread_create("regs", regkeeper, 0, i % 2 ? cpu : THREAD_ANY_CPU)))
+            panic("preempt: can't create");
     uint64_t sw0 = c->switches;
-    thread_sleep_ms(300);   /* on one CPU this also needs preemption to come back */
+    thread_sleep_ms(300);
+    release_regs = 1;
+    for (int i = 0; i < 4; i++) {
+        int bad;
+        thread_join(keep[i], &bad);
+        if (bad) panic("preempt: %d registers changed across a preemption", bad);
+    }   /* on one CPU this also needs preemption to come back */
     uint64_t sw = c->switches - sw0;
     stop = 1;
     for (int i = 0; i < 3; i++) thread_join(t[i], 0);
     for (int i = 0; i < 3; i++)
         if (!spins[i]) panic("preempt: hog %d never ran", i);
     if (sw < 10) panic("preempt: only %lu switches in 300 ms", (unsigned long)sw);
+    kprintf("c2o: test: registers kept across preemption\n");
     kprintf("c2o: test: preempt ok on cpu %d (%lu switches in 300 ms)\n", cpu, (unsigned long)sw);
 }
 

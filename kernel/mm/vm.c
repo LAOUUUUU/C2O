@@ -67,6 +67,7 @@ uintptr_t vm_stack_alloc(int *slot) {
         spin_unlock_irqrestore(&vm_lock, f);
         return 0;
     }
+    memset((void *)(uintptr_t)phys_to_virt(pa), 0, STACK_SIZE);   /* no old data in a new stack */
     stack_used[s] = 1;
     sync_tables();
     spin_unlock_irqrestore(&vm_lock, f);

@@ -71,6 +71,10 @@ static void make_ready(struct thread *t) {
 static void schedule_locked(void) {
     struct cpu *c = this_cpu();
     struct thread *cur = c->current;
+    /* Switching away while holding another lock would leave it held. */
+    if (c->ranks.n != 1 || c->ranks.lock[0] != &sched_lock)
+        panic("thread %s switches holding %u locks (top: %s)", cur->name, c->ranks.n,
+              ((const struct spinlock *)c->ranks.lock[c->ranks.n - 1])->name);
     if (cur->state == T_RUNNING && cur != c->idle) {
         cur->state = T_READY;
         runq_push(&rq, &cur->rq);
