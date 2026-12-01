@@ -7,7 +7,7 @@
   rules, lessons from the old MacxOS code.
 
 ## In progress
-- Phase 1: logo directions in Atelier.
+- Phase 1: 4 logo directions drawn in Atelier ("C2O logo directions", brand/logo-directions.png); waiting on Lao to pick one.
 
 ## Next
 - Phase 2: kernel research brief (`/research-first`), then kernel milestone 1.
