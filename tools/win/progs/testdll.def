@@ -1,0 +1,7 @@
+LIBRARY testdll.dll
+EXPORTS
+    td_add
+    td_mul      @7 NONAME
+    td_neg      @9
+    td_counter  DATA
+    td_exit = ntdll.NtTerminateProcess
