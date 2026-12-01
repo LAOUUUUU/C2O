@@ -86,6 +86,31 @@ describe("cf-token.sh", () => {
 		expect(log("npx.log")).toBe("");
 	});
 
+	it("says that the macOS 'password data' prompt wants the token", () => {
+		const out = run("set").stdout;
+		expect(out).toContain("password data");
+		expect(out).toMatch(/paste the token/i);
+	});
+
+	it.each([
+		["nothing", ""],
+		["something too short", "abc"],
+	])("keeps no entry when %s was entered", (_label, entered) => {
+		fake(
+			"security",
+			`case "$1" in
+add-generic-password) printf '%s' '${entered}' > "$HOME/item" ;;
+find-generic-password) [ -f "$HOME/item" ] || exit 44; case "$*" in *-w*) cat "$HOME/item" ;; esac ;;
+delete-generic-password) rm "$HOME/item" ;;
+esac`,
+		);
+		const result = run("set");
+		expect(result.status).not.toBe(0);
+		expect(result.stderr).toContain("Nothing was saved");
+		expect(existsSync(join(dir, "item"))).toBe(false);
+		expect(log("npx.log")).toBe("");
+	});
+
 	it("stops when no token is stored", () => {
 		const result = run("wrangler", "whoami");
 		expect(result.status).not.toBe(0);

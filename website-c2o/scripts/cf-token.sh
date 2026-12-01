@@ -50,10 +50,19 @@ Create a token at https://dash.cloudflare.com/?to=/:account/api-tokens
   1. Create Token, then the "Edit Cloudflare Workers" permissions.
   2. Limit it to the one account that holds getc2o.com, and to that zone.
   3. Set an expiry date.
-Paste it at the two hidden prompts below.
+macOS will now ask for "password data": that means the token.
+Paste the token (Cmd+V) and press Return, then paste it again and press
+Return. Nothing appears on screen while you paste.
 TEXT
 	# -w last, with no value: `security` asks for it without echoing it.
 	security add-generic-password -U -a "$USER" -s "$SERVICE" -l "C2O Cloudflare API token" -w
+	# Real tokens are far longer; this catches an empty or half-pasted entry.
+	length=$(security find-generic-password -a "$USER" -s "$SERVICE" -w | tr -d '\n' | wc -c)
+	if [ "$length" -lt 20 ]; then
+		security delete-generic-password -a "$USER" -s "$SERVICE" >/dev/null
+		echo "Nothing was saved: the entry was empty or too short. Copy the token, then run: scripts/cf-token.sh set" >&2
+		exit 1
+	fi
 	echo "Stored in the Keychain. Checking it with Cloudflare:"
 	with_token whoami
 	;;
