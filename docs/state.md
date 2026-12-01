@@ -248,29 +248,30 @@
   at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
   See docs/modules/exec.md and decision 009.
 
-- **M1, Mac track** (2026-12-01, branch `claude/mac-m1`): the `mac` support
-  pack. Its kernel module registers the Mach-O format and the Darwin
-  personality (`svc #0x80`, x16) through K7's registries, with no new kernel
-  code: a pure, strict Mach-O parser (static arm64 `LC_UNIXTHREAD`, thin or
-  fat; 16 KiB segments; `__PAGEZERO` a reservation; every refusal named),
+- **M1, Mac track** (2026-12-01, branch `claude/mac-m1`, on K8 part a): the
+  `mac` support pack. Its kernel module (module API 2, K8's service table)
+  registers the Mach-O format and the Darwin personality (`svc #0x80`, x16)
+  with no new kernel code: a pure, strict Mach-O parser (static arm64
+  `LC_UNIXTHREAD`, thin or fat; 16 KiB segments; `__PAGEZERO` a
+  `SEG_RESERVE` reservation; `maxprot` as `maxflags`; every refusal named),
   and a Darwin call layer decoded as XNU does (low 32 bits signed, BSD
-  number in the low 16, 0 indirect; carry + positive errno, x1 = 0) with
-  exit, write, getpid; unknown calls kill (-130), unknown Mach traps return
-  `KERN_INVALID_ARGUMENT`. Fixtures built with Apple `ld -static` from our
-  own sources and committed. Host: `test_macho` (1,044 checks + 300,000
-  mutated files under ASan/UBSan, accepted images re-checked) and
-  `test_macho_darwin` (200,000 random frames); `macho_oracle.py` agreed with
-  llvm-objdump on 3,000 accepted mutants (it found that obsolete commands
-  were skipped, now refused). Boot: 10 cases (`make test-mac-boot`) green,
-  and 47 boots under HVF on the M3 (EL1, EL2, -cpu host); the existing 60
-  cases still pass. Sonnet (high) review: no critical findings; fixed: the
-  arm64 slice must start on 16 KiB, tests for slice bounds, the entry's
-  last byte, signature ends, `__TEXT` readable, command sizes that add up
-  but aren't multiples of 8, a file ending right after its commands; header
-  dependencies of the module; the boot cases fail on K7's "exit left"
-  (module forgot to unregister); mutate.py refuses a live checkout and
-  reports boot mutants that don't build; new `mac-faults` case. Mutation
-  checks: 67, all caught. See docs/modules/mac-darwin.md, decision 011.
+  number in the low 16, 0 indirect with the number in x0's low 16) with
+  exit, write, getpid; results through `svc_result` with `PERS_RET_CARRY`
+  (carry + positive errno, x1 = 0); unknown calls `proc_kill(C2O_STATUS_BADSYS)`,
+  unknown Mach traps return `KERN_INVALID_ARGUMENT`. Fixtures built with
+  Apple `ld -static` from our own sources and committed; the pack is in the
+  development initfs. Host: `test_macho` (1,053 checks + 300,000 mutated
+  files under ASan/UBSan, accepted images re-checked by separate code and
+  by the kernel's `exec_image_check`) and `test_macho_darwin` (501 checks +
+  200,000 random frames); `macho_oracle.py` agreed with llvm-objdump on
+  6,500 accepted mutants (it found that obsolete commands were skipped,
+  now refused). Boot: 10 cases in `tests/boot/cases.d/mac.sh`, part of
+  `make test-boot`, and under HVF on the M3 (EL1, EL2, -cpu host). Sonnet
+  (high) review before the K8 wiring: no critical findings, all warnings
+  fixed (the arm64 slice on 16 KiB, slice-bound/entry-end/signature/
+  command-size tests, module header dependencies, the "exit left" check, a
+  safe mutate.py, a fault/exit-code case). Mutation checks: see the latest
+  commit. See docs/modules/mac-darwin.md, decision 012.
 
 ## In progress
 - K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,
@@ -297,12 +298,10 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
-- M1: the module writes PSTATE.C into the saved SPSR itself and kills with
-  the proposed -130 until k8 adds a result hook and `C2O_STATUS_BADSYS`;
-  the mac pack is in the initfs only with `C2O_MAC_PACK=1` until the `el1`
-  case stops pinning the entry count; `tools/mac/boot.sh` borrows
-  `run_case` from run.sh until run.sh sources `tests/boot/cases.d`; the
-  Mac boot cases can't check that every page comes back.
+- M1: static Mach-O only (dyld, the Darwin start-up stack and TPIDRRO_EL0
+  come in M2 on K8's hooks); the Mac boot cases can't check that every
+  page comes back (installed pack files stay in the RAM file system); the
+  shell prints a BADSYS kill as `exited with -130`.
 - W0: `pe.c` doesn't read the load configuration, resources, debug data or
   certificates; only lld-link images were checked against the oracle (no
   Microsoft-linked image yet); raw data offsets must be file-aligned

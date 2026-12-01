@@ -33,9 +33,7 @@ int darwin_errno(long e) {
     }
 }
 
-/* The result of a BSD call into the frame: x0, x1 = 0, PSTATE.C. Only bit
- * 29 of the saved SPSR changes. */
-static void bsd_return(struct trap_frame *f, long r) {
+void darwin_result(struct trap_frame *f, long r) {
     if (r < 0) {
         f->x[0] = (uint64_t)darwin_errno(r);
         f->spsr |= DARWIN_SPSR_C;
@@ -43,7 +41,6 @@ static void bsd_return(struct trap_frame *f, long r) {
         f->x[0] = (uint64_t)r;
         f->spsr &= ~DARWIN_SPSR_C;
     }
-    f->x[1] = 0;
 }
 
 void darwin_syscall(struct trap_frame *f, const struct darwin_ops *ops) {
@@ -66,7 +63,7 @@ void darwin_syscall(struct trap_frame *f, const struct darwin_ops *ops) {
     long r;
     switch (nr) {
     case DARWIN_SYS_EXIT:
-        ops->exit((int)(a[0] & 0xff));
+        ops->exit((uint32_t)a[0]);
         return;
     case DARWIN_SYS_WRITE:
         /* write(int fd, const void *buf, size_t n): XNU refuses n > INT_MAX. */
@@ -79,5 +76,7 @@ void darwin_syscall(struct trap_frame *f, const struct darwin_ops *ops) {
         ops->kill_badsys(nr, x16);
         return;
     }
-    bsd_return(f, r);
+    /* x0 and the carry flag in the personality's convention; x1 = 0. */
+    ops->result(f, r);
+    f->x[1] = 0;
 }

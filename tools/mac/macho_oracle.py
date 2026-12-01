@@ -2,9 +2,9 @@
 """Compare the darwin pack's Mach-O parser with llvm-objdump (Mac track M1).
 
 llvm-objdump is an independent reading of the same files: for every file
-our parser accepts, its entry point and mapped segments must be exactly
-what llvm-objdump prints (segments with a size and some access; offsets
-from the start of the file, fat slices included). Inputs: the committed
+our parser accepts, its entry point and segments must be exactly what
+llvm-objdump prints (segments with a size; no-access ones as reservations;
+offsets from the start of the file, fat slices included). Inputs: the committed
 fixtures, then mutants of them (seeded, written to a temporary folder)
 until --accepted of them pass our parser.
 
@@ -112,8 +112,9 @@ def llvm(path):
                            text=True, errors="replace")
         m = re.search(r"\bpc (0x[0-9a-f]+)", o.stdout)
         entry = int(m.group(1), 16) if m else None
-    mapped = [(s["vmaddr"], s["vmsize"], base + s["fileoff"], s["filesize"], s["prot"])
-              for s in segs if s.get("vmsize") and s.get("prot")]
+    # Mapped segments, and no-access ones as reservations (SEG_RESERVE = 8).
+    mapped = [(s["vmaddr"], s["vmsize"], base + s["fileoff"], s["filesize"], s["prot"]) if s.get("prot")
+              else (s["vmaddr"], s["vmsize"], 0, 0, 8) for s in segs if s.get("vmsize")]
     return ("ok", entry, mapped)
 
 

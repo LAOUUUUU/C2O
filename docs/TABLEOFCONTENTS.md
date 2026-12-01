@@ -18,7 +18,7 @@
 - [modules/modules-packs.md](modules/modules-packs.md): module loader, `.c2pack` packs, signatures, mkpack (K7 part 1)
 - [decisions/006](decisions/006-modules-and-packs.md): modules, support packs and C2O signatures
 - [modules/mac-darwin.md](modules/mac-darwin.md): the mac pack: Mach-O format and Darwin personality (Mac track M1)
-- [decisions/011](decisions/011-mach-o-and-darwin-personality.md): Mach-O loading and the Darwin personality as a pack
+- [decisions/012](decisions/012-mach-o-and-darwin-personality.md): Mach-O loading and the Darwin personality as a pack
 - [modules/exec.md](modules/exec.md): exec build, personality hooks, service table, static PIE, spawnx/execx, exit values (K8 part a)
 - [decisions/009](decisions/009-personality-services-v2.md): personality services v2, module API 2, exec hooks, SPSR rule
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats

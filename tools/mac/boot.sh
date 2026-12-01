@@ -1,10 +1,9 @@
 #!/bin/sh
-# The Mac track's boot cases (tests/boot/cases.d/mac.sh) on IMG, an image
-# whose initfs holds the signed mac pack (`make test-mac-boot` builds it).
-# run_case is taken from tests/boot/run.sh as it is, so the cases behave
-# exactly like the main suite's; mac_case adds NOT, a pattern that must
-# not appear in the log (a failed check, a refused fat file...). Once
-# run.sh sources tests/boot/cases.d/*.sh itself, this wrapper goes.
+# The Mac track's boot cases (tests/boot/cases.d/mac.sh) alone on IMG (a
+# development image: its initfs holds the signed mac pack). run.sh runs
+# them too, after its own cases; this runner exists for HVF=1 (Apple's
+# hypervisor on the Mac, where missing cache maintenance shows) and quick
+# reruns. run_case is taken from tests/boot/run.sh as it is.
 IMG="$1"
 [ -f "$IMG" ] || { echo "no image: $IMG"; exit 2; }
 IMG="$(cd "$(dirname "$IMG")" && pwd)/$(basename "$IMG")"
@@ -17,6 +16,7 @@ APPEND=""
 INPUT=""
 MEM=512M
 EXPECT_FAULT=0
+EXIT=$(printf 'exit\r')
 # HVF=1: the same cases under Apple's hypervisor on the Mac (real CPU and
 # caches: missing I-cache syncs only show there).
 ACCEL=""; CPUOVR=""

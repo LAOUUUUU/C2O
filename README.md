@@ -59,7 +59,7 @@ tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program 
 tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test
 tools/box.sh test-k7       # module loader, packs and signature tests (K7)
 tools/box.sh test-mac      # Mach-O parser and Darwin call tests (Mac track M1)
-tools/box.sh test-mac-boot # an image with the mac pack, then its boot cases
+tools/box.sh test-mac-boot # only the Mac boot cases (also in `test`)
 ```
 
 The Mac track's Mach-O test programs are committed (`tests/fixtures/mac`);

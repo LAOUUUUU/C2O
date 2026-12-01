@@ -1,8 +1,12 @@
 # Mac track M1 boot cases: the signed mac pack installed through the hub
 # from the shell (typed over the serial line), then Mach-O programs run.
-# Sourced by a runner that defines run_case (tools/mac/boot.sh now;
-# tests/boot/run.sh once it sources cases.d). Expected lines never appear
-# in the typed commands (the console echoes them).
+# Sourced by tests/boot/run.sh after its own cases (K8), or alone by
+# tools/mac/boot.sh (HVF=1 for Apple's hypervisor). Expected lines never
+# appear in the typed commands (the console echoes them).
+# run.sh removes its log folder before sourcing cases.d: make it again.
+mkdir -p "$OUT"
+APPEND=""
+CPU=cortex-a76
 MAC_INSTALL='hub install /share/packs/mac.c2pack\r'
 MAC_BIN=/packs/mac/test
 NOT_ALWAYS='FAIL|PANIC|EXCEPTION|exit left'   # exit left: the module forgot to unregister
@@ -88,3 +92,10 @@ mac_case mac-unload-refused "virt,gic-version=3" 4 "$MAC_BIN/macbusy\rhub list\r
   "c2o: darwin: unregistered (0, 0)" \
   "macbusy: removed once the Mach-O process was reaped" \
   "hub: no packs installed"
+
+# Back to run.sh's defaults for whatever comes next.
+APPEND=""
+CPU=cortex-a76
+MEM=512M
+INPUT="$EXIT"
+EXPECT_FAULT=0

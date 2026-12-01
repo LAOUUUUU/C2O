@@ -162,11 +162,27 @@ static struct blob write_fat(const struct blob *sl, int n, int fat64) {
 static int image_ok(const struct exec_image *img, size_t len, const char **why) {
     uint64_t total = 0;
     int has_entry = 0;
-    if (img->nseg < 1 || img->nseg > EXEC_MAX_SEGS) { *why = "nseg"; return 0; }
+    if (img->nseg < 1 || img->nseg > MACHO_SEG_MAX) { *why = "nseg"; return 0; }
     if (strcmp(img->personality, "darwin") != 0) { *why = "personality"; return 0; }
+    if (img->flags || img->align || img->slide || img->stack_size || img->stack_commit) { *why = "extras"; return 0; }
+    /* The kernel's own check (binfmt.c), which exec runs on every image. */
+    if (exec_image_check(img, len, 0, 1) != EXEC_IMG_OK) { *why = "exec_image_check"; return 0; }
     for (int i = 0; i < img->nseg; i++) {
         const struct exec_seg *s = &img->seg[i];
+        if (s->flags == SEG_RESERVE) {
+            /* A reservation: no access, no file bytes, 16 KiB aligned, in range. */
+            if (s->filesz || s->offset || s->maxflags || !s->memsz || s->vaddr % MACHO_PAGE || s->memsz % MACHO_PAGE ||
+                s->vaddr > USER_IMAGE_TOP || s->memsz > USER_IMAGE_TOP - s->vaddr) {
+                *why = "reservation"; return 0;
+            }
+            for (int j = 0; j < i; j++) {
+                const struct exec_seg *t = &img->seg[j];
+                if (s->vaddr < t->vaddr + t->memsz && t->vaddr < s->vaddr + s->memsz) { *why = "overlap"; return 0; }
+            }
+            continue;
+        }
         if (s->flags & ~(unsigned)(SEG_R | SEG_W | SEG_X)) { *why = "flag bits"; return 0; }
+        if (s->maxflags & ~(unsigned)(SEG_R | SEG_W | SEG_X) || s->flags & ~s->maxflags) { *why = "maxflags"; return 0; }
         if ((s->flags & SEG_W) && (s->flags & SEG_X)) { *why = "W+X"; return 0; }
         if (!s->flags) { *why = "no access mapped"; return 0; }
         if (s->filesz > s->memsz || s->offset > len || s->filesz > len - s->offset) { *why = "file range"; return 0; }
@@ -194,10 +210,14 @@ static void test_fixtures(void) {
     struct blob b = slurp("hello.macho");
     CHECK(load(b, &img) == 0);
     CHECK_STR(img.personality, "darwin");
-    CHECK(img.nseg == 3);                         /* __TEXT, __DATA, __LINKEDIT; no __PAGEZERO */
-    CHECK(img.seg[0].vaddr == 0x100000000ull && img.seg[0].offset == 0 && img.seg[0].flags == (SEG_R | SEG_X));
-    CHECK(img.seg[1].vaddr == 0x100004000ull && img.seg[1].flags == (SEG_R | SEG_W));
-    CHECK(img.seg[2].flags == SEG_R && img.seg[2].filesz < img.seg[2].memsz);
+    CHECK(img.nseg == 4);                         /* __PAGEZERO (reserved), __TEXT, __DATA, __LINKEDIT */
+    CHECK(img.seg[0].vaddr == 0 && img.seg[0].memsz == 0x100000000ull && img.seg[0].flags == SEG_RESERVE &&
+          img.seg[0].filesz == 0 && img.seg[0].maxflags == 0);
+    CHECK(img.seg[1].vaddr == 0x100000000ull && img.seg[1].offset == 0 && img.seg[1].flags == (SEG_R | SEG_X) &&
+          img.seg[1].maxflags == (SEG_R | SEG_X));
+    CHECK(img.seg[2].vaddr == 0x100004000ull && img.seg[2].flags == (SEG_R | SEG_W));
+    CHECK(img.seg[3].flags == SEG_R && img.seg[3].filesz < img.seg[3].memsz);
+    CHECK(img.flags == 0 && img.align == 0 && img.slide == 0 && img.stack_size == 0 && img.stack_commit == 0);
     CHECK(img.entry > 0x100000000ull && img.entry < 0x100004000ull);
     CHECK(img.entry == rd64(b.p + find_cmd(b.p, LC_UNIXTHREAD, 0) + T_PC));
     const char *why = "";
@@ -207,16 +227,16 @@ static void test_fixtures(void) {
     /* Fat files: the arm64 slice, offsets from the start of the file. */
     struct blob f = slurp("hello-fat.macho");
     CHECK(load(f, &img) == 0);
-    CHECK(img.entry == entry && img.nseg == 3 && img.seg[0].offset == 0x4000);
-    CHECK(memcmp(f.p + img.seg[0].offset, b.p, 32) == 0);
+    CHECK(img.entry == entry && img.nseg == 4 && img.seg[1].offset == 0x4000);
+    CHECK(memcmp(f.p + img.seg[1].offset, b.p, 32) == 0);
     struct blob f64 = slurp("hello-fat64.macho");
     CHECK(load(f64, &img) == 0);
-    CHECK(img.entry == entry && img.seg[0].offset == 0x4000);
+    CHECK(img.entry == entry && img.seg[1].offset == 0x4000);
 
     struct blob s = slurp("hello-signed.macho");
     CHECK(load(s, &img) == 0 && img.entry == entry);
     struct blob e = slurp("errors.macho");
-    CHECK(load(e, &img) == 0 && img.nseg == 2);   /* no __DATA */
+    CHECK(load(e, &img) == 0 && img.nseg == 3);   /* no __DATA */
     CHECK(err(slurp("unknown.macho")) == 0);
     CHECK(err(slurp("gate.macho")) == 0);
 
@@ -408,10 +428,10 @@ static void test_segments(void) {
     c = dup_blob(h); memcpy(c.p + text + 8, "__TEXX", 6); CHECK(err(c) == -MACHO_E_TEXT);
     c = dup_blob(h); wr64(c.p + data + S_VMSIZE, 0); wr64(c.p + data + S_FILESIZE, 0); CHECK(err(c) == 0);  /* empty: ignored */
 
-    /* Counts: 8 mapped segments is the most the kernel takes. */
-    struct wseg s[12];
-    char names[12][8];
-    for (int n = 1; n <= 10; n++) {
+    /* Counts: MACHO_SEG_MAX segment commands at most. */
+    struct wseg s[MACHO_SEG_MAX + 2];
+    char names[MACHO_SEG_MAX + 2][8];
+    for (int n = 1; n <= MACHO_SEG_MAX + 1; n++) {
         for (int i = 0; i < n; i++) {
             snprintf(names[i], sizeof names[i], "__S%d", i);
             s[i] = (struct wseg){ names[i], 0x100000000ull + 0x4000ull * (uint64_t)i, 0x4000, 0x4000ull * (uint64_t)i,
@@ -419,7 +439,7 @@ static void test_segments(void) {
         }
         s[0].name = "__TEXT";
         c = write_macho(s, n, 0x100000000ull + 0x1000);
-        CHECK(err(c) == (n <= EXEC_MAX_SEGS ? 0 : -MACHO_E_SEG_COUNT));
+        CHECK(err(c) == (n <= MACHO_SEG_MAX ? 0 : -MACHO_E_SEG_COUNT));
     }
     /* Two LC_UNIXTHREADs: which entry? Refused. */
     c = write_macho2(s, 2, 0x100000000ull + 0x1000, 2);
@@ -500,12 +520,12 @@ static void test_fat(void) {
     struct blob xh[2] = { x, h };
     struct exec_image img;
     c = write_fat(xh, 2, 1);
-    CHECK(load(c, &img) == 0 && img.seg[0].offset == 0x8000);
+    CHECK(load(c, &img) == 0 && img.seg[1].offset == 0x8000);
     free(c.p);
     /* arm64 first, another slice after it: its size still bounds it. */
     struct blob hx[2] = { h, x };
     c = write_fat(hx, 2, 0);
-    CHECK(load(c, &img) == 0 && img.seg[0].offset == 0x4000);
+    CHECK(load(c, &img) == 0 && img.seg[1].offset == 0x4000);
     const char *why = "";
     CHECK(image_ok(&img, 0x4000 + h.n, &why));     /* inside the slice, not just the file */
     wbe32(c.p + 8 + 12, (uint32_t)h.n - 1);       /* arm64 entry one byte short */

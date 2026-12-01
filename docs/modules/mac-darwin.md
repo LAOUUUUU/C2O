@@ -5,7 +5,7 @@ recommendation 10). A signed support pack, `mac`, carries a kernel module
 that teaches the kernel one new binary format (Mach-O) and one new
 personality (Darwin: `svc #0x80`, call number in x16). With it installed
 through the hub, a static arm64 Mach-O program that makes raw Darwin system
-calls runs on C2O. See [decision 011](../decisions/011-mach-o-and-darwin-personality.md)
+calls runs on C2O. See [decision 012](../decisions/012-mach-o-and-darwin-personality.md)
 for the choices.
 
 M1 is **scaffolding**: nothing real ships static (macOS itself refuses to
@@ -17,8 +17,8 @@ libSystem) are refused cleanly ("needs dyld") until M2.
 | File | What |
 |---|---|
 | `packs/mac/macho.c`, `macho.h` | The Mach-O parser: `macho_probe`, `macho_load` (to an `exec_image`), `macho_strerror`. Pure: no kernel calls. |
-| `packs/mac/darwin_sys.c`, `darwin_sys.h` | The Darwin call layer: x16 decoding, indirect calls, the carry-flag return, errno translation. Pure: the calls come in through `struct darwin_ops`. |
-| `packs/mac/darwin.c` | The kernel module (`mac`): registers the `mach-o` format and the `darwin` personality, runs write/getpid on the native kernel, kills on unknown calls. |
+| `packs/mac/darwin_sys.c`, `darwin_sys.h` | The Darwin call layer: x16 decoding, indirect calls, errno translation (`darwin_errno`), and `darwin_result`, the carry convention in plain code for the host tests. Pure: the calls and the result come in through `struct darwin_ops`. |
+| `packs/mac/darwin.c` | The kernel module (`mac`, module API 2): asks for the service table (`services.h`) in init, registers the `mach-o` format and the `darwin` personality (with `pers_ops`: `PERS_RET_CARRY`, `map_error = darwin_errno`), runs write through `svc_native`, reports results through `svc_result`, kills with `proc_kill(C2O_STATUS_BADSYS)`. |
 | `mk/mac.mk` | Host tests, the module (three objects linked with `ld.lld -r`), the native helpers, the signed pack, `test-mac-boot`. |
 | `tests/host/test_macho.c` | Parser tests and the 300,000-input fuzzer. |
 | `tests/host/test_macho_darwin.c` | Call-layer tests and 200,000 random frames. |
@@ -52,9 +52,10 @@ A static arm64 `MH_EXECUTE`, thin or the one arm64 slice of a fat file:
 - **Segments** (every one with a size; empty ones are ignored): file bytes inside the slice and not more than the segment,
   vmaddr/vmsize/fileoff 16 KiB aligned, inside `[USER_MIN, USER_IMAGE_TOP)`,
   no wrap, no overlaps, `initprot` within `maxprot`, never W+X, no
-  `SG_PROTECTED_VERSION_1`, at most 8 mapped and 256 MiB in all, unique
-  names. A segment with no access and no file bytes (`__PAGEZERO`) is a
-  reservation: never mapped, may start at 0. `__TEXT` starts at file offset
+  `SG_PROTECTED_VERSION_1`, at most 16 segment commands and 256 MiB mapped
+  in all, unique names. A segment with no access and no file bytes
+  (`__PAGEZERO`) is a reservation (`SEG_RESERVE`): never mapped, nothing
+  ever mapped there later, may start at 0. `__TEXT` starts at file offset
   0 and holds the header and commands. The entry is a 4-byte-aligned
   address in an executable segment.
 - **Code signature:** only its place is checked (inside `__LINKEDIT`'s
@@ -62,40 +63,48 @@ A static arm64 `MH_EXECUTE`, thin or the one arm64 slice of a fat file:
 - Sections, the symbol table and other command contents are not read by
   the kernel (they are dyld's and the tools' business).
 
-The image keeps the mapped segments in load-command order, offsets counted from the
-start of the file (so fat slices work), and names the personality `darwin`.
+The image keeps the segments in load-command order (reservations
+included), offsets counted from the start of the file (so fat slices work),
+`maxprot` as each segment's `maxflags` (the most `mprotect` may grant), no
+slide, the default stack, and names the personality `darwin`. The kernel
+checks every image again (`exec_image_check`); the host tests run that same
+check on every image the parser accepts.
 
 ## The Darwin calls (M1)
 | x16 (low 32 bits, signed) | What happens |
 |---|---|
 | 1 `exit`, 4 `write`, 20 `getpid` (low 16 bits) | Run on the native kernel. |
 | 0 | Indirect: the number is x0's low 16 bits, arguments from x1. |
-| any other BSD number | The process is killed: `c2o: darwin: process N killed: no Darwin system call ...`, status -130 (`C2O_STATUS_BADSYS`, requested from k8). |
+| any other BSD number | The process is killed: `c2o: darwin: process N killed: no Darwin system call ...`, status `C2O_STATUS_BADSYS` (-130). |
 | 0x80000000 (platform call) | Killed in M1 (thread pointer calls arrive in M2). |
 | negative (Mach trap) | x0 = 4 (`KERN_INVALID_ARGUMENT`), nothing else changes. |
 
-Results: success clears the carry flag, x0 = value, x1 = 0; failure sets
-the carry flag with a positive Darwin errno in x0 and x1 = 0. Every other
-register comes back unchanged. `write` takes the fd as a 32-bit int and
-refuses lengths over `INT_MAX`. Calls run on a frame of their own through
-`syscall_native_dispatch`, so x8 and the rest stay the program's. The gate
-check is the kernel's: a Darwin program using `svc #0xC2` and a native one
-using `svc #0x80` are both killed.
+Results go out through the kernel's `svc_result` in the personality's
+convention (`PERS_RET_CARRY`): success clears the carry flag with x0 =
+value; failure sets it with x0 = `darwin_errno(error)`, a positive Darwin
+errno. The call layer then sets x1 = 0. Every other register comes back
+unchanged (the kernel puts back every SPSR bit but NZCV after a dispatch).
+`write` takes the fd as a 32-bit int and refuses lengths over `INT_MAX`;
+it runs through `svc_native` on a frame of its own, so x8 and the rest
+stay the program's. `exit` passes the whole 32-bit value (`proc_exit`; the
+status is its low 8 bits). The gate check is the kernel's: a Darwin program
+using `svc #0xC2` and a native one using `svc #0x80` are both killed.
 
 ## The pack
 `build/packs/mac.c2pack` (`make mac-pack`), signed with the build's key:
 the module, the twelve fixtures under `test/` and two native helpers
 (`natgate`, `macbusy`), 15 files, about 400 KiB. `hub install` loads the
 module; `hub remove mac` is refused while any process holds the Darwin
-personality (until it is reaped). With `C2O_MAC_PACK=1` the development
-initfs carries it as `/share/packs/mac.c2pack`; it is off by default until
-the `el1` boot case stops pinning the initfs entry count (asked of k8).
+personality (until it is reaped). Development builds carry it in the
+initfs as `/share/packs/mac.c2pack` (`INITFS_EXTRA_ARGS`); packs are module
+API 2 (`--api 2`).
 
 ## Tests
 - `make test-mac`: `test_macho` (the fixtures, every refusal made by
   editing a good file or by a small writer, every truncation of four good
   files, the reason strings, then 300,000 mutated files under ASan/UBSan
-  whose accepted images are re-checked by separate code against the rules)
+  whose accepted images are re-checked by separate code against the rules
+  and by the kernel's own `exec_image_check`)
   and `test_macho_darwin` (the cases macOS showed, the errno table, 200,000
   random frames against the convention). About 2 seconds.
 - `tools/mac/macho_oracle.py`: every accepted fixture and 600 accepted
@@ -103,15 +112,15 @@ the `el1` boot case stops pinning the initfs entry count (asked of k8).
   complaints about parts the kernel never reads (symbol and string tables,
   sections) are counted, not failures. Found: obsolete commands were
   skipped instead of refused.
-- `make test-mac-boot`: builds an image with the pack in its initfs (in
-  `build/mac-tree`, a tree of links, since the kernel embeds
-  `build/initfs.img` by that path) and runs 10 cases through the shell over
-  the serial line: `mac-hello`, `mac-errors` (+ `-el2`, `-max`),
+- Boot: `tests/boot/cases.d/mac.sh`, part of `make test-boot` (run.sh
+  sources it); `make test-mac-boot` runs only these. 10 cases through the
+  shell over the serial line: `mac-hello`, `mac-errors` (+ `-el2`, `-max`),
   `mac-faults`, `mac-unknown`, `mac-gate`, `mac-fat`, `mac-refused`,
   `mac-unload-refused`. Every case also fails on `FAIL`, `PANIC`,
   `EXCEPTION` or K7's "exit left ... registrations" (the module forgot to
   unregister).
-  `HVF=1 sh tools/mac/boot.sh IMG` runs them under Apple's hypervisor.
+  `HVF=1 sh tools/mac/boot.sh build/c2o.img` runs them under Apple's
+  hypervisor.
 - `tools/mac/mutate.py SCRATCH`: 67 mutants (parser, call layer, module);
   it refuses a live checkout.
 
@@ -129,14 +138,10 @@ they check (`errors.S`) was measured on macOS 27.2 with a dynamic probe.
   stack builder must lay that out (the fixtures read only x0).
 - Untested on a boot: the platform-call kill (host tests only), x29/x30/sp
   kept across a call, carry after a Mach trap.
-- Make doesn't notice a flipped `C2O_MAC_PACK` in one build folder (remove
-  `build/initfs.img`); `test-mac-boot` builds in `build/mac-tree`.
-- Static programs only; no dyld, no `mmap`, no thread pointer.
+- Static programs only; no dyld, no `mmap`, no thread pointer (K8 has
+  the hooks: `exec_setup`, `exec_load_image`, `build_stack`,
+  `proc_set_tpidrro`; M2 uses them).
 - Mach traps all answer `KERN_INVALID_ARGUMENT`; the platform call kills.
-- The carry flag is written into the saved SPSR by the module itself and
-  the kill status is the proposed -130, until k8's result hook and
-  `C2O_STATUS_BADSYS` exist (STATUS.md Requests).
-- The shell prints a BADSYS kill as `exited with -130` until it knows the
-  status.
+- The shell prints a BADSYS kill as `exited with -130`.
 - The boot cases can't check that every page comes back (installed pack
   files stay in the RAM file system, and the module window's tables stay).

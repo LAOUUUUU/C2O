@@ -57,13 +57,21 @@
 
 /* What the layer needs from the kernel. Results of write/getpid are
  * native: >= 0, or a negative C2O_E* error. exit and kill don't return in
- * the kernel (the host fakes may). */
+ * the kernel (the host fakes may). result puts a BSD result into the frame
+ * the Darwin way (x0 and the carry flag): in the kernel that is
+ * svc_result with the personality's PERS_RET_CARRY and darwin_errno as
+ * map_error; darwin_result below is the same convention in plain code. */
 struct darwin_ops {
     long (*write)(int64_t fd, uint64_t buf, uint64_t len);
     long (*getpid)(void);
-    void (*exit)(int code);                  /* code is already 0-255 */
+    void (*exit)(uint32_t value);           /* exit(int): the 32-bit value; the status is its low 8 bits */
     void (*kill_badsys)(uint32_t nr, uint64_t x16);
+    void (*result)(struct trap_frame *f, long r);
 };
+
+/* r >= 0: carry clear, x0 = r; r < 0: carry set, x0 = darwin_errno(r).
+ * Only x0 and SPSR bit 29 change (x1 is the call layer's). */
+void darwin_result(struct trap_frame *f, long r);
 
 /* Run the call in f (from `svc #0x80`) and write its results into f. */
 void darwin_syscall(struct trap_frame *f, const struct darwin_ops *ops);

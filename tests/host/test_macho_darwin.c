@@ -25,9 +25,9 @@ static long f_write(int64_t fd, uint64_t buf, uint64_t len) {
     return fk.ret;
 }
 static long f_getpid(void) { fk.calls++; fk.which = 2; return 42; }
-static void f_exit(int code) { fk.calls++; fk.which = 3; fk.code = code; }
+static void f_exit(uint32_t value) { fk.calls++; fk.which = 3; fk.code = (int)value; }
 static void f_kill(uint32_t nr, uint64_t x16) { fk.calls++; fk.which = 4; fk.nr = nr; fk.x16 = x16; }
-static const struct darwin_ops ops = { f_write, f_getpid, f_exit, f_kill };
+static const struct darwin_ops ops = { f_write, f_getpid, f_exit, f_kill, darwin_result };
 
 static void reset(long ret) { memset(&fk, 0, sizeof fk); fk.ret = ret; }
 
@@ -96,11 +96,11 @@ static void test_cases(void) {
     f = frame(0, 0x10000 + DARWIN_SYS_GETPID, 0, 0, 0);    /* x0's low 16 bits too */
     darwin_syscall(&f, &ops);
     CHECK(fk.which == 2);
-    /* exit: the low 8 bits */
+    /* exit: the whole 32-bit value (the kernel makes the status its low 8 bits) */
     reset(0);
-    f = frame(DARWIN_SYS_EXIT, 0x1234, 0, 0, 0);
+    f = frame(DARWIN_SYS_EXIT, 0xfff12345678ull, 0, 0, 0);
     darwin_syscall(&f, &ops);
-    CHECK(fk.which == 3 && fk.code == 0x34);
+    CHECK(fk.which == 3 && fk.code == 0x12345678);
     /* unknown BSD numbers are killed, with the number and the raw x16 */
     static const uint64_t unknown[] = { 9999, 2, 0xffff, 0x7fffffff, 0x1000270full };
     for (int i = 0; i < 5; i++) {
@@ -128,6 +128,22 @@ static void test_cases(void) {
         darwin_syscall(&f, &ops);
         CHECK(fk.calls == 0 && f.x[0] == KERN_INVALID_ARGUMENT);
         before.x[0] = KERN_INVALID_ARGUMENT;
+        CHECK(memcmp(&before, &f, sizeof f) == 0);
+    }
+}
+
+/* darwin_result alone: x0 and bit 29 only. */
+static void test_result(void) {
+    for (long r = -30; r <= 30; r++) {
+        struct trap_frame f = frame(0, 0x77, 0x88, 0, 0), before;
+        f.spsr = r & 1 ? DARWIN_SPSR_C | 0x3c0 : 0x80000000ull;
+        before = f;
+        darwin_result(&f, r);
+        CHECK(f.x[0] == (r < 0 ? (uint64_t)darwin_errno(r) : (uint64_t)r));
+        CHECK(carry(&f) == (r < 0));
+        CHECK((f.spsr & ~DARWIN_SPSR_C) == (before.spsr & ~DARWIN_SPSR_C));
+        before.x[0] = f.x[0];
+        before.spsr = f.spsr;
         CHECK(memcmp(&before, &f, sizeof f) == 0);
     }
 }
@@ -189,7 +205,7 @@ static void fuzz(long iters) {
             const uint64_t *a = &before.x[0];
             if (nr == 0) { nr = (uint32_t)(before.x[0] & 0xffff); a = &before.x[1]; }
             if (nr == DARWIN_SYS_EXIT) {
-                ok &= fk.which == 3 && fk.code == (int)(a[0] & 0xff);
+                ok &= fk.which == 3 && fk.code == (int)(uint32_t)a[0];
             } else if (nr == DARWIN_SYS_GETPID) {
                 ok &= fk.which == 2 && f.x[0] == 42 && f.x[1] == 0 && !carry(&f);
             } else if (nr == DARWIN_SYS_WRITE) {
@@ -214,6 +230,7 @@ static void fuzz(long iters) {
 
 int main(void) {
     test_cases();
+    test_result();
     test_errno();
     fuzz(200000);
     CHECK_DONE("test_macho_darwin");

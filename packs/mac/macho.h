@@ -66,7 +66,7 @@ enum macho_err {
     MACHO_E_SEG_PROT,       /* W+X, unknown bits, more than maxprot, or no access with file bytes */
     MACHO_E_SEG_RANGE,      /* a segment outside the user address range */
     MACHO_E_SEG_OVERLAP,    /* two segments overlap */
-    MACHO_E_SEG_COUNT,      /* too many segments */
+    MACHO_E_SEG_COUNT,      /* more than MACHO_SEG_MAX segment commands */
     MACHO_E_SEG_BIG,        /* the segments add up to more than USER_IMAGE_MAX */
     MACHO_E_SEG_DUP,        /* two segments with the same name */
     MACHO_E_PROTECTED,      /* a segment flagged SG_PROTECTED_VERSION_1 */
@@ -87,8 +87,8 @@ int macho_probe(const void *head, size_t len);
 
 /* Fill img from the whole file: 0, or -MACHO_E_*. img->personality is
  * "darwin". Segment offsets count from the start of the file (fat slices
- * included). __PAGEZERO and other no-access, no-file segments are kept
- * out of img: nothing is mapped there. */
+ * included). __PAGEZERO and other no-access, no-file segments become
+ * SEG_RESERVE reservations: nothing is ever mapped there. */
 int macho_load(const void *file, size_t len, struct exec_image *img);
 
 /* A short English reason for -MACHO_E_* (or MACHO_E_*). */

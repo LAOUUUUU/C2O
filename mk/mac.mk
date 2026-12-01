@@ -1,7 +1,7 @@
-# Mac track (M1): the darwin pack's host tests, its kernel module, the
-# signed mac pack and its boot cases. Included by the root Makefile
-# (one line); `make test-mac` runs the host side, `make test-mac-boot`
-# the boot cases. The Mach-O fixtures are committed (tests/fixtures/mac,
+# Mac track (M1): the darwin pack's host tests, its kernel module (module
+# API 2, built with the kernel's module flags), the signed mac pack and its
+# boot cases. Included by the root Makefile (one line); `make test-mac`
+# runs the host side, `make test-mac-boot` the boot cases. The Mach-O fixtures are committed (tests/fixtures/mac,
 # built on a Mac by tools/mac/mkfixtures.sh): nothing here needs Apple's
 # tools.
 MAC_SRC  := packs/mac
@@ -11,7 +11,9 @@ MAC_KHDRS := $(wildcard kernel/include/*.h) tests/host/check.h
 
 MAC_TESTS := $(B)/host/test_macho
 
-$(B)/host/test_macho: tests/host/test_macho.c $(MAC_SRC)/macho.c $(MAC_SRC)/macho.h $(wildcard $(MAC_FIX)/*.macho) $(MAC_KHDRS)
+# With the kernel's own image check (binfmt.c, and what it links with).
+$(B)/host/test_macho: tests/host/test_macho.c $(MAC_SRC)/macho.c kernel/core/binfmt.c kernel/core/personality.c \
+                      kernel/core/registry.c $(MAC_SRC)/macho.h $(wildcard $(MAC_FIX)/*.macho) $(MAC_KHDRS)
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(MAC_HOSTFLAGS) -DFIXDIR='"$(MAC_FIX)"' $(filter %.c,$^) -o $@
 
@@ -58,27 +60,16 @@ $(MAC_PACK): $(B)/mac/darwin.o $(MAC_FIXTURES:%=$(MAC_FIX)/%.macho) $(MAC_UPROGS
 	  $(foreach f,$(MAC_FIXTURES),--exec $(MAC_FIX)/$(f).macho:test/$(f)) \
 	  $(foreach p,$(MAC_UPROGS),--exec $(B)/mac/user/$(p).elf:test/$(p)) -o $@
 
-# The pack goes into the development initfs (/share/packs/mac.c2pack) when
-# C2O_MAC_PACK=1. Off by default for now: it adds an entry, and the el1
-# boot case pins the initfs entry count (asked of k8 in STATUS.md). Make
-# doesn't see a flipped variable: after changing it in one build folder,
-# remove $(B)/initfs.img (test-mac-boot uses a folder of its own).
-C2O_MAC_PACK ?= 0
-ifeq ($(C2O_DEV_KEYS)$(C2O_MAC_PACK),11)
-K7_SHARE_ARGS += file:share/packs/mac.c2pack=$(MAC_PACK)
+# The pack goes into the development initfs as /share/packs/mac.c2pack
+# (K8's INITFS_EXTRA_ARGS; dev-key builds only, like K7's test packs).
+ifeq ($(C2O_DEV_KEYS),1)
+INITFS_EXTRA_ARGS += file:share/packs/mac.c2pack=$(MAC_PACK)
 $(B)/initfs.img: $(MAC_PACK)
 endif
 
-.PHONY: test-mac-boot mac-boot-image mac-pack
+.PHONY: test-mac-boot mac-pack
 mac-pack: $(MAC_PACK)
-# The boot cases (tests/boot/cases.d/mac.sh) on an image with the pack in
-# its initfs. The kernel embeds build/initfs.img by that path, so the image
-# is built in a tree of links under $(B) with its own build/. Heavy: one at
-# a time on the Mac.
-MAC_TREE := $(B)/mac-tree
-mac-boot-image: $(K7_KEY)
-	@mkdir -p $(MAC_TREE)
-	@for d in Makefile mk kernel user tools packs tests rootfs; do ln -sfn "$(CURDIR)/$$d" "$(MAC_TREE)/$$d"; done
-	$(MAKE) -C $(MAC_TREE) C2O_MAC_PACK=1 K7_KEY="$(abspath $(K7_KEY))" build/c2o.img
-test-mac-boot: mac-boot-image
-	sh tools/mac/boot.sh $(MAC_TREE)/build/c2o.img
+# Just the Mac boot cases (tests/boot/cases.d/mac.sh, also part of
+# `make test-boot`). HVF: `HVF=1 sh tools/mac/boot.sh build/c2o.img`.
+test-mac-boot: $(B)/c2o.img
+	ONLY='^mac-' sh tests/boot/run.sh $(B)/c2o.img

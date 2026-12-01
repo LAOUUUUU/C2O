@@ -59,6 +59,9 @@
 #define THREAD_PC_AT (16u + 32u * 8u)  /* pc follows x0-x28, fp, lr, sp */
 #define FAT_ALIGN_MAX 15u              /* 2^15: lipo writes 12 or 14 */
 
+/* Every segment command we accept fits the image (reservations included). */
+_Static_assert(MACHO_SEG_MAX <= EXEC_MAX_SEGS, "MACHO_SEG_MAX must fit an exec_image");
+
 static uint32_t le32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
@@ -258,6 +261,10 @@ static int command(struct parse *ps, const uint8_t *c, uint32_t cmd, uint32_t cm
     }
 }
 
+static unsigned prot_flags(uint32_t prot) {
+    return (prot & VM_PROT_R ? SEG_R : 0) | (prot & VM_PROT_W ? SEG_W : 0) | (prot & VM_PROT_X ? SEG_X : 0);
+}
+
 static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image *img) {
     if (len < 32) return -MACHO_E_SHORT;
     if (le32(f) != MH_MAGIC_64) return -MACHO_E_MAGIC;
@@ -289,7 +296,6 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
 
     /* Segments: each on its own, then against each other. */
     uint64_t total = 0;
-    int mapped = 0;
     for (int i = 0; i < ps.nseg; i++) {
         const struct seg *s = &ps.seg[i];
         uint32_t known = VM_PROT_R | VM_PROT_W | VM_PROT_X;
@@ -308,7 +314,6 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
             continue;
         }
         if (s->vmaddr < USER_MIN) return -MACHO_E_SEG_RANGE;
-        if (++mapped > EXEC_MAX_SEGS) return -MACHO_E_SEG_COUNT;
         total += s->vmsize;                       /* each <= USER_IMAGE_TOP: no wrap */
         if (total > USER_IMAGE_MAX) return -MACHO_E_SEG_BIG;
     }
@@ -338,22 +343,37 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
     /* The code signature: only where it is (inside __LINKEDIT's bytes). */
     if (ps.signature) {
         uint64_t a = ps.sig_off, b = a + ps.sig_size;
-        if (!linkedit || b > len || a < linkedit->fileoff || b > linkedit->fileoff + linkedit->filesize)
+        /* __LINKEDIT's bytes are already inside the slice (no wrap: both are
+         * 32-bit), so this keeps the signature inside the file too. */
+        if (!linkedit || a < linkedit->fileoff || b > linkedit->fileoff + linkedit->filesize)
             return -MACHO_E_SIGNATURE;
     }
 
+    /* The image: segments in load-command order. A no-access segment is a
+     * reservation (SEG_RESERVE: nothing ever mapped there); the others keep
+     * maxprot as the most mprotect may grant later. Fixed placement, the
+     * personality's default stack. */
     img->entry = ps.pc;
+    img->flags = 0;
+    img->align = img->slide = 0;
+    img->stack_size = img->stack_commit = 0;
     img->nseg = 0;
     for (int i = 0; i < ps.nseg; i++) {
         const struct seg *s = &ps.seg[i];
-        if (!s->vmsize || !s->initprot) continue;
+        if (!s->vmsize) continue;
         struct exec_seg *e = &img->seg[img->nseg++];
         e->vaddr = s->vmaddr;
         e->memsz = s->vmsize;
+        if (!s->initprot) {
+            e->offset = e->filesz = 0;
+            e->flags = SEG_RESERVE;
+            e->maxflags = 0;
+            continue;
+        }
         e->offset = base + s->fileoff;
         e->filesz = s->filesize;
-        e->flags = (s->initprot & VM_PROT_R ? SEG_R : 0) | (s->initprot & VM_PROT_W ? SEG_W : 0) |
-                   (s->initprot & VM_PROT_X ? SEG_X : 0);
+        e->flags = prot_flags(s->initprot);
+        e->maxflags = prot_flags(s->maxprot);
     }
     static const char pers[] = "darwin";
     for (unsigned i = 0; i < sizeof pers; i++) img->personality[i] = pers[i];
