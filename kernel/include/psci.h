@@ -1,0 +1,8 @@
+/* PSCI (Arm DEN 0022): power control through firmware or the hypervisor. */
+#ifndef C2O_PSCI_H
+#define C2O_PSCI_H
+#include "fdt.h"
+int psci_init(const struct fdt *f);   /* 0 if a usable /psci node exists */
+const char *psci_method(void);        /* "hvc" or "smc" */
+__attribute__((noreturn)) void psci_system_off(void);
+#endif

@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-11-30
+**Updated:** 2026-11-30 (K1)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -9,15 +9,26 @@
 ## Parked
 - Phase 1 (parked by Lao 2026-11-30, "logo later"): Lao picked direction 1, Twin hex, from brand/logo-directions.png. Still to do: final mark (white C inside the dark overlap of the two hexagons; draw the overlap as its own path, not a multiply blend, so SVG exports match), wordmark lockup, 16 px check, exported sizes.
 
+- Kernel brief approved by Lao (2026-11-30), with the Hub / support-pack goal (K7).
+- **K1** (2026-11-30): boot to `Hello from C2O` and power-off. Image header,
+  EL2 → EL1 drop, load-address check, DTB reader (bounds-checked, fuzzed),
+  kprintf, C++ driver registry with a PL011 console from the DTB, PSCI
+  power-off. Tests: kfmt 28 + fdt 39 host checks, boot cases el1 / el2-drop /
+  one-cpu. Booted by hand under HVF on the M3 at EL1 and at EL2 (dropped to
+  EL1). 10 mutation checks, all caught (two after strengthening the tests).
+  See docs/modules/boot.md, decision 001.
+
 ## In progress
-- Phase 2: kernel research brief.
+- Nothing.
 
 ## Next
-- Kernel milestone 1, once the brief is approved.
+- K2: exception vectors and fault reports, GICv3, timer, PSCI.
 
 ## Open questions
 - GitHub: `LAOUUUUU/C2O` still holds the old MacxOS code. Proposed: rename it
   back to `LAOUUUUU/MacxOS`, then create a new `LAOUUUUU/C2O` for this repo.
 
 ## Tech debt
-- None yet.
+- PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
+- Only the boot CPU runs; others stay off until K4.
+- Built with -mstrict-align until the MMU is on (K3).

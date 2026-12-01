@@ -5,6 +5,9 @@
 #define C2O_FDT_H
 #include <stddef.h>
 #include <stdint.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
 
 struct fdt {
     const uint8_t *blob;
@@ -41,4 +44,7 @@ int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *
 int fdt_is_compatible(const struct fdt *f, int node, const char *compat);
 
 uint32_t fdt_be32(const void *p);
+#ifdef __cplusplus
+}
+#endif
 #endif

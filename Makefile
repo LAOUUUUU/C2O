@@ -8,7 +8,7 @@ HOSTCC  := clang
 TARGET  := --target=aarch64-none-elf
 KFLAGS  := $(TARGET) -ffreestanding -fno-builtin -nostdlib -mgeneral-regs-only \
            -mstrict-align -fno-stack-protector -fno-pic -mcmodel=small \
-           -O2 -g -Wall -Wextra -Werror -Ikernel/include
+           -O2 -g -Wall -Wextra -Werror -MMD -MP -Ikernel/include
 CFLAGS_K   := $(KFLAGS) -std=c11
 CXXFLAGS_K := $(KFLAGS) -std=c++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
               -fno-use-cxa-atexit
@@ -63,3 +63,5 @@ test: test-host test-boot
 
 clean:
 	rm -rf $(B)
+
+-include $(KOBJ:.o=.d)

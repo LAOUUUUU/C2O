@@ -1,0 +1,43 @@
+// Arm PL011 UART console. Our own code, written from the PL011 Technical
+// Reference Manual (Arm DDI 0183). The address comes from the device tree.
+// Baud rate setup waits for clocks from the DTB (K2); QEMU ignores it.
+#include "driver.h"
+#include "kernel.h"
+#include "mmio.h"
+
+namespace {
+
+constexpr uintptr_t DR = 0x00, FR = 0x18, LCR_H = 0x2c, CR = 0x30, IMSC = 0x38, ICR = 0x44;
+constexpr uint32_t FR_TXFF = 1 << 5;
+constexpr uint32_t LCR_H_FEN = 1 << 4, LCR_H_WLEN8 = 3 << 5;
+constexpr uint32_t CR_UARTEN = 1 << 0, CR_TXE = 1 << 8, CR_RXE = 1 << 9;
+
+uintptr_t base;
+
+void putc(char c) {
+    while (mmio_read32(base + FR) & FR_TXFF) {}
+    mmio_write32(base + DR, static_cast<uint8_t>(c));
+}
+
+class Pl011 final : public Driver {
+public:
+    Pl011() : Driver("pl011", "arm,pl011") {}
+    int start(const struct fdt *f, int node) override {
+        if (console_ready()) return -1;          // first UART is the console
+        uint64_t addr, size;
+        if (fdt_reg(f, node, 0, &addr, &size) != 0) return -1;
+        base = addr;
+        mmio_write32(base + CR, 0);
+        mmio_write32(base + IMSC, 0);
+        mmio_write32(base + ICR, 0x7ff);
+        mmio_write32(base + LCR_H, LCR_H_WLEN8 | LCR_H_FEN);
+        mmio_write32(base + CR, CR_UARTEN | CR_TXE | CR_RXE);
+        console_set(putc);
+        kprintf("c2o: console pl011 at %p (from the device tree)\n", (void *)base);
+        return 0;
+    }
+};
+
+Pl011 driver;
+
+}  // namespace

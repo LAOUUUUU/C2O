@@ -5,5 +5,6 @@
 - [CLEANROOM.md](CLEANROOM.md): which sources we may use
 - [LESSONS-from-MacxOS.md](LESSONS-from-MacxOS.md): traps learned in the old codebase
 - [decisions/](decisions/): one file per design decision
-- [modules/](modules/): one page per module, once modules exist
+- [modules/boot.md](modules/boot.md): boot path, files, tests (K1)
+- [decisions/001](decisions/001-toolchain-boot-and-drivers.md): toolchain, Image format, driver model
 - Research: [../research/](../research/)

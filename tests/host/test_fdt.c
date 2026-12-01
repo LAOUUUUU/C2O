@@ -87,6 +87,32 @@ int main(void) {
     CHECK(fdt_open(&f, bad, len) < 0);
     CHECK(fdt_open(&f, dtb, 20) < 0);                /* shorter than a header */
 
+    /* A tree cut off mid-way, in a buffer of exactly its own size: walking
+     * past the end of the structure block must stop, not read beyond it
+     * (ASan sees any overrun because nothing follows the allocation). */
+    {
+        const uint32_t total = 64;
+        uint8_t *tiny = malloc(total);
+        memset(tiny, 0, total);
+        put_be32(tiny + 0, 0xd00dfeed);
+        put_be32(tiny + 4, total);
+        put_be32(tiny + 8, 56);      /* off_dt_struct */
+        put_be32(tiny + 12, 64);     /* off_dt_strings */
+        put_be32(tiny + 16, 40);     /* off_mem_rsvmap */
+        put_be32(tiny + 20, 17);
+        put_be32(tiny + 24, 16);
+        put_be32(tiny + 32, 0);      /* size_dt_strings */
+        put_be32(tiny + 36, 8);      /* size_dt_struct: BEGIN_NODE "" only */
+        put_be32(tiny + 56, 1);      /* FDT_BEGIN_NODE, empty name, no END */
+        struct fdt t;
+        CHECK(fdt_open(&t, tiny, total) == 0);
+        CHECK(fdt_find_compatible(&t, "arm,pl011", -1) == -1);
+        CHECK(fdt_find_path(&t, "/cpus") == -1);
+        CHECK(fdt_parent(&t, 0) == -1);
+        CHECK(fdt_prop(&t, 0, "reg", &plen) == NULL);
+        free(tiny);
+    }
+
     /* Random damage inside the blocks must never crash (ASan watches). */
     srand(1);
     for (int round = 0; round < 3000; round++) {
