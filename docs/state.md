@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6 on dev; K7 parts 1 and 2 on branch claude/kernel-k7-cf1986, not merged)
+**Updated:** 2026-12-01 (K6 on dev; K7 merged; hardening on branch claude/kernel-harden-c7e229, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -182,6 +182,36 @@
   window's own page zeroing: `mod_link` zeroes every region it uses). See docs/modules/modules-packs.md and
   decision 006.
 
+- **Hardening** (2026-12-01, branch `claude/kernel-harden-c7e229`, not
+  merged): PAN on every CPU (`SCTLR_EL1.SPAN` clear, `PSTATE.PAN` set
+  before any C runs; user memory only through `uaccess.c`); the kernel,
+  C++ drivers and modules built with `-mbranch-protection=pac-ret`, one
+  kernel APIA key for all CPUs set at bring-up (SHA-512 of RNDR, the DTB's
+  `rng-seed`/`kaslr-seed` and the counters, kept in `.rodata`), and EL0 on
+  its own key, swapped in the vectors on every entry and return, because
+  `SCTLR_EL1.EnIA` covers EL0 too (the brief's "EL0 keys off" can't be
+  had: the kernel key would become a user signing oracle);
+  `HCR_EL2.APK/API` at the EL2 drop; fault reports name a failed PAuth
+  check (FPAC or not) and a PAN fault; `fdt_reg` translates through
+  `ranges` (`fdt_reg_raw` for CPU ids). No BTI yet (needs `vm.c` and the
+  module loader). Host: `test_fdt` gained a hand-built tree with nested
+  and odd buses plus 20,000 damaged copies (93 checks). Boot: 67 cases (7
+  new: `pan`, `pauth-ret` at EL1/EL2/without FPAC/without PAuth,
+  `pauth-cpus` at EL1/EL2 with `preempt` and `user-all` on keys). HVF on
+  the M3 (PAN 3, PAuth with FPAC, no RNDR): 12 boots at EL1/EL2, 1/4/8
+  CPUs, 4 GiB, all as expected. Sonnet review: no critical findings; fixed
+  a race in the EL0 probe, a test that couldn't see the kernel key missing
+  inside a trap, a writable function pointer in `trap.c` (now a mode flag),
+  report hints shown without the feature, cases not checking the tests
+  they ran; a clean-room note (the research agent fetched a Linux header;
+  nothing used) is in the brief. Mutation checks (`tests/boot/harden_mutate.py`,
+  scratch copy): 27 mutants, 25 caught; 2 survive by
+  design (the `ISB` after the key load: TCG has no pipeline to show a stale
+  key; the in-trap key check: a backstop that only fires when the swap is
+  already broken, which `no-kernel-key-on-entry` shows it catches). Two
+  host gaps the first run found (a zero-size region at a window's end,
+  unbuildable mutants) were fixed. See docs/modules/hardening.md, decision 008.
+
 ## In progress
 - Nothing.
 - dev also holds the website session's commits, which Lao hasn't cleared for
@@ -222,15 +252,23 @@
   one heap block (4 MiB max); the initfs archive stays in the kernel image;
   one global VFS lock; a failed copy after a console line is taken would
   lose it (safe while processes have one thread).
-- K5: one thread per process; no fork/signals/kill-from-outside. PAN is off (all user access goes through
-  uaccess.c, but nothing enforces it). (The registries got their lock in
-  K7.) An ELF
+- K5: one thread per process; no fork/signals/kill-from-outside. (PAN is
+  on since the hardening work; the registries got their lock in K7.) An ELF
   without a C2O note is refused.
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Device interrupts (SPIs) all go to CPU 0; no balancing.
 - One global run queue and lock; no tickless idle (idle CPUs tick at
   100 Hz); at most 8 CPUs; a thread that is never joined keeps its stack.
 - DTB and kernel must be in RAM 1-2 GiB at boot (boot tables).
-- PAuth stays off (HCR_EL2.API/APK not set); turn on with -mbranch-protection later.
+- Hardening (decision 008): the PAuth keys come from RNDR, the DTB's seeds
+  and the counter; where only the counter exists they are guessable (the
+  boot line says "weak"): K10's CSPRNG. One kernel key for the boot and all
+  threads (per-thread keys later); EL0 has one per-boot key, no per-process
+  keys or B/data keys until arm64e; `cpu_switch` contexts and trap frames
+  (saved ELR) are not signed. No BTI (needs the GP bit on kernel text in
+  `vm.c`, landing pads in assembly and K7 veneers, GP on module text). A
+  non-conforming DTB whose `/reserved-memory` lacks `ranges` gets those
+  regions ignored (spec requires `ranges`; fallback to `fdt_reg_raw` is a
+  Request to the memory lane). `fdt_reg` translates at most 2 address
+  cells per level (no PCI).
 - fdt_find_compatible restarts from the top each call (fine at DTB sizes).
-- fdt_reg ignores `ranges` and /memreserve/: needed in K2/K3.

@@ -1,6 +1,7 @@
 /* C2O kernel entry from start.S. */
 #include "driver.h"
 #include "fdt.h"
+#include "harden.h"
 #include "kernel.h"
 #include "ktest.h"
 #include "smp.h"
@@ -132,6 +133,13 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, pack_tests[i], m + 1);
         if (contains(args, len, want)) ktest_pack(pack_tests[i]);
     }
+    static const char *const harden_tests[] = { "pan", "pauth-cpus", "pauth-ret" };
+    for (unsigned i = 0; i < sizeof harden_tests / sizeof harden_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(harden_tests[i]);
+        memcpy(want + n, harden_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_harden(harden_tests[i]);
+    }
     return 1;
 }
 
@@ -189,6 +197,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     if (current_el() != 1) panic("kernel must run at EL1");
     kprintf("c2o: cpu id midr 0x%lx mpidr 0x%lx\n", (unsigned long)sysreg_midr(),
             (unsigned long)sysreg_mpidr());
+    harden_report();
     kprintf("c2o: kernel at %p, device tree at %p, %u bytes\n", (void *)__kernel_start,
             (void *)dtb_phys, total);
 

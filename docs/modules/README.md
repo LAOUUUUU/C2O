@@ -11,4 +11,5 @@ One page per kernel module: how the code works, the files and tests that belong 
 | [processes.md](processes.md) | K5. User processes at EL0, the native system calls, personalities, the binary format registry and ELF loader, checked user pointers, FP/SIMD switching; tests. |
 | [modules-packs.md](modules-packs.md) | K7 part 1. The module loader, `.c2pack` checker, signature blocks, SHA-512 and Ed25519, `tools/mkpack.py`; how a pack is checked and a module linked; tests incl. the ld.lld oracle; traps. |
 | [smp.md](smp.md) | K4. Threads, the scheduler, ticket spinlocks and lock ranks, PSCI CPU bring-up, per-CPU data, exception stacks; tests. |
+| [hardening.md](hardening.md) | PAN, kernel pointer authentication (pac-ret, keys, EL0's own key, EL2 drop, fault reports) and `fdt_reg` translating through `ranges`; tests. |
 | [files.md](files.md) | K6. The kernel heap, wait queues and sleeping locks, the VFS, ramfs, devfs and the initfs archive, the console terminal and line discipline, spawn/exec by path with arguments, the new system calls, `/bin/sh` as init; tests. |

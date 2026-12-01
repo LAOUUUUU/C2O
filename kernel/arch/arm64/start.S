@@ -7,6 +7,7 @@
  * firmware keep the other CPUs off until we start them (K4). */
 
 #define HCR_EL2_RW       (1 << 31)          /* EL1 runs AArch64 */
+#define HCR_EL2_APK_API  (3 << 40)          /* EL1 may use PAuth keys and instructions */
 #define CNTHCTL_EL1PCTEN (1 << 0)           /* EL1 may read the counter */
 #define CNTHCTL_EL1PCEN  (1 << 1)           /* EL1 may use the timer */
 #define SCTLR_EL1_RES1   0x30d00800         /* MMU and caches off */
@@ -29,6 +30,12 @@
 #define CPU_AREA         1024               /* percpu.h */
 #define TCR_EPD0         (1 << 7)
 #define CPACR_FPEN_ALL   (3 << 20)          /* no FP/SIMD traps at EL0 or EL1 */
+#define ID_AA64ISAR2_EL1 S3_0_C0_C6_2       /* reads as 0 where it doesn't exist */
+#define PAN_REG          S3_0_C4_C2_3       /* PSTATE.PAN, bit 22 */
+#define APIAKEYLO_EL1    S3_0_C2_C1_0
+#define APIAKEYHI_EL1    S3_0_C2_C1_1
+#define SCTLR_SPAN       (1 << 23)          /* 0: every exception to EL1 sets PAN */
+#define SCTLR_ENIA       (1 << 31)          /* PAuth with the APIA key, EL1 and EL0 */
 
 .section .text.head, "ax"
 .globl _start
@@ -150,6 +157,11 @@ high_entry:
     ldr     x0, =el1_vectors
     msr     vbar_el1, x0
     isb
+    /* Pointer-authentication keys, then PAN and the kernel key on: before
+     * kmain, so no C frame signed without the key returns with it. */
+    mov     x0, x19
+    bl      pauth_make_keys
+    bl      cpu_harden
     mov     x0, x19                     /* device tree, physical */
     mov     x1, x20
     bl      kmain
@@ -216,6 +228,7 @@ secondary_high:
     tlbi    vmalle1
     dsb     nsh
     isb
+    bl      cpu_harden                  /* PAN, the kernel's PAuth key */
     ldr     x0, [x19, #32]
     bl      secondary_main
 2:  wfe
@@ -228,7 +241,14 @@ drop_to_el1:
     /* EL2 -> EL1. Every EL2 register that changes what EL1 sees gets a
      * known value: firmware may leave them UNKNOWN (Arm ARM, D1/D19). */
     mov     x0, #HCR_EL2_RW
-    msr     hcr_el2, x0
+    mrs     x1, id_aa64isar1_el1        /* address authentication: APA, API */
+    ubfx    x2, x1, #4, #8
+    mrs     x1, ID_AA64ISAR2_EL1        /* APA3 */
+    ubfx    x1, x1, #12, #4
+    orr     x2, x2, x1
+    cbz     x2, 0f
+    orr     x0, x0, #HCR_EL2_APK_API    /* else key writes and PAC trap to EL2 */
+0:  msr     hcr_el2, x0
     isb
     mrs     x0, midr_el1                /* EL1 reads MIDR/MPIDR through these */
     msr     vpidr_el2, x0
@@ -346,9 +366,43 @@ boot_l0:     .space 4096
 boot_l1_ram: .space 4096
 boot_l1_dev: .space 4096
 
+/* Pointer-authentication keys (harden.h): written once by pauth_make_keys
+ * while the boot tables map everything writable, read-only once vm_init
+ * has set the kernel's permissions. 0 on, 8/16 kernel key, 24/32 EL0 key. */
 .section .rodata
+.balign 64
+.globl pauth_state
+pauth_state: .space 40
+
 wrong_msg:
     .asciz  "C2O PANIC: loaded at the wrong address (need 0x40200000)\r\n"
+
+/* Per CPU, MMU on, before any C runs there (boot CPU: after
+ * pauth_make_keys filled pauth_state): SCTLR_EL1.SPAN = 0 and PSTATE.PAN =
+ * 1, so EL1 never loads or stores user memory directly (uaccess.c goes
+ * through the linear map); then the kernel's APIA key and SCTLR_EL1.EnIA.
+ * EnIA covers EL0 too: vectors.S swaps in EL0's own key on the way out.
+ * Clobbers x0-x3. */
+.section .text
+cpu_harden:
+    mrs     x1, sctlr_el1
+    mrs     x0, id_aa64mmfr1_el1
+    ubfx    x0, x0, #20, #4             /* PAN (without it, bit 23 is RES1) */
+    cbz     x0, 1f
+    bic     x1, x1, #SCTLR_SPAN
+    mov     x0, #(1 << 22)
+    msr     PAN_REG, x0
+1:  adrp    x0, pauth_state
+    add     x0, x0, :lo12:pauth_state
+    ldr     x2, [x0]
+    cbz     x2, 2f                      /* no PAuth: EnIA stays clear (RES0) */
+    ldp     x2, x3, [x0, #8]
+    msr     APIAKEYLO_EL1, x2
+    msr     APIAKEYHI_EL1, x3
+    orr     x1, x1, #SCTLR_ENIA
+2:  msr     sctlr_el1, x1
+    isb
+    ret
 
 /* EL0 gets no timer, counter or PMU access: CNTKCTL_EL1 and PMUSERENR_EL0
  * reset to UNKNOWN values, and the kernel's tick is the virtual timer, so

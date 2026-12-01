@@ -8,6 +8,7 @@ HOSTCC  := clang
 TARGET  := --target=aarch64-none-elf
 KFLAGS  := $(TARGET) -ffreestanding -fno-builtin -nostdlib -mgeneral-regs-only \
            -fno-stack-protector -fno-pic -mcmodel=small -mno-outline-atomics -DC2O_KERNEL \
+           -mbranch-protection=pac-ret \
            -O2 -g -Wall -Wextra -Werror -MMD -MP -Ikernel/include \
            -DC2O_EARLY_UART=0x09000000
 # Stack safety (K4): no frame can jump the 16 KiB stack guard (clang has no
@@ -44,7 +45,7 @@ HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/hos
 UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmodel=small \
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
-          hub pktest packcalls
+          hub pktest packcalls pacuser
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
