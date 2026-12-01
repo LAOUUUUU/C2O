@@ -2,6 +2,8 @@
  * (ESR_EL1 encoding, D23.2.41; vector offsets, D1.10.2). */
 #include "irq.h"
 #include "kernel.h"
+#include "percpu.h"
+#include "thread.h"
 #include "trap.h"
 
 #define TEST_BRK_RESUME 0x77   /* BRK #0x77: step over it (trap_frame_selftest) */
@@ -31,6 +33,9 @@ static const char *ec_name(uint32_t ec) {
 
 static __attribute__((noreturn)) void report(struct trap_frame *f, uint64_t vector) {
     uint32_t ec = (uint32_t)(f->esr >> 26);
+    panic_begin();
+    struct thread *t = this_cpu()->current;
+    if (t) kprintf("\nc2o: cpu %u, thread '%s'", this_cpu()->id, t->name);
     kprintf("\nC2O EXCEPTION: %s from %s\n", kinds[vector & 3], sources[(vector >> 2) & 3]);
     kprintf("  ESR 0x%016lx ELR %p FAR %p SPSR 0x%lx\n", (unsigned long)f->esr,
             (void *)f->elr, (void *)f->far, (unsigned long)f->spsr);
@@ -50,6 +55,7 @@ void trap_entry(struct trap_frame *f, uint64_t vector) {
     uint64_t kind = vector & 3, src = vector >> 2;
     if (src == 1 && kind == 1) {          /* IRQ while in the kernel */
         irq_handle();
+        sched_irq_exit();                 /* may switch threads; we return later */
         return;
     }
     if (src == 1 && kind == 0) {
@@ -65,5 +71,17 @@ void trap_entry(struct trap_frame *f, uint64_t vector) {
             return;
         }
     }
+    report(f, vector);
+}
+
+/* From vectors.S when an exception's frame would have landed in a stack
+ * guard: we're on this CPU's exception stack now. */
+void trap_overflow(struct trap_frame *f, uint64_t vector, uint64_t old_sp) {
+    panic_begin();
+    struct thread *t = this_cpu()->current;
+    kprintf("\nC2O EXCEPTION: kernel stack overflow on cpu %u in thread '%s' (sp %p",
+            this_cpu()->id, t ? t->name : "boot", (void *)old_sp);
+    if (t) kprintf(", stack %p-%p", (void *)t->stack_bottom, (void *)t->stack_top);
+    kprintf(")\n");
     report(f, vector);
 }

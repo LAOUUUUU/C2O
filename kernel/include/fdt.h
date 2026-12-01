@@ -61,6 +61,10 @@ int fdt_child(const struct fdt *f, int node, int index);
 /* Node whose "phandle" is ph, or -1. */
 int fdt_by_phandle(const struct fdt *f, uint32_t ph);
 
+/* MPIDR affinity values ("reg") of the enabled /cpus/cpu nodes, in tree
+ * order, at most max of them. Returns how many were stored. */
+int fdt_cpu_ids(const struct fdt *f, uint64_t *ids, int max);
+
 uint32_t fdt_be32(const void *p);
 #ifdef __cplusplus
 }

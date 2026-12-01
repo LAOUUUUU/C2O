@@ -25,12 +25,21 @@ SECTIONS
     .bss (NOLOAD) : ALIGN(4096) {
         __bss_start = .;
         *(.bss .bss.*) *(COMMON)
-        . = ALIGN(4096);
-        __stack_guard = .;          /* left unmapped: a stack overflow faults */
-        . += 4096;
+        /* Stack slots of 32 KiB: a 16 KiB guard (left unmapped, so an
+         * overflow faults) under a 16 KiB stack. The exception vectors
+         * rely on this shape: an address with bit 14 clear is in a guard.
+         * First the boot stack, then one exception stack per CPU
+         * (MAX_CPUS = 8, percpu.h) with its struct cpu at the top. */
+        . = ALIGN(32768);
+        __stacks_start = .;
+        __stack_guard = .;
+        . += 16384;
         __stack_bottom = .;
         . += 16384;
         __stack_top = .;
+        __exc_slots = .;
+        . += 32768 * 8;
+        __stacks_end = .;
         __bss_end = .;
     }
     __kernel_end = .;

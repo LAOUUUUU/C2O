@@ -2,6 +2,9 @@
 #include "driver.h"
 #include "fdt.h"
 #include "kernel.h"
+#include "ktest.h"
+#include "smp.h"
+#include "thread.h"
 #include "irq.h"
 #include "memory.h"
 #include "vm.h"
@@ -80,6 +83,14 @@ static void run_test_hooks(const struct fdt *f) {
         trap_test_mode = 0;
         kprintf("c2o: test: trap frame ok\n");
     }
+    static const char *const sched_tests[] = { "threads", "preempt", "smp-lock", "lock-order",
+                                               "stack-overflow" };
+    for (unsigned i = 0; i < sizeof sched_tests / sizeof sched_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(sched_tests[i]);
+        memcpy(want + n, sched_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_sched(sched_tests[i]);
+    }
     if (contains(args, len, "c2o.test=uart-irq")) {
         uint64_t start = counter_now(), limit = counter_freq() * 5;
         int c = -1;
@@ -145,6 +156,10 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     irq_enable_local();
     if (timer_selftest() != 0) panic("timer ticks don't match the counter");
     kprintf("c2o: timer ok\n");
+
+    sched_init();
+    kprintf("c2o: sched: on (%d ms slices)\n", SCHED_SLICE_TICKS * 1000 / TIMER_HZ);
+    smp_start(&boot_fdt);
 
     run_test_hooks(&boot_fdt);
 

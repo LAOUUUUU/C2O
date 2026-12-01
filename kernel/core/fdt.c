@@ -320,3 +320,18 @@ int fdt_child(const struct fdt *f, int node, int index) {
     }
     return -1;
 }
+
+int fdt_cpu_ids(const struct fdt *f, uint64_t *ids, int max) {
+    int cpus = fdt_find_path(f, "/cpus"), n = 0;
+    for (int i = 0, c; cpus >= 0 && n < max && (c = fdt_child(f, cpus, i)) >= 0; i++) {
+        uint32_t len;
+        const char *type = fdt_prop(f, c, "device_type", &len);
+        if (!type || len != 4 || type[3] || !str_eq(type, "cpu")) continue;
+        const char *st = fdt_prop(f, c, "status", &len);
+        if (st && (!len || st[len - 1] || (!str_eq(st, "okay") && !str_eq(st, "ok")))) continue;
+        uint64_t id, size;
+        if (fdt_reg(f, c, 0, &id, &size)) continue;
+        ids[n++] = id;
+    }
+    return n;
+}

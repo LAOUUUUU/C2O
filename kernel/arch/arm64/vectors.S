@@ -10,13 +10,41 @@
 el1_vectors:
     .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
     .balign 128
+    /* Would the frame land in a stack guard? Every kernel stack is the
+     * upper half of a 32 KiB slot whose lower half is an unmapped guard
+     * (linker.ld, vm.c), so that's bit 14 of the frame address. No
+     * register is free yet: swap x0 and sp with arithmetic to test it. */
+    add     sp, sp, x0
+    sub     x0, sp, x0                  /* x0 = sp */
+    sub     sp, sp, x0                  /* sp = x0 */
+    sub     x0, x0, #FRAME
+    tbz     x0, #14, 1f
+    add     x0, x0, #FRAME
+    add     sp, sp, x0                  /* swap back */
+    sub     x0, sp, x0
+    sub     sp, sp, x0
     sub     sp, sp, #FRAME
     stp     x0, x1, [sp, #0]
     mov     x1, #\n
     b       trap_common
+    /* Overflow: move to this CPU's exception stack, which ends where
+     * TPIDR_EL1 points (its struct cpu), and report. Never returns, so
+     * the two EL0 thread registers may hold the old sp and x0. */
+1:  add     x0, x0, #FRAME
+    msr     tpidrro_el0, x0             /* old sp */
+    mov     x0, sp
+    msr     tpidr_el0, x0               /* old x0 */
+    mrs     x0, tpidr_el1
+    mov     sp, x0
+    sub     sp, sp, #FRAME
+    str     x1, [sp, #8]
+    mrs     x1, tpidr_el0
+    str     x1, [sp, #0]
+    mov     x1, #\n
+    b       overflow_common
     .endr
 
-trap_common:
+.macro save_rest
     stp     x2, x3, [sp, #16]
     stp     x4, x5, [sp, #32]
     stp     x6, x7, [sp, #48]
@@ -40,7 +68,18 @@ trap_common:
     stp     x23, x24, [sp, #264]
     mrs     x25, far_el1
     str     x25, [sp, #280]
+.endm
 
+overflow_common:
+    save_rest
+    mov     x0, sp
+    mrs     x2, tpidrro_el0
+    bl      trap_overflow               /* reports and stops */
+3:  wfe
+    b       3b
+
+trap_common:
+    save_rest
     mov     x0, sp
     bl      trap_entry
 

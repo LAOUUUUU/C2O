@@ -28,4 +28,5 @@ _Static_assert(sizeof(struct trap_frame) == 288, "vectors.S assumes 288");
 #define EC_BRK64        0x3c
 
 void trap_entry(struct trap_frame *f, uint64_t vector);
+__attribute__((noreturn)) void trap_overflow(struct trap_frame *f, uint64_t vector, uint64_t old_sp);
 #endif

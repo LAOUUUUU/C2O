@@ -15,6 +15,8 @@ int console_trygetc(void);      /* next input byte, or -1 */
 __attribute__((noreturn)) void panic(const char *fmt, ...)
     __attribute__((format(printf, 1, 2)));
 __attribute__((noreturn)) void early_panic(const char *msg);
+void panic_begin(void);          /* before a fatal report: stop other CPUs */
+__attribute__((noreturn)) void stop_this_cpu(void);
 
 static inline uint64_t current_el(void) {
     uint64_t v;

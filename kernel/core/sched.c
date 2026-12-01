@@ -1,0 +1,266 @@
+/* Kernel threads and the scheduler (see thread.h). Our own code.
+ *
+ * One lock (sched_lock) guards the run queue, the sleep queue and every
+ * thread's state. A context switch happens with it held: the thread that
+ * switches in releases it. So no other CPU can pick a thread up until the
+ * CPU leaving it is off its stack. */
+#include "irq.h"
+#include "kernel.h"
+#include "percpu.h"
+#include "spinlock.h"
+#include "sysreg.h"
+#include "thread.h"
+#include "timer.h"
+#include "vm.h"
+
+#define container_of(p, type, member) ((type *)((char *)(p) - __builtin_offsetof(type, member)))
+
+void cpu_switch(struct context *from, struct context *to);
+void thread_entry(void);
+__attribute__((noreturn)) void thread_start(struct thread *t);
+
+static struct spinlock sched_lock = SPINLOCK_INIT("sched", LOCK_RANK_SCHED);
+static struct runq rq;
+static struct sleepq sq;
+static volatile uint32_t idle_mask;    /* CPUs waiting in the idle loop */
+static int next_id = 1;
+static int running;
+static struct thread boot_thread;
+
+int sched_running(void) { return __atomic_load_n(&running, __ATOMIC_ACQUIRE); }
+
+struct thread *thread_current(void) {
+    uint64_t daif;
+    __asm__ volatile("mrs %0, daif\n msr daifset, #2" : "=r"(daif) : : "memory");
+    struct thread *t = this_cpu()->current;
+    __asm__ volatile("msr daif, %0" : : "r"(daif) : "memory");
+    return t;
+}
+
+static void set_name(struct thread *t, const char *name) {
+    size_t i = 0;
+    for (; name[i] && i + 1 < sizeof t->name; i++) t->name[i] = name[i];
+    t->name[i] = 0;
+}
+
+/* Tell an idle CPU there's work. Lock held. */
+static void kick(struct thread *t) {
+    unsigned self = this_cpu()->id;
+    uint32_t idle = __atomic_load_n(&idle_mask, __ATOMIC_ACQUIRE);
+    int target = -1;
+    if (t->rq.pin >= 0) {
+        if ((unsigned)t->rq.pin != self && (idle & (1u << t->rq.pin))) target = t->rq.pin;
+    } else {
+        for (unsigned i = 0; i < MAX_CPUS; i++)
+            if (i != self && (idle & (1u << i))) { target = (int)i; break; }
+    }
+    if (target < 0) return;
+    __atomic_and_fetch(&idle_mask, ~(1u << target), __ATOMIC_RELEASE);   /* one kick is enough */
+    irq_send_ipi((unsigned)target, SGI_WAKE);
+}
+
+static void make_ready(struct thread *t) {
+    t->state = T_READY;
+    runq_push(&rq, &t->rq);
+    kick(t);
+}
+
+/* Pick the next thread for this CPU and switch to it. Lock held, IRQs
+ * masked. A running thread goes to the back of the queue; one that is
+ * sleeping, blocked or dead doesn't. Returns when the caller runs again. */
+static void schedule_locked(void) {
+    struct cpu *c = this_cpu();
+    struct thread *cur = c->current;
+    if (cur->state == T_RUNNING && cur != c->idle) {
+        cur->state = T_READY;
+        runq_push(&rq, &cur->rq);
+    }
+    struct rq_node *n = runq_pop_for(&rq, (int)c->id);
+    struct thread *next = n ? container_of(n, struct thread, rq) : c->idle;
+    c->need_resched = 0;
+    c->slice = SCHED_SLICE_TICKS;
+    next->state = T_RUNNING;
+    next->cpu = (int)c->id;
+    if (next == cur) return;
+    c->current = next;
+    c->switches = c->switches + 1;
+    cpu_switch(&cur->ctx, &next->ctx);
+}
+
+void thread_start(struct thread *t) {
+    spin_unlock_only(&sched_lock);     /* taken by whoever switched to us */
+    irq_enable_local();
+    thread_exit(t->fn(t->arg));
+}
+
+static void init_thread(struct thread *t, const char *name, int (*fn)(void *), void *arg, int pin,
+                        uintptr_t top, int slot) {
+    memset(t, 0, sizeof *t);
+    set_name(t, name);
+    t->fn = fn;
+    t->arg = arg;
+    t->rq.pin = pin;
+    t->slot = slot;
+    t->stack_top = top;
+    t->stack_bottom = top - STACK_SIZE;
+    t->ctx.sp = (uintptr_t)t;          /* the stack starts just below the struct */
+    t->ctx.lr = (uintptr_t)thread_entry;
+    t->ctx.x19_x28[0] = (uintptr_t)t;
+    t->id = __atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED);
+}
+
+/* A fresh stack slot with the struct thread at its top. */
+static struct thread *new_thread(const char *name, int (*fn)(void *), void *arg, int pin) {
+    int slot;
+    uintptr_t top = vm_stack_alloc(&slot);
+    if (!top) return 0;
+    struct thread *t = (struct thread *)((top - sizeof(struct thread)) & ~15ull);
+    init_thread(t, name, fn, arg, pin, top, slot);
+    return t;
+}
+
+struct thread *thread_create(const char *name, int (*fn)(void *), void *arg, int cpu) {
+    if (!sched_running() || !fn) return 0;
+    if (cpu != THREAD_ANY_CPU && (cpu < 0 || cpu >= MAX_CPUS || !cpu_by_id((unsigned)cpu)->online))
+        return 0;
+    struct thread *t = new_thread(name, fn, arg, cpu);
+    if (!t) return 0;
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    make_ready(t);
+    spin_unlock_irqrestore(&sched_lock, f);
+    return t;
+}
+
+void thread_exit(int code) {
+    spin_lock_irqsave(&sched_lock);    /* never released here: the next thread does */
+    struct thread *cur = this_cpu()->current;
+    if (cur == this_cpu()->idle || cur == &boot_thread) panic("thread %s may not exit", cur->name);
+    cur->exit_code = code;
+    cur->state = T_DEAD;
+    if (cur->joiner) make_ready(cur->joiner);
+    schedule_locked();
+    panic("dead thread %s ran again", cur->name);
+}
+
+int thread_join(struct thread *t, int *code) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    struct thread *cur = this_cpu()->current;
+    if (!t || t == cur || (t->joiner && t->joiner != cur) || t->slot < 0) {
+        spin_unlock_irqrestore(&sched_lock, f);
+        return -1;
+    }
+    t->joiner = cur;
+    while (t->state != T_DEAD) {
+        cur->state = T_BLOCKED;
+        schedule_locked();
+        cur = this_cpu()->current;     /* we may be on another CPU now */
+    }
+    spin_unlock_irqrestore(&sched_lock, f);
+    /* t switched away for good before the lock came back to us. */
+    if (code) *code = t->exit_code;
+    vm_stack_free(t->slot);
+    return 0;
+}
+
+void thread_yield(void) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    schedule_locked();
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+void thread_sleep_ms(uint64_t ms) {
+    uint64_t until = counter_now() + ms * counter_freq() / 1000;
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    struct thread *cur = this_cpu()->current;
+    if (cur == this_cpu()->idle) panic("the idle thread may not sleep");
+    cur->state = T_SLEEPING;
+    sleepq_add(&sq, &cur->sl, until);
+    schedule_locked();
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+/* Timer interrupt, every CPU: wake sleepers that are due, and ask for a
+ * switch when the slice is used up and someone else can run here. */
+void sched_tick(void) {
+    if (!sched_running()) return;
+    struct cpu *c = this_cpu();
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    uint64_t now = counter_now();
+    for (struct sleep_node *s; (s = sleepq_pop_due(&sq, now));)
+        make_ready(container_of(s, struct thread, sl));
+    int waiting = runq_has_for(&rq, (int)c->id);
+    if (c->current == c->idle) {
+        if (waiting) c->need_resched = 1;
+    } else if (c->slice <= 1) {
+        if (waiting) c->need_resched = 1;
+        else c->slice = SCHED_SLICE_TICKS;
+    } else {
+        c->slice--;
+    }
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+void sched_irq_exit(void) {
+    struct cpu *c = this_cpu();
+    if (!sched_running() || !c->need_resched || !c->current) return;
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    schedule_locked();
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+/* Each CPU's idle thread. A pending interrupt ends WFI even while masked,
+ * so checking the queue and sleeping can't miss a kick. */
+static int idle_loop(void *unused) {
+    (void)unused;
+    for (;;) {
+        struct cpu *c = this_cpu();
+        uint64_t f = spin_lock_irqsave(&sched_lock);
+        if (runq_has_for(&rq, (int)c->id)) {
+            schedule_locked();
+            spin_unlock_irqrestore(&sched_lock, f);
+            continue;
+        }
+        __atomic_or_fetch(&idle_mask, 1u << c->id, __ATOMIC_RELEASE);
+        spin_unlock_only(&sched_lock);          /* IRQs stay masked until after WFI */
+        wfi();
+        __atomic_and_fetch(&idle_mask, ~(1u << c->id), __ATOMIC_RELEASE);
+        __asm__ volatile("msr daif, %0" : : "r"(f) : "memory");
+        irq_enable_local();                     /* take what woke us */
+    }
+    return 0;
+}
+
+void sched_init(void) {
+    struct cpu *c = this_cpu();
+    extern char __stack_top[];
+    init_thread(&boot_thread, "boot", 0, 0, 0, (uintptr_t)__stack_top, -1);
+    boot_thread.state = T_RUNNING;
+    c->current = &boot_thread;
+    runq_init(&rq);
+    sleepq_init(&sq);
+    c->idle = new_thread("idle0", idle_loop, 0, 0);
+    if (!c->idle) panic("no stack for the idle thread");
+    c->idle->state = T_RUNNING;
+    c->slice = SCHED_SLICE_TICKS;
+    c->online = 1;
+    __atomic_store_n(&running, 1, __ATOMIC_RELEASE);
+}
+
+struct thread *sched_new_idle(unsigned cpu) {
+    char name[8] = "idle";
+    name[4] = (char)('0' + cpu % 10);
+    name[5] = 0;
+    struct thread *t = new_thread(name, idle_loop, 0, (int)cpu);
+    if (t) t->state = T_RUNNING;
+    return t;
+}
+
+/* A secondary CPU, on its idle thread's stack: become that thread. */
+void sched_cpu_run(void) {
+    struct cpu *c = this_cpu();
+    c->current = c->idle;
+    c->slice = SCHED_SLICE_TICKS;
+    irq_enable_local();
+    idle_loop(0);
+    panic("idle loop returned");
+}
