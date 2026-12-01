@@ -3,10 +3,11 @@
 # Usage: tools/box.sh [make targets...]   (default: all)
 # C2O_BOX_WORK picks the work folder on the box (one per parallel session).
 set -e
-HOST=root@your-build-box
-KEY="$HOME/.ssh/id_ed25519"
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+[ -f "$ROOT/tools/box.conf" ] && . "$ROOT/tools/box.conf"
+HOST="${C2O_BOX_HOST:?set C2O_BOX_HOST (see tools/box.conf.example)}"
+KEY="${C2O_BOX_KEY:-$HOME/.ssh/id_ed25519}"
 WORK="${C2O_BOX_WORK:-/root/c2o-work}"
 SSH="ssh -o ConnectTimeout=10 -o IdentitiesOnly=yes -i $KEY"
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-rsync -a --delete --exclude .git --exclude /build --exclude /dist -e "$SSH" "$ROOT/" "$HOST:$WORK/"
+rsync -a --delete --exclude .git --exclude /build --exclude /dist --exclude /tools/box.conf -e "$SSH" "$ROOT/" "$HOST:$WORK/"
 $SSH "$HOST" "cd '$WORK' && make $*"

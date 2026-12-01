@@ -19,7 +19,8 @@ the device tree, prints `Hello from C2O` and powers off. The plan is in
 [research/](research/).
 
 ## Building and running
-Builds and tests run on the build box (the minipc), never on the Mac:
+Builds and tests run on a Linux build box over SSH, never on the Mac. Copy
+`tools/box.conf.example` to `tools/box.conf` and point it at your box, then:
 
 ```sh
 tools/box.sh test          # host unit tests + QEMU boot tests on the box
@@ -42,6 +43,11 @@ The Mac needs QEMU (`brew install qemu`) and rsync.
 | `kernel/` | the kernel: `arch/arm64`, `core` (C), `drivers` (C++), `lib`, `include` |
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts |
+
+## What runs today
+Nothing foreign yet: the kernel is at milestone K1 of the
+[roadmap](docs/roadmap.md). Windows, Mac and Linux support come later as Hub
+packs.
 
 ## Rules
 Everything is our own code, written from public specs. See

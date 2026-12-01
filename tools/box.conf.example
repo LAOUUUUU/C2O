@@ -1,0 +1,4 @@
+# Copy to tools/box.conf (not committed) and fill in your build box.
+C2O_BOX_HOST=root@your-build-box
+C2O_BOX_KEY=$HOME/.ssh/your_key
+# C2O_BOX_WORK=/root/c2o-work
