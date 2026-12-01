@@ -48,12 +48,12 @@ static void anon(void) {
     if (map(a, 8192, RW, C2O_MAP_FIXED) != a) fail(N, "fixed", 0);
     if (*(volatile uint64_t *)a || *(volatile uint64_t *)(a + 4096)) fail(N, "fixed replaced with zeros", 0);
     if (*(volatile uint64_t *)(a + 8192) != (8192 ^ 0x5a5a)) fail(N, "fixed left the rest", 0);
-    /* Small maps the kernel places are 64 KiB apart too. */
-    uint64_t s1 = map(0, 4096, RW, 0), s2 = map(0, 4096, RW, 0);
-    if (s1 % (64 * KIB) || s2 % (64 * KIB) || s1 == s2) fail(N, "64 KiB steps", (long)s2);
     /* A hint that is free is taken. */
     uint64_t h = a + 64 * KIB;
     if (map(h, 4096, RW, 0) != h) fail(N, "hint", 0);
+    /* Small maps the kernel places are 64 KiB apart too. */
+    uint64_t s1 = map(0, 4096, RW, 0), s2 = map(0, 4096, RW, 0);
+    if (s1 % (64 * KIB) || s2 % (64 * KIB) || s1 == s2) fail(N, "64 KiB steps", (long)s2);
     /* Argument checks. */
     if (sys_mmap(0, 4096, RW | C2O_PROT_EXEC, C2O_MAP_ANON, -1, 0) != C2O_EINVAL) fail(N, "W+X mmap", 0);
     if (sys_mmap(0, 0, RW, C2O_MAP_ANON, -1, 0) != C2O_EINVAL) fail(N, "empty", 0);
