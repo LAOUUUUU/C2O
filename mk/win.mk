@@ -30,9 +30,10 @@ WIN_FIXTURES := $(WIN_B)/hello.exe $(WIN_B)/hello-align.exe $(WIN_B)/hello-stub.
 WIN_FACTS    := $(WIN_FIXTURES:%=%.facts)
 WIN_REFUSED  := $(WIN_B)/hybrid-ec.dll
 # pe.c must build with no library calls for both of its homes.
-PE_FREESTANDING := $(WIN_B)/pe-kernel.ok $(WIN_B)/pe-windows.ok
+PE_FREESTANDING := $(WIN_B)/pe-kernel.ok $(WIN_B)/pe-windows.ok $(WIN_B)/ntimage-kernel.ok
 
-HOST_TESTS += $(B)/host/test_pe
+HOST_TESTS += $(B)/host/test_pe $(B)/host/test_ntimage
+NT_DIR   := packs/windows/nt
 
 .PHONY: win-kit
 win-kit: $(WIN_FIXTURES) $(WIN_FACTS) $(WIN_REFUSED) $(PE_FREESTANDING)
@@ -89,6 +90,87 @@ $(WIN_B)/hybrid-ec.dll: $(WIN_B)/ec/hybrid.o $(WIN_B)/ec/ec_stub.o
 $(WIN_B)/hybrid-x.dll: $(WIN_B)/hybrid.o $(WIN_B)/ec/hybrid.o $(WIN_B)/ec/ec_stub.o
 	$(WINLINK) /machine:arm64x /dll /entry:DllMainCRTStartup /out:$@ $^ > $@.log 2>&1 || { cat $@.log; exit 1; }
 
+# ---- W1: our ntdll v0 and the programs that run through it ----
+NTDLL_OBJS := $(WIN_B)/ntdll/ldr.o $(WIN_B)/ntdll/syscalls.o $(WIN_B)/ntdll/pe.o $(WIN_B)/chkstk.o
+NTFLAGS := $(WINFLAGS) -I$(PE_DIR)
+$(WIN_B)/ntdll/%.o: packs/windows/ntdll/%.c mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(NTFLAGS) -c $< -o $@
+$(WIN_B)/ntdll/%.o: packs/windows/ntdll/%.S mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(NTFLAGS) -c $< -o $@
+$(WIN_B)/ntdll/pe.o: $(PE_DIR)/pe.c mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(NTFLAGS) -c $< -o $@
+# No DLL entry point: the NT personality starts processes at C2oLdrStart.
+$(WIN_B)/ntdll.dll: $(NTDLL_OBJS) packs/windows/ntdll/ntdll.def
+	$(WINLINK) /machine:arm64 /dll /noentry /def:packs/windows/ntdll/ntdll.def \
+	  /out:$@ /implib:$(WIN_B)/ntdll-v0.lib $(NTDLL_OBJS)
+$(WIN_B)/ntdll-v0.lib: $(WIN_B)/ntdll.dll
+
+W1_PROGS := w1-hello w1-exit w1-tls w1-x18 w1-stack w1-reloc-nt w1-reloc-high w1-gate-nt w1-gate-native
+W1_EXES  := $(W1_PROGS:%=$(WIN_B)/w1/%.exe)
+W1_BAD   := $(foreach k,trunc wx x64 reloc,$(WIN_B)/w1/bad-$(k).exe)
+W1FLAGS  := $(NTFLAGS) -Itools/win/w1
+W1_LIBS  := $(WIN_B)/c2o-crt0.lib $(WIN_B)/ntdll-v0.lib
+W1LINK   := $(WINLINK) /machine:arm64 /subsystem:console /entry:mainCRTStartup
+$(WIN_B)/w1/%.o: tools/win/w1/%.c tools/win/w1/w1lib.h mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(W1FLAGS) -c $< -o $@
+$(WIN_B)/w1/%.exe: $(WIN_B)/w1/%.o $(W1_LIBS)
+	$(W1LINK) /out:$@ $^
+# Linked at ntdll's own base (ntdll must move) and above the user image
+# range (the program must move).
+$(WIN_B)/w1/w1-reloc-nt.o: tools/win/w1/w1-reloc.c tools/win/w1/w1lib.h mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(W1FLAGS) -DLINK_BASE=0x180000000ull -c $< -o $@
+$(WIN_B)/w1/w1-reloc-nt.exe: $(WIN_B)/w1/w1-reloc-nt.o $(W1_LIBS)
+	$(W1LINK) /base:0x180000000 /out:$@ $^
+$(WIN_B)/w1/w1-reloc-high.o: tools/win/w1/w1-reloc.c tools/win/w1/w1lib.h mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(W1FLAGS) -DLINK_BASE=0x7f0000000000ull -c $< -o $@
+$(WIN_B)/w1/w1-reloc-high.exe: $(WIN_B)/w1/w1-reloc-high.o $(W1_LIBS)
+	$(W1LINK) /base:0x7f0000000000 /out:$@ $^
+$(WIN_B)/w1/w1-gate-nt.o: tools/win/w1/w1-gate.c tools/win/w1/w1lib.h mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(W1FLAGS) -DGATE=0x4E -c $< -o $@
+$(WIN_B)/w1/w1-gate-native.o: tools/win/w1/w1-gate.c tools/win/w1/w1lib.h mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(W1FLAGS) -DGATE=0xC2 -c $< -o $@
+
+.PHONY: win-w1
+win-w1: $(WIN_B)/ntdll.dll $(W1_EXES) $(W1_BAD)
+
+# Damaged copies of w1-hello.exe: each must be refused with ENOEXEC.
+$(WIN_B)/w1/bad-%.exe: $(WIN_B)/w1/w1-hello.exe tools/win/damage_pe.py
+	python3 tools/win/damage_pe.py $< $@ $*
+
+# ---- W1: the Windows Support pack (the nt module + ntdll.dll) ----
+# Needs the K8 personality services (kernel/include/services.h, module API
+# 2); until they are in the tree, only the user-space parts above build.
+ifneq ($(wildcard kernel/include/services.h),)
+NT_MOD_SRC := $(NT_DIR)/nt_module.c $(NT_DIR)/nt_image.c $(PE_DIR)/pe.c
+NT_MOD_OBJ := $(NT_MOD_SRC:%.c=$(WIN_B)/mod/%.o)
+$(WIN_B)/mod/%.o: %.c mk/win.mk Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(MODFLAGS) -I$(PE_DIR) -I$(NT_DIR) -c $< -o $@
+# One relocatable object for the module loader.
+$(WIN_B)/nt.o: $(NT_MOD_OBJ)
+	$(LD) -r -o $@ $^
+# The same key the Makefile's K7 rules sign test packs with (K7_KEY is
+# set after this file is included, so it can't be a prerequisite here).
+WIN_KEY = $(firstword $(wildcard keys/dev.key) $(B)/keys/dev.key)
+$(WIN_B)/windows-support.c2pack: $(WIN_B)/nt.o $(WIN_B)/ntdll.dll tools/mkpack.py
+	python3 tools/mkpack.py build --key $(WIN_KEY) --api 2 --name windows-support --version 0.1 --serial 1 \
+	  --module $(WIN_B)/nt.o --lib $(WIN_B)/ntdll.dll:lib/ntdll.dll -o $@
+win-w1: $(WIN_B)/windows-support.c2pack
+# For the boot cases: the pack in /share/packs, the programs in /win/w1
+# (the Makefile's initfs rule takes these; see the request in STATUS.md).
+INITFS_EXTRA += $(WIN_B)/windows-support.c2pack $(W1_EXES) $(W1_BAD)
+INITFS_EXTRA_ARGS += file:share/packs/windows-support.c2pack=$(WIN_B)/windows-support.c2pack \
+  dir:win dir:win/w1 $(foreach f,$(W1_EXES) $(W1_BAD),file:win/w1/$(notdir $(f))=$(f))
+endif
+
 # What llvm-readobj (the oracle) sees, as plain fact lines test_pe compares.
 $(WIN_B)/%.facts: $(WIN_B)/% tools/win/readobj_facts.py
 	LLVM_READOBJ=$(LLVM_READOBJ) python3 tools/win/readobj_facts.py $< > $@
@@ -99,6 +181,11 @@ $(WIN_B)/pe-kernel.ok: $(PE_DIR)/pe.c $(PE_DIR)/pe.h mk/win.mk Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_K) -I$(PE_DIR) -c $< -o $(WIN_B)/pe-kernel.o
 	@test -z "$$($(LLVM_NM) -u $(WIN_B)/pe-kernel.o)" || { $(LLVM_NM) -u $(WIN_B)/pe-kernel.o; echo "pe.c calls a library function"; exit 1; }
+	@touch $@
+$(WIN_B)/ntimage-kernel.ok: $(NT_DIR)/nt_image.c $(NT_DIR)/nt_image.h $(PE_DIR)/nt_layout.h mk/win.mk Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_K) -I$(PE_DIR) -I$(NT_DIR) -c $< -o $(WIN_B)/ntimage-kernel.o
+	@test -z "$$($(LLVM_NM) -u $(WIN_B)/ntimage-kernel.o | grep -v ' pe_')" || { $(LLVM_NM) -u $(WIN_B)/ntimage-kernel.o; echo "nt_image.c calls a library function"; exit 1; }
 	@touch $@
 $(WIN_B)/pe-windows.ok: $(PE_DIR)/pe.c $(PE_DIR)/pe.h mk/win.mk
 	@mkdir -p $(dir $@)
@@ -111,4 +198,10 @@ $(B)/host/test_pe: tests/host/test_pe.c $(PE_DIR)/pe.c $(PE_DIR)/pe.h $(WIN_FIXT
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -I$(PE_DIR) -DWIN_DIR='"$(WIN_B)"' tests/host/test_pe.c $(PE_DIR)/pe.c -o $@
 
--include $(wildcard $(WIN_B)/*.d $(WIN_B)/ec/*.d)
+$(B)/host/test_ntimage: $(PE_FREESTANDING) tests/host/test_ntimage.c $(NT_DIR)/nt_image.c $(NT_DIR)/nt_image.h $(PE_DIR)/pe.c \
+                        $(WIN_B)/ntdll.dll $(W1_EXES) $(W1_BAD) $(WIN_FIXTURES)
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) -I$(PE_DIR) -I$(NT_DIR) -DWIN_DIR='"$(WIN_B)"' tests/host/test_ntimage.c \
+	  $(NT_DIR)/nt_image.c $(PE_DIR)/pe.c -o $@
+
+-include $(wildcard $(WIN_B)/*.d $(WIN_B)/ec/*.d $(WIN_B)/ntdll/*.d $(WIN_B)/w1/*.d $(WIN_B)/mod/*/*/*/*.d)

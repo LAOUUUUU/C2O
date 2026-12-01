@@ -214,7 +214,10 @@
   files touched. See docs/modules/pe.md, decision 007.
 
 ## In progress
-- Nothing.
+- W1 (branch `claude/win-w1`): ntdll v0, the W1 test programs and the image
+  preparation (`packs/windows/nt/nt_image.c`) are done and host-tested; the
+  `nt` kernel module is written against K8 part a's draft interface and
+  waits for it to land, then boot cases (`tests/boot/cases.d/win.sh`).
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
