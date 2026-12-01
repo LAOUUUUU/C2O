@@ -13,7 +13,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [ed25519.h](ed25519.h) | K7: `ed25519_verify`, `ed25519_verify_pieces` (strict policy), `ED25519_E*`. |
 | [elf.h](elf.h) | `elf_probe`, `elf_load`, `elf_binfmt` and the `ELF_E*` error codes. |
 | [exec.h](exec.h) | K8: `struct exec_ctx` and the `exec_*` services hooks use during a build (`exec_map`, `exec_reserve`, `exec_write`, `exec_read`, `exec_push`, `exec_load_image`). |
-| [fdt.h](fdt.h) | Device tree reader API: `struct fdt`, `fdt_open`, `fdt_find_compatible`, `fdt_find_path`, `fdt_prop`, `fdt_reg`, `fdt_interrupt`, `fdt_memreserve`, `fdt_child`, `fdt_by_phandle`, `fdt_cpu_ids`, `fdt_be32`. |
+| [fdt.h](fdt.h) | Device tree reader API: `struct fdt`, `fdt_open`, `fdt_find_compatible`, `fdt_find_path`, `fdt_prop`, `fdt_reg` (translated through `ranges`), `fdt_reg_raw`, `fdt_interrupt`, `fdt_memreserve`, `fdt_child`, `fdt_by_phandle`, `fdt_cpu_ids`, `fdt_be32`. |
 | [gic_sgi.h](gic_sgi.h) | Pure functions computing `ICC_SGI1R_EL1` values: `gic_sgi1r_value` (one CPU) and `gic_sgi1r_others`. Host-tested. |
 | [initfs.h](initfs.h) | The initial archive format (`C2OINIT1`) and its iterator: `initfs_open`, `initfs_next`. |
 | [irq.h](irq.h) | Interrupt layer: `struct irq_chip`, `irq_set_chip`, `irq_register`, `irq_handle`, `irq_cpu_init`, `irq_send_ipi`, `IRQ_MAX`, `IRQ_LEVEL`/`IRQ_EDGE`. |
@@ -22,7 +22,8 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [kmalloc.h](kmalloc.h) | `kmalloc`, `kfree`, `kmalloc_max`. |
 | [kmodule.h](kmodule.h) | K7: `struct kmodule`, `kmodule_load` (link into the module window, W^X, I-cache sync, run `init` as the owner of its registrations), `kmodule_unload` (`C2O_EBUSY` while in use), `kmodule_find`, `kmodule_count`, the export table. |
 | [kmutex.h](kmutex.h) | `struct kmutex`, `KMUTEX_INIT`, `kmutex_lock/unlock/held` (host builds get a plain struct for stubs). |
-| [ktest.h](ktest.h) | `ktest_sched`, `ktest_user`, `ktest_fs`, the entries for boot-time tests, and `run_init`. |
+| [harden.h](harden.h) | PAN and PAuth: `pauth_state` (keys, in `start.S`'s `.rodata`), `pauth_make_keys`, `pan_level`, `pauth_level`, `pan_on`, `pauth_on`, `pac_sign`, `harden_report`, `ktest_el0_mode`/`ktest_el0_entry`, and the `C2O_PAC_*` constants shared with `user/pacuser.c`. |
+| [ktest.h](ktest.h) | `ktest_sched`, `ktest_user`, `ktest_fs`, `ktest_pack`, `ktest_harden`, the entries for boot-time tests, and `run_init`. |
 | [ldisc.h](ldisc.h) | The line discipline: `struct ldisc`, `ldisc_input`, `ldisc_read`, the key bindings. |
 | [lockrank.h](lockrank.h) | `struct lockrank` and `lockrank_acquire/release/highest`; `LOCKRANK_DEPTH` is 8. |
 | [memory.h](memory.h) | Boot memory setup: `memory_init`, `memory_selftest`, `memory_ram_ranges`, `memory_nomap_ranges`, `memory_finish`. |
@@ -46,7 +47,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [thread.h](thread.h) | `struct context`, `struct thread` (with `proc` for a user thread), `thread_create_proc`, `THREAD_USER_FRAME`, thread states, `SCHED_SLICE_TICKS` (2), `SGI_WAKE`, `SGI_STOP`, the thread and scheduler functions, and `struct waitq` with `waitq_seq/wait/wake_all`. |
 | [ticket.h](ticket.h) | The ticket lock core with C11 atomics, shared by the kernel spinlock and the host tests. |
 | [timer.h](timer.h) | `TIMER_HZ` (100) and the timer and counter functions. |
-| [trap.h](trap.h) | `struct trap_frame` (288 bytes, shared with `vectors.S`), the `EC_*` exception classes, `trap_entry`, `trap_overflow`. |
+| [trap.h](trap.h) | `struct trap_frame` (288 bytes, shared with `vectors.S`), the `EC_*` exception classes (incl. `EC_FPAC`), `trap_entry`, `trap_overflow`. |
 | [tty.h](tty.h) | `tty_read`, `tty_write`. |
 | [uaccess.h](uaccess.h) | `uaccess_check`, `copy_from_user`, `copy_to_user` against a process's own tables. Part b: the fault hook for absent pages. |
 | [uvm.h](uvm.h) | K8: `struct uvm`, a process's address space as page tables plus a region list (anon, file, reserved, guard); the one place user W^X is checked. Part b: `uvm_map/unmap/protect/fault/query`, `UVM_KERNEL` copies, guard flags and counters. |

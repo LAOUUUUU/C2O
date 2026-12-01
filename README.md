@@ -36,7 +36,11 @@ exit hooks), static PIE ELF files placed at a slide, and `spawnx`/`execx`
 (calls 23 and 24) that pass an environment, so native programs start with
 x2 = envp. K8 part b adds user memory: `mmap`, `munmap` and `mprotect`
 (calls 25-27), pages that arrive on first touch, guard pages, and programs
-larger than 4 MiB. The plan is in
+larger than 4 MiB. The kernel is
+hardened with PAN (it can't touch user memory except through its checked
+copy routines) and pointer authentication of its return addresses, where
+the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).
+The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
 
@@ -54,6 +58,8 @@ tools/run-mac.sh --hvf --el2   # start at EL2 (QEMU 11.1+, M3 or later)
 tools/run-mac.sh --hvf --smp 8 --append c2o.test=threads   # a boot test
 tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program test
 tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test
+tools/run-mac.sh --hvf --append c2o.test=pauth-cpus        # PAuth keys on every CPU, EL0's own key
+tools/run-mac.sh --hvf --append c2o.test=pauth-ret         # a forged return address must fault
 tools/box.sh test-k7       # module loader, packs and signature tests (K7)
 ```
 

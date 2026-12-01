@@ -530,12 +530,12 @@ run_case big-ram "virt,gic-version=3" 2 \
   "c2o: powering off"
 MEM=512M INPUT=""
 
-rm -rf "$OUT"
 # K8: tracks keep their own boot cases in tests/boot/cases.d/*.sh (sourced
 # here, with run_case and the variables above), so they never edit this file.
 for extra in "$(dirname "$0")"/cases.d/*.sh; do
   [ -f "$extra" ] && . "$extra"
 done
+rm -rf "$OUT"   # after the extra cases: they write their logs there too
 
 echo "boot tests: $cases cases, $fails failed"
 [ $fails = 0 ]

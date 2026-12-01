@@ -5,11 +5,16 @@
   `struct trap_frame` (`kernel/include/trap.h`, 288 bytes: x0-x30, sp_el0,
   elr, spsr, esr, far) on the current stack and calls
   `trap_entry(frame, vector)`; on return everything is restored from the
-  frame and `eret` resumes.
+  frame and `eret` resumes. On an entry from EL0 the kernel's PAuth key is
+  loaded (and an `ISB`) before `trap_entry`; on a return to EL0 the EL0 key
+  goes back in before the `eret` ([hardening.md](hardening.md)).
 - `kernel/core/trap.c`: IRQs from EL1 go to the IRQ layer. Anything else is
   a fault: it prints `C2O EXCEPTION: <kind> from <EL>`, ESR/ELR/FAR/SPSR, the
   decoded class (data abort with read/write and fault status) and all
-  registers, then panics. EL0 faults arrive with user space (K5).
+  registers, then panics. EL0 faults arrive with user space (K5). A failed
+  pointer authentication (EC 0x1C, or an instruction abort at a
+  non-canonical address) and a kernel load from user memory under PAN get
+  a one-line explanation.
 - Self-tests (only active while `c2o.test=frame` runs, `trap_test_mode`):
   `BRK #0x77` makes the handler flip bits 31:16 of every saved register and
   of sp_el0, invert N Z C V, and step over it; `trap_frame_selftest` checks

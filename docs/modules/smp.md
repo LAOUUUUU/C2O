@@ -67,8 +67,9 @@
   `PSCI CPU_ON` (0xC4000003) starts it at `secondary_entry` with x0 = the
   struct's physical address. It drops from EL2 if needed (shared
   `drop_to_el1`), turns the MMU on with TTBR0 = the boot tables' identity
-  map, jumps high, turns TTBR0 walks off, sets `TPIDR_EL1`, then
-  `secondary_main`: its GIC redistributor and CPU interface
+  map, jumps high, turns TTBR0 walks off, sets `TPIDR_EL1`, runs
+  `cpu_harden` (PAN, the same kernel PAuth key as every other CPU, so
+  threads can move), then `secondary_main`: its GIC redistributor and CPU interface
   (`irq_cpu_init`, which also enables every SGI/PPI handler registered so
   far on this CPU), its own virtual timer, `online`, idle loop. The boot CPU
   waits up to 1 s for each.
