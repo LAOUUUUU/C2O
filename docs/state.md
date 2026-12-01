@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6 and K7 on dev; K8 part a done on branch claude/kernel-k8-1306a8, not merged; part b in progress)
+**Updated:** 2026-12-01 (K6 and K7 on dev; K8 parts a and b done on branch claude/kernel-k8-1306a8, not merged; mutation checks and HVF runs for part b pending)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -218,15 +218,40 @@
   at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
   See docs/modules/exec.md and decision 009.
 
+- **K8 part b** (2026-12-01, same branch, not merged): the user address
+  space. A process's memory is a region list: anonymous regions committed
+  lazily (demand-zero), private file mappings read on first touch
+  (`vfs_pread`), reservations, and guard ranges. One-shot guard pages grow a
+  stack down; unmap and protect split regions (slots reserved first, so a
+  failure changes nothing) and like neighbours merge. TLB invalidated by
+  ASID (`TLBI VALE1IS`, break-before-make once live), I-cache maintenance
+  before new code runs, `PT_UNONE` for no access, W+X never. Native calls 25-27
+  `mmap`, `munmap`, `mprotect`; `vm_map/unmap/protect/query` in the service
+  table. `uaccess` brings absent pages in through a fault hook; `user_fault`
+  serves translation and permission faults from EL0 and returns. Exec reads
+  program files into a 512 MiB kernel view window (files up to 256 MiB; no
+  4 MiB heap block) and commits nothing until touched. Host: `test_uvm`
+  (about 270,000 checks, two models: regions against a brute-force model,
+  random operations against a page model), `test_uaccess` (the hook),
+  `test_pgtable` (`PT_UNONE`, `pt_prealloc`, `pt_next_page`). Boot: new cases
+  `user-vm` and `user-vm-1cpu` (`user/vmtest.c`, a 1 GiB lazy map, a 6 MiB
+  `bigprog`), and the `k8-hooks` services part (reserve, commit, guard growth,
+  query, decommit); both in `k8-all`. Sonnet (high) review fixes: a
+  file-mapped buffer given to `read`/`write` would have taken the VFS lock
+  twice (pages now come in before the lock); huge lazy ranges were walked
+  page by page (now only present pages); slots reserved only for real
+  splits; regions merge so a stack growing by guard hits stays one region;
+  TLB sync before a page is freed; file read errors fault; uaccess serves
+  only the caller's own tables. Mutation checks and HVF runs: pending,
+  numbers to come. See docs/modules/user-vm.md and decision 010.
+
 ## In progress
-- K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,
-  file mappings, and exec without the 4 MiB limit, on the region list part a
-  added.
+- K8 part b: mutation checks (`tests/boot/k8_mutate.py`) and HVF runs.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- Merge K8 part a (branch `claude/kernel-k8-1306a8`) into `dev` (coordinator).
+- Merge K8 parts a and b (branch `claude/kernel-k8-1306a8`) into `dev` (coordinator).
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).
@@ -241,10 +266,13 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
-- K8 part a: the program file is read whole (4 MiB) and every page is
-  committed at exec (part b); placement is deterministic (no CSPRNG); one
-  thread per process, so `thread_start`/`thread_exit` run once; packs from
-  before API 2 must be rebuilt.
+- K8 part b: one thread per process, so no lock per address space (K9);
+  file mappings are private copies (no shared mappings, no page cache);
+  guard hits aren't reported to programs until K9; the view window means a
+  big exec briefly holds the whole file in RAM.
+- K8 part a: placement is deterministic (no CSPRNG); one thread per
+  process, so `thread_start`/`thread_exit` run once; packs from before
+  API 2 must be rebuilt.
 - K7: modules import kernel functions only (no module-to-module exports,
   no kernel data); veneers have no BTI landing pad (BTI is off
   kernel-wide); module pages keep a RW alias in the linear map (W^X per

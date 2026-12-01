@@ -34,7 +34,9 @@ module API 2 and a versioned service table, exec hooks on a personality
 (extra mappings, an interpreter image, its own stack layout, thread and
 exit hooks), static PIE ELF files placed at a slide, and `spawnx`/`execx`
 (calls 23 and 24) that pass an environment, so native programs start with
-x2 = envp. User memory (mmap and demand paging) is part b. The plan is in
+x2 = envp. K8 part b adds user memory: `mmap`, `munmap` and `mprotect`
+(calls 25-27), pages that arrive on first touch, guard pages, and programs
+larger than 4 MiB. The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
 
@@ -98,7 +100,8 @@ and [docs/modules/files.md](docs/modules/files.md). On the K7 branch,
 `hub remove pktest` install and remove a signed test pack whose kernel
 module adds a personality (`/packs/pktest/bin/pktest` runs through it);
 see [docs/modules/modules-packs.md](docs/modules/modules-packs.md). The K8
-exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md).
+exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md)
+and the user address space in [docs/modules/user-vm.md](docs/modules/user-vm.md).
 Nothing foreign yet: Windows, Mac and Linux support come later as Hub
 packs (see the [roadmap](docs/roadmap.md)).
 

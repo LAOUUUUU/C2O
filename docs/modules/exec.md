@@ -91,7 +91,8 @@ status. `C2O_STATUS_BADSYS` (-130): unknown call in a personality.
   `0xC0000005`, and the module refusing to unload while a program uses it.
 
 ## Limits and debt (part b)
-- The program file is read whole (4 MiB) and every page is committed at
-  exec; mmap, demand-zero, guard pages and file mappings come in part b.
+- Part b lifted both limits: files are read into a 512 MiB view window (up
+  to 256 MiB) and pages are committed on first touch; see
+  [user-vm.md](user-vm.md).
 - Placement is deterministic (no CSPRNG yet).
 - One thread per process: `thread_start`/`thread_exit` run once.

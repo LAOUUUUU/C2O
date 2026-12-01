@@ -6,7 +6,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | File | What |
 |---|---|
 | [binfmt.h](binfmt.h) | `struct binfmt` (name, probe, load, K8 `fixup`), `struct exec_image` / `exec_seg` (`SEG_R/W/X`, `SEG_RESERVE`; up to 64 segments, `IMG_RELOC`, `maxflags`, stack sizes), `exec_image_check`, the registry functions. |
-| [c2o_abi.h](c2o_abi.h) | The native ABI, shared with `user/`: `C2O_SVC_IMM` (0xC2), `SYS_*` numbers (0-24; K8: `SYS_SPAWNX` 23, `SYS_EXECX` 24 with `struct c2o_spawnx` and its limits), `C2O_E*` errors (-1 to -18), open flags, seek whence, `C2O_WNOHANG`, `C2O_PATH_MAX`/`NAME_MAX`/`FD_MAX`/`IO_MAX`/`ARGS_MAX`/`ARGC_MAX`, `struct c2o_stat` and `struct c2o_dirent`, `C2O_STATUS_FAULT/GATE/BADSYS` (K8: -130, unknown call in a personality), the note type, the user address layout (`USER_MIN`, `USER_IMAGE_TOP`, `USER_STACK_TOP`, `USER_STACK_SIZE`, `USER_TOP`, `USER_IMAGE_MAX`). |
+| [c2o_abi.h](c2o_abi.h) | The native ABI, shared with `user/`: `C2O_SVC_IMM` (0xC2), `SYS_*` numbers (0-24; K8: `SYS_SPAWNX` 23, `SYS_EXECX` 24 with `struct c2o_spawnx` and its limits), `C2O_E*` errors (-1 to -18), open flags, seek whence, `C2O_WNOHANG`, `C2O_PATH_MAX`/`NAME_MAX`/`FD_MAX`/`IO_MAX`/`ARGS_MAX`/`ARGC_MAX`, `struct c2o_stat` and `struct c2o_dirent`, `C2O_STATUS_FAULT/GATE/BADSYS` (K8: -130, unknown call in a personality), the note type, the user address layout (`USER_MIN`, `USER_IMAGE_TOP`, `USER_STACK_TOP`, `USER_STACK_SIZE`, `USER_TOP`, `USER_IMAGE_MAX`). K8 part b: `SYS_MMAP` 25, `SYS_MUNMAP` 26, `SYS_MPROTECT` 27, `C2O_PROT_*`, `C2O_MAP_*` (FIXED, NOREPLACE, ANON, RESERVE, GUARD) and `struct c2o_vminfo`. |
 | [c2pack.h](c2pack.h) | K7: `.c2pack` format 1: `c2pack_open`, `c2pack_file`, `c2pack_dep`, `c2pack_check_file`, `c2pack_check_payload`, `C2PACK_E*`. |
 | [c2sig.h](c2sig.h) | K7: the 80-byte signature block, domains (pack, index), key ids, `c2sig_check` against a keyring. |
 | [driver.h](driver.h) | Driver registry: `drivers_probe`, `driver_count`, and the C++ `Driver` base class (name, compatible, start order, virtual `start`). |
@@ -32,14 +32,14 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [path.h](path.h) | `path_resolve` (cwd + path → canonical absolute path) and `path_split`. |
 | [percpu.h](percpu.h) | `struct cpu` (lock ranks, current and idle thread, id, MPIDR, GIC redistributor, timer deadline, counters), `this_cpu()` through `TPIDR_EL1`, `MAX_CPUS` (8), stack slot constants. |
 | [personality.h](personality.h) | `struct personality` (name, gate immediate, call-number register, dispatch; K8: `struct pers_ops` hooks `exec_setup`, `build_stack`, `thread_start`/`thread_exit`, `exit`, `PERS_RET_*`, `PERS_TPIDRRO_CPU`, `PERS_EXIT_*`), the registry, `native_personality`, `test_personality`. |
-| [pgtable.h](pgtable.h) | Page-table API (`pt_map`, `pt_unmap`, `pt_translate`, `pt_free`) and `PT_R/W/X/DEVICE/BLOCKS/U` flags (`PT_U`: an EL0 page, ASID-tagged, never kernel-executable). |
+| [pgtable.h](pgtable.h) | Page-table API (`pt_map`, `pt_unmap`, `pt_translate`, `pt_free`) and `PT_R/W/X/DEVICE/BLOCKS/U` flags (`PT_U`: an EL0 page, ASID-tagged, never kernel-executable). Part b: `PT_UNONE`, `pt_prealloc`, `pt_next_page`. |
 | [pmm.h](pmm.h) | Page allocator API, `PAGE_SIZE`, `PMM_MAX_ORDER`, `struct mem_range`. |
 | [process.h](process.h) | `struct process` (with its descriptor table, working directory and children's wait queue), `struct fpstate`, `PROC_MAX` (64), spawn/exec/wait/exit, `process_args_check`, `process_set_init`, `proc_switch`, `syscall_entry`, `user_fault`, `fpsimd_save/load`. |
 | [psci.h](psci.h) | `psci_init`, `psci_method`, `psci_version`, `psci_system_off`, `psci_cpu_on`. |
 | [registry.h](registry.h) | K7: what the binfmt and personality registries share: the lock, owners, `registry_count`/`in_use`/`drop`/`close`/`reopen`, `REG_ENOENT`/`REG_EBUSY`. |
 | [runq.h](runq.h) | Run queue and sleep queue structures and functions. |
 | [sha512.h](sha512.h) | K7: SHA-512 (`sha512_init/update/final`, `sha512`). |
-| [services.h](services.h) | K8: `struct c2o_services` (versioned, grows only at its end) and `c2o_services(version)`. |
+| [services.h](services.h) | K8: `struct c2o_services` (versioned, grows only at its end) and `c2o_services(version)`. Part b: `vm_map`, `vm_unmap`, `vm_protect`, `vm_query`. |
 | [smp.h](smp.h) | `smp_start`. |
 | [spinlock.h](spinlock.h) | `struct spinlock`, `SPINLOCK_INIT`, the lock rank list (`LOCK_RANK_IRQ` 10, `PROC` 20, `VM` 30, `KMALLOC` 35, `PMM` 40, `SCHED` 50, `GIC` 60, `CONSOLE_IN` 70, `CONSOLE_OUT` 250, plus test ranks), and the lock functions. |
 | [sysreg.h](sysreg.h) | `read_sysreg`, `write_sysreg`, `isb`, `irq_enable_local`, `irq_disable_local`, `wfi`. |
@@ -48,7 +48,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [timer.h](timer.h) | `TIMER_HZ` (100) and the timer and counter functions. |
 | [trap.h](trap.h) | `struct trap_frame` (288 bytes, shared with `vectors.S`), the `EC_*` exception classes, `trap_entry`, `trap_overflow`. |
 | [tty.h](tty.h) | `tty_read`, `tty_write`. |
-| [uaccess.h](uaccess.h) | `uaccess_check`, `copy_from_user`, `copy_to_user` against a process's own tables. |
-| [uvm.h](uvm.h) | K8: `struct uvm`, a process's address space as page tables plus a region list (anon, reserved, guard); the one place user W^X is checked. |
-| [vfs.h](vfs.h) | The VFS: `struct iobuf` and `io_*`, `struct vnode` and `vnode_ops` (`VOPS_UNLOCKED_IO`), `vfs_mount`, `struct file` and the `vfs_*` calls, `struct fdtable` and `fd_*`, `ramfs_new`, `initfs_unpack`, `vfs_init`. |
-| [vm.h](vm.h) | Address-space constants (`KERNEL_VBASE`, `DEVICE_VBASE`, `STACK_VBASE`), `phys_to_virt`, `virt_to_phys`, `ioremap`, `vm_init`, `vm_stack_alloc/free`. |
+| [uaccess.h](uaccess.h) | `uaccess_check`, `copy_from_user`, `copy_to_user` against a process's own tables. Part b: the fault hook for absent pages. |
+| [uvm.h](uvm.h) | K8: `struct uvm`, a process's address space as page tables plus a region list (anon, file, reserved, guard); the one place user W^X is checked. Part b: `uvm_map/unmap/protect/fault/query`, `UVM_KERNEL` copies, guard flags and counters. |
+| [vfs.h](vfs.h) | The VFS: `struct iobuf` and `io_*`, `struct vnode` and `vnode_ops` (`VOPS_UNLOCKED_IO`), `vfs_mount`, `struct file` and the `vfs_*` calls, `struct fdtable` and `fd_*`, `ramfs_new`, `initfs_unpack`, `vfs_init`. Part b: `vfs_pread`. |
+| [vm.h](vm.h) | Address-space constants (`KERNEL_VBASE`, `DEVICE_VBASE`, `STACK_VBASE`), `phys_to_virt`, `virt_to_phys`, `ioremap`, `vm_init`, `vm_stack_alloc/free`. Part b: the file view window (`vm_view_alloc/free`). |
