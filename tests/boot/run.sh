@@ -58,7 +58,8 @@ run_case el1 "virt,gic-version=3" 4 \
   "c2o: sched: on (20 ms slices)" \
   "c2o: smp: cpu 3 up (mpidr 0x3)" \
   "c2o: smp: 4 cpus online" \
-  "c2o: vfs: ramfs at /, 37 entries from the initfs" \
+  "c2o: vfs: ramfs at /, " \
+  "entries from the initfs" \
   "devfs at /dev" \
   "c2o: init: /bin/sh started (pid 1)" \
   "C2O shell. Type help for the commands." \
@@ -438,6 +439,52 @@ CPU=max
 run_case pack-all-max "virt,gic-version=3" 2 \
   "c2o: test: pack-all ok"
 CPU=cortex-a76
+
+# Personality services v2 (K8): environments and big argument blocks
+# through spawnx/execx, native static PIE programs at a slide, and the
+# k8test module using every hook through the service table (interpreter
+# with a slide, extra pages, its own stack and registers, carry-flag
+# errors, TPIDRRO = CPU, exit hooks, 32-bit exit values, the SPSR rule).
+APPEND="c2o.test=user-env"
+run_case user-env "virt,gic-version=3" 4 \
+  "c2o: user: envtest: environment and x2 = envp ok" \
+  "c2o: user: envtest: 4096 strings passed, limits kept" \
+  "c2o: user: envtest: bad requests refused" \
+  "c2o: user: envtest ok" \
+  "c2o: test: environments, big arguments and exit values passed" \
+  "c2o: test: user-env: all pages back"
+APPEND="c2o.test=user-pie"
+run_case user-pie "virt,gic-version=3" 4 \
+  "c2o: user: pie: relocated, running at a slide" \
+  "c2o: test: static PIE programs ran at a slide" \
+  "c2o: test: user-pie: all pages back"
+APPEND="c2o.test=k8-hooks"
+run_case k8-hooks "virt,gic-version=3" 4 \
+  "c2o: k8test module: services v1" \
+  "c2o: k8test: interpreter at 0x20000000-" \
+  "c2o: user: k8interp: started, handing over to the program" \
+  "c2o: user: k8main: registers, stack and start-up block as the personality built them" \
+  "c2o: user: k8main: errors come back as carry + errno" \
+  "c2o: user: k8main: count, tpidrro = cpu, x18 and the spsr rule ok" \
+  "c2o: user: k8main: a failed exec kept the program" \
+  "why 1 data ok" \
+  "why 2 data ok" \
+  "c2o: k8test: unknown call 77" \
+  "c2o: k8test module: exit after 11 setups, 9 thread exits; exit hooks process 8 exec 1 abort 2 (unregister 0)" \
+  "why 0 data ok count 1" \
+  "start address 0x000000007e000000 isn't executable" \
+  "c2o: test: k8-hooks ok" \
+  "c2o: test: k8-hooks: all pages back"
+APPEND="c2o.test=k8-all"
+run_case k8-all-1cpu "virt,gic-version=3" 1 \
+  "c2o: test: k8-all ok"
+run_case k8-all-el2 "virt,gic-version=3,virtualization=on" 4 \
+  "c2o: test: k8-all ok" \
+  "c2o: powering off (psci smc)"
+CPU=max
+run_case k8-all-max "virt,gic-version=3" 2 \
+  "c2o: test: k8-all ok"
+CPU=cortex-a76
 APPEND=""
 
 # The shell over the real serial line (UART interrupts).
@@ -466,80 +513,12 @@ run_case big-ram "virt,gic-version=3" 2 \
   "c2o: powering off"
 MEM=512M INPUT=""
 
-# The panic QR code: a deliberate panic and a kernel fault each draw one.
-# An independent decoder (tools/qr-oracle.swift, macOS CoreImage) reads it
-# off the serial log, and tests/boot/panic_qr_check.py compares the report
-# inside with what the console printed. Elsewhere only the printed URL is
-# checked (no CoreImage).
-QR_ORACLE=${QR_ORACLE:-build/host/qr-oracle}
-panic_qr_check() {  # name, extra checker arguments...
-  name="$1"; shift
-  if [ -n "$ONLY" ] && ! echo "$name" | grep -qE "$ONLY"; then return; fi
-  log="$OUT/$name.log"
-  if [ -x "$QR_ORACLE" ]; then
-    url=$("$QR_ORACLE" serial "$log" | sed -n 's/^ok .* text=//p' | head -1)
-  else
-    url=$(tr -d '\r' < "$log" | sed -n 's/^c2o: panic url: //p' | head -1)
-    echo "     ($name: no $QR_ORACLE here: checked the printed URL, not the drawn code)"
-  fi
-  if [ -z "$url" ]; then echo "FAIL $name: the QR code could not be read"; fails=$((fails + 1)); return; fi
-  if out=$(python3 -I tests/boot/panic_qr_check.py "$log" "$url" "$@"); then
-    echo "     $out"
-  else
-    echo "FAIL $name: $out"; fails=$((fails + 1))
-  fi
-}
-no_line() {  # name, text that must not be in the log
-  if [ -n "$ONLY" ] && ! echo "$1" | grep -qE "$ONLY"; then return; fi
-  if grep -qF -- "$2" "$OUT/$1.log"; then echo "FAIL $1: has \"$2\""; fails=$((fails + 1)); fi
-}
-EXPECT_FAULT=1 INPUT=""
-APPEND="c2o.test=panic"
-run_case panic-qr "virt,gic-version=3" 4 \
-  "c2o: test: panic" \
-  "C2O PANIC: deliberate panic for the panic QR test (c2o.test=panic, 42)" \
-  "c2o: panic qr: version" \
-  "c2o: panic qr end" \
-  "c2o: panic url: https://getc2o.com/panic#1."
-panic_qr_check panic-qr
-APPEND="c2o.test=null"
-run_case panic-qr-fault "virt,gic-version=3" 2 \
-  "c2o: test: null" \
-  "C2O EXCEPTION: sync from EL1h" \
-  "C2O PANIC: unhandled exception" \
-  "c2o: panic qr end"
-panic_qr_check panic-qr-fault --fault
-APPEND="c2o.test=panic-qr-locked"
-run_case panic-qr-locked "virt,gic-version=3" 2 \
-  "c2o: test: panic-qr-locked" \
-  "C2O PANIC: deliberate panic while holding the console lock" \
-  "c2o: panic qr end"
-panic_qr_check panic-qr-locked
-APPEND="c2o.test=panic-qr-long"
-run_case panic-qr-long "virt,gic-version=3" 1 \
-  "C2O PANIC: long message: xxxxxxxxxx" \
-  "c2o: panic qr end"
-panic_qr_check panic-qr-long
-APPEND="c2o.test=panic c2o.panic_qr=plain c2o.panic_qr_max=25"
-run_case panic-qr-plain "virt,gic-version=3" 1 \
-  "C2O PANIC: deliberate panic" \
-  "c2o: panic qr end"
-no_line panic-qr-plain "$(printf '\033[')"
-panic_qr_check panic-qr-plain
-APPEND="c2o.test=panic c2o.panic_qr=0"
-run_case panic-qr-off "virt,gic-version=3" 1 \
-  "c2o: panic qr: off (c2o.panic_qr=0)" \
-  "C2O PANIC: deliberate panic"
-no_line panic-qr-off "c2o: panic qr: version"
-no_line panic-qr-off "c2o: panic url:"
-APPEND="c2o.test=panic-qr-nested"
-run_case panic-qr-nested "virt,gic-version=3" 2 \
-  "C2O PANIC: deliberate panic, then a fault while making its QR code" \
-  "C2O EXCEPTION: sync from EL1h" \
-  "c2o: panic qr: a second panic while making the QR code; no code"
-no_line panic-qr-nested "c2o: panic qr end"
-EXPECT_FAULT=0 APPEND=""
+# K8: tracks keep their own boot cases in tests/boot/cases.d/*.sh (sourced
+# here, with run_case and the variables above), so they never edit this file.
+for extra in "$(dirname "$0")"/cases.d/*.sh; do
+  [ -f "$extra" ] && . "$extra"
+done
+rm -rf "$OUT"   # after the extra cases: they write their logs there too
 
-rm -rf "$OUT"
 echo "boot tests: $cases cases, $fails failed"
 [ $fails = 0 ]

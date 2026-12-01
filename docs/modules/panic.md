@@ -7,7 +7,7 @@ and uptime, and as many of the log lines before the panic as fit. A phone
 scan opens `https://getc2o.com/panic#1.<digits>`; the page decodes the
 report in the browser. The data is in the URL **fragment**, which browsers
 never send to a server. The same idea as Linux's drm_panic QR code, our own
-design and code (decision [009](../decisions/009-panic-qr-code.md),
+design and code (decision [011](../decisions/011-panic-qr-code.md),
 research [panic-qr](../../research/panic-qr/RESEARCH.md)).
 
 ```
@@ -222,8 +222,13 @@ later.
   **`tools/panic-decode.py`** back to the exact record; the text rendering
   parsed back (width size + 8, (size + 9) / 2 lines: the 4-module quiet
   zone) and decoded by CoreImage in colour and plain form.
-- **Boot cases** (`tests/boot/run.sh`): `panic-qr` (4 CPUs, deliberate
+- **Boot cases** (`tests/boot/cases.d/panic.sh`, sourced by
+  `tests/boot/run.sh`): `panic-qr` (4 CPUs, deliberate
   panic), `panic-qr-fault` (a null read: fault registers in the code),
+  `panic-qr-pauth` and `panic-qr-pauth-nofpac` (a forged kernel return
+  address under pointer authentication, decision 008: the FPAC fault on
+  `-cpu max` and the poisoned jump on `neoverse-v1` both end in a code with
+  that fault's registers; the panic path itself runs with `pac-ret`),
   `panic-qr-locked` (the panicking CPU holds the console lock),
   `panic-qr-long` (a 1,500-byte message: 1,023 bytes in the code, flag 2),
   `panic-qr-plain` (no escapes, version cap 25), `panic-qr-off`

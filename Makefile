@@ -8,6 +8,7 @@ HOSTCC  := clang
 TARGET  := --target=aarch64-none-elf
 KFLAGS  := $(TARGET) -ffreestanding -fno-builtin -nostdlib -mgeneral-regs-only \
            -fno-stack-protector -fno-pic -mcmodel=small -mno-outline-atomics -DC2O_KERNEL \
+           -mbranch-protection=pac-ret \
            -O2 -g -Wall -Wextra -Werror -MMD -MP -Ikernel/include \
            -DC2O_EARLY_UART=0x09000000
 # Stack safety (K4): no frame can jump the 16 KiB stack guard (clang has no
@@ -35,7 +36,7 @@ KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/host/test_pgtable \
               $(B)/host/test_sync $(B)/host/test_runq $(B)/host/test_elf $(B)/host/test_uaccess \
               $(B)/host/test_kmalloc $(B)/host/test_path $(B)/host/test_ldisc $(B)/host/test_initfs \
-              $(B)/host/test_vfs $(B)/host/test_registry
+              $(B)/host/test_vfs $(B)/host/test_registry $(B)/host/test_uvm
 include mk/win.mk
 include mk/panic.mk
 
@@ -46,7 +47,7 @@ include mk/panic.mk
 UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmodel=small \
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
-          hub pktest packcalls
+          hub pktest packcalls envtest pie k8main k8interp pacuser
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
@@ -54,6 +55,24 @@ ULD    := $(LD) -T user/user.ld -nostdlib -static -z max-page-size=4096 --strip-
 
 .PHONY: all test test-host test-boot clean
 all: $(B)/c2o.img
+
+# K8: static position-independent programs (ET_DYN with only RELATIVE
+# relocations): pie (native) and k8main/k8interp (the k8test personality of
+# the K8 boot tests). Their objects live under build/user/pie/.
+UPFLAGS := $(filter-out -fno-pic,$(UFLAGS)) -fPIE
+PLD     := $(LD) -pie --no-dynamic-linker -nostdlib -z max-page-size=4096 --strip-all -e _start
+$(B)/user/pie/%.o: user/%.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(UPFLAGS) -c $< -o $@
+$(B)/user/pie/%.o: user/%.S Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(UPFLAGS) -c $< -o $@
+$(B)/user/pie.elf: $(B)/user/pie/pie.o $(B)/user/pie/lib/crt0.o $(B)/user/pie/lib/lib.o $(B)/user/pie/lib/note_c2o.o
+	$(PLD) -o $@ $^
+$(B)/user/k8main.elf: $(B)/user/pie/k8crt0.o $(B)/user/pie/k8main.o $(B)/user/pie/lib/note_k8.o
+	$(PLD) -o $@ $^
+$(B)/user/k8interp.elf: $(B)/user/pie/k8interp.o $(B)/user/pie/lib/note_k8.o
+	$(PLD) -o $@ $^
 
 # User rules first: GNU make 3.81 (macOS) takes the first matching
 # pattern rule; 4.x the most specific. Both pick these for user/.
@@ -115,13 +134,16 @@ MODFLAGS := $(KFLAGS) $(KSTACK) -std=c11 -g0 -fno-common -fno-asynchronous-unwin
 $(B)/packs/pktest.o: tests/boot/packs/pktest_mod.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(MODFLAGS) -c $< -o $@
+$(B)/packs/k8test.o: tests/boot/packs/k8test_mod.c Makefile
+	@mkdir -p $(dir $@)
+	$(CC) $(MODFLAGS) -c $< -o $@
 $(B)/packs/pkbadinit.o: tests/boot/packs/pktest_mod.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(MODFLAGS) -DPK_INIT_FAIL -DPK_NAME='"pkbadinit"' -c $< -o $@
 $(B)/packs/pkwrongname.o: tests/boot/packs/pktest_mod.c Makefile
 	@mkdir -p $(dir $@)
 	$(CC) $(MODFLAGS) -DPK_NAME='"other"' -c $< -o $@
-MKPACK := python3 tools/mkpack.py build --key $(K7_KEY) --api 1
+MKPACK := python3 tools/mkpack.py build --key $(K7_KEY) --api 2
 PKFILES := --exec $(B)/user/pktest.elf:bin/pktest --file tests/boot/packs/readme.txt:share/readme.txt
 $(B)/packs/pktest-1.c2pack: $(B)/packs/pktest.o $(B)/user/pktest.elf $(K7_KEY) tools/mkpack.py
 	$(MKPACK) --name pktest --version 1.0 --serial 1 --module $< $(PKFILES) -o $@
@@ -134,7 +156,7 @@ $(B)/packs/pkbadinit.c2pack: $(B)/packs/pkbadinit.o $(K7_KEY) tools/mkpack.py
 $(B)/packs/pkwrongname.c2pack: $(B)/packs/pkwrongname.o $(K7_KEY) tools/mkpack.py
 	$(MKPACK) --name pkwrongname --version 1.0 --serial 1 --module $< -o $@
 $(B)/packs/pktest-otherkey.c2pack: $(B)/packs/pktest.o $(B)/user/pktest.elf $(B)/keys/other.key tools/mkpack.py
-	python3 tools/mkpack.py build --key $(B)/keys/other.key --api 1 --name pktest --version 3.0 --serial 3 \
+	python3 tools/mkpack.py build --key $(B)/keys/other.key --api 2 --name pktest --version 3.0 --serial 3 \
 	  --module $< $(PKFILES) -o $@
 $(B)/packs/pktest-tampered.c2pack: $(B)/packs/pktest-2.c2pack tests/boot/packs/damage.py
 	python3 tests/boot/packs/damage.py $< $@ payload
@@ -148,13 +170,17 @@ TESTPACK_FILES := $(TESTPACKS:%=$(B)/packs/%.c2pack)
 # (signed test packs) and /share/modules (the raw test module).
 ROOTFS := $(wildcard rootfs/etc/*)
 ifeq ($(C2O_DEV_KEYS),1)
-K7_SHARE := $(TESTPACK_FILES) $(B)/packs/pktest.o
+K7_SHARE := $(TESTPACK_FILES) $(B)/packs/pktest.o $(B)/packs/k8test.o
 K7_SHARE_ARGS := dir:share dir:share/packs $(foreach p,$(TESTPACKS),file:share/packs/$(p).c2pack=$(B)/packs/$(p).c2pack) \
-  dir:share/modules file:share/modules/pktest.o=$(B)/packs/pktest.o
+  dir:share/modules file:share/modules/pktest.o=$(B)/packs/pktest.o file:share/modules/k8test.o=$(B)/packs/k8test.o
 endif
+# K8: mk/*.mk files add their own files without editing this rule: append
+# mkinitfs arguments to INITFS_EXTRA_ARGS (the recipe reads it late) and
+# give the files as prerequisites on a line of their own,
+# `$(B)/initfs.img: <files>` (make merges prerequisite lines).
 $(B)/initfs.img: tools/mkinitfs.py $(UELFS) $(ROOTFS) $(K7_SHARE) Makefile
 	python3 tools/mkinitfs.py $@ dir:bin $(foreach p,$(UPROGS),file:bin/$(p)=$(B)/user/$(p).elf) \
-	  dir:dev dir:etc $(foreach f,$(ROOTFS),file:etc/$(notdir $(f))=$(f)) dir:tmp $(K7_SHARE_ARGS)
+	  dir:dev dir:etc $(foreach f,$(ROOTFS),file:etc/$(notdir $(f))=$(f)) dir:tmp $(K7_SHARE_ARGS) $(INITFS_EXTRA_ARGS)
 # The kernel embeds the archive with .incbin.
 $(B)/kernel/core/initfs_blob.o: $(B)/initfs.img
 
@@ -195,6 +221,9 @@ $(B)/host/test_registry: tests/host/test_registry.c kernel/core/binfmt.c kernel/
 $(B)/host/test_uaccess: tests/host/test_uaccess.c kernel/mm/uaccess.c kernel/mm/pgtable.c kernel/mm/pmm.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+$(B)/host/test_uvm: tests/host/test_uvm.c kernel/mm/uvm.c kernel/mm/pgtable.c kernel/mm/pmm.c kernel/mm/kmalloc.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
 $(B)/host/test_kmalloc: tests/host/test_kmalloc.c kernel/mm/kmalloc.c kernel/mm/pmm.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
@@ -229,7 +258,7 @@ clean:
 # Flags live here: a change must rebuild everything.
 $(KOBJ): Makefile
 
--include $(KOBJ:.o=.d) $(wildcard $(B)/user/*.d $(B)/user/lib/*.d $(B)/user/pk/*.d)
+-include $(KOBJ:.o=.d) $(wildcard $(B)/user/*.d $(B)/user/lib/*.d $(B)/user/pk/*.d $(B)/user/pie/*.d $(B)/user/pie/lib/*.d)
 
 # K7: module, pack and signature tests (tools/box.sh test-k7).
 include mk/k7.mk

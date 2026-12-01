@@ -1,7 +1,7 @@
 /* Panic report payload (format 1) and its QR code. Our own code; the
  * format is ours and is written down in docs/modules/panic.md.
  *
- * Why these choices (decision 009, research/panic-qr/RESEARCH.md):
+ * Why these choices (decision 011, research/panic-qr/RESEARCH.md):
  *  - zlib, because every browser inflates it natively
  *    (DecompressionStream("deflate")), so the decoder page needs no library;
  *  - numeric mode for the data: 13 bits -> 4 digits costs 13.33 bits in the

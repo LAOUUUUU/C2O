@@ -28,7 +28,17 @@ checks a signed `.c2pack` (our own Ed25519) against the keys built into
 the kernel, refuses older versions, installs its files under
 `/packs/<name>/` and loads its kernel module (which can add a personality
 or a binary format); `hub remove NAME` undoes it, refused while a program
-still uses the module. A panic or fatal
+still uses the module.
+K8 part a (also on its own branch) gives those modules more to work with:
+module API 2 and a versioned service table, exec hooks on a personality
+(extra mappings, an interpreter image, its own stack layout, thread and
+exit hooks), static PIE ELF files placed at a slide, and `spawnx`/`execx`
+(calls 23 and 24) that pass an environment, so native programs start with
+x2 = envp. User memory (mmap and demand paging) is part b. The kernel is
+hardened with PAN (it can't touch user memory except through its checked
+copy routines) and pointer authentication of its return addresses, where
+the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).
+A panic or fatal
 exception ends with a QR code on the serial console holding the whole
 report (message, registers, build, log lines) as a getc2o.com link; the
 data is in the URL fragment ([docs/modules/panic.md](docs/modules/panic.md)).
@@ -50,6 +60,8 @@ tools/run-mac.sh --hvf --el2   # start at EL2 (QEMU 11.1+, M3 or later)
 tools/run-mac.sh --hvf --smp 8 --append c2o.test=threads   # a boot test
 tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program test
 tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test
+tools/run-mac.sh --hvf --append c2o.test=pauth-cpus        # PAuth keys on every CPU, EL0's own key
+tools/run-mac.sh --hvf --append c2o.test=pauth-ret         # a forged return address must fault
 tools/box.sh test-k7       # module loader, packs and signature tests (K7)
 ```
 
@@ -104,7 +116,8 @@ and [docs/modules/files.md](docs/modules/files.md). On the K7 branch,
 `hub list`, `hub install /share/packs/pktest-2.c2pack` and
 `hub remove pktest` install and remove a signed test pack whose kernel
 module adds a personality (`/packs/pktest/bin/pktest` runs through it);
-see [docs/modules/modules-packs.md](docs/modules/modules-packs.md).
+see [docs/modules/modules-packs.md](docs/modules/modules-packs.md). The K8
+exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md).
 Nothing foreign yet: Windows, Mac and Linux support come later as Hub
 packs (see the [roadmap](docs/roadmap.md)). The Windows track has started
 with W0: a PE parser for ARM64 `.exe`/`.dll` files and a test kit that

@@ -4,7 +4,7 @@ Programs that run at EL0 on C2O: the shell (`sh`, the first program) and
 the kernel's boot-test programs. They are freestanding static ELF64 files
 built from our own sources by the root `Makefile` (into `build/user/`),
 packed into `/bin` of the initial file system (`build/initfs.img`) and
-started by path. They may use FP/SIMD.
+started by path. They may use FP/SIMD. The position-independent programs (`pie`, `k8main`, `k8interp`) are built from `build/user/pie/` with `ld -pie`.
 
 ## Files
 | File | What |
@@ -12,7 +12,7 @@ started by path. They may use FP/SIMD.
 | [user.ld](user.ld) | Linker script: programs at 0x400000, one page-aligned segment per permission (note R, text RX, rodata R, data+bss RW) plus a `PT_NOTE`. |
 | [lib/crt0.S](lib/crt0.S) | Native entry: `main(argc, argv)` (x0, x1 from the kernel), then flush output and `exit` with its result. |
 | [lib/note_c2o.S](lib/note_c2o.S) | The ELF note naming the native personality (`C2O`, type 1, `"c2o"`). Every native program links it. |
-| [lib/c2o.h](lib/c2o.h), [lib/lib.c](lib/lib.c) | System call wrappers (`svc #0xC2`, or the gate in `C2O_USER_SVC`), `print`/`print_num` (whole lines, one write each), `fail`, `mem*`, `strcmp`, `arg_num` (argv[1] as a number), `pack_args`, `spawnv`, `execv`, `run_num`, and `P(literal)` for (pointer, length) paths. All 20 native calls have wrappers. |
+| [lib/c2o.h](lib/c2o.h), [lib/lib.c](lib/lib.c) | (K8: `spawnx`/`execx` wrappers.) System call wrappers (`svc #0xC2`, or the gate in `C2O_USER_SVC`), `print`/`print_num` (whole lines, one write each), `fail`, `mem*`, `strcmp`, `arg_num` (argv[1] as a number), `pack_args`, `spawnv`, `execv`, `run_num`, and `P(literal)` for (pointer, length) paths. All 20 native calls have wrappers. |
 | [lib/tcrt0.S](lib/tcrt0.S), [lib/note_test.S](lib/note_test.S) | Entry and note for the kernel's test personality. |
 | [sh.c](sh.c) | The shell and init: prompt, words and quotes, builtins `cd pwd ls cat echo (> >>) mkdir rm exec exit help`, programs from `/bin` or by path; waits for any child so orphans are reaped as they end. |
 | [hello.c](hello.c) | Prints its pid, exits with its argument. |
@@ -27,8 +27,13 @@ started by path. They may use FP/SIMD.
 | [tpers.c](tpers.c) | Speaks the test personality (`svc #0x7E`, number in x16). |
 | [fstest.c](fstest.c) | Every file call with good and bad arguments in `/tmp/fstest`: relative paths, errors, EMFILE, a 200 KB file, holes, truncate, append, unlink while open, readdir order, the console through `open`, children with a relative path, inherited cwd and fd 0-2 only. |
 | [exectest.c](exectest.c) | exec into another program, failed execs that change nothing, exec into the test personality, the pid kept across exec. |
+| [envtest.c](envtest.c) | K8: environments through `spawnx`/`execx`, big argument blocks, the start-up block, x2 = envp, the 32-bit exit value (status stays the low 8 bits). |
+| [pie.c](pie.c) | K8: a native static PIE; checks its own relocated pointer tables, prints where it runs; `pie exec` execs a fixed-address program. |
+| [k8main.c](k8main.c), [k8crt0.S](k8crt0.S) | K8: the program the k8test module's personality starts (a PIE speaking `svc #0x7C`, carry-flag errors); modes basic, exec, badexec, fault, stack, sleep, unknown. `k8crt0.S` keeps the start registers for it to check. |
+| [k8interp.S](k8interp.S), [lib/note_k8.S](lib/note_k8.S) | K8: the boot tests' stand-in interpreter (a PIE mapped at a slide, then jumps to the program); the ELF note naming the `k8test` personality. |
 | [hub.c](hub.c) | K7: `hub list`, `hub install FILE`, `hub remove NAME` through the pack calls, with plain-words errors (not signed by a trusted key, older than one installed before, in use...). |
 | [pktest.c](pktest.c), [lib/note_pktest.S](lib/note_pktest.S) | K7: speaks the `pktest` personality (`svc #0x7D`, native numbering), which exists only while the pktest test pack's module is loaded; the library is built again for that gate (`C2O_USER_SVC`). Optional sleep (or `exec`: becomes `/bin/hello 5`, giving the personality back), exits 7. |
+| [pacuser.c](pacuser.c) | Hardening: signs a fixed pointer with `PACIA1716` (a hint: NOP without PAuth) before and after a system call and hands both to the kernel test in a `getpid` call marked in x2 (`c2o.test=pauth-cpus` checks EL0 has its own key). |
 | [packcalls.c](packcalls.c) | K7: the pack system calls with bad pointers (unmapped, kernel, read-only), `max` 0 and over the limit, empty and long names, NUL inside a path, a file that isn't a pack. |
 | [args.c](args.c) | Checks its own argv (strings, empty ones, the 32-string limit, alignment) and, by mode, its pid, working directory and inherited fds. |
 | [ttytest.c](ttytest.c) | Reads typed lines from fd 0 and checks the line discipline's results (edits, Ctrl-D, a first read that blocks). |

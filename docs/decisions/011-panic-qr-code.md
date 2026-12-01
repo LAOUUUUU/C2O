@@ -1,4 +1,4 @@
-# 009: Panics end with a QR code holding the whole report
+# 011: Panics end with a QR code holding the whole report
 
 **Date:** 2026-12-01 · **Status:** accepted (panic QR, asked for by Lao)
 

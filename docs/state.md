@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6 on dev; K7 parts 1 and 2 on branch claude/kernel-k7-cf1986, not merged; panic QR code on branch claude/kernel-panic-qr-21bc7f, not merged)
+**Updated:** 2026-12-01 (K6, K7, W0 and K8 part a on dev; hardening merged with dev on branch claude/kernel-harden-c7e229; K8 part b in progress; panic QR code merged with dev on branch claude/kernel-panic-qr-21bc7f)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -182,7 +182,7 @@
   window's own page zeroing: `mod_link` zeroes every region it uses). See docs/modules/modules-packs.md and
   decision 006.
 
-- **W0** (2026-12-01, branch `claude/win-w0`): the first Windows-track
+- **W0** (2026-12-01, merged into dev): the first Windows-track
   milestone ([plan](../research/windows-track/RESEARCH.md), approved by Lao
   2026-12-01). A pure PE32+ parser for ARM64 images,
   `packs/windows/common/pe.c`, to be shared by the Windows pack's kernel
@@ -212,6 +212,70 @@
   as equivalent (section page sharing, TLS start after end, the `.pdata`
   size check: each input is refused by another check first). No kernel
   files touched. See docs/modules/pe.md, decision 007.
+- **K8 part a** (2026-12-01, merged into dev):
+  personality services v2, asked for by the approved Mac and Windows plans.
+  Module API 2 (`MODULE_API_VERSION` 2: `exec_image`, `binfmt`, `personality`
+  changed shape; packs carry `--api 2`) and one versioned service table
+  from `c2o_services(version)`. Images: up to 64 segments, `IMG_RELOC`
+  placed at a slide, `SEG_RESERVE` guard regions, per-segment `maxflags`,
+  stack sizes, a format `fixup`; the kernel re-checks every image
+  (`exec_image_check`). ELF static PIE (`R_AARCH64_RELATIVE` only, every
+  relocation checked). Personality hooks (`pers_ops`: `exec_setup`,
+  `build_stack`, `thread_start`/`thread_exit`, `exit` called once per
+  private data), return conventions (native, carry flag), every SPSR bit but
+  NZCV restored after each dispatch, TPIDRRO_EL0 policy. Each process has
+  a region list (`struct uvm`, `kernel/mm/uvm.c`); W^X stays checked in
+  one place. Calls 23 `spawnx` and 24 `execx` (path, args, env, start-up
+  block; native programs get x2 = envp), 32-bit exit values (status still
+  `value & 0xff`), `C2O_STATUS_BADSYS`. Host: new `test_uvm`; `test_elf`
+  extended (static PIE, `exec_image_check`, `pers_ops` rules, a 300,000-input
+  fuzz). Boot: new cases `user-env`, `user-pie`, `k8-hooks` (a test module,
+  `tests/boot/packs/k8test_mod.c`, using every hook through the service
+  table), `k8-all` at 1 CPU / EL2 / `-cpu max`; each checks every page comes
+  back. Verified on the Mac (box off the tailnet): 15 host test programs,
+  test-k7, 66 boot cases. Sonnet (high) review: no critical; fixed
+  `thread_exit` for the old program on exec, an exit path that runs each hook
+  once (a hook ending the process again can't recurse), one interrupt state
+  for `thread_start`, `proc_exit`/`proc_kill` refused inside exec hooks, a
+  capped default stack commit, no negative slides, the personality name
+  checked before the lookup (new case: `k8main reenter`). Mutation checks on
+  scratch copies (`tests/boot/k8_mutate.py`): 57 mutants, 54 caught; 3
+  survive: the stack's guard range (nothing can map near it before part
+  b's mmap; part b's `vmtest` catches it), page zeroing in `uvm.c`'s first
+  version (part b's tests catch it), and the D-cache clean before new code
+  (survives under HVF too: the M3 presumably reports `CTR_EL0.IDC`, so the
+  clean isn't needed there; unverified). HVF on the M3: 9 boots (`k8-all` 3x
+  at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
+  See docs/modules/exec.md and decision 009.
+- **Hardening** (2026-12-01, branch `claude/kernel-harden-c7e229`, merged
+  with dev c30d2f7 there): PAN on every CPU (`SCTLR_EL1.SPAN` clear, `PSTATE.PAN` set
+  before any C runs; user memory only through `uaccess.c`); the kernel,
+  C++ drivers and modules built with `-mbranch-protection=pac-ret`, one
+  kernel APIA key for all CPUs set at bring-up (SHA-512 of RNDR, the DTB's
+  `rng-seed`/`kaslr-seed` and the counters, kept in `.rodata`), and EL0 on
+  its own key, swapped in the vectors on every entry and return, because
+  `SCTLR_EL1.EnIA` covers EL0 too (the brief's "EL0 keys off" can't be
+  had: the kernel key would become a user signing oracle);
+  `HCR_EL2.APK/API` at the EL2 drop; fault reports name a failed PAuth
+  check (FPAC or not) and a PAN fault; `fdt_reg` translates through
+  `ranges` (`fdt_reg_raw` for CPU ids). No BTI yet (needs `vm.c` and the
+  module loader). Host: `test_fdt` gained a hand-built tree with nested
+  and odd buses plus 20,000 damaged copies (93 checks). Boot: 67 cases (7
+  new: `pan`, `pauth-ret` at EL1/EL2/without FPAC/without PAuth,
+  `pauth-cpus` at EL1/EL2 with `preempt` and `user-all` on keys). HVF on
+  the M3 (PAN 3, PAuth with FPAC, no RNDR): 12 boots at EL1/EL2, 1/4/8
+  CPUs, 4 GiB, all as expected. Sonnet review: no critical findings; fixed
+  a race in the EL0 probe, a test that couldn't see the kernel key missing
+  inside a trap, a writable function pointer in `trap.c` (now a mode flag),
+  report hints shown without the feature, cases not checking the tests
+  they ran; a clean-room note (the research agent fetched a Linux header;
+  nothing used) is in the brief. Mutation checks (`tests/boot/harden_mutate.py`,
+  scratch copy): 27 mutants, 25 caught; 2 survive by
+  design (the `ISB` after the key load: TCG has no pipeline to show a stale
+  key; the in-trap key check: a backstop that only fires when the swap is
+  already broken, which `no-kernel-key-on-entry` shows it catches). Two
+  host gaps the first run found (a zero-size region at a window's end,
+  unbuildable mutants) were fixed. See docs/modules/hardening.md, decision 008.
 
 - **Panic QR code** (2026-12-01, branch claude/kernel-panic-qr-21bc7f, not
   merged): after the usual report, a panic or fatal exception draws a QR
@@ -240,15 +304,21 @@
   known-answer symbols in `qr_golden.h` (so the encoder has a check without
   CoreImage), more tests. Mutation checks (`tests/boot/panic_mutate.py`, on a
   scratch copy): 59 mutants, 58 caught, 1 equivalent.
-  See docs/modules/panic.md, decision 009.
+  Merged with dev aa205fb (W0, K8 part a, hardening): 20 host test programs
+  and 82 boot cases green, the kernel built with PAuth (`pac-ret`); the
+  panic cases moved to `tests/boot/cases.d/panic.sh`, plus `panic-qr-pauth`
+  and `panic-qr-pauth-nofpac` (a forged return still draws its code).
+  See docs/modules/panic.md, decision 011 (009 and 010 went to K8).
 
 ## In progress
-- Nothing.
+- K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,
+  file mappings, and exec without the 4 MiB limit, on the region list part a
+  added.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- Merge K7 (branch `claude/kernel-k7-cf1986`) into `dev`: Lao's call.
+- Merge K8 part a (branch `claude/kernel-k8-1306a8`) into `dev` (coordinator).
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).
@@ -276,6 +346,10 @@
   Microsoft-linked image yet); raw data offsets must be file-aligned
   (packers may break that); the ARM64X/ARM64EC fixtures have no load config;
   `__chkstk` is assembled but not executed until W1.
+- K8 part a: the program file is read whole (4 MiB) and every page is
+  committed at exec (part b); placement is deterministic (no CSPRNG); one
+  thread per process, so `thread_start`/`thread_exit` run once; packs from
+  before API 2 must be rebuilt.
 - K7: modules import kernel functions only (no module-to-module exports,
   no kernel data); veneers have no BTI landing pad (BTI is off
   kernel-wide); module pages keep a RW alias in the linear map (W^X per
@@ -295,15 +369,23 @@
   one heap block (4 MiB max); the initfs archive stays in the kernel image;
   one global VFS lock; a failed copy after a console line is taken would
   lose it (safe while processes have one thread).
-- K5: one thread per process; no fork/signals/kill-from-outside. PAN is off (all user access goes through
-  uaccess.c, but nothing enforces it). (The registries got their lock in
-  K7.) An ELF
+- K5: one thread per process; no fork/signals/kill-from-outside. (PAN is
+  on since the hardening work; the registries got their lock in K7.) An ELF
   without a C2O note is refused.
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Device interrupts (SPIs) all go to CPU 0; no balancing.
 - One global run queue and lock; no tickless idle (idle CPUs tick at
   100 Hz); at most 8 CPUs; a thread that is never joined keeps its stack.
 - DTB and kernel must be in RAM 1-2 GiB at boot (boot tables).
-- PAuth stays off (HCR_EL2.API/APK not set); turn on with -mbranch-protection later.
+- Hardening (decision 008): the PAuth keys come from RNDR, the DTB's seeds
+  and the counter; where only the counter exists they are guessable (the
+  boot line says "weak"): K10's CSPRNG. One kernel key for the boot and all
+  threads (per-thread keys later); EL0 has one per-boot key, no per-process
+  keys or B/data keys until arm64e; `cpu_switch` contexts and trap frames
+  (saved ELR) are not signed. No BTI (needs the GP bit on kernel text in
+  `vm.c`, landing pads in assembly and K7 veneers, GP on module text). A
+  non-conforming DTB whose `/reserved-memory` lacks `ranges` gets those
+  regions ignored (spec requires `ranges`; fallback to `fdt_reg_raw` is a
+  Request to the memory lane). `fdt_reg` translates at most 2 address
+  cells per level (no PCI).
 - fdt_find_compatible restarts from the top each call (fine at DTB sizes).
-- fdt_reg ignores `ranges` and /memreserve/: needed in K2/K3.
