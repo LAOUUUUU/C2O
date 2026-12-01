@@ -1,6 +1,6 @@
 # Research: C2O system services (network, users and admin, updates)
 
-**Date:** 2026-12-01 · **Status:** plan; questions 1-9 and 11-15 decided by sysplan on Lao's instruction, question 10 by Lao (90-day expiry, re-signed by hand) · **Author:** session `sysplan`
+**Date:** 2026-12-01 · **Status:** **approved by Lao (2026-12-01)**; questions 1-9 and 11-15 decided by sysplan on Lao's instruction, question 10 by Lao (90-day expiry, re-signed by hand) · **Author:** session `sysplan`
 
 ## Question
 C2O boots to a shell in QEMU/HVF. It has no network, no users or
@@ -1088,7 +1088,7 @@ what it can't. Questions 1-9 and 11-15 decided by `sysplan`, 2026-12-01; questio
     current index's expiry date on the download page, and `tools/mksys.py
     sign-index` prints it.
 
-## Checklist (when approved)
+## Checklist (approved 2026-12-01)
 - [ ] Coordinator numbers the kernel prerequisites P1-P15 into K10, K11b,
       the disk lane, the kernel lane, and assigns the virtio core.
 - [ ] Website session: index schema 2 and the new R2 keys (3.4).
