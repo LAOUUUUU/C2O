@@ -63,6 +63,14 @@ static void anon(void) {
     if (sys_mmap(under, 4096, RW, C2O_MAP_ANON | C2O_MAP_NOREPLACE, -1, 0) != C2O_EEXIST) fail(N, "stack guard taken", 0);
     if (sys_mmap(under, 4096, RW, C2O_MAP_ANON | C2O_MAP_FIXED, -1, 0) != C2O_EINVAL) fail(N, "stack guard replaced", 0);
     if (sys_munmap(under, 4096) != C2O_EINVAL) fail(N, "stack guard unmapped", 0);
+    /* 16 TiB, lazily: unmapping and protecting it walks only what is there. */
+    long huge = sys_mmap(0, 16ull << 40, RW, C2O_MAP_ANON, -1, 0);
+    if (huge < 0) fail(N, "16 TiB map", huge);
+    *(volatile char *)(huge + (8ull << 40)) = 1;
+    long t0 = sys_clock_ms();
+    if (sys_mprotect(huge, 16ull << 40, C2O_PROT_READ) || sys_munmap(huge, 16ull << 40)) fail(N, "huge protect/unmap", 0);
+    if (sys_mmap(0, 16ull << 40, RW, C2O_MAP_ANON | C2O_MAP_GUARD, -1, 0) < 0) fail(N, "huge guard map", 0);
+    if (sys_clock_ms() - t0 > 2000) fail(N, "huge ranges were slow (ms)", sys_clock_ms() - t0);
     print("c2o: user: vmtest: anonymous memory, holes, fixed and hinted maps ok\n");
 }
 
@@ -143,6 +151,15 @@ static void file(void) {
     uint64_t z = map(0, 4096, RW, 0);
     long t = sys_open(P("/tmp/vmtest.bin"), C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC);
     if (t < 0 || sys_write(t, (void *)(z + 100), 64) != 64) fail(N, "write from a fresh page", t);
+    /* An untouched file mapping handed to write() and read(): its pages
+     * come in before the file system takes its lock. */
+    long src = sys_mmap(0, 8192, C2O_PROT_READ, 0, fd, 0);
+    if (sys_write(t, (void *)src, 4096) != 4096) fail(N, "write from an untouched file mapping", 0);
+    long dst = sys_mmap(0, 8192, RW, 0, fd, 0);
+    long t2 = sys_open(P("/tmp/vmtest.bin"), C2O_O_READ);
+    if (sys_read(t2, (void *)(dst + 4000), 200) != 200 || memcmp((void *)(dst + 4000 + 64), (void *)src, 16))
+        fail(N, "read into an untouched file mapping", 0);
+    sys_close(t2);
     sys_close(t);
     sys_unlink(P("/tmp/vmtest.bin"));
     sys_close(fd);

@@ -60,8 +60,7 @@ void syscall_entry(struct trap_frame *f) {
 static long write_console(struct process *p, uint64_t buf, uint64_t len) {
     struct file *f = fd_get(&p->fds, 1);
     if (!f) return C2O_EBADF;
-    struct iobuf io = { &p->vm.pt, buf };
-    return vfs_write(f, &io, len > 4096 ? 4096 : len);
+    return vm_vfs_io(p, f, buf, len > 4096 ? 4096 : len, 0);
 }
 
 /* A (pointer, length) path from user memory into buf[C2O_PATH_MAX]. */
@@ -85,17 +84,15 @@ static long sys_exit(struct process *p, struct trap_frame *f) { (void)p; process
 static long sys_write(struct process *p, struct trap_frame *f) {
     struct file *fl = fd_get(&p->fds, (long)f->x[0]);
     if (!fl) return C2O_EBADF;
-    struct iobuf io = { &p->vm.pt, f->x[1] };
-    return vfs_write(fl, &io, f->x[2]);
+    return vm_vfs_io(p, fl, f->x[1], f->x[2], 0);
 }
 
 static long sys_read(struct process *p, struct trap_frame *f) {
     struct file *fl = fd_get(&p->fds, (long)f->x[0]);
     if (!fl) return C2O_EBADF;
-    struct iobuf io = { &p->vm.pt, f->x[1] };
     /* Only the bytes returned must be writable: ramfs copies what it has,
      * the console checks its own (capped) count before taking a line. */
-    return vfs_read(fl, &io, f->x[2]);
+    return vm_vfs_io(p, fl, f->x[1], f->x[2], 1);
 }
 
 static long sys_open(struct process *p, struct trap_frame *f) {

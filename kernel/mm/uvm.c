@@ -61,6 +61,13 @@ static void clean_page(const struct uvm *vm, uint64_t pa) {
 #endif
 }
 
+/* New descriptors visible to the table walkers. */
+static void pte_sync(void) {
+#ifdef C2O_KERNEL
+    __asm__ volatile("dsb ishst" : : : "memory");
+#endif
+}
+
 static void icache_all(void) {
 #ifdef C2O_KERNEL
     __asm__ volatile("dsb ish\n ic ialluis\n dsb ish\n isb" : : : "memory");
@@ -178,6 +185,26 @@ static void split_at(struct uvm *vm, uint64_t addr) {
     vm->n++;
 }
 
+/* 1 if addr lies strictly inside a region (a split would be needed). */
+static int inside(const struct uvm *vm, uint64_t addr) {
+    int i = first_after(vm, addr);
+    return i < vm->n && vm->r[i].start < addr;
+}
+
+/* Join the regions meeting at addr if they can be one (never file
+ * regions: their offsets and ends would need joining too), so pieces
+ * left by splits and a growing stack don't pile up. */
+static void merge_at(struct uvm *vm, uint64_t addr) {
+    int i = first_after(vm, addr);
+    if (i == 0 || i == vm->n || vm->r[i].start != addr || vm->r[i - 1].end != addr) return;
+    struct uvm_region *a = &vm->r[i - 1], *b = &vm->r[i];
+    if (a->kind != b->kind || a->kind == UVM_FILE || a->prot != b->prot || a->maxprot != b->maxprot ||
+        a->flags != b->flags)
+        return;
+    a->end = b->end;
+    remove_at(vm, i);
+}
+
 static int range_ok(uint64_t va, uint64_t size, uint64_t lo) {
     return size && !((va | size) & (PAGE - 1)) && va >= lo && va <= USER_TOP && size <= USER_TOP - va;
 }
@@ -204,6 +231,8 @@ static int map_region(struct uvm *vm, uint64_t va, uint64_t size, int kind, unsi
         fops->get(file);
     }
     insert_at(vm, &r);
+    merge_at(vm, va + size);
+    merge_at(vm, va);
     return 0;
 }
 
@@ -222,6 +251,8 @@ int uvm_reserve(struct uvm *vm, uint64_t va, uint64_t size, int kind) {
     if (!uvm_is_free(vm, va, va + size, 0, USER_TOP) || reserve_slots(vm, 1)) return -1;
     struct uvm_region r = { va, va + size, (uint8_t)kind, 0, (uint8_t)(kind == UVM_GUARD ? 0 : RWX), 0, 0, 0, 0, 0 };
     insert_at(vm, &r);
+    merge_at(vm, va + size);
+    merge_at(vm, va);
     return 0;
 }
 
@@ -230,6 +261,7 @@ static void drop_page(struct uvm *vm, uint64_t va) {
     uint64_t pa, fl;
     if (pt_translate(&vm->pt, va, &pa, &fl) == 0 && pt_unmap(&vm->pt, va, PAGE) == 0) {
         tlb_page(vm, va);
+        tlb_sync();   /* no CPU may still reach the page once it is free */
         free_page(pa);
         vm->pages--;
     }
@@ -240,14 +272,16 @@ int uvm_unmap(struct uvm *vm, uint64_t va, uint64_t size) {
     uint64_t end = va + size;
     for (int i = first_after(vm, va); i < vm->n && vm->r[i].start < end; i++)
         if (vm->r[i].kind == UVM_GUARD) return -1;
-    if (reserve_slots(vm, 2)) return -1;
+    if (reserve_slots(vm, inside(vm, va) + inside(vm, end))) return -1;
     split_at(vm, va);
     split_at(vm, end);
     int i = first_after(vm, va);
     while (i < vm->n && vm->r[i].start < end) {
         struct uvm_region *r = &vm->r[i];
-        if (committed(r))
-            for (uint64_t a = r->start; a < r->end; a += PAGE) drop_page(vm, a);
+        if (committed(r))   /* present pages only: a huge sparse range costs little */
+            for (uint64_t a = pt_next_page(&vm->pt, r->start, r->end); a < r->end;
+                 a = pt_next_page(&vm->pt, a + PAGE, r->end))
+                drop_page(vm, a);
         if (r->kind == UVM_FILE && fops) fops->put(r->file);
         remove_at(vm, i);
     }
@@ -278,6 +312,7 @@ static int remap_page(struct uvm *vm, uint64_t va, const struct uvm_region *r) {
         vm->pages--;
         return -1;
     }
+    pte_sync();
     return 0;
 }
 
@@ -289,7 +324,7 @@ int uvm_protect(struct uvm *vm, uint64_t va, uint64_t size, unsigned prot) {
     if (!all_committed(vm, va, end)) return -1;
     for (int i = first_after(vm, va); i < vm->n && vm->r[i].start < end; i++)
         if (prot & ~vm->r[i].maxprot) return -1;
-    if (reserve_slots(vm, 2)) return -1;
+    if (reserve_slots(vm, inside(vm, va) + inside(vm, end))) return -1;
     split_at(vm, va);
     split_at(vm, end);
     /* New code: clean every present page that becomes executable, then
@@ -297,7 +332,8 @@ int uvm_protect(struct uvm *vm, uint64_t va, uint64_t size, unsigned prot) {
     int new_code = 0;
     for (int i = first_after(vm, va); i < vm->n && vm->r[i].start < end; i++)
         if ((prot & SEG_X) && !(vm->r[i].prot & SEG_X))
-            for (uint64_t a = vm->r[i].start; a < vm->r[i].end; a += PAGE) {
+            for (uint64_t a = pt_next_page(&vm->pt, vm->r[i].start, vm->r[i].end); a < vm->r[i].end;
+                 a = pt_next_page(&vm->pt, a + PAGE, vm->r[i].end)) {
                 uint64_t pa, fl;
                 if (!pt_translate(&vm->pt, a, &pa, &fl)) {
                     clean_page(vm, pa);
@@ -310,29 +346,35 @@ int uvm_protect(struct uvm *vm, uint64_t va, uint64_t size, unsigned prot) {
         struct uvm_region *r = &vm->r[i];
         if (r->prot == prot) continue;
         r->prot = (uint8_t)prot;
-        for (uint64_t a = r->start; a < r->end; a += PAGE) bad |= remap_page(vm, a, r);
+        for (uint64_t a = pt_next_page(&vm->pt, r->start, r->end); a < r->end; a = pt_next_page(&vm->pt, a + PAGE, r->end))
+            bad |= remap_page(vm, a, r);
     }
+    merge_at(vm, end);
+    merge_at(vm, va);
     return bad ? -1 : 0;
 }
 
 int uvm_guard(struct uvm *vm, uint64_t va, uint64_t size) {
     if (!range_ok(va, size, 0)) return -1;
     uint64_t end = va + size;
-    if (!all_committed(vm, va, end) || reserve_slots(vm, 2)) return -1;
+    if (!all_committed(vm, va, end) || reserve_slots(vm, inside(vm, va) + inside(vm, end))) return -1;
     split_at(vm, va);
     split_at(vm, end);
     for (int i = first_after(vm, va); i < vm->n && vm->r[i].start < end; i++) {
         struct uvm_region *r = &vm->r[i];
         r->flags |= UVM_F_GUARDPG;
-        for (uint64_t a = r->start; a < r->end; a += PAGE) remap_page(vm, a, r);   /* present pages: no EL0 access */
+        for (uint64_t a = pt_next_page(&vm->pt, r->start, r->end); a < r->end; a = pt_next_page(&vm->pt, a + PAGE, r->end))
+            remap_page(vm, a, r);   /* present pages: no EL0 access */
     }
+    merge_at(vm, end);
+    merge_at(vm, va);
     return 0;
 }
 
 /* ---- faults ---- */
 
 /* Bring va's page in for its region r (absent so far). */
-static int fill_page(struct uvm *vm, uint64_t va, const struct uvm_region *r) {
+static int fill_page(struct uvm *vm, uint64_t va, const struct uvm_region *r, unsigned access) {
     uint64_t pa = alloc_page();
     if (!pa) return -1;
     uint8_t *k = (uint8_t *)(uintptr_t)(pa + vm->pt.va_offset);
@@ -341,11 +383,17 @@ static int fill_page(struct uvm *vm, uint64_t va, const struct uvm_region *r) {
         uint64_t want = r->fend - va < PAGE ? r->fend - va : PAGE, got = 0;
         while (got < want) {
             long n = fops->read(r->file, r->foff + (va - r->start) + got, k + got, want - got);
-            if (n <= 0) break;   /* the file got shorter: the rest stays zero */
+            if (n < 0) {   /* an I/O error is a fault, never silently zeroed code */
+                free_page(pa);
+                return -1;
+            }
+            if (!n) break;   /* the file got shorter: the rest stays zero */
             got += (uint64_t)n;
         }
     }
-    if (r->prot & SEG_X) {
+    /* New code: clean it and drop the I-caches before it can run. A space
+     * still being built does this once for all its code at the end. */
+    if ((r->prot & SEG_X) && (vm->asid || !(access & UVM_KERNEL))) {
         clean_page(vm, pa);
         icache_all();
     }
@@ -353,6 +401,7 @@ static int fill_page(struct uvm *vm, uint64_t va, const struct uvm_region *r) {
         free_page(pa);
         return -1;
     }
+    pte_sync();
     vm->pages++;
     return 0;
 }
@@ -362,7 +411,7 @@ static int fill_page(struct uvm *vm, uint64_t va, const struct uvm_region *r) {
  * right on top of a reserved range, that range's top page becomes the new
  * guard (a stack growing down). */
 static int guard_hit(struct uvm *vm, uint64_t va) {
-    if (reserve_slots(vm, 4)) return -1;
+    if (reserve_slots(vm, inside(vm, va) + inside(vm, va + PAGE) + 1)) return -1;
     struct uvm_region *r = find_rw(vm, va);
     int lowest = r->start == va;
     split_at(vm, va);
@@ -383,6 +432,8 @@ static int guard_hit(struct uvm *vm, uint64_t va) {
             below->flags = UVM_F_GUARDPG;
         }
     }
+    merge_at(vm, va + PAGE);   /* the touched page joins its neighbours */
+    merge_at(vm, va);
     return 0;
 }
 
@@ -391,17 +442,17 @@ int uvm_fault(struct uvm *vm, uint64_t va, unsigned access) {
     va &= ~(PAGE - 1);
     struct uvm_region *r = find_rw(vm, va);
     if (!r || !committed(r)) return -1;
-    if ((r->flags & UVM_F_GUARDPG) && !(access & UVM_KERNEL)) {
-        if (guard_hit(vm, va)) return -1;
-        r = find_rw(vm, va);
-    }
-    if (!(access & UVM_KERNEL)) {
+    if (!(access & UVM_KERNEL)) {   /* checked first: a bad access doesn't use up a guard */
         if (!r->prot) return -1;
         if (((access & UVM_WRITE) && !(r->prot & SEG_W)) || ((access & UVM_EXEC) && !(r->prot & SEG_X))) return -1;
+        if (r->flags & UVM_F_GUARDPG) {
+            if (guard_hit(vm, va)) return -1;
+            r = find_rw(vm, va);
+        }
     }
     uint64_t pa, fl;
     if (!pt_translate(&vm->pt, va, &pa, &fl)) return 0;   /* already there (another walk got it first) */
-    return fill_page(vm, va, r);
+    return fill_page(vm, va, r, access);
 }
 
 /* ---- the kernel's own copies ---- */
@@ -442,7 +493,8 @@ void uvm_clean_exec(const struct uvm *vm) {
     for (int i = 0; i < vm->n; i++) {
         const struct uvm_region *r = &vm->r[i];
         if (!committed(r) || !(r->prot & SEG_X)) continue;
-        for (uint64_t va = r->start; va < r->end; va += PAGE) {
+        for (uint64_t va = pt_next_page(&vm->pt, r->start, r->end); va < r->end;
+             va = pt_next_page(&vm->pt, va + PAGE, r->end)) {
             uint64_t pa, fl;
             if (!pt_translate(&vm->pt, va, &pa, &fl)) clean_page(vm, pa);
         }

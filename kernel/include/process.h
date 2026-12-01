@@ -49,6 +49,7 @@ struct process {
     int exit_status;           /* and its status (value & 0xff, or a kill status) */
     int exiting;               /* its end has begun: the exit hooks ran or are running */
     int building;              /* an exec build it asked for is running (services refuse proc_exit) */
+    int in_vfs_io;             /* K8b: inside vfs_read/vfs_write with its pages: no file faults (vfs_lock) */
     uint64_t start_pc, start_sp, start_reg[31];   /* the first EL0 registers */
     uint64_t tpidr, tpidrro;
     uint64_t stack_lo;         /* the lowest address of its stack (fault reports) */
@@ -108,6 +109,9 @@ int vm_query(struct process *p, uint64_t va, struct c2o_vminfo *out);
 /* A fault from EL0 the address space can serve (demand page, file page,
  * guard page): 1 if served. */
 int vm_user_fault(struct process *p, struct trap_frame *f);
+/* vfs_read/vfs_write on user memory: its absent pages are brought in
+ * first, since a file page's fault needs the VFS lock those calls hold. */
+long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, int to_user);
 /* Kill the current process for a fault taken in it (report already printed). */
 __attribute__((noreturn)) void process_kill(int status);
 struct process *process_current(void);   /* 0 in a kernel thread */

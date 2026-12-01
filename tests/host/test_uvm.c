@@ -207,9 +207,20 @@ static void test_guard(void) {
     CHECK(uvm_fault(&vm, 0x4fff000, UVM_READ) == -1);                        /* the reservation is used up */
     r = uvm_find(&vm, 0x5000000);
     CHECK(r && r->kind == UVM_ANON && !(r->flags & UVM_F_GUARDPG));
+    /* A stack growing 2,500 pages by guard hits (more than the region cap
+     * would allow without merging): the regions stay few. */
+    CHECK(uvm_reserve(&vm, 0x10000000, 2500 * 4096ull, UVM_RESERVED) == 0);
+    CHECK(uvm_map_anon(&vm, 0x10000000 + 2500 * 4096ull, 0x1000, SEG_W, SEG_R | SEG_W) == 0);
+    CHECK(uvm_guard(&vm, 0x10000000 + 2500 * 4096ull, 0x1000) == 0);
+    int nbefore = vm.n, ok = 1;
+    uint64_t hits0 = vm.guard_hits;
+    for (uint64_t a = 0x10000000 + 2500 * 4096ull; a >= 0x10000000 + 4096; a -= 4096) ok &= uvm_fault(&vm, a, UVM_WRITE) == 0;
+    CHECK(ok && vm.n <= nbefore + 1 && vm.guard_hits == hits0 + 2500);
+    CHECK(uvm_unmap(&vm, 0x10000000, 2501 * 4096ull) == 0);
+    hits0 = vm.guard_hits;
     /* A guard in the middle of a region: only that page changes. */
     CHECK(uvm_map_anon(&vm, 0x6000000, 0x3000, SEG_W, 0) == 0 && uvm_guard(&vm, 0x6001000, 0x1000) == 0);
-    CHECK(uvm_fault(&vm, 0x6001000, UVM_READ) == 0 && vm.guard_hits == 6);
+    CHECK(uvm_fault(&vm, 0x6001000, UVM_READ) == 0 && vm.guard_hits == hits0 + 1);
     CHECK(!(uvm_find(&vm, 0x6001000)->flags & UVM_F_GUARDPG) && !uvm_find(&vm, 0x6000fff)->flags);
     uvm_destroy(&vm);
     CHECK(pmm_free_pages() == free0);
@@ -385,6 +396,17 @@ static void test_many(void) {
         ok &= uvm_reserve(&vm, 0x100000000ull + (uint64_t)(UVM_MAX_REGIONS - 1 - i) * 0x2000, 0x1000, UVM_GUARD) == 0;
     CHECK(ok && vm.n == UVM_MAX_REGIONS);
     CHECK(uvm_reserve(&vm, 0x200000000ull, 0x1000, UVM_GUARD) == -1);   /* the cap */
+    CHECK(vm.n == UVM_MAX_REGIONS);
+    /* Full, a whole region can still go (no split needed); a split can't. */
+    CHECK(uvm_map_anon(&vm, 0x300000000ull, 0x1000, SEG_W, 0) == -1);
+    struct uvm vm2;
+    CHECK(uvm_init(&vm2, 0) == 0);
+    for (int i = 0; i < UVM_MAX_REGIONS; i++)
+        uvm_map_anon(&vm2, 0x100000000ull + (uint64_t)i * 0x3000, 0x2000, (unsigned)(i % 2 ? SEG_R : SEG_W), 0);
+    CHECK(vm2.n == UVM_MAX_REGIONS);
+    CHECK(uvm_unmap(&vm2, 0x100000000ull + 0x3000, 0x1000) == -1);    /* would split */
+    CHECK(uvm_unmap(&vm2, 0x100000000ull + 0x3000, 0x2000) == 0 && vm2.n == UVM_MAX_REGIONS - 1);
+    uvm_destroy(&vm2);
     for (int i = 0; i + 1 < vm.n; i++) ok &= vm.r[i].start < vm.r[i + 1].start;
     CHECK(ok);
     uvm_destroy(&vm);

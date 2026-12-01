@@ -29,10 +29,30 @@ static void file_get(void *f) { vfs_dup(f); }
 static void file_put(void *f) { vfs_close(f); }
 static const struct uvm_file_ops vfs_files = { file_read, file_get, file_put };
 
-/* A user pointer whose page isn't there yet: the tables are the first
- * member of the process's struct uvm. */
+/* A user pointer whose page isn't there yet. Only the calling process's
+ * own tables (the first member of its struct uvm) are served. Inside VFS
+ * I/O a file page can't be read (vfs_lock is held): vm_vfs_io brought
+ * them in before, so one still missing is a fault. */
 static int ua_fault(const struct pgtable *pt, uint64_t va, int write) {
-    return uvm_fault((struct uvm *)(uintptr_t)pt, va, write ? UVM_WRITE : UVM_READ);
+    struct process *p = process_current();
+    if (!p || pt != &p->vm.pt) return -1;
+    if (p->in_vfs_io) {
+        const struct uvm_region *r = uvm_find(&p->vm, va);
+        if (r && r->kind == UVM_FILE) return -1;
+    }
+    return uvm_fault(&p->vm, va, write ? UVM_WRITE : UVM_READ);
+}
+
+long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, int to_user) {
+    if (len > C2O_IO_MAX) len = C2O_IO_MAX;
+    if (len && buf < USER_TOP && len <= USER_TOP - buf)
+        for (uint64_t a = buf & ~(PAGE - 1); a < buf + len; a += PAGE)
+            if (uvm_fault(&p->vm, a, to_user ? UVM_WRITE : UVM_READ)) break;   /* the copy stops there too */
+    struct iobuf io = { &p->vm.pt, buf };
+    p->in_vfs_io = 1;
+    long r = to_user ? vfs_read(fl, &io, len) : vfs_write(fl, &io, len);
+    p->in_vfs_io = 0;
+    return r;
 }
 
 void vm_calls_init(void) {

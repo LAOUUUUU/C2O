@@ -176,6 +176,14 @@ int main(void) {
         CHECK(pt_map(&as, 0x40000000, pg2, 0x1000, PT_R | PT_U) == 0 && pt_map(&as, 0x405ff000, pg3, 0x1000, PT_R | PT_U) == 0);
         CHECK(pmm_free_pages() == free_pre - 2);                  /* only the two pages themselves */
         CHECK(pt_prealloc(&as, 0x1001, 0x1000) == -1 && pt_prealloc(&as, 0x1000, 0) == -1);
+        /* The next present page: absent tables skipped, ends honoured. */
+        CHECK(pt_next_page(&as, 0, 1ull << 47) == 0x500000);                /* the UNONE page counts */
+        CHECK(pt_next_page(&as, 0x40001000, 1ull << 47) == 0x405ff000);
+        CHECK(pt_next_page(&as, 0x405ff000, 0x405ff000) == 0x405ff000);   /* empty range: end */
+        CHECK(pt_next_page(&as, 0x405ff001, 1ull << 47) == 0x405ff000);   /* from va's page */
+        CHECK(pt_next_page(&as, 0x40600000, 1ull << 47) == 1ull << 47);
+        CHECK(pt_next_page(&as, 0x500000, 0x501000) == 0x500000);
+        CHECK(pt_next_page(&as, 0x501000, 0x40000000) == 0x40000000);
         pt_free(&as, free_page, 1);
     }
 

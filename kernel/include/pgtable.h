@@ -39,6 +39,9 @@ int pt_unmap(struct pgtable *pt, uint64_t va, uint64_t size);
  * later maps there allocate nothing. 0 or -1 (out of memory, a block in
  * the way). */
 int pt_prealloc(struct pgtable *pt, uint64_t va, uint64_t size);
+/* K8: the first address in [va, end) mapped as a 4 KiB page, or end;
+ * absent tables are skipped whole, so a huge sparse range costs little. */
+uint64_t pt_next_page(const struct pgtable *pt, uint64_t va, uint64_t end);
 /* Free every table, and with free_leaves also every page mapped as a 4 KiB
  * page (a user address space owns its pages), through free_page(pa). The
  * pgtable is unusable afterwards. The caller does the TLB maintenance. */

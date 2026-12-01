@@ -172,6 +172,26 @@ static uint64_t *page_entry(const struct pgtable *pt, uint64_t va) {
     return (*e & 3) == DESC_PAGE ? e : 0;
 }
 
+uint64_t pt_next_page(const struct pgtable *pt, uint64_t va, uint64_t end) {
+    va &= ~0xfffull;
+    while (va < end) {
+        const uint64_t *t = table(pt, pt->root);
+        uint64_t span = 0x1000;
+        int l = 0;
+        for (; l < 3; l++) {
+            uint64_t e = t[index_of(va, l)];
+            if ((e & 3) != DESC_TABLE) break;   /* nothing (or a block) under this entry */
+            t = table(pt, e & ADDR_MASK);
+        }
+        if (l < 3) span = 1ull << (39 - 9 * l);
+        else if ((t[index_of(va, 3)] & 3) == DESC_PAGE) return va;
+        uint64_t next = (va & ~(span - 1)) + span;
+        if (next <= va) break;                  /* the top of the address space */
+        va = next;
+    }
+    return end;
+}
+
 int pt_prealloc(struct pgtable *pt, uint64_t va, uint64_t size) {
     if (!size || ((va | size) & 0xfff) || va + size < va) return -1;
     for (uint64_t a = va & ~(BLOCK_2M - 1); a < va + size; a += BLOCK_2M)
