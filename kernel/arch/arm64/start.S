@@ -28,6 +28,7 @@
 #define HCRX_EL2         S3_4_C1_C2_2
 #define CPU_AREA         1024               /* percpu.h */
 #define TCR_EPD0         (1 << 7)
+#define CPACR_FPEN_ALL   (3 << 20)          /* no FP/SIMD traps at EL0 or EL1 */
 
 .section .text.head, "ax"
 .globl _start
@@ -54,6 +55,8 @@ at_el1:
     msr     spsel, #1                   /* use SP_EL1 */
     ldr     x0, =SCTLR_EL1_RES1         /* MMU and caches off, known state */
     msr     sctlr_el1, x0
+    mov     x0, #CPACR_FPEN_ALL         /* FP/SIMD untrapped (user threads use it) */
+    msr     cpacr_el1, x0
     adr     x0, el1_vectors_phys
     ldr     x0, [x0]
     msr     vbar_el1, x0                /* faults before the MMU is on */
@@ -168,6 +171,8 @@ secondary_entry:
 1:  msr     spsel, #1
     ldr     x0, =SCTLR_EL1_RES1
     msr     sctlr_el1, x0
+    mov     x0, #CPACR_FPEN_ALL         /* FP/SIMD untrapped (user threads use it) */
+    msr     cpacr_el1, x0
     adr     x0, el1_vectors_phys
     ldr     x0, [x0]
     msr     vbar_el1, x0

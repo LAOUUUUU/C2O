@@ -13,6 +13,8 @@ extern "C" {
 #define PT_X      (1u << 2)   /* kernel-executable; never with PT_W */
 #define PT_DEVICE (1u << 3)   /* Device-nGnRE, never executable */
 #define PT_BLOCKS (1u << 4)   /* map: may use 2 MiB blocks; translate: was a block */
+#define PT_U      (1u << 5)   /* a user (EL0) page: not global (ASID-tagged), never
+                               * kernel-executable; PT_X then means EL0-executable */
 
 struct pgtable {
     uint64_t root;                  /* physical address of the level 0 table */
@@ -29,6 +31,10 @@ int pt_map(struct pgtable *pt, uint64_t va, uint64_t pa, uint64_t size, unsigned
  * must be mapped as a page (not inside a block), or nothing is changed and
  * -1 returned. Tables are kept. The caller does the TLB maintenance. */
 int pt_unmap(struct pgtable *pt, uint64_t va, uint64_t size);
+/* Free every table, and with free_leaves also every page mapped as a 4 KiB
+ * page (a user address space owns its pages), through free_page(pa). The
+ * pgtable is unusable afterwards. The caller does the TLB maintenance. */
+void pt_free(struct pgtable *pt, void (*free_page)(uint64_t pa), int free_leaves);
 /* 0 and the physical address and flags if va is mapped, else -1. */
 int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *flags);
 /* The raw leaf descriptor for va and its level (for tests and debugging). */

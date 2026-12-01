@@ -12,6 +12,8 @@
 #define KVA 0xffff000040200000ull
 
 static uint64_t alloc_table(void) { return pmm_alloc(0); }
+static int freed_pages;
+static void free_page(uint64_t pa) { freed_pages++; if (pmm_free(pa, 0)) { CHECK(!"bad free"); } }
 
 int main(void) {
     uint8_t *arena = aligned_alloc(4 * MiB, 16 * MiB);
@@ -110,6 +112,50 @@ int main(void) {
     CHECK(pt_map(&pt, stk, 0x42000000, 0x4000, PT_R | PT_W) == 0);   /* reusable */
     CHECK(pt_translate(&pt, stk + 0x2008, &pa, &f) == 0 && pa == 0x42002008);
     CHECK(pt_translate(&pt, stk + 0x8000, &pa, &f) == 0 && pa == 0x41008000);
+
+    /* User pages (K5): EL0 access (AP[1]), not global (nG), never
+     * kernel-executable (PXN); PT_X means EL0-executable (UXN clear). */
+    uint64_t uva = 0x400000;
+    CHECK(pt_map(&pt, uva, 0x43000000, 0x1000, PT_R | PT_X | PT_U) == 0);
+    CHECK(pt_map(&pt, uva + 0x1000, 0x43001000, 0x1000, PT_R | PT_U) == 0);
+    CHECK(pt_map(&pt, uva + 0x2000, 0x43002000, 0x1000, PT_R | PT_W | PT_U) == 0);
+    CHECK(pt_descriptor(&pt, uva, &d, &lvl) == 0 && lvl == 3);
+    CHECK(d == (0x43000000ull | 0x0020000000000fc7ull));          /* user RX */
+    CHECK(pt_descriptor(&pt, uva + 0x1000, &d, &lvl) == 0);
+    CHECK(d == (0x43001000ull | 0x0060000000000fc7ull));          /* user R */
+    CHECK(pt_descriptor(&pt, uva + 0x2000, &d, &lvl) == 0);
+    CHECK(d == (0x43002000ull | 0x0060000000000f47ull));          /* user RW */
+    CHECK(pt_translate(&pt, uva + 0x10, &pa, &f) == 0 && pa == 0x43000010 && f == (PT_R | PT_X | PT_U));
+    CHECK(pt_translate(&pt, uva + 0x1010, &pa, &f) == 0 && f == (PT_R | PT_U));
+    CHECK(pt_translate(&pt, uva + 0x2010, &pa, &f) == 0 && f == (PT_R | PT_W | PT_U));
+    CHECK(pt_map(&pt, uva + 0x3000, 0x43003000, 0x1000, PT_R | PT_W | PT_X | PT_U) == -1);   /* W^X */
+    CHECK(pt_map(&pt, uva + 0x3000, 0x09000000, 0x1000, PT_R | PT_W | PT_DEVICE | PT_U) == -1);
+    CHECK(pt_map(&pt, uva, 0x43000000, 0x1000, PT_R | PT_X) == -1);   /* kernel view of a user page */
+
+    /* pt_free: an address space with its own pages gives every page back,
+     * tables and leaves; without free_leaves only the tables go. */
+    {
+        uint64_t before_as = pmm_free_pages();
+        struct pgtable as;
+        CHECK(pt_init(&as, alloc_table, 0) == 0);
+        uint64_t vas[] = { 0x400000, 0x401000, 0x7ffffff00000ull - 0x1000, 0x10000, 0x40000000 };
+        for (unsigned i = 0; i < sizeof vas / sizeof vas[0]; i++) {
+            uint64_t page = pmm_alloc(0);
+            CHECK(page && pt_map(&as, vas[i], page, 0x1000, PT_R | PT_W | PT_U) == 0);
+        }
+        CHECK(pmm_free_pages() < before_as - 5);
+        pt_free(&as, free_page, 1);
+        CHECK(pmm_free_pages() == before_as);
+        CHECK(freed_pages > 5);
+
+        uint64_t keep = pmm_alloc(0);
+        uint64_t before_t = pmm_free_pages();
+        CHECK(pt_init(&as, alloc_table, 0) == 0);
+        CHECK(pt_map(&as, 0x400000, keep, 0x1000, PT_R | PT_U) == 0);
+        pt_free(&as, free_page, 0);
+        CHECK(pmm_free_pages() == before_t);                     /* tables only */
+        CHECK(pmm_free(keep, 0) == 0);                           /* the leaf was kept */
+    }
 
     /* Out of table memory: fails cleanly, and translation still works. */
     while (pmm_alloc(0)) {}

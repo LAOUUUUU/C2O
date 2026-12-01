@@ -89,7 +89,8 @@ trap_common:
     save_rest
     mov     x0, sp
     bl      trap_entry
-
+.globl trap_return
+trap_return:
     ldp     x21, x22, [sp, #248]
     msr     sp_el0, x21
     msr     elr_el1, x22
@@ -113,6 +114,15 @@ trap_common:
     ldr     x30, [sp, #240]
     add     sp, sp, #FRAME
     eret
+
+/* user_return(frame): enter EL0 for the first time. The frame sits at the
+ * top of the thread's kernel stack (process.c), so after the eret SP_EL1 is
+ * that stack's top again, where the next exception from EL0 pushes its
+ * frame. Interrupts masked. */
+.globl user_return
+user_return:
+    mov     sp, x0
+    b       trap_return
 
 /* Test helper (c2o.test=frame): load a known value into every general
  * register x0-x30, clear the flags and set sp_el0, then take a BRK #0x77.

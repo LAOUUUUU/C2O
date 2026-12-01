@@ -30,6 +30,7 @@ struct thread {
     int exit_code;
     struct thread *joiner;
     uintptr_t stack_bottom, stack_top;
+    struct process *proc;        /* the user process it runs, or 0 */
     char name[24];
 };
 
@@ -41,6 +42,14 @@ struct thread {
 /* Start a thread running fn(arg), on any CPU or pinned to one. 0 if no
  * stack is free or the CPU isn't online. Must be joined to free it. */
 struct thread *thread_create(const char *name, int (*fn)(void *), void *arg, int cpu);
+/* The same for a process's thread: proc is set before it first runs (so
+ * its first switch-in loads proc's address space), and the top of its
+ * stack is kept free for the frame that enters and leaves EL0. */
+struct process;
+struct thread *thread_create_proc(const char *name, int (*fn)(void *), void *arg, int cpu,
+                                  struct process *proc);
+/* Where a user thread's EL0 trap frame lives. */
+#define THREAD_USER_FRAME(t) ((struct trap_frame *)((uintptr_t)(t) - 288))
 __attribute__((noreturn)) void thread_exit(int code);
 /* Wait for t to exit, take its exit code and free it. -1 if t is the
  * caller or someone else is already joining it. */

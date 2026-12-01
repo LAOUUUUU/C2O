@@ -9,9 +9,11 @@
 #define DESC_PAGE       3ull            /* level 3: page */
 #define ATTR_DEVICE     (0ull << 2)     /* MAIR index 0: Device-nGnRE */
 #define ATTR_NORMAL     (1ull << 2)     /* MAIR index 1: Normal write-back */
+#define AP_EL0          (1ull << 6)     /* AP[1]: EL0 may access */
 #define AP_RO           (1ull << 7)
 #define SH_INNER        (3ull << 8)
 #define AF              (1ull << 10)
+#define NG              (1ull << 11)    /* not global: tagged with the ASID */
 #define PXN             (1ull << 53)
 #define UXN             (1ull << 54)
 #define ADDR_MASK       0x0000fffffffff000ull
@@ -39,6 +41,14 @@ int pt_init(struct pgtable *pt, uint64_t (*alloc)(void), uint64_t va_offset) {
 static unsigned index_of(uint64_t va, int level) { return (unsigned)(va >> (39 - 9 * level)) & 511; }
 
 static uint64_t leaf_attrs(unsigned flags) {
+    if (flags & PT_U) {
+        /* A user page: EL0 access, per-process (ASID), never run by the
+         * kernel; PT_X is EL0 execute permission. */
+        uint64_t a = AF | NG | AP_EL0 | PXN | ATTR_NORMAL | SH_INNER;
+        if (!(flags & PT_W)) a |= AP_RO;
+        if (!(flags & PT_X)) a |= UXN;
+        return a;
+    }
     uint64_t a = AF | UXN;                          /* nothing runs at EL0 from here */
     if (flags & PT_DEVICE) a |= ATTR_DEVICE | PXN;
     else a |= ATTR_NORMAL | SH_INNER;
@@ -78,6 +88,7 @@ int pt_map(struct pgtable *pt, uint64_t va, uint64_t pa, uint64_t size, unsigned
     if (pa >> 48 || (pa + size - 1) >> 48 || pa + size < pa) return -1;
     if ((flags & PT_W) && (flags & PT_X)) return -1;  /* W^X */
     if ((flags & PT_DEVICE) && (flags & PT_X)) return -1;
+    if ((flags & PT_DEVICE) && (flags & PT_U)) return -1;   /* no user device mappings yet */
     uint64_t attrs = leaf_attrs(flags);
     while (size) {
         uint64_t *e;
@@ -132,7 +143,12 @@ int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *
     *pa = (e & ADDR_MASK & ~(span - 1)) | (va & (span - 1));
     uint64_t f = PT_R;
     if (!(e & AP_RO)) f |= PT_W;
-    if (!(e & PXN)) f |= PT_X;
+    if (e & AP_EL0) {
+        f |= PT_U;
+        if (!(e & UXN)) f |= PT_X;
+    } else if (!(e & PXN)) {
+        f |= PT_X;
+    }
     if ((e & (7ull << 2)) == ATTR_DEVICE) f |= PT_DEVICE;
     if (l < 3) f |= PT_BLOCKS;
     *flags = f;
@@ -157,4 +173,22 @@ int pt_unmap(struct pgtable *pt, uint64_t va, uint64_t size) {
         if (!page_entry(pt, a)) return -1;
     for (uint64_t a = va; a < va + size; a += 0x1000) *page_entry(pt, a) = 0;
     return 0;
+}
+
+static void free_level(struct pgtable *pt, uint64_t table_pa, int level, void (*free_page)(uint64_t),
+                       int free_leaves) {
+    uint64_t *t = table(pt, table_pa);
+    for (int i = 0; i < 512; i++) {
+        uint64_t e = t[i];
+        if (!(e & DESC_VALID)) continue;
+        if (level < 3 && (e & 3) == DESC_TABLE) free_level(pt, e & ADDR_MASK, level + 1, free_page, free_leaves);
+        else if (level == 3 && (e & 3) == DESC_PAGE && free_leaves) free_page(e & ADDR_MASK);
+        t[i] = 0;
+    }
+    free_page(table_pa);
+}
+
+void pt_free(struct pgtable *pt, void (*free_page)(uint64_t pa), int free_leaves) {
+    if (pt->root) free_level(pt, pt->root, 0, free_page, free_leaves);
+    pt->root = 0;
 }
