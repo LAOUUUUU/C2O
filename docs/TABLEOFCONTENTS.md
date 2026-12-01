@@ -12,6 +12,8 @@
 - [modules/smp.md](modules/smp.md): threads, scheduler, spinlocks, SMP, exception stacks (K4)
 - [modules/processes.md](modules/processes.md): user processes, system calls, personalities, ELF/binfmt (K5)
 - [modules/files.md](modules/files.md): heap, wait queues, VFS, ramfs, devfs, initfs, console terminal, shell (K6)
+- [modules/pe.md](modules/pe.md): the PE32+ parser and the ARM64 Windows test kit (W0)
+- [decisions/007](decisions/007-pe-parser-and-test-kit.md): one PE parser for the kernel module and ntdll; a test kit with no Microsoft files
 - [decisions/005](decisions/005-vfs-ramfs-initfs-tty.md): VFS, RAM file system, initial archive, console terminal
 - [modules/modules-packs.md](modules/modules-packs.md): module loader, `.c2pack` packs, signatures, mkpack (K7 part 1)
 - [decisions/006](decisions/006-modules-and-packs.md): modules, support packs and C2O signatures

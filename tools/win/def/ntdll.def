@@ -1,0 +1,6 @@
+; The ntdll exports the W0 test programs import (an import library only:
+; our ntdll itself arrives in W1).
+LIBRARY ntdll.dll
+EXPORTS
+    NtTerminateProcess
+    NtWriteFile

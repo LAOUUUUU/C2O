@@ -1,0 +1,11 @@
+# packs/windows/common/
+
+Code shared by the Windows Support pack's kernel module and its user-space
+ntdll. It must compile in both places, so it allocates nothing and calls no
+library function.
+
+## Files
+| File | What |
+|---|---|
+| [pe.h](pe.h) | The PE32+ parser's interface: the two views (file and image view), `struct pe_image`, the error codes, and the walkers for relocations, imports, delay-loads, exports, TLS and `.pdata`. |
+| [pe.c](pe.c) | The parser. Written from Microsoft's "PE Format" and "ARM64 exception handling" pages. Rules and tests: [docs/modules/pe.md](../../../docs/modules/pe.md); why: [decision 007](../../../docs/decisions/007-pe-parser-and-test-kit.md). Tested by `tests/host/test_pe.c`. |
