@@ -27,6 +27,8 @@ int pt_init(struct pgtable *pt, uint64_t (*alloc)(void), uint64_t va_offset);
 int pt_map(struct pgtable *pt, uint64_t va, uint64_t pa, uint64_t size, unsigned flags);
 /* 0 and the physical address and flags if va is mapped, else -1. */
 int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *flags);
+/* The raw leaf descriptor for va and its level (for tests and debugging). */
+int pt_descriptor(const struct pgtable *pt, uint64_t va, uint64_t *desc, int *level);
 
 #ifdef __cplusplus
 }

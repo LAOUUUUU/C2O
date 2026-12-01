@@ -7,4 +7,8 @@ int memory_selftest(void);
 /* The RAM ranges found at boot (physical). */
 struct mem_range;
 int memory_ram_ranges(const struct mem_range **out);
+/* /reserved-memory regions marked no-map: kept out of the linear map. */
+int memory_nomap_ranges(const struct mem_range **out);
+/* After vm_init: hand RAM above the boot tables to the allocator. */
+void memory_finish(void);
 #endif

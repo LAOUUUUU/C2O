@@ -21,7 +21,7 @@ int main(void) {
     /* --- one range, two reserved pieces (one not page-aligned) --- */
     struct mem_range ram[] = { { A, 32 * MiB } };
     struct mem_range res[] = { { A + 1 * MiB, 64 * 1024 }, { A + 5 * MiB + 100, 10 } };
-    CHECK(pmm_init(ram, 1, res, 2, 0) == 0);
+    CHECK(pmm_init(ram, 1, res, 2, 0, ~0ull) == 0);
     uint64_t total = pmm_total_pages(), start_free = pmm_free_pages();
     CHECK(total == 32 * MiB / PG);
     /* 16 + 1 reserved pages, plus the metadata (1 byte per page = 2 pages). */
@@ -102,7 +102,7 @@ int main(void) {
 
     /* --- two ranges with a hole, edges not page-aligned --- */
     struct mem_range ram2[] = { { A + 100, 8 * MiB - 100 }, { A + 16 * MiB, 8 * MiB + 50 } };
-    CHECK(pmm_init(ram2, 2, NULL, 0, 0) == 0);
+    CHECK(pmm_init(ram2, 2, NULL, 0, 0, ~0ull) == 0);
     uint64_t free2 = pmm_free_pages();
     CHECK(free2 == (8 * MiB / PG - 1) + 8 * MiB / PG - pmm_meta_bytes() / PG);
     n = 0;
@@ -115,22 +115,32 @@ int main(void) {
 
     /* --- ranges that wrap past 2^64 are cut, never wrapped to page 0 --- */
     struct mem_range wrap[] = { { ~0ull - 0x7ff, 0x2000 } };
-    CHECK(pmm_init(wrap, 1, NULL, 0, 0) == -1);
+    CHECK(pmm_init(wrap, 1, NULL, 0, 0, ~0ull) == -1);
     /* A reserved "rest of memory" (size ~0) reserves the rest, not nothing. */
     struct mem_range rest[] = { { A + 16 * MiB, ~0ull } };
-    CHECK(pmm_init(ram, 1, rest, 1, 0) == 0);
+    CHECK(pmm_init(ram, 1, rest, 1, 0, ~0ull) == 0);
     CHECK(pmm_free_pages() == 16 * MiB / PG - pmm_meta_bytes() / PG);
     for (uint64_t p; (p = pmm_alloc(0)) != 0;) CHECK(p < A + 16 * MiB);
 
     /* --- metadata skips a free run too small for it --- */
     struct mem_range gap[] = { { A + PG, PG } };   /* page 0 free, page 1 not */
-    CHECK(pmm_init(ram, 1, gap, 1, 0) == 0);
+    CHECK(pmm_init(ram, 1, gap, 1, 0, ~0ull) == 0);
     CHECK(pmm_free_pages() == 32 * MiB / PG - 1 - pmm_meta_bytes() / PG);
+
+    /* --- RAM above a limit is held back until released --- */
+    CHECK(pmm_init(ram, 1, NULL, 0, 0, A + 8 * MiB) == 0);
+    uint64_t low = pmm_free_pages();
+    CHECK(low == 8 * MiB / PG - pmm_meta_bytes() / PG);
+    for (uint64_t p; (p = pmm_alloc(0)) != 0;) CHECK(p < A + 8 * MiB);
+    CHECK(pmm_release_held() == 24 * MiB / PG);
+    CHECK(pmm_free_pages() == 24 * MiB / PG);
+    CHECK(pmm_alloc(PMM_MAX_ORDER) >= A + 8 * MiB);
+    CHECK(pmm_release_held() == 0);   /* only once */
 
     /* --- nothing usable --- */
     struct mem_range tiny[] = { { A + 10, 100 } };
-    CHECK(pmm_init(tiny, 1, NULL, 0, 0) == -1);
-    CHECK(pmm_init(ram, 1, ram, 1, 0) == -1);   /* all of it reserved */
+    CHECK(pmm_init(tiny, 1, NULL, 0, 0, ~0ull) == -1);
+    CHECK(pmm_init(ram, 1, ram, 1, 0, ~0ull) == -1);   /* all of it reserved */
 
     free(arena);
     CHECK_DONE("pmm");
