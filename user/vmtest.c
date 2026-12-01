@@ -48,6 +48,9 @@ static void anon(void) {
     if (map(a, 8192, RW, C2O_MAP_FIXED) != a) fail(N, "fixed", 0);
     if (*(volatile uint64_t *)a || *(volatile uint64_t *)(a + 4096)) fail(N, "fixed replaced with zeros", 0);
     if (*(volatile uint64_t *)(a + 8192) != (8192 ^ 0x5a5a)) fail(N, "fixed left the rest", 0);
+    /* Small maps the kernel places are 64 KiB apart too. */
+    uint64_t s1 = map(0, 4096, RW, 0), s2 = map(0, 4096, RW, 0);
+    if (s1 % (64 * KIB) || s2 % (64 * KIB) || s1 == s2) fail(N, "64 KiB steps", (long)s2);
     /* A hint that is free is taken. */
     uint64_t h = a + 64 * KIB;
     if (map(h, 4096, RW, 0) != h) fail(N, "hint", 0);
@@ -141,6 +144,10 @@ static void file(void) {
     }
     if (sys_mmap(0, 4096, C2O_PROT_READ, 0, fd, 100) != C2O_EINVAL) fail(N, "unaligned offset", 0);
     if (sys_mmap(0, 4096, C2O_PROT_READ, 0, 99, 0) != C2O_EBADF) fail(N, "bad fd", 0);
+    long wo = sys_open(P("/tmp/vmtest.wo"), C2O_O_WRITE | C2O_O_CREATE);
+    if (sys_mmap(0, 4096, C2O_PROT_READ, 0, wo, 0) != C2O_EBADF) fail(N, "a write-only fd", 0);
+    sys_close(wo);
+    sys_unlink(P("/tmp/vmtest.wo"));
     long d = sys_open(P("/bin"), C2O_O_READ);
     if (sys_mmap(0, 4096, C2O_PROT_READ, 0, d, 0) != C2O_EINVAL) fail(N, "a directory", 0);
     /* read() and write() through pages that aren't there yet. */

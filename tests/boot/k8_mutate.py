@@ -117,7 +117,7 @@ MUT = [
     ("pread-moves-off", "kernel/fs/vfs.c", "    long r = v->ops->read(v, off, io, n);\n    UNLOCK();\n    return r;\n}\n\nlong vfs_write", "    long r = v->ops->read(v, off, io, n);\n    if (r > 0) f->off += (uint64_t)r;\n    UNLOCK();\n    return r;\n}\n\nlong vfs_write", BOOT),
     ("vfs-io-no-prefault", "kernel/core/vmcall.c", "            if (uvm_fault(&p->vm, a, to_user ? UVM_WRITE : UVM_READ)) break;   /* the copy stops there too */", "            (void)a;", BOOT),
     ("ua-file-in-vfs", "kernel/core/vmcall.c", "        if (r && r->kind == UVM_FILE) return -1;", "        (void)r;", BOOT),
-    ("ua-any-pt", "kernel/core/vmcall.c", "    if (!p || pt != &p->vm.pt) return -1;", "    if (!p) return -1;", BOOT),
+    ("ua-any-pt", "kernel/core/vmcall.c", "    if (!p || pt != &p->vm.pt) return -1;", "    if (!p || !pt) return -1;", BOOT),
 ]
 backups = {}
 def restore():

@@ -229,8 +229,10 @@ static void test_guard(void) {
 /* K8b: private file mappings through fake file operations. */
 static uint8_t file_data[0x2800];
 static int refs;
+static uint64_t fail_off = ~0ull;
 static long fake_read(void *f, uint64_t off, void *buf, uint64_t n) {
     CHECK(f == file_data);
+    if (off == fail_off) return -5;   /* an I/O error */
     if (off >= sizeof file_data) return 0;
     if (n > sizeof file_data - off) n = sizeof file_data - off;
     if (n > 1000) n = 1000;   /* short reads, as a file system may give */
@@ -265,6 +267,19 @@ static void test_file(void) {
     CHECK(uvm_fault(&vm, 0x7002000, UVM_READ) == 0);
     CHECK(uvm_peek(&vm, 0x7002000, got, 0x1000) == 0 && !memcmp(got, file_data + 0x2000, 0x800));
     CHECK(got[0x800] == 0);                                                   /* the file ends there */
+    /* Only fsize bytes of the file: pages past them are zeros even where
+     * the file has more. */
+    CHECK(uvm_map_file(&vm, 0x9000000, 0x3000, SEG_R, 0, file_data, 0, 0x800) == 0);
+    CHECK(uvm_peek(&vm, 0x9000000, got, 0x3000) == 0 && !memcmp(got, file_data, 0x800));
+    zero = 1;
+    for (size_t i = 0x800; i < 0x3000; i++) zero &= !got[i];
+    CHECK(zero);
+    /* A read error is a fault, not a page of zeros. */
+    CHECK(uvm_map_file(&vm, 0xa000000, 0x1000, SEG_R, 0, file_data, 0x1000, 0x1000) == 0);
+    fail_off = 0x1000;
+    CHECK(uvm_fault(&vm, 0xa000000, UVM_READ) == -1 && uvm_peek(&vm, 0xa000000, got, 8) == -1);
+    fail_off = ~0ull;
+    CHECK(uvm_fault(&vm, 0xa000000, UVM_READ) == 0);
     uvm_destroy(&vm);
     CHECK(refs == 0 && pmm_free_pages() == free0);
 }
