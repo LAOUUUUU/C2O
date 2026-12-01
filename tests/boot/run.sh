@@ -487,7 +487,7 @@ run_case user-vm "virt,gic-version=3" 4 \
   "c2o: user: vmtest: reserve, commit, decommit, guard pages, no access" \
   "c2o: user: vmtest: private file mappings, read() into fresh pages" \
   "c2o: user: vmtest: bad accesses killed, 1 GiB mapped lazily" \
-  "c2o: user: bigprog: 6 MiB of data loaded" \
+  "c2o: user: bigprog: started from a file over 6 MiB" \
   "c2o: test: user-vm: all pages back"
 run_case user-vm-1cpu "virt,gic-version=3" 1 \
   "c2o: user: vmtest ok" \

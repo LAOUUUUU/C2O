@@ -23,6 +23,7 @@ static struct pgtable *hook_pt;
 static int hook_calls, hook_refuse;
 static int hook(const struct pgtable *pt, uint64_t va, int write) {
     hook_calls++;
+    if (va == 0x608000) return 0;   /* says yes, maps nothing: the check must look again */
     if (pt != hook_pt || hook_refuse || va < 0x600000 || va >= 0x604000) return -1;
     map_page(hook_pt, va, PT_R | PT_U | (write ? PT_W : 0));
     return 0;
@@ -87,6 +88,7 @@ int main(void) {
     CHECK(copy_to_user(&pt, 0x602000, "hi", 3) == 0 && hook_calls == 3);
     CHECK(uaccess_check(&pt, 0x603ff8, 0x10, 0) == -1);                     /* the hook refuses 0x604000 */
     CHECK(uaccess_check(&pt, 0x401000, 1, 1) == -1);                        /* read-only stays read-only */
+    CHECK(uaccess_check(&pt, 0x608000, 1, 0) == -1);                        /* a hook's word isn't enough */
     hook_refuse = 1;
     CHECK(uaccess_check(&pt, 0x700000, 1, 0) == -1);
     uaccess_fault = 0;

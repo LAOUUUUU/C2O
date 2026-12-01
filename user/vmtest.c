@@ -2,6 +2,7 @@
  *   vmtest              every check below; children for the faults
  *   vmtest big          maps 1 GiB and touches 1,024 pages of it (more than RAM if eager)
  *   vmtest kill-unmap   touches a page it unmapped          (must be killed)
+ *   vmtest kill-ro      writes a page it made read-only     (must be killed)
  *   vmtest kill-reserve touches a reservation               (must be killed)
  *   vmtest kill-none    touches a page with no access       (must be killed)
  *   vmtest kill-exec    runs code in a read-write page      (must be killed)
@@ -118,6 +119,7 @@ static void file(void) {
     if (m < 0) fail(N, "mmap a file", m);
     if (memcmp((void *)m, buf, (size_t)n)) fail(N, "file bytes", 0);
     for (uint64_t i = (uint64_t)n; i < len; i++) if (((volatile char *)m)[i]) fail(N, "zeros past the end", (long)i);
+    if (sys_seek(fd, 0, C2O_SEEK_CUR) != n) fail(N, "mapping pages left the fd's offset alone", 0);
     /* Private and writable: the file doesn't change. */
     long w = sys_mmap(0, 4096, RW, 0, fd, 0);
     ((volatile char *)w)[1] = 'X';
@@ -165,7 +167,10 @@ int main(int argc, char **argv) {
             return 0;
         }
         uint64_t a = map(0, 2 * 4096, RW, 0);
-        if (is(m, "kill-unmap")) { sys_munmap(a, 4096); return *(volatile char *)a; }
+        /* Touched first, so a TLB may hold the page: the unmap and the
+         * protection change must drop it everywhere. */
+        if (is(m, "kill-unmap")) { *(volatile char *)a = 1; sys_munmap(a, 4096); return *(volatile char *)a; }
+        if (is(m, "kill-ro")) { *(volatile char *)a = 1; sys_mprotect(a, 4096, C2O_PROT_READ); *(volatile char *)a = 2; return 0; }
         if (is(m, "kill-reserve")) {
             long r = sys_mmap(0, 4096, RW, C2O_MAP_RESERVE, -1, 0);
             return *(volatile char *)r;
@@ -184,8 +189,8 @@ int main(int argc, char **argv) {
     code();
     reserve_commit();
     file();
-    static const char *const kills[] = { "kill-unmap", "kill-reserve", "kill-none", "kill-exec", "kill-write" };
-    for (int i = 0; i < 5; i++)
+    static const char *const kills[] = { "kill-unmap", "kill-ro", "kill-reserve", "kill-none", "kill-exec", "kill-write" };
+    for (int i = 0; i < 6; i++)
         if (child(kills[i]) != C2O_STATUS_FAULT) fail(N, kills[i], i);
     if (child("big") != 0) fail(N, "1 GiB mapped, 1,024 pages touched", 0);
     print("c2o: user: vmtest: bad accesses killed, 1 GiB mapped lazily\n");
