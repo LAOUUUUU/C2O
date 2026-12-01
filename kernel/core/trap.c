@@ -2,6 +2,7 @@
  * (ESR_EL1 encoding, D23.2.41; vector offsets, D1.10.2). */
 #include "irq.h"
 #include "kernel.h"
+#include "panic.h"
 #include "percpu.h"
 #include "process.h"
 #include "thread.h"
@@ -49,7 +50,7 @@ static __attribute__((noreturn)) void report(struct trap_frame *f, uint64_t vect
         if (i == 30) kprintf("  x30 %p  sp_el0 %p\n", (void *)f->x[30], (void *)f->sp_el0);
         else kprintf("  x%-2d %p  x%-2d %p\n", i, (void *)f->x[i], i + 1, (void *)f->x[i + 1]);
     }
-    panic("unhandled exception");
+    panic_fault(f, vector, "unhandled exception");   /* + the QR code, registers in it */
 }
 
 void trap_entry(struct trap_frame *f, uint64_t vector) {

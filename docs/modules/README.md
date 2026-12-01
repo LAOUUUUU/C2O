@@ -13,3 +13,4 @@ One page per kernel module: how the code works, the files and tests that belong 
 | [smp.md](smp.md) | K4. Threads, the scheduler, ticket spinlocks and lock ranks, PSCI CPU bring-up, per-CPU data, exception stacks; tests. |
 | [pe.md](pe.md) | W0. The PE32+ parser shared by the Windows pack's kernel module and ntdll (its rules and walkers), the ARM64 PE test kit, tests against `llvm-readobj` and the fuzzer. |
 | [files.md](files.md) | K6. The kernel heap, wait queues and sleeping locks, the VFS, ramfs, devfs and the initfs archive, the console terminal and line discipline, spawn/exec by path with arguments, the new system calls, `/bin/sh` as init; tests. |
+| [panic.md](panic.md) | The panic QR code. Panics and fatal exceptions draw a QR code on the serial console with the whole report in a URL; the URL format (the spec for the website decoder), boot options, the panic-path safety rules, tests. |

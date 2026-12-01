@@ -10,6 +10,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [c2pack.h](c2pack.h) | K7: `.c2pack` format 1: `c2pack_open`, `c2pack_file`, `c2pack_dep`, `c2pack_check_file`, `c2pack_check_payload`, `C2PACK_E*`. |
 | [c2sig.h](c2sig.h) | K7: the 80-byte signature block, domains (pack, index), key ids, `c2sig_check` against a keyring. |
 | [driver.h](driver.h) | Driver registry: `drivers_probe`, `driver_count`, and the C++ `Driver` base class (name, compatible, start order, virtual `start`). |
+| [deflate.h](deflate.h) | The zlib compressor: `zlib_compress` and `adler32`. |
 | [ed25519.h](ed25519.h) | K7: `ed25519_verify`, `ed25519_verify_pieces` (strict policy), `ED25519_E*`. |
 | [elf.h](elf.h) | `elf_probe`, `elf_load`, `elf_binfmt` and the `ELF_E*` error codes. |
 | [fdt.h](fdt.h) | Device tree reader API: `struct fdt`, `fdt_open`, `fdt_find_compatible`, `fdt_find_path`, `fdt_prop`, `fdt_reg`, `fdt_interrupt`, `fdt_memreserve`, `fdt_child`, `fdt_by_phandle`, `fdt_cpu_ids`, `fdt_be32`. |
@@ -17,6 +18,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [initfs.h](initfs.h) | The initial archive format (`C2OINIT1`) and its iterator: `initfs_open`, `initfs_next`. |
 | [irq.h](irq.h) | Interrupt layer: `struct irq_chip`, `irq_set_chip`, `irq_register`, `irq_handle`, `irq_cpu_init`, `irq_send_ipi`, `IRQ_MAX`, `IRQ_LEVEL`/`IRQ_EDGE`. |
 | [kernel.h](kernel.h) | Core services: `kprintf`, console functions, `panic`, `early_panic`, `panic_begin`, `current_el`, and the `mem*`/`str*` declarations. |
+| [klog.h](klog.h) | The log ring: `klog_putc`, `klog_head`, `klog_read` (the bytes before a mark, lock-free), `KLOG_SIZE` (16 KiB). |
 | [kfmt.h](kfmt.h) | `kvfmt`, `ksnprintf`, `kvsnprintf` and the supported conversions. |
 | [kmalloc.h](kmalloc.h) | `kmalloc`, `kfree`, `kmalloc_max`. |
 | [kmodule.h](kmodule.h) | K7: `struct kmodule`, `kmodule_load` (link into the module window, W^X, I-cache sync, run `init` as the owner of its registrations), `kmodule_unload` (`C2O_EBUSY` while in use), `kmodule_find`, `kmodule_count`, the export table. |
@@ -28,6 +30,8 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [mmio.h](mmio.h) | `mmio_read32/64` and `mmio_write32/64` as inline-asm plain LDR/STR. All device register access must use these, because Apple's hypervisor cannot emulate LDP/STP or indexed forms. |
 | [module.h](module.h) | K7: the ELF relocatable loader (`mod_layout`, `mod_link`), `struct c2o_module` (the descriptor every module defines), `struct ksym`, `MODULE_API_VERSION`, `MOD_E*`. |
 | [pack.h](pack.h) | K7: `pack_install`, `pack_remove`, `pack_list` (files under `/packs/<name>/`, anti-rollback, dependencies) and the keyring `pack_keys`. |
+| [panic.h](panic.h) | `panic_fault`, `panic_qr_init`, `panic_qr_mark`, `panic_qr_emit`, the test hook `console_test_panic_locked`, and `struct panic_screen` with `panic_screen_set` (the hook a display driver can use to show the code). |
+| [panic_payload.h](panic_payload.h) | The panic report as data: `panic_payload_build` (record, zlib, digits, log fitting, symbol), `panic_payload_url`, `panic_qr_render` (text), `panic_digits`. |
 | [path.h](path.h) | `path_resolve` (cwd + path → canonical absolute path) and `path_split`. |
 | [percpu.h](percpu.h) | `struct cpu` (lock ranks, current and idle thread, id, MPIDR, GIC redistributor, timer deadline, counters), `this_cpu()` through `TPIDR_EL1`, `MAX_CPUS` (8), stack slot constants. |
 | [personality.h](personality.h) | `struct personality` (name, gate immediate, call-number register, dispatch), the registry, `native_personality`, `test_personality`. |
@@ -35,6 +39,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [pmm.h](pmm.h) | Page allocator API, `PAGE_SIZE`, `PMM_MAX_ORDER`, `struct mem_range`. |
 | [process.h](process.h) | `struct process` (with its descriptor table, working directory and children's wait queue), `struct fpstate`, `PROC_MAX` (64), spawn/exec/wait/exit, `process_args_check`, `process_set_init`, `proc_switch`, `syscall_entry`, `user_fault`, `fpsimd_save/load`. |
 | [psci.h](psci.h) | `psci_init`, `psci_method`, `psci_version`, `psci_system_off`, `psci_cpu_on`. |
+| [qr.h](qr.h) | The QR encoder: `qr_encode` over segments, `qr_module`, `qr_data_bits`, `qr_segments_bits`, `qr_penalty`, versions 1-40 at ECC L and M. |
 | [registry.h](registry.h) | K7: what the binfmt and personality registries share: the lock, owners, `registry_count`/`in_use`/`drop`/`close`/`reopen`, `REG_ENOENT`/`REG_EBUSY`. |
 | [runq.h](runq.h) | Run queue and sleep queue structures and functions. |
 | [sha512.h](sha512.h) | K7: SHA-512 (`sha512_init/update/final`, `sha512`). |
