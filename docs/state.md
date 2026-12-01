@@ -28,12 +28,18 @@
   and EL2 with 30 ticks / 30 interrupts in 300 ms. See
   docs/modules/interrupts.md.
 
+- **K3a** (2026-12-01): buddy page allocator, RAM and reserved regions from
+  the DTB (/memory, /memreserve/, /reserved-memory, kernel, DTB), boot
+  self-test. See docs/modules/memory.md.
+
 ## In progress
-- Pushing K2: dev also holds the website session's commits, which Lao hasn't
-  cleared for publishing.
+- K3b: MMU (W^X, kernel in the high half, null guard, guard page under the
+  boot stack). Not started: left for a fresh usage window.
+- dev also holds the website session's commits, which Lao hasn't cleared for
+  publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- K3: page allocator, MMU (W^X, high half, null guard).
+- K3b, then K4 (threads, scheduler, SMP).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
