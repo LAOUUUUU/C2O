@@ -16,7 +16,7 @@ static void say_error(const char *what, long r) {
     case C2O_ESTALE: print("this pack or a newer one was installed before (no going back)"); break;
     case C2O_EEXIST: print("already installed (remove it first)"); break;
     case C2O_ENOENT: print("not found, or a pack it needs isn't installed"); break;
-    case C2O_EBUSY: print("in use (a program uses it, or another pack needs it)"); break;
+    case C2O_EBUSY: print("in use (a program uses it, another pack needs it, or a module of that name is loaded)"); break;
     case C2O_E2BIG: print("too big"); break;
     case C2O_ENOMEM: case C2O_ENOSPC: print("out of memory"); break;
     default: print("error "); print_num(r); break;

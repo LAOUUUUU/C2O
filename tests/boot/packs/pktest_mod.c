@@ -24,6 +24,8 @@ static const struct personality pktest = { "pktest", 0x7D, 8, dispatch };
 
 static int pk_init(void) {
 #ifdef PK_INIT_FAIL
+    /* Register, then fail: the kernel must drop what it registered. */
+    personality_register(&pktest);
     kprintf("c2o: pktest module: init refuses to load\n");
     return -1;
 #else

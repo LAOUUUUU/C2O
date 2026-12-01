@@ -107,7 +107,8 @@ static struct process *proc_alloc(void) {
 static void proc_free(struct process *p) {
     fd_close_all(&p->fds);            /* left only if the spawn failed */
     if (p->pers) personality_put(p->pers);   /* K7: its module may unload now */
-    p->pers = 0;
+    if (p->old_pers) personality_put(p->old_pers);
+    p->pers = p->old_pers = 0;
     __asm__ volatile("dsb ishst\n tlbi aside1is, %0\n dsb ish\n isb"
                      : : "r"((uint64_t)p->asid << 48) : "memory");
     if (p->pt.root) pt_free(&p->pt, free_page, 1);
@@ -367,7 +368,7 @@ long process_exec(struct trap_frame *f, const char *path, const char *args, size
     write_sysreg(tpidr_el0, 0);
     irq_enable_local();
     pt_free(&old, free_page, 1);
-    personality_put(old_pers);                 /* the old program's ABI */
+    p->old_pers = old_pers;                    /* given back after dispatch returns */
     memset(f, 0, sizeof *f);
     f->x[1] = sp;
     f->elr = p->entry;

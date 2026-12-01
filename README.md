@@ -23,9 +23,12 @@ another ABI's system call gate is killed and reported; the kernel carries
 on. Programs are files: a RAM file system (unpacked at boot from an archive
 in the kernel image) holds `/bin`, `/etc` and `/tmp`, `/dev/console` is a
 terminal with line editing, and the first program is a small shell.
-on. K7 has started: the code that checks signed `.c2pack` support packs
-(our own Ed25519) and links kernel modules is written and tested on the
-host; loading packs from files and the `hub` command come next. The plan is in
+K7 (on its own branch for now) adds support packs: `hub install FILE`
+checks a signed `.c2pack` (our own Ed25519) against the keys built into
+the kernel, refuses older versions, installs its files under
+`/packs/<name>/` and loads its kernel module (which can add a personality
+or a binary format); `hub remove NAME` undoes it, refused while a program
+still uses the module. The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
 
@@ -43,11 +46,14 @@ tools/run-mac.sh --hvf --el2   # start at EL2 (QEMU 11.1+, M3 or later)
 tools/run-mac.sh --hvf --smp 8 --append c2o.test=threads   # a boot test
 tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program test
 tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test
-tools/box.sh -f mk/k7.mk test-k7   # module loader, packs and signature tests (K7)
+tools/box.sh test-k7       # module loader, packs and signature tests (K7)
 ```
 
-Box needs: clang, lld, llvm (objcopy), make, python3, qemu-system-aarch64,
-and openssl for the K7 tests.
+Box needs: clang, lld, llvm (objcopy, nm, readelf), make, python3,
+qemu-system-aarch64, and openssl 3 or later for the K7 tests. The first
+build makes a signing key in `build/keys/dev.key` (never committed) that
+the kernel trusts and the test packs are signed with; put your own in
+`keys/dev.key` to use that instead (`python3 tools/mkpack.py keygen keys/dev.key`).
 The Mac needs QEMU (`brew install qemu`) and rsync.
 
 Without the box, the Mac can build and test too (Apple clang, plus
@@ -58,6 +64,7 @@ first in `PATH`, because Homebrew's clang pulls libc++ headers into the C++ driv
 export PATH=$PATH:/opt/homebrew/opt/llvm/bin
 nice -n 10 make -j3 test-host   # host unit tests
 nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
+nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, about 1.5 minutes)
 ```
 
 ## Layout

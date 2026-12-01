@@ -2,11 +2,11 @@
 
 See [decision 006](../decisions/006-modules-and-packs.md) for the formats
 and the why, and the [research brief](../../research/k7-modules-packs/RESEARCH.md).
-**Part 1** (this page) is the pure code: signature checks, the pack
-checker, the module loader, the tool that makes packs, and their tests. It
-is built and tested on the host but not yet linked into the kernel image.
-**Part 2** (after K6) loads packs from files, maps modules, adds the
-registry locks, syscalls and the `hub` command.
+**Part 1** is the pure code: signature checks, the pack checker, the
+module loader, the tool that makes packs, and their tests. **Part 2** puts
+them in the kernel: the module window and manager, the export table, the
+registry locks, installing and removing packs from files, three system
+calls and the `hub` command.
 
 ## Files
 | File | What |
@@ -16,6 +16,15 @@ registry locks, syscalls and the `hub` command.
 | `kernel/module/c2sig.c`, `kernel/include/c2sig.h` | The 80-byte signature block, key ids, domain strings, the keyring check. |
 | `kernel/module/c2pack.c`, `kernel/include/c2pack.h` | `.c2pack` format 1: `c2pack_open` (structure, then signature), `c2pack_file`, `c2pack_dep`, `c2pack_check_file`, `c2pack_check_payload`. |
 | `kernel/module/modload.c`, `kernel/include/module.h` | The `ET_REL` loader: `mod_layout`, `mod_link`, `mod_section_place`; `struct c2o_module`, `struct ksym`. |
+| `kernel/module/kmodule.c`, `kernel/include/kmodule.h` | Loaded modules: window pages, W^X, I-cache sync, `init`/`exit`, unload refused while in use. |
+| `kernel/module/exports.c` | The export table (module API 1, functions only). |
+| `kernel/module/pack.c`, `kernel/include/pack.h` | Installed packs: install, remove, list. |
+| `kernel/module/keyring.c` | Trusted keys: release keys plus the build's key (`build/gen/keyring.inc`). |
+| `kernel/core/registry.c`, `kernel/include/registry.h` | The registries' lock, owners and use counts. |
+| `kernel/mm/vm.c` (`vm_module_*`) | The module window. |
+| `kernel/core/syscall.c` | Calls 20-22. |
+| `user/hub.c` | `/bin/hub`. |
+| `kernel/core/ktest_pack.c`, `tests/boot/packs/`, `user/pktest.c` | Boot tests, the test module and pack sources, the `svc #0x7D` program. |
 | `tools/mkpack.py` | Make keys and packs, show and check a pack, sign an index. |
 | `mk/k7.mk` | Host tests, the ld.lld oracle and the aarch64 compile check. |
 | `tests/host/test_{sha512,ed25519,c2pack,module}.c`, `tests/host/k7/` | Tests, vector generator, oracle, sample module. |
@@ -50,6 +59,41 @@ registry locks, syscalls and the `hub` command.
 
 Error codes are in `module.h` (`MOD_E*`) and `c2pack.h` (`C2PACK_E*`).
 
+## Inside the kernel (part 2)
+- **Loading a module** (`kmodule_load`): layout; each region on its own
+  pages of the module window (`0xffff600000000000`, 256 MiB), mapped RW;
+  `mod_link` against the export table writing in place; descriptor name
+  and API checked against the pack; text remapped R-X and rodata R
+  (break-before-make); `dc cvau` over the text, `ic ialluis`; then `init`
+  runs with the registries' owner set to the module, so whatever it
+  registers belongs to it. A failing `init` drops those and frees the
+  pages.
+- **Unloading** (`kmodule_unload`): `registry_close` refuses
+  (`C2O_EBUSY`) if any of its formats or personalities is in use, else
+  hides them from lookups; `exit` runs; leftovers are dropped; pages
+  freed (TLB invalidated on every CPU).
+- **Who holds what:** `load_program` holds its format (`binfmt_get`) for
+  the load and the personality (`personality_get`) from then on; the
+  process gives it back when it is freed, and after an exec the old one
+  is given back by `syscall_entry` once the old `dispatch` has returned.
+  A module's entries are hidden from lookups while its `init` runs.
+- **Installing a pack** (`pack_install`, call 20, `hub install`): read the
+  file (4 MiB at most for now), `c2pack_open` with the keyring
+  (`C2O_ESIG` for an unknown key or bad signature, `C2O_EBADPACK` for
+  anything malformed), `c2pack_check_payload`; then, under the pack lock:
+  not installed already (`C2O_EEXIST`), serial not older than the highest
+  seen (`C2O_ESTALE`), dependencies installed (`C2O_ENOENT`); files under
+  `/packs/<name>/`; the module loaded. Any failure removes what was
+  written.
+- **Removing** (`pack_remove`, call 21, `hub remove`): refused while
+  another installed pack depends on it or its module is in use
+  (`C2O_EBUSY`); otherwise the module is unloaded and the tree deleted.
+  The highest serial stays known (anti-rollback, this boot).
+- **Listing** (`pack_list`, call 22, `hub list`): every pack known this
+  boot, installed or remembered, as `struct c2o_packinfo`.
+- **Lock order:** pack lock, then module lock (both sleeping), then the
+  VFS lock; the registry spinlock (rank 25) only around table walks.
+
 ## Making packs: `tools/mkpack.py`
 ```sh
 python3 tools/mkpack.py keygen keys/dev.key           # mode 600, never overwrites
@@ -65,7 +109,7 @@ python3 tools/mkpack.py sign-index --key keys/release.key packs.json   # writes 
 bytes: Ed25519 is deterministic). A key file anyone else can read is
 refused. `keys/` and `*.key` are in `.gitignore`.
 
-## Tests (`tools/box.sh -f mk/k7.mk test-k7`, about a minute on the box)
+## Host tests (`make test-k7`, about 1.5 minutes)
 - `test_sha512`: hashlib's digests for every length 0-299 and up to 1 MiB,
   whole and in random pieces; FIPS "abc".
 - `test_ed25519`: RFC 8032 TEST 1, 2, 3 and SHA(abc) (2, 3 and SHA(abc)
@@ -101,6 +145,22 @@ refused. `keys/` and `*.key` are in `.gitignore`.
 - `kcheck.py`: the five objects built with the kernel's flags call nothing
   but `mem*`/`strcmp` and each other.
 
+## Boot tests (part 2)
+`module-kernel` (load, a process using its personality blocks the
+unload, unload, reload, broken objects), `pack-kernel` (unsigned,
+foreign-key, tampered, not-a-pack, missing, a directory, a mismatched
+module, a failing `init`, a missing dependency; install; installed twice;
+busy remove; needed remove; listing; remove; older serial refused; same
+serial again; nothing left in `/packs`), `pack-shell` (`hub` typed into
+the shell), `pack-all` on 1 CPU, at EL2 and on `-cpu max`, and
+`pack-stress` (an installer thread installing and removing while two
+threads run the pack's program and exec out of its personality, on 4
+CPUs), `module-wx-text`/`-rodata`/`-data` (W^X in the window must fault,
+at an address inside the window). `/bin/packcalls` (run by `pack-kernel`)
+gives the system calls bad pointers, counts and names. Every
+case checks all pages come back. The test packs are built and signed by
+the Makefile with the build's key and put in `/share/packs`.
+
 ## Traps
 - **ADR/ADRP immediates:** mask each part to its width before shifting. A
   negative offset's sign bits otherwise land in the other field (immlo),
@@ -119,4 +179,21 @@ refused. `keys/` and `*.key` are in `.gitignore`.
 - **One veneer per import, one target per veneer:** two far calls to the
   same import with different addends would share a slot; the second is
   now refused instead of silently redirecting the first.
+- **The first module load makes the window's page tables**, which stay
+  (like the stack slots'): page-count tests load and unload one first.
+- **A program for another personality needs every `svc` built for it:**
+  `pktest.c`'s own inline system calls were first compiled for the native
+  gate and the program was (correctly) killed. The library and the
+  program are built with `-DC2O_USER_SVC=0x7D`.
+- **`CFLAGS_K := ... $(B)`** expands `B` at that line: the keyring include
+  path is added after `B` is set.
+- **Release a module's personality only outside its code.** The first
+  version gave the old personality back inside `process_exec`, which runs
+  inside the module's own `dispatch`: another CPU could unload the module
+  before that `dispatch` returned (found by the Sonnet review; now
+  `syscall_entry` does it, and `pack-stress` races exec against removes).
+- **Hide a module until its `init` succeeds**, or a process could pick up
+  a personality whose module then fails and is freed.
+- **Kernel stack frames stay under 4 KiB:** two `pack_list` buffers in
+  one test function went over; they are static.
 - **Mutation-check survivors** and why: see `docs/state.md`.

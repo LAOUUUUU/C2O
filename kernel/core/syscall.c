@@ -32,6 +32,12 @@ void syscall_entry(struct trap_frame *f) {
     }
     irq_enable_local();
     p->pers->dispatch(f);
+    /* After an exec, the old personality's dispatch (perhaps a module's
+     * code) has returned: only now may its module unload. */
+    if (p->old_pers) {
+        personality_put(p->old_pers);
+        p->old_pers = 0;
+    }
     irq_disable_local();
 }
 

@@ -226,11 +226,14 @@ int pack_remove(const char *name) {
         else rec->mod = 0;
     }
     char dir[C2O_PATH_MAX];
-    if (!r) r = pack_dir(dir, name);
-    if (!r) r = remove_tree(dir);
     if (!r) {
+        /* The module is gone: the pack counts as removed even if some of
+         * its files can't be (a reinstall clears the tree first). */
         rec->installed = 0;   /* the serial stays: anti-rollback */
-        kprintf("c2o: pack: removed %s\n", name);
+        r = pack_dir(dir, name);
+        if (!r) r = remove_tree(dir);
+        if (r) kprintf("c2o: pack: removed %s, but some of its files stay (%d)\n", name, r);
+        else kprintf("c2o: pack: removed %s\n", name);
     }
     kmutex_unlock(&lock);
     return r;

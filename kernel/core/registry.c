@@ -68,6 +68,12 @@ int registry_close(const struct kmodule *m) {
     return uses;
 }
 
+void registry_hide(const struct kmodule *m) {
+    registry_lock();
+    closing = m;
+    registry_unlock();
+}
+
 void registry_reopen(void) {
     registry_lock();
     closing = 0;

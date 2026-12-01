@@ -1,9 +1,11 @@
 /* Loaded kernel modules (kmodule.h). Our own code. One module loads or
  * unloads at a time (a sleeping lock: init and exit may take time). The
  * object is linked straight into its window pages, mapped read-write;
- * then text becomes R-X and rodata R (W^X), the code is cleaned to the
- * point of unification and every I-cache invalidated (the MacxOS HVF
- * lesson), and only then does init run. */
+ * the code is cleaned to the point of unification and every I-cache
+ * invalidated (the MacxOS HVF lesson); then text becomes R-X and rodata R
+ * (W^X), and only then does init run. The pages also have a read-write
+ * alias in the linear map (as user pages do): W^X holds per address, not
+ * per physical page. */
 #include "c2o_abi.h"
 #include "kernel.h"
 #include "kmodule.h"
@@ -83,16 +85,21 @@ int kmodule_load(const void *obj, size_t len, const char *want_name, uint32_t wa
     } else if (kmodule_find(lk.name)) {
         kprintf("c2o: module: '%s' is already loaded\n", lk.name);
         r = C2O_EBUSY;
-    } else if ((lay.size[MOD_TEXT] && vm_module_protect(mem.run[MOD_TEXT], page_up(lay.size[MOD_TEXT]), PT_R | PT_X)) ||
-               (lay.size[MOD_RODATA] && vm_module_protect(mem.run[MOD_RODATA], page_up(lay.size[MOD_RODATA]), PT_R))) {
-        r = C2O_ENOMEM;
+    }
+    if (!r) {
+        /* The code reaches instruction fetch before it becomes executable:
+         * cleaned to the PoU through the RW mapping, every I-cache
+         * invalidated; then the remaps (each ends with dsb; isb). */
+        sync_code(mem.run[MOD_TEXT], lay.size[MOD_TEXT]);
+        if ((lay.size[MOD_TEXT] && vm_module_protect(mem.run[MOD_TEXT], page_up(lay.size[MOD_TEXT]), PT_R | PT_X)) ||
+            (lay.size[MOD_RODATA] && vm_module_protect(mem.run[MOD_RODATA], page_up(lay.size[MOD_RODATA]), PT_R)))
+            r = C2O_ENOMEM;
     }
     if (r) {
         vm_module_free(base, size);
         kmutex_unlock(&lock);
         return r;
     }
-    sync_code(mem.run[MOD_TEXT], lay.size[MOD_TEXT]);
 
     memset(m, 0, sizeof *m);
     memcpy(m->name, lk.name, sizeof m->name);
@@ -104,18 +111,23 @@ int kmodule_load(const void *obj, size_t len, const char *want_name, uint32_t wa
     m->exit = (void (*)(void))(uintptr_t)lk.exit;
     m->used = 1;
 
-    /* What init registers belongs to this module. */
+    /* What init registers belongs to this module, and stays hidden from
+     * every lookup until init has succeeded: nothing may start using a
+     * module that can still fail and be freed. */
     registry_set_owner(m);
+    registry_hide(m);
     int ir = m->init();
     registry_set_owner(0);
     if (ir) {
         kprintf("c2o: module: %s: init failed (%d)\n", m->name, ir);
-        registry_drop(m);
+        registry_drop(m);               /* hidden all along: nothing uses them */
+        registry_reopen();
         m->used = 0;
         vm_module_free(base, size);
         kmutex_unlock(&lock);
         return C2O_EINVAL;
     }
+    registry_reopen();
     kprintf("c2o: module: %s loaded at 0x%lx (%lu KiB, %d formats/personalities)\n", m->name,
             (unsigned long)base, (unsigned long)(size / 1024), registry_count(m));
     kmutex_unlock(&lock);

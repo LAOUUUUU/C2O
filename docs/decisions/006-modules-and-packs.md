@@ -1,6 +1,6 @@
 # 006: Loadable modules, signed support packs and C2O signatures
 
-**Date:** 2026-12-01 · **Status:** accepted (K7 part 1; brief approved by Lao)
+**Date:** 2026-12-01 · **Status:** accepted (K7 parts 1 and 2; brief approved by Lao)
 
 Research: [research/k7-modules-packs/RESEARCH.md](../../research/k7-modules-packs/RESEARCH.md).
 
@@ -95,14 +95,60 @@ Research: [research/k7-modules-packs/RESEARCH.md](../../research/k7-modules-pack
   out-of-reach call inside the module is an error. ADRP reaches +/-4 GiB:
   part 2 puts the module window within that of the kernel.
 
-### What waits for part 2 (needs K6's files)
-Locks and `*_unregister` for the binfmt and personality registries (a new
-lock rank in `spinlock.h`), an owner module on each entry, a process
-holding a reference to its personality's module (unload refused while
-busy), the export table, the module window and mapping, loading packs
-from the VFS, syscalls, the `hub` command, the dev keyring in the build.
-Tie the module to its pack: the descriptor's name and API version must
-equal the pack's name and `module_api`; enforce `serial` and `deps`.
+### Part 2: loading modules and installing packs (2026-12-01)
+- **Module window:** `MODULE_VBASE = 0xffff600000000000`, 256 MiB, page by
+  page, outside the linear map (which may reach any RAM address up to
+  112 TiB, so "near the kernel" isn't safe on every board). A module is
+  linked in place into fresh pages mapped RW; then text is remapped R-X
+  and rodata R (break-before-make), cleaned to the PoU and every I-cache
+  invalidated, and only then is the text made executable and `init` run.
+  Each region gets its own pages. The pages keep a read-write alias in
+  the linear map (as user pages do): W^X holds per address.
+- **Exports are functions only** (`kernel/module/exports.c`): modules sit
+  more than 4 GiB from kernel data, so ADRP can't reach it; calls go
+  through veneers. A module that needs kernel state asks a function.
+  `syscall_native_dispatch` lets a personality reuse the native numbering.
+- **Registries:** one spinlock (rank 25, may nest inside the process lock,
+  never takes the VM lock or above). Each entry records its owner (the
+  module whose `init` is running) and a use count: a process holds its
+  personality for its whole life, a load holds its format. After an
+  `exec`, the old personality is given back only when its `dispatch` has
+  returned to the kernel (`syscall_entry`), since that code may be the
+  module's. A module's entries stay hidden from lookups while its `init`
+  runs, so nothing can use a module that may still fail. A module
+  unloads only when none of its entries is in use: `registry_close` checks
+  that and hides its entries from new lookups in one locked step, so
+  nothing can start using them while its `exit` runs; leftovers are
+  dropped.
+- **Packs:** `pack_install(path)` reads the whole file (up to
+  `kmalloc_max()`, 4 MiB, in v1), checks it against the keyring, refuses a
+  serial **older** than the highest seen for that name this boot (the
+  same serial again after a remove is fine), needs its dependencies
+  installed at their minimum serials, writes its files under
+  `/packs/<name>/` (the Mac plan's layout), then loads its module, whose
+  descriptor name must be the pack's name and whose API must be the pack's
+  `module_api`. Anything that fails leaves no files behind. `pack_remove`
+  is refused while its module is in use or another installed pack needs
+  it; it unloads the module, then deletes the tree (without recursion).
+  Once the module is gone the pack counts as removed, even if a file
+  can't be deleted (a reinstall clears the tree first).
+- **System calls** 20 `pack_install(path, len)`, 21 `pack_remove(name,
+  len)`, 22 `pack_list(struct c2o_packinfo *, max)`; new errors
+  `C2O_EBADPACK` (-19), `C2O_ESIG` (-20), `C2O_ESTALE` (-21). No permission
+  check yet: C2O has no users; it comes with them.
+- **Keyring:** `kernel/module/keyring.c`: release keys (none yet; Lao
+  makes one offline and only its public half is committed). A development
+  build (`C2O_DEV_KEYS=1`, the default) also trusts the build key from the
+  generated `build/gen/keyring.inc` (`keys/dev.key` if it exists, else
+  `build/keys/dev.key` made once per build folder; never committed) and
+  carries the signed test packs. A release build, `make C2O_DEV_KEYS=0`
+  (from a clean `build/`), trusts only release keys and has no test packs.
+- **`/bin/hub`:** `list`, `install FILE`, `remove NAME`. Downloads from
+  getc2o.com come with networking, the GUI Hub with the window server.
+- **Not in K7** (the Mac and Windows plans' kernel asks): path overlays,
+  case-insensitive mounts, per-personality exec/exit/thread hooks and
+  start-up blocks, post-map fixups. `MODULE_API_VERSION` lets API 2 add
+  personality hooks while API 1 modules keep loading.
 
 ## Why
 - Signing a small manifest of hashes, with a per-type domain label, is
@@ -121,8 +167,14 @@ equal the pack's name and `module_api`; enforce `serial` and `deps`.
 ## Limits
 - A module runs with full kernel rights: the signature is the only guard.
   Keep modules small (registration glue), the bulk in user space.
-- Modules import only kernel symbols; module-to-module exports (the x86-64
-  translator pack serving the Windows pack) come later.
+- Modules import only kernel functions; module-to-module exports (the
+  x86-64 translator pack serving the Windows pack) come later.
+- The highest-serial table lives in RAM: anti-rollback holds for one boot
+  until C2O has a disk to keep it on.
+- A pack is read whole (4 MiB at most): real Windows and Mac packs need a
+  streaming install (header and manifest first, files hashed as they are
+  copied), planned before the first real pack.
+- No permission check on install/remove until C2O has users.
 - `mkpack.py`'s Python Ed25519 is not constant-time; it is meant for your
   own machine, and `--openssl` signs with `openssl pkeyutl` instead.
 - No BTI landing pads in veneers yet (PAuth/BTI are off kernel-wide).

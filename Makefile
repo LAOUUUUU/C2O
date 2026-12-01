@@ -21,7 +21,10 @@ HOSTFLAGS  := -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-
               -Ikernel/include -Itests/host
 
 B := build
-CFLAGS_K += -I$(B)/gen   # K7: the generated keyring.inc
+# K7: development builds trust the build's own key and carry the signed
+# test packs; `make C2O_DEV_KEYS=0` is a release build (release keys only).
+C2O_DEV_KEYS ?= 1
+CFLAGS_K += -I$(B)/gen -DC2O_DEV_KEYS=$(C2O_DEV_KEYS)
 
 KSRC_S   := $(wildcard kernel/arch/arm64/*.S kernel/core/*.S)
 KSRC_C   := $(wildcard kernel/core/*.c kernel/mm/*.c kernel/lib/*.c kernel/fs/*.c kernel/lib/crypto/*.c \
@@ -41,7 +44,7 @@ HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/hos
 UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmodel=small \
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
-          hub pktest
+          hub pktest packcalls
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
@@ -101,7 +104,9 @@ $(B)/keys/dev.key $(B)/keys/other.key:
 $(B)/gen/keyring.inc: $(K7_KEY) tools/mkpack.py
 	@mkdir -p $(dir $@)
 	python3 tools/mkpack.py pubkey --c $< > $@.tmp && mv $@.tmp $@
+ifeq ($(C2O_DEV_KEYS),1)
 $(B)/kernel/module/keyring.o: $(B)/gen/keyring.inc
+endif
 
 # Test modules: the kernel's flags plus what the module loader asks for.
 MODFLAGS := $(KFLAGS) $(KSTACK) -std=c11 -g0 -fno-common -fno-asynchronous-unwind-tables -fno-unwind-tables
@@ -140,11 +145,14 @@ TESTPACK_FILES := $(TESTPACKS:%=$(B)/packs/%.c2pack)
 # point), /etc (rootfs/etc), /tmp, and for the K7 boot tests /share/packs
 # (signed test packs) and /share/modules (the raw test module).
 ROOTFS := $(wildcard rootfs/etc/*)
-$(B)/initfs.img: tools/mkinitfs.py $(UELFS) $(ROOTFS) $(TESTPACK_FILES) $(B)/packs/pktest.o
+ifeq ($(C2O_DEV_KEYS),1)
+K7_SHARE := $(TESTPACK_FILES) $(B)/packs/pktest.o
+K7_SHARE_ARGS := dir:share dir:share/packs $(foreach p,$(TESTPACKS),file:share/packs/$(p).c2pack=$(B)/packs/$(p).c2pack) \
+  dir:share/modules file:share/modules/pktest.o=$(B)/packs/pktest.o
+endif
+$(B)/initfs.img: tools/mkinitfs.py $(UELFS) $(ROOTFS) $(K7_SHARE) Makefile
 	python3 tools/mkinitfs.py $@ dir:bin $(foreach p,$(UPROGS),file:bin/$(p)=$(B)/user/$(p).elf) \
-	  dir:dev dir:etc $(foreach f,$(ROOTFS),file:etc/$(notdir $(f))=$(f)) dir:tmp \
-	  dir:share dir:share/packs $(foreach p,$(TESTPACKS),file:share/packs/$(p).c2pack=$(B)/packs/$(p).c2pack) \
-	  dir:share/modules file:share/modules/pktest.o=$(B)/packs/pktest.o
+	  dir:dev dir:etc $(foreach f,$(ROOTFS),file:etc/$(notdir $(f))=$(f)) dir:tmp $(K7_SHARE_ARGS)
 # The kernel embeds the archive with .incbin.
 $(B)/kernel/core/initfs_blob.o: $(B)/initfs.img
 

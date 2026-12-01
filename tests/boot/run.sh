@@ -58,7 +58,7 @@ run_case el1 "virt,gic-version=3" 4 \
   "c2o: sched: on (20 ms slices)" \
   "c2o: smp: cpu 3 up (mpidr 0x3)" \
   "c2o: smp: 4 cpus online" \
-  "c2o: vfs: ramfs at /, 22 entries from the initfs" \
+  "c2o: vfs: ramfs at /, 37 entries from the initfs" \
   "devfs at /dev" \
   "c2o: init: /bin/sh started (pid 1)" \
   "C2O shell. Type help for the commands." \
@@ -132,17 +132,20 @@ APPEND="c2o.test=module-wx-text"
 run_case module-wx-text "virt,gic-version=3" 1 \
   "c2o: test: module-wx-text" \
   "C2O EXCEPTION: sync from EL1h" \
-  "data abort (write"
+  "data abort (write" \
+  "FAR 0xffff6000000"
 APPEND="c2o.test=module-wx-rodata"
 run_case module-wx-rodata "virt,gic-version=3" 1 \
   "c2o: test: module-wx-rodata" \
   "C2O EXCEPTION: sync from EL1h" \
-  "data abort (write"
+  "data abort (write" \
+  "FAR 0xffff6000000"
 APPEND="c2o.test=module-wx-data"
 run_case module-wx-data "virt,gic-version=3" 1 \
   "c2o: test: module-wx-data" \
   "C2O EXCEPTION: sync from EL1h" \
-  "instruction abort"
+  "instruction abort" \
+  "FAR 0xffff6000000"
 
 APPEND="c2o.test=stack-guard"
 run_case stack-guard "virt,gic-version=3" 1 \
@@ -419,6 +422,10 @@ run_case pack-shell "virt,gic-version=3" 4 \
   "c2o: init: ended with status 0, 0 orphans reaped, all pages back" \
   "c2o: test: pack-shell ok" \
   "c2o: powering off"
+APPEND="c2o.test=pack-stress"
+run_case pack-stress "virt,gic-version=3" 4 \
+  "c2o: test: pack-stress ok" \
+  "c2o: test: pack-stress: all pages back"
 APPEND="c2o.test=pack-all"
 run_case pack-all-1cpu "virt,gic-version=3" 1 \
   "c2o: test: module-kernel ok" \

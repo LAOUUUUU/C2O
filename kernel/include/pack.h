@@ -19,6 +19,6 @@ int pack_remove(const char *name);
 int pack_list(struct c2o_packinfo *out, int max);
 
 /* The keyring (keyring.c): release keys plus this build's key. */
-extern const struct c2sig_key pack_keys[];
+extern const struct c2sig_key *const pack_keys;
 extern const int pack_nkeys;
 #endif

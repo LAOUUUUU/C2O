@@ -31,7 +31,8 @@ struct exec_image {
 
 struct binfmt {
     const char *name;
-    /* 1 if the head of a file looks like this format, else 0. */
+    /* 1 if the head of a file looks like this format, else 0. Runs under
+     * the registry lock with interrupts off: quick, and no registry calls. */
     int (*probe)(const void *head, size_t len);
     /* Fill img from the whole file: 0, or a negative error (format-specific). */
     int (*load)(const void *file, size_t len, struct exec_image *img);

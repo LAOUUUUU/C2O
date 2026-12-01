@@ -20,6 +20,10 @@ void registry_drop(const struct kmodule *m);    /* remove m's entries (m != 0) *
  * lookup (find and get) and return 0; else return the uses and change
  * nothing. registry_reopen ends it. One module at a time. */
 int registry_close(const struct kmodule *m);
+/* Hide m's entries (registered or about to be) from lookups unconditionally:
+ * the loader does this around init, so nothing can use a module that may
+ * still fail. registry_reopen ends it. */
+void registry_hide(const struct kmodule *m);
 void registry_reopen(void);
 int registry_hidden(const struct kmodule *owner);   /* lock held: owner is closing */
 

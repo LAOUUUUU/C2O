@@ -92,6 +92,10 @@ static void test_module(void) {
     check(wait_status(pid) == 7, "pktest exit status");
     kprintf("c2o: test: module refused to unload while in use\n");
 
+    /* exec gives the old program's personality back. */
+    static const char aexec[] = "pktest\0" "exec";
+    pid = process_spawn("/bin/pktest", aexec, sizeof aexec, 0);
+    check(pid > 0 && wait_status(pid) == 5, "pktest exec'd hello");
     check(kmodule_unload(m) == 0, "unload");
     check(personality_find("pktest") == 0 && kmodule_count() == 0, "unregistered");
     check(spawn_pktest("/bin/pktest", 0) == C2O_ENOEXEC, "pktest can't run any more");
@@ -128,10 +132,18 @@ static void test_packs(void) {
     check(vfs_stat("/", S("/packs/pkwrongname"), &st) == C2O_ENOENT, "nothing left of pkwrongname");
     check(pack_install("/", "/share/packs/pkbadinit.c2pack") == C2O_EBADPACK, "module init fails");
     check(vfs_stat("/", S("/packs/pkbadinit"), &st) == C2O_ENOENT, "nothing left of pkbadinit");
+    check(personality_find("pktest") == 0, "what a failed init registered is dropped");
     check(pack_install("/", "/share/packs/pkdep.c2pack") == C2O_ENOENT, "a dependency missing");
     check(kmodule_count() == 0, "no module from any refused pack");
     kprintf("c2o: test: unsigned, foreign-key, tampered, mismatched and failing packs refused\n");
 
+    /* A dependency installed at too low a serial; then an upgrade after a
+     * remove; a failed install records nothing. */
+    check(pack_install("/", "/share/packs/pktest-1.c2pack") == 0, "install pktest 1");
+    check(pack_install("/", "/share/packs/pkdep.c2pack") == C2O_ENOENT, "a dependency too old");
+    check(pack_remove("pktest") == 0, "remove pktest 1");
+    static struct c2o_packinfo one[PACK_MAX];   /* static: kernel frames stay under 4 KiB */
+    check(pack_list(one, PACK_MAX) == 1 && one[0].serial == 1, "the failed pkdep left no record");
     check(pack_install("/", "/share/packs/pktest-2.c2pack") == 0, "install pktest 2");
     check(vfs_stat("/", S("/packs/pktest/bin/pktest"), &st) == 0 && st.type == C2O_T_FILE && st.size > 0,
           "its program");
@@ -147,9 +159,12 @@ static void test_packs(void) {
     check(pack_remove("pktest") == C2O_EBUSY, "remove while its personality is used");
     check(wait_status(pid) == 7, "the pack's program");
 
+    static const char pc[] = "packcalls";
+    pid = process_spawn("/bin/packcalls", pc, sizeof pc, 0);
+    check(pid > 0 && wait_status(pid) == 0, "packcalls");
     check(pack_install("/", "/share/packs/pkdep.c2pack") == 0, "install pkdep");
     check(pack_remove("pktest") == C2O_EBUSY, "remove a pack another one needs");
-    struct c2o_packinfo info[PACK_MAX];
+    static struct c2o_packinfo info[PACK_MAX];
     int n = pack_list(info, PACK_MAX);
     check(n == 2, "two packs known");
     for (int i = 0; i < n; i++) {
@@ -178,6 +193,64 @@ static void test_packs(void) {
     kprintf("c2o: test: removed packs leave no files; older serials stay refused\n");
     kprintf("c2o: test: pack-kernel ok\n");
     end("pack-kernel");
+}
+
+/* ---- installs and removes racing programs that use the pack ---- */
+struct stress { int id, runs, refused, bad; };
+
+static int installer(void *arg) {
+    struct stress *s = arg;
+    for (int i = 0; i < 12; i++) {
+        int r = pack_install("/", "/share/packs/pktest-2.c2pack");
+        if (r && r != C2O_EEXIST) s->bad++;
+        thread_sleep_ms(15);
+        r = pack_remove("pktest");
+        if (r && r != C2O_EBUSY && r != C2O_ENOENT) s->bad++;
+        thread_sleep_ms(5);
+    }
+    return 0;
+}
+
+static int spawner(void *arg) {
+    struct stress *s = arg;
+    static const char a0[] = "pktest", aexec[] = "pktest\0" "exec";
+    for (int i = 0; i < 25; i++) {
+        int ex = (s->id + i) % 2;   /* half of them exec out of the pack's personality */
+        int pid = ex ? process_spawn("/packs/pktest/bin/pktest", aexec, sizeof aexec, 0)
+                     : process_spawn("/packs/pktest/bin/pktest", a0, sizeof a0, 0);
+        if (pid > 0) {
+            int st = -1;
+            if (process_wait(pid, &st, 0) != pid || st != (ex ? 5 : 7)) s->bad++;
+            s->runs++;
+        } else if (pid == C2O_ENOENT || pid == C2O_ENOEXEC) {
+            s->refused++;               /* not installed, or its module just went */
+        } else {
+            s->bad++;
+        }
+        thread_yield();
+    }
+    return 0;
+}
+
+static void test_stress(void) {
+    begin();
+    struct stress st[3] = { { 0, 0, 0, 0 }, { 1, 0, 0, 0 }, { 2, 0, 0, 0 } };
+    struct thread *t[3];
+    t[0] = thread_create("installer", installer, &st[0], THREAD_ANY_CPU);
+    t[1] = thread_create("spawner1", spawner, &st[1], THREAD_ANY_CPU);
+    t[2] = thread_create("spawner2", spawner, &st[2], THREAD_ANY_CPU);
+    for (int i = 0; i < 3; i++) check(t[i] != 0 && thread_join(t[i], 0) == 0, "stress thread");
+    for (int i = 0; i < 3; i++)
+        if (st[i].bad) panic("pack stress: thread %d: %d wrong answers", i, st[i].bad);
+    int r = pack_remove("pktest");
+    check(r == 0 || r == C2O_ENOENT, "final remove");
+    struct c2o_stat s;
+    check(vfs_stat("/", S("/packs/pktest"), &s) == C2O_ENOENT, "no files left");
+    check(vfs_unlink("/", S(PACK_ROOT)) == 0, "/packs empty");
+    kprintf("c2o: test: pack-stress: %d programs ran, %d found no pack or module\n", st[1].runs + st[2].runs,
+            st[1].refused + st[2].refused);
+    kprintf("c2o: test: pack-stress ok\n");
+    end("pack-stress");
 }
 
 /* ---- the hub command in the shell ---- */
@@ -239,5 +312,6 @@ void ktest_pack(const char *name) {
     if (strcmp(name, "module-kernel") == 0 || strcmp(name, "pack-all") == 0) test_module();
     if (strcmp(name, "pack-kernel") == 0 || strcmp(name, "pack-all") == 0) test_packs();
     if (strcmp(name, "pack-shell") == 0) test_shell();
+    if (strcmp(name, "pack-stress") == 0) test_stress();
     if (strcmp(name, "pack-all") == 0) kprintf("c2o: test: pack-all ok\n");
 }

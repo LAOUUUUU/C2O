@@ -167,6 +167,12 @@ int vm_module_protect(uint64_t va, uint64_t size, unsigned flags) {
         else {
             tlb_drop(a, PAGE_SIZE);
             bad = pt_map(&kpt, a, pa, PAGE_SIZE, flags | PT_R);
+            /* Never lose the page: back as it was, or freed now (and
+             * vm_module_free then skips the hole). */
+            if (bad && pt_map(&kpt, a, pa, PAGE_SIZE, PT_R | PT_W)) {
+                pmm_free(pa, 0);
+                module_pages--;
+            }
         }
     }
     sync_tables();
