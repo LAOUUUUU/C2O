@@ -1,6 +1,6 @@
 # Research: the Windows track (roadmap phase 4)
 **Date:** 2026-12-01
-**Status:** Complete, waiting for Lao's approval. No code is written until then.
+**Status:** Approved by Lao (2026-12-01). The open questions at the end are still to be answered; each one is settled before the milestone that needs it.
 **Researcher:** Claude Code (session `win`, Opus plan; Haiku web research; own probes on the build box)
 
 ## Question
@@ -780,7 +780,8 @@ as inputs, with Lao's yes for each download.
     stay out of reach.
 
 ## Next steps
-- [ ] Lao approves or changes this plan; the coordinator assigns the gate
+- [x] Lao approved the plan (2026-12-01).
+- [ ] The coordinator assigns the gate
       and updates CLEANROOM.md and the kernel lane (KP1-KP10).
 - [ ] W0 can start at once (no kernel dependency): test kit, `pe.c`, host
       tests. Before code, re-read the exact numbers on each Microsoft page
