@@ -15,6 +15,10 @@ extern "C" {
 #define PT_BLOCKS (1u << 4)   /* map: may use 2 MiB blocks; translate: was a block */
 #define PT_U      (1u << 5)   /* a user (EL0) page: not global (ASID-tagged), never
                                * kernel-executable; PT_X then means EL0-executable */
+#define PT_UNONE  (1u << 6)   /* K8: a user-space page EL0 may not touch at all
+                               * (PROT_NONE): ASID-tagged, read-only to the
+                               * kernel, never executable; translate reports it
+                               * as PT_R | PT_UNONE (no PT_U) */
 
 struct pgtable {
     uint64_t root;                  /* physical address of the level 0 table */
@@ -31,6 +35,10 @@ int pt_map(struct pgtable *pt, uint64_t va, uint64_t pa, uint64_t size, unsigned
  * must be mapped as a page (not inside a block), or nothing is changed and
  * -1 returned. Tables are kept. The caller does the TLB maintenance. */
 int pt_unmap(struct pgtable *pt, uint64_t va, uint64_t size);
+/* K8: make the level 1-3 tables for [va, va+size) now (page-aligned), so
+ * later maps there allocate nothing. 0 or -1 (out of memory, a block in
+ * the way). */
+int pt_prealloc(struct pgtable *pt, uint64_t va, uint64_t size);
 /* Free every table, and with free_leaves also every page mapped as a 4 KiB
  * page (a user address space owns its pages), through free_page(pa). The
  * pgtable is unusable afterwards. The caller does the TLB maintenance. */

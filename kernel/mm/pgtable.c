@@ -41,6 +41,8 @@ int pt_init(struct pgtable *pt, uint64_t (*alloc)(void), uint64_t va_offset) {
 static unsigned index_of(uint64_t va, int level) { return (unsigned)(va >> (39 - 9 * level)) & 511; }
 
 static uint64_t leaf_attrs(unsigned flags) {
+    if (flags & PT_UNONE)   /* user space, no EL0 access: AP = EL1 read-only */
+        return AF | NG | AP_RO | PXN | UXN | ATTR_NORMAL | SH_INNER;
     if (flags & PT_U) {
         /* A user page: EL0 access, per-process (ASID), never run by the
          * kernel; PT_X is EL0 execute permission. */
@@ -89,6 +91,7 @@ int pt_map(struct pgtable *pt, uint64_t va, uint64_t pa, uint64_t size, unsigned
     if ((flags & PT_W) && (flags & PT_X)) return -1;  /* W^X */
     if ((flags & PT_DEVICE) && (flags & PT_X)) return -1;
     if ((flags & PT_DEVICE) && (flags & PT_U)) return -1;   /* no user device mappings yet */
+    if ((flags & PT_UNONE) && (flags & (PT_U | PT_W | PT_X | PT_DEVICE | PT_BLOCKS))) return -1;
     uint64_t attrs = leaf_attrs(flags);
     while (size) {
         uint64_t *e;
@@ -146,6 +149,8 @@ int pt_translate(const struct pgtable *pt, uint64_t va, uint64_t *pa, uint64_t *
     if (e & AP_EL0) {
         f |= PT_U;
         if (!(e & UXN)) f |= PT_X;
+    } else if (e & NG) {
+        f |= PT_UNONE;   /* a user-space page EL0 can't touch */
     } else if (!(e & PXN)) {
         f |= PT_X;
     }
@@ -165,6 +170,13 @@ static uint64_t *page_entry(const struct pgtable *pt, uint64_t va) {
     }
     uint64_t *e = &t[index_of(va, 3)];
     return (*e & 3) == DESC_PAGE ? e : 0;
+}
+
+int pt_prealloc(struct pgtable *pt, uint64_t va, uint64_t size) {
+    if (!size || ((va | size) & 0xfff) || va + size < va) return -1;
+    for (uint64_t a = va & ~(BLOCK_2M - 1); a < va + size; a += BLOCK_2M)
+        if (!walk_create(pt, a, 3)) return -1;
+    return 0;
 }
 
 int pt_unmap(struct pgtable *pt, uint64_t va, uint64_t size) {

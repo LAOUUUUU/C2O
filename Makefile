@@ -44,7 +44,7 @@ HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/hos
 UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmodel=small \
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
-          hub pktest packcalls envtest pie k8main k8interp
+          hub pktest packcalls envtest pie k8main k8interp vmtest bigprog
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o

@@ -112,10 +112,25 @@ static void test_hooks(void) {
     end("k8-hooks");
 }
 
+/* K8 part b: the memory calls, pages on demand, big programs. */
+static void test_vm(void) {
+    begin();
+    uint64_t before = pmm_free_pages();
+    wait_full(spawnx("/bin/vmtest", B("vmtest"), 0, 0, 0, 0), 0, 0, "vmtest");
+    /* 1 GiB mapped in a 512 MiB machine: only the touched pages are made. */
+    wait_full(spawnx("/bin/vmtest", B("vmtest\0big"), 0, 0, 0, 0), 0, 0, "vmtest big");
+    wait_full(spawnx("/bin/bigprog", B("bigprog"), 0, 0, 0, 0), 0, 0, "bigprog");
+    check(vm_view_pages() == 0, "the file view window is empty again");
+    check(pmm_free_pages() == before, "pages back after each program");
+    kprintf("c2o: test: mmap, munmap, mprotect, demand-zero, guard pages, file mappings, a 6 MiB program\n");
+    end("user-vm");
+}
+
 void ktest_exec(const char *name) {
     int all = !strcmp(name, "k8-all");
     if (all || !strcmp(name, "user-env")) test_env();
     if (all || !strcmp(name, "user-pie")) test_pie();
     if (all || !strcmp(name, "k8-hooks")) test_hooks();
+    if (all || !strcmp(name, "user-vm")) test_vm();
     if (all) kprintf("c2o: test: k8-all ok\n");
 }

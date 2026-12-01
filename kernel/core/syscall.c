@@ -269,6 +269,19 @@ static long sys_execx(struct process *p, struct trap_frame *f) {
     return r;
 }
 
+/* ---- K8 part b: memory ---- */
+static long sys_mmap(struct process *p, struct trap_frame *f) {
+    if (f->x[2] > 0xffff || f->x[3] > 0xffff) return C2O_EINVAL;
+    return vm_mmap(p, f->x[0], f->x[1], (unsigned)f->x[2], (unsigned)f->x[3], (long)f->x[4], f->x[5]);
+}
+
+static long sys_munmap(struct process *p, struct trap_frame *f) { return vm_munmap(p, f->x[0], f->x[1]); }
+
+static long sys_mprotect(struct process *p, struct trap_frame *f) {
+    if (f->x[2] > 0xffff) return C2O_EINVAL;
+    return vm_mprotect(p, f->x[0], f->x[1], (unsigned)f->x[2]);
+}
+
 static long sys_wait(struct process *p, struct trap_frame *f) {
     uint64_t at = f->x[1];
     int status;
@@ -321,6 +334,7 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_PACK_INSTALL] = sys_pack_install, [SYS_PACK_REMOVE] = sys_pack_remove,
     [SYS_PACK_LIST] = sys_pack_list,
     [SYS_SPAWNX] = sys_spawnx,     [SYS_EXECX] = sys_execx,
+    [SYS_MMAP] = sys_mmap,         [SYS_MUNMAP] = sys_munmap, [SYS_MPROTECT] = sys_mprotect,
 };
 
 long svc_native(struct trap_frame *f, uint64_t nr) {

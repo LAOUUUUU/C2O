@@ -474,7 +474,24 @@ run_case k8-hooks "virt,gic-version=3" 4 \
   "why 0 data ok count 1" \
   "start address 0x000000007e000000 isn't executable" \
   "c2o: test: k8-hooks ok" \
+  "c2o: user: k8main: reserve, commit, guard page growth, query, decommit through the services" \
   "c2o: test: k8-hooks: all pages back"
+# K8 part b: the user VM (mmap/munmap/mprotect, pages on first touch, guard
+# pages, private file mappings, RW <-> RX with the I-cache sync, bad accesses
+# killed, 1 GiB mapped lazily in 512 MiB, a 6 MiB program over the old
+# 4 MiB exec limit).
+APPEND="c2o.test=user-vm"
+run_case user-vm "virt,gic-version=3" 4 \
+  "c2o: user: vmtest: anonymous memory, holes, fixed and hinted maps ok" \
+  "c2o: user: vmtest: RW <-> RX 64 times, never W+X" \
+  "c2o: user: vmtest: reserve, commit, decommit, guard pages, no access" \
+  "c2o: user: vmtest: private file mappings, read() into fresh pages" \
+  "c2o: user: vmtest: bad accesses killed, 1 GiB mapped lazily" \
+  "c2o: user: bigprog: 6 MiB of data loaded" \
+  "c2o: test: user-vm: all pages back"
+run_case user-vm-1cpu "virt,gic-version=3" 1 \
+  "c2o: user: vmtest ok" \
+  "c2o: test: user-vm: all pages back"
 APPEND="c2o.test=k8-all"
 run_case k8-all-1cpu "virt,gic-version=3" 1 \
   "c2o: test: k8-all ok"

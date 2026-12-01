@@ -40,7 +40,11 @@
 /* K8: spawn and exec with an environment and a start-up block. */
 #define SYS_SPAWNX    23  /* spawnx(const struct c2o_spawnx *): child pid */
 #define SYS_EXECX     24  /* execx(const struct c2o_spawnx *): only returns on error */
-#define SYS_COUNT     25
+/* K8 part b: the process's memory. Pages appear on first touch. */
+#define SYS_MMAP      25  /* mmap(addr, len, prot, flags, fd, off): the address */
+#define SYS_MUNMAP    26  /* munmap(addr, len): 0 */
+#define SYS_MPROTECT  27  /* mprotect(addr, len, prot): 0 */
+#define SYS_COUNT     28
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -67,6 +71,36 @@ struct c2o_spawnx {
 #define C2O_ARGSX_MAX    65536   /* args, and env, bytes each */
 #define C2O_ARGCX_MAX    4096    /* args, and env, strings each */
 #define C2O_STARTUP_MAX  65536
+
+/* mmap/mprotect prot: any of these, or 0 (no access); never WRITE with EXEC. */
+#define C2O_PROT_READ  1
+#define C2O_PROT_WRITE 2
+#define C2O_PROT_EXEC  4
+/* mmap flags. Without FIXED or NOREPLACE, addr is a hint (0: anywhere);
+ * the kernel picks 64 KiB-aligned addresses below 2^47. */
+#define C2O_MAP_ANON      0x01   /* memory of its own (fd ignored), zero-filled */
+#define C2O_MAP_FIXED     0x02   /* exactly at addr, replacing what is there (never a guard range) */
+#define C2O_MAP_NOREPLACE 0x04   /* exactly at addr, or C2O_EEXIST if anything is there */
+#define C2O_MAP_RESERVE   0x08   /* address space only (reserve); FIXED over memory: give it back (decommit) */
+#define C2O_MAP_GUARD     0x10   /* the pages start as one-shot guard pages (first touch clears each) */
+/* Without ANON: a private copy of fd's bytes from off (page-aligned; fd
+ * open for reading, a regular file); past the file's end: zeros. Writes
+ * stay in the process. */
+
+/* What a range of the address space is (the service table's vm_query). */
+#define C2O_VM_FREE     0
+#define C2O_VM_ANON     1
+#define C2O_VM_RESERVED 2
+#define C2O_VM_GUARD    3   /* never mappable */
+#define C2O_VM_FILE     4
+#ifndef __ASSEMBLER__
+struct c2o_vminfo {
+    uint64_t start, end;      /* the whole region (or gap) holding the address */
+    uint32_t kind;            /* C2O_VM_* */
+    uint32_t prot, maxprot;   /* C2O_PROT_* */
+    uint32_t guard;           /* one-shot guard pages */
+};
+#endif
 
 #define C2O_WNOHANG   1   /* wait: return 0 instead of blocking */
 
