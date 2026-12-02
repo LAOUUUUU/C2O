@@ -212,7 +212,7 @@ now sets the calling thread's value.
   `test_pipebuf` (the ring against a model, atomic writes), `test_vfs`
   (fd tables: dup2, maps, references), `test_runq` (sleep queue removal).
 - Boot (`c2o.test=` and `tests/boot/cases.d/k9.sh`), each on 1, 4 and 8
-  CPUs and from EL2: `threads-user` (create/join/detach, per-thread
+  CPUs and from EL2: `uthreads` (create/join/detach, per-thread
   TPIDR/TPIDRRO/FP/x18, 64-thread limit, exit from a side thread, exec
   with threads, `clear_tid`), `futex` (wait/wake/timeouts, a mutex and a
   condition variable built on them with 8 threads), `signals` (handlers,

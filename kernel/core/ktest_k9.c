@@ -6,6 +6,8 @@
 #include "c2o_abi.h"
 #include "exec.h"
 #include "kernel.h"
+#include "kmalloc.h"
+#include "kmodule.h"
 #include "ktest.h"
 #include "pmm.h"
 #include "process.h"
@@ -92,6 +94,34 @@ static void test_pipes(void) {
     end("pipes");
 }
 
+/* The k9test module's hooks (version 2 ops) through the service table. */
+static void test_hooks(void) {
+    void *obj;
+    size_t len;
+    struct kmodule *m;
+    if (vfs_read_file("/", "/share/modules/k9test.o", 23, kmalloc_max(), &obj, &len)) panic("k9 test: read k9test.o");
+    /* The module window keeps its page tables once made: warm it first. */
+    if (kmodule_load(obj, len, 0, 0, &m) || kmodule_unload(m)) panic("k9 test: warm-up load");
+    kfree(obj);
+    begin();
+    if (vfs_read_file("/", "/share/modules/k9test.o", 23, kmalloc_max(), &obj, &len)) panic("k9 test: read k9test.o");
+    if (kmodule_load(obj, len, 0, 0, &m)) panic("k9 test: load k9test.o");
+    run("k9pers", "brk", 0);
+    run("k9pers", "access", 0);
+    kprintf("c2o: test: k9test: BRK and a data abort went to the program's handler and back (frame_restore)\n");
+    run("k9pers", "illegal", C2O_STATUS_FAULT);
+    run("k9pers", "badpc", C2O_STATUS_FAULT);
+    kprintf("c2o: test: k9test: a refused fault and a kernel pc from the hook were killed\n");
+    run("k9pers", "signal", 0);
+    run("k9pers", "capture", 0);
+    run("k9pers", "threads", 0);
+    run("k9pers", "guard", 0);
+    kprintf("c2o: test: k9test: its own signal frame, frame_capture, per-thread data in x18, guard hits\n");
+    if (kmodule_unload(m)) panic("k9 test: unload k9test");
+    kfree(obj);
+    end("k9-hooks");
+}
+
 static void test_stress(void) {
     begin();
     run("k9stress", 0, 0);
@@ -124,6 +154,7 @@ void ktest_k9(const char *name) {
     if (all || !strcmp(name, "futex")) test_futex();
     if (all || !strcmp(name, "signals")) test_signals();
     if (all || !strcmp(name, "pipes")) test_pipes();
+    if (all || !strcmp(name, "k9-hooks")) test_hooks();
     if (all || !strcmp(name, "k9-stress")) test_stress();
     if (all) kprintf("c2o: test: k9-all ok\n");
 }

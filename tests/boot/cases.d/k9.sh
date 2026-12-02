@@ -39,6 +39,18 @@ run_case k9-pipes "virt,gic-version=3" 4 \
   "c2o: user: pipetest: 1 MiB through a child's fd 0 and 1" \
   "c2o: test: pipes: all pages back" \
   "c2o: powering off"
+# A personality module with version 2 hooks (tests/boot/packs/k9test_mod.c):
+# exceptions to the program's handler and back, its own signal frame, a
+# forged SPSR cleaned, a kernel pc killed, per-thread data in x18.
+APPEND="c2o.test=k9-hooks"
+run_case k9-hooks "virt,gic-version=3" 4 \
+  "c2o: k9test module: registering k9test (svc #0x7b), pers_ops v2" \
+  "c2o: test: k9test: BRK and a data abort went to the program's handler and back (frame_restore)" \
+  "c2o: test: k9test: a refused fault and a kernel pc from the hook were killed" \
+  "its personality's exception frame has a kernel pc" \
+  "c2o: test: k9test: its own signal frame, frame_capture, per-thread data in x18, guard hits" \
+  "c2o: test: k9-hooks: all pages back" \
+  "c2o: powering off"
 # Races: children with 9 busy threads each, killed at random moments, on 1, 4 and 8 CPUs.
 APPEND="c2o.test=k9-stress"
 run_case k9-stress "virt,gic-version=3" 4 \

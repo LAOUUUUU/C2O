@@ -240,6 +240,14 @@ int signal_frame_restore(struct trap_frame *f, const struct c2o_ucontext *uc) {
     return 0;
 }
 
+void signal_frame_capture(const struct trap_frame *f, struct c2o_ucontext *uc) {
+    struct uthread *ut = uthread_current();
+    memset(uc, 0, sizeof *uc);
+    if (!ut) return;
+    sig_uc_from_frame(uc, f, ut->sigmask);
+    fp_to_uc(ut, uc);
+}
+
 long signal_return(struct trap_frame *f, uint64_t uc_addr) {
     struct process *p = process_current();
     struct c2o_ucontext uc;

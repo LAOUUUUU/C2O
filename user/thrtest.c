@@ -6,7 +6,7 @@
  *   thrtest exec       exec with 4 other threads running                          (status 33)
  *   thrtest exec-side  a side thread execs while the main thread sleeps           (status 33)
  *   thrtest after      what exec runs: one thread, tid = pid                       (status 33)
- *   thrtest block      every thread blocks for good (futex, sleep, pipe read, join); the
+ *   thrtest block      every thread blocks for good (futex, sleep, pipe read, console read, join); the
  *                      test kills it from outside                                  (status SIGKILL) */
 #include "c2o.h"
 
@@ -176,6 +176,10 @@ static int blocker(void *arg) {
         char c;
         for (;;) sys_read(fds[0], &c, 1);   /* its own write end stays open: blocks for good */
     }
+    if (kind == 3) {
+        char line[64];
+        for (;;) sys_read(0, line, sizeof line);   /* the console: nobody types */
+    }
     for (;;) sys_thread_join(sys_getpid(), 0, 0);   /* the main thread never ends */
 }
 
@@ -213,7 +217,7 @@ int main(int argc, char **argv) {
         return 33;
     }
     if (is(mode, "block")) {
-        for (long i = 0; i < 4; i++) thread_start(blocker, (void *)i, st + i * STK, STK, 0, 0, 0);
+        for (long i = 0; i < 5; i++) thread_start(blocker, (void *)i, st + i * STK, STK, 0, 0, 0);
         print("c2o: user: thrtest: blocked\n");
         print_flush();
         blocker((void *)0);

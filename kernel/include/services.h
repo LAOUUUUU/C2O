@@ -125,6 +125,9 @@ struct c2o_services {
      * and the mask back; afterwards svc_result leaves the frame alone.
      * 0 or C2O_EINVAL (frame untouched). */
     int (*frame_restore)(struct trap_frame *f, const struct c2o_ucontext *uc);
+    /* The other way: the calling thread's registers in f, its FP/SIMD
+     * state and signal mask into uc (to build an exception context). */
+    void (*frame_capture)(const struct trap_frame *f, struct c2o_ucontext *uc);
 };
 
 /* The table for version, or 0 if this kernel doesn't serve it. */

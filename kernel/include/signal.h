@@ -21,6 +21,8 @@ int signal_send(int pid, int tid, int sig);
  * back. 0 (the frame is replaced: no result is written), or C2O_EINVAL. */
 int signal_frame_restore(struct trap_frame *f, const struct c2o_ucontext *uc);
 long signal_return(struct trap_frame *f, uint64_t uc_addr);
+/* The calling thread's registers (from f), FP/SIMD and mask into uc. */
+void signal_frame_capture(const struct trap_frame *f, struct c2o_ucontext *uc);
 
 /* A signal for the calling thread itself (SIGPIPE). */
 void signal_self(int sig, int code);

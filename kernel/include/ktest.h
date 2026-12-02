@@ -7,6 +7,6 @@ void ktest_fs(const char *name);
 void ktest_pack(const char *name);   /* K7: module-kernel, pack-kernel, pack-shell, pack-all */
 void ktest_exec(const char *name);   /* K8: user-env, user-pie, k8-hooks, user-vm, k8-all */
 void ktest_harden(const char *name); /* pan, pauth-cpus, pauth-ret */
-void ktest_k9(const char *name);     /* K9: uthreads, futex, signals, pipes, k9-stress, k9-all */
+void ktest_k9(const char *name);     /* K9: uthreads, futex, signals, pipes, k9-hooks, k9-stress, k9-all */
 void run_init(void);   /* main.c: /bin/sh as init, until it ends */
 #endif

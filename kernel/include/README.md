@@ -54,7 +54,12 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [timer.h](timer.h) | `TIMER_HZ` (100) and the timer and counter functions. |
 | [trap.h](trap.h) | `struct trap_frame` (288 bytes, shared with `vectors.S`), the `EC_*` exception classes (incl. `EC_FPAC`), `trap_entry`, `trap_overflow`. |
 | [tty.h](tty.h) | `tty_read`, `tty_write`. |
-| [uaccess.h](uaccess.h) | `uaccess_check`, `copy_from_user`, `copy_to_user` against a process's own tables. Part b: the fault hook for absent pages. |
+| [uaccess.h](uaccess.h) | `uaccess_check`, `copy_from_user`, `copy_to_user` against a process's own tables. Part b: the fault hook for absent pages. K9: `uaccess_enter/leave` (the address-space lock around each check and copy). |
+| [uthread.h](uthread.h) | K9: `struct uthread` and the thread calls (create, exit, join, terminate, single, return check). |
+| [futex.h](futex.h) | K9: `futex_wait`, `futex_wake`. |
+| [signal.h](signal.h) | K9: signal actions, masks, sending, delivery, `sigreturn`/`frame_restore`, `signal_exception`. |
+| [sigstate.h](sigstate.h) | K9: the stateless signal rules (`sig_pick`, `sig_mask_apply`, `sig_action_check`, `sig_frame_addr`, `sig_uc_to_frame`, `sig_frame_sanitize`, ...). |
+| [pipe.h](pipe.h), [pipebuf.h](pipebuf.h) | K9: `pipe_create`; the pipe ring (`pipebuf_*`, spans). |
 | [uvm.h](uvm.h) | K8: `struct uvm`, a process's address space as page tables plus a region list (anon, file, reserved, guard); the one place user W^X is checked. Part b: `uvm_map/unmap/protect/fault/query`, `UVM_KERNEL` copies, guard flags and counters. |
-| [vfs.h](vfs.h) | The VFS: `struct iobuf` and `io_*`, `struct vnode` and `vnode_ops` (`VOPS_UNLOCKED_IO`), `vfs_mount`, `struct file` and the `vfs_*` calls, `struct fdtable` and `fd_*`, `ramfs_new`, `initfs_unpack`, `vfs_init`. Part b: `vfs_pread`. |
+| [vfs.h](vfs.h) | The VFS: `struct iobuf` and `io_*`, `struct vnode` and `vnode_ops` (`VOPS_UNLOCKED_IO`), `vfs_mount`, `struct file` and the `vfs_*` calls, `struct fdtable` and `fd_*`, `ramfs_new`, `initfs_unpack`, `vfs_init`. Part b: `vfs_pread`. K9: locked fd tables, `fd_get` returns a reference, `fd_dup2`, `fd_copy`, `fd_install2`, `vfs_file_new`, `vfs_lock_held`. |
 | [vm.h](vm.h) | Address-space constants (`KERNEL_VBASE`, `DEVICE_VBASE`, `STACK_VBASE`), `phys_to_virt`, `virt_to_phys`, `ioremap`, `vm_init`, `vm_stack_alloc/free`. Part b: the file view window (`vm_view_alloc/free`). |

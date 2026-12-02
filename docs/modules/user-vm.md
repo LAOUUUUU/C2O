@@ -84,6 +84,7 @@ holding `va`: bounds, kind, prot, maxprot, guard).
   guard page growing down, query and decommit through the service table).
 
 ## Limits
-- One thread per process: no lock around a space yet (K9).
+- K9: every thread of a process shares the space; `p->vm_lock` covers it
+  (see [threads.md](threads.md)), and guard hits are reported to the
+  personality's `fault` hook and to native programs that catch SEGV.
 - File mappings are private copies; no shared mappings, no page cache.
-- Guard hits aren't reported to the program until K9 delivers exceptions.

@@ -141,6 +141,7 @@ static const struct c2o_services table = {
     .sig_mask = signal_mask,
     .sig_send = signal_send,
     .frame_restore = signal_frame_restore,
+    .frame_capture = signal_frame_capture,
 };
 
 const struct c2o_services *c2o_services(uint32_t version) {
