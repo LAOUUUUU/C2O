@@ -249,7 +249,7 @@ static int load(const void *file, size_t len, struct exec_image *img) {
     return r;
 }
 
-static const struct binfmt macho_format = { "mach-o", macho_probe, load, 0 };
+static const struct binfmt macho_format = { .name = "mach-o", .probe = macho_probe, .load = load };
 
 /* ---- exec (M2) ---- */
 /* Where the main program's mach_header is: its __TEXT starts the file (or
@@ -347,11 +347,23 @@ out:
     return r;
 }
 
-/* Results in the carry convention; dyld and the Darwin stack at exec. The
- * TSD base (TPIDRRO_EL0) is the process's own value, 0 at exec. */
-static const struct pers_ops darwin_ops = { PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, map_error,
-                                            exec_setup, build_stack, 0, 0, 0 };
-static const struct personality darwin = { "darwin", DARWIN_SVC_IMM, DARWIN_NR_REG, dispatch, &darwin_ops };
+/* Results in the carry convention; dyld and the Darwin stack at exec.
+ * Designated: pers_ops grows at its end (K9 added fault and signal). The
+ * TSD base (TPIDRRO_EL0) is the calling thread's own value, 0 at exec. */
+static const struct pers_ops darwin_ops = {
+    .version = PERS_OPS_VERSION,
+    .ret = PERS_RET_CARRY,
+    .map_error = map_error,
+    .exec_setup = exec_setup,
+    .build_stack = build_stack,
+};
+static const struct personality darwin = {
+    .name = "darwin",
+    .svc_imm = DARWIN_SVC_IMM,
+    .nr_reg = DARWIN_NR_REG,
+    .dispatch = dispatch,
+    .ops = &darwin_ops,
+};
 
 static int mac_init(void) {
     S = c2o_services(C2O_SERVICES_VERSION);

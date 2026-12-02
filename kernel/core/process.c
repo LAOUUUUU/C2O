@@ -2,11 +2,11 @@
  * (TTBR0_EL1 with an ASID, TCR_EL1.EPD0, TLBI ASIDE1IS, DC CVAU / IC
  * IALLUIS for new code, ERET to EL0) and the ELF loader's exec_image.
  *
- * Locking: proc_lock guards the slots, pids, ASIDs, parents and states.
- * A process's page tables are touched only by its spawner (before its
- * thread exists), its own thread (system calls) and its reaper (after its
- * thread is dead and joined), so they need no lock while processes have
- * one thread each.
+ * Locking: proc_lock guards the slots, pids, ASIDs, parents and states,
+ * and (K9) thread lists, kills and signal state. A process's address
+ * space is touched by its builder (before its first thread exists), its
+ * threads under p->vm_lock, and its reaper (after every thread is off
+ * every CPU).
  *
  * K6: programs come from files (vfs.h), arguments are copied to the top of
  * the new stack, a process has open files, a working directory and a wait
@@ -30,8 +30,10 @@
 #include "spinlock.h"
 #include "sysreg.h"
 #include "thread.h"
+#include "signal.h"
 #include "trap.h"
 #include "uaccess.h"
+#include "uthread.h"
 #include "vfs.h"
 #include "vm.h"
 #include "xbuild.h"
@@ -44,8 +46,8 @@ _Static_assert(sizeof(struct trap_frame) == 288, "THREAD_USER_FRAME (thread.h) a
 
 void user_return(struct trap_frame *f);   /* vectors.S */
 
-static struct spinlock proc_lock = SPINLOCK_INIT("proc", LOCK_RANK_PROC);
-static struct process procs[PROC_MAX];
+struct spinlock proc_lock = SPINLOCK_INIT("proc", LOCK_RANK_PROC);
+struct process procs[PROC_MAX];
 static uint8_t asid_used[ASID_COUNT];
 static int next_pid = 1;
 static struct process *init_proc;
@@ -57,6 +59,7 @@ void process_init(void) {
         personality_register(&test_personality))
         panic("process: can't register the built-in formats");
     vm_calls_init();
+    uthread_init();
     kprintf("c2o: proc: formats elf; personalities c2o (svc #0x%x), test (svc #0x%x)\n",
             native_personality.svc_imm, test_personality.svc_imm);
 }
@@ -83,6 +86,9 @@ int process_alive(int pid) {
     return alive;
 }
 
+/* K9: pids and thread ids come from one counter. proc_lock held. */
+int proc_new_id_locked(void) { return next_pid++; }
+
 /* A free slot with a pid and an ASID, in state P_NEW; 0 if none. */
 static struct process *proc_alloc(void) {
     uint64_t f = spin_lock_irqsave(&proc_lock);
@@ -96,9 +102,11 @@ static struct process *proc_alloc(void) {
         return 0;
     }
     memset(p, 0, sizeof *p);
+    p->vm_lock = (struct kmutex)KMUTEX_INIT("vm");
+    p->fds.lock = (struct kmutex)KMUTEX_INIT("fds");
     asid_used[asid] = 1;
     p->asid = (uint16_t)asid;
-    p->pid = next_pid++;
+    p->pid = proc_new_id_locked();
     p->state = P_NEW;
     spin_unlock_irqrestore(&proc_lock, f);
     return p;
@@ -120,6 +128,12 @@ static void proc_free(struct process *p) {
     __asm__ volatile("dsb ishst\n tlbi aside1is, %0\n dsb ish\n isb"
                      : : "r"((uint64_t)p->asid << 48) : "memory");
     if (p->vm.pt.root) uvm_destroy(&p->vm);
+    /* K9: the thread records left (every thread is off every CPU). */
+    while (p->threads) {
+        struct uthread *u = p->threads;
+        p->threads = u->next;
+        kfree(u);
+    }
     uint64_t f = spin_lock_irqsave(&proc_lock);
     asid_used[p->asid] = 0;
     if (init_proc == p) init_proc = 0;
@@ -133,6 +147,7 @@ static void proc_free(struct process *p) {
 static int user_start(void *arg) {
     struct process *p = arg;
     struct thread *t = thread_current();
+    t->attn = 1;                     /* K9: a kill or signal may already be waiting */
     struct trap_frame *f = THREAD_USER_FRAME(t);
     /* The frame is the stack's reserved top (an interrupt now lands below
      * it), so it is filled with interrupts on, as on the exec path: the
@@ -144,6 +159,7 @@ static int user_start(void *arg) {
     if (p->pers->ops && p->pers->ops->thread_start) p->pers->ops->thread_start(p, f);
     f->spsr = 0;                     /* EL0t, AArch64, interrupts on: whatever the hook did */
     irq_disable_local();
+    uthread_return_check(f);
     user_return(f);
     panic("user_return came back");
 }
@@ -170,8 +186,7 @@ static void set_name(struct process *p, const char *path) {
 /* fd 0-2: the parent's, or the console for the kernel's children. */
 static void give_files(struct process *p, struct process *parent) {
     if (parent) {
-        for (int i = 0; i < 3; i++)
-            if (parent->fds.fd[i]) p->fds.fd[i] = vfs_dup(parent->fds.fd[i]);
+        for (int i = 0; i < 3; i++) p->fds.fd[i] = fd_get(&parent->fds, i);   /* a reference each, or 0 */
         return;
     }
     struct file *con;
@@ -200,9 +215,20 @@ static struct spawn_req with_argv0(const struct spawn_req *req) {
 }
 
 int process_spawnx(const struct spawn_req *req0, struct process *parent) {
+    return process_spawnx_fds(req0, parent, 0, -1);
+}
+
+int process_spawnx_fds(const struct spawn_req *req0, struct process *parent, const int32_t *map, long nmap) {
     struct spawn_req req = with_argv0(req0);
     struct process *p = proc_alloc();
     if (!p) return C2O_ENOMEM;
+    struct uthread *ut = uthread_new_main(p);
+    if (!ut) {
+        proc_free(p);
+        return C2O_ENOMEM;
+    }
+    p->threads = ut;
+    p->nthreads = p->nrecords = 1;
     const char *cwd = parent ? parent->cwd : "/";
     memcpy(p->cwd, cwd, strlen(cwd) + 1);
     p->parent = parent;
@@ -224,8 +250,16 @@ int process_spawnx(const struct spawn_req *req0, struct process *parent) {
     kfree(b);
     __asm__ volatile("dsb ishst" : : : "memory");   /* tables visible to the walker */
     int pid = p->pid;
-    give_files(p, parent);
-    struct thread *t = thread_create_proc(p->name, user_start, p, THREAD_ANY_CPU, p);
+    if (map && parent) {
+        int fr = fd_copy(&p->fds, &parent->fds, map, nmap);
+        if (fr) {
+            proc_free(p);
+            return fr;
+        }
+    } else {
+        give_files(p, parent);
+    }
+    struct thread *t = thread_create_proc(p->name, user_start, p, THREAD_ANY_CPU, p, ut);
     if (!t) {
         proc_free(p);
         return C2O_ENOMEM;
@@ -233,7 +267,7 @@ int process_spawnx(const struct spawn_req *req0, struct process *parent) {
     /* Only now may anyone wait for it (or reap it, if it ended already):
      * until then the slot is the spawner's. */
     uint64_t f = spin_lock_irqsave(&proc_lock);
-    p->thread = t;
+    if (!p->thread) p->thread = t;             /* K9: unless a thread of its own already ended it */
     if (p->state == P_NEW) p->state = P_LIVE;
     p->spawned = 1;
     if (p->state == P_ZOMBIE)                  /* a waiter may have skipped it */
@@ -249,9 +283,9 @@ int process_spawn(const char *path, const char *args, size_t args_len, struct pr
     return process_spawnx(&req, parent);
 }
 
-static void set_tpidrro_now(struct process *p) {
+static void set_tpidrro_now(struct process *p, struct uthread *ut) {
     const struct pers_ops *o = p->pers->ops;
-    write_sysreg(tpidrro_el0, o && (o->flags & PERS_TPIDRRO_CPU) ? (uint64_t)this_cpu()->id : p->tpidrro);
+    write_sysreg(tpidrro_el0, o && (o->flags & PERS_TPIDRRO_CPU) ? (uint64_t)this_cpu()->id : ut->tpidrro);
 }
 
 long process_execx(struct trap_frame *f, const struct spawn_req *req0) {
@@ -263,6 +297,40 @@ long process_execx(struct trap_frame *f, const struct spawn_req *req0) {
         if (b) exec_build_end(b, 0);
         kfree(b);
         return r;                              /* the old program carries on */
+    }
+    /* K9: only one thread may live through an exec. If another thread is
+     * already ending or exec'ing the process, this one ends instead. */
+    if (uthread_single(0)) {
+        /* Another thread is ending or exec'ing the process: this one was
+         * told to end (attn is set), which it does on its way out, after
+         * the caller has freed what it holds. */
+        exec_build_end(b, 0);
+        kfree(b);
+        return C2O_EINTR;
+    }
+    struct uthread *me = uthread_current();
+    /* Every other thread is off every CPU: their records go, and this
+     * thread becomes the main one (tid = pid). */
+    uint64_t lf = spin_lock_irqsave(&proc_lock);
+    struct uthread *gone = 0;
+    for (struct uthread **pp = &p->threads; *pp;) {
+        struct uthread *u = *pp;
+        if (u == me) {
+            pp = &u->next;
+            continue;
+        }
+        *pp = u->next;
+        u->next = gone;
+        gone = u;
+    }
+    p->nrecords = 1;
+    me->tid = p->pid;
+    p->thread = thread_current();
+    spin_unlock_irqrestore(&proc_lock, lf);
+    while (gone) {
+        struct uthread *u = gone;
+        gone = u->next;
+        kfree(u);
     }
     const struct personality *old_pers = p->pers;
     void *old_data = p->pers_data;
@@ -287,13 +355,16 @@ long process_execx(struct trap_frame *f, const struct spawn_req *req0) {
     isb();
     __asm__ volatile("dsb ishst\n tlbi aside1is, %0\n dsb ish\n isb"
                      : : "r"((uint64_t)p->asid << 48) : "memory");
-    memset(&p->fp, 0, sizeof p->fp);
-    fpsimd_load(&p->fp);
-    p->tpidr = 0;
-    p->tpidrro = 0;
+    memset(&me->fp, 0, sizeof me->fp);
+    fpsimd_load(&me->fp);
+    me->tpidr = 0;
+    me->tpidrro = 0;
+    me->clear_tid = 0;
+    me->pers_tdata = 0;
     write_sysreg(tpidr_el0, 0);
-    set_tpidrro_now(p);
+    set_tpidrro_now(p, me);
     irq_enable_local();
+    signal_exec_reset(p, me);   /* caught signals back to default; no alternate stack */
     exec_build_end(b, 1);
     kfree(b);
     uvm_destroy(&old);
@@ -308,7 +379,8 @@ long process_execx(struct trap_frame *f, const struct spawn_req *req0) {
     f->spsr = 0;
     if (p->pers->ops && p->pers->ops->thread_start) p->pers->ops->thread_start(p, f);
     f->spsr = 0;
-    p->exec_done = 1;                          /* no result over the new registers */
+    me->exec_done = 1;                         /* no result over the new registers */
+    uthread_single_done();
     return 0;
 }
 
@@ -352,7 +424,7 @@ int process_wait_full(int pid, int *status, uint32_t *value, int flags) {
         }
         if (!any) return C2O_ECHILD;
         if (flags & C2O_WNOHANG) return 0;
-        waitq_wait(q, seq);
+        if (waitq_wait_intr(q, seq) == SCHED_INTR) return C2O_EINTR;   /* K9: a signal or a kill */
     }
 }
 
@@ -375,6 +447,14 @@ __attribute__((noreturn)) static void do_exit(int code, uint32_t value) {
     struct process *me = process_current();
     if (!me) panic("process_exit from a kernel thread");
     irq_enable_local();                        /* closing files may sleep (also after a fault) */
+    /* K9: the other threads end first (off every CPU); if another thread
+     * is already ending the process, this one only ends itself. */
+    if (uthread_single(1)) uthread_die();
+    if (!me->exiting && code <= C2O_STATUS_SIGNAL(1) && code >= C2O_STATUS_SIGNAL(C2O_NSIG - 1))
+        kprintf("c2o: process %d '%s' ended by signal %d\n", me->pid, me->name, C2O_STATUS_SIGNAL(0) - code);
+    uint64_t lf = spin_lock_irqsave(&proc_lock);
+    me->thread = thread_current();             /* the one wait joins */
+    spin_unlock_irqrestore(&proc_lock, lf);
     /* K8: the personality's hooks, while its module is surely loaded (the
      * process holds a use of it until it is freed). Once only: a hook that
      * ends the process again goes straight on to the end. */
@@ -403,6 +483,7 @@ __attribute__((noreturn)) static void do_exit(int code, uint32_t value) {
         }
     if (ended) waitq_wake_all(heir ? &heir->child_wq : &kernel_wq);
     waitq_wake_all(me->parent ? &me->parent->child_wq : &kernel_wq);
+    if (me->parent) signal_child_locked(me->parent, me->pid);   /* SIGCHLD (ignored unless caught) */
     spin_unlock_irqrestore(&proc_lock, f);
     thread_exit(code);
 }
@@ -413,27 +494,31 @@ void process_exit_value(uint32_t value) { do_exit((int)(value & 0xff), value); }
 
 void process_kill(int status) { do_exit(status, (uint32_t)status); }
 
+void process_exit_status(int status, uint32_t value) { do_exit(status, value); }
+
 void process_set_tpidrro(uint64_t value) {
     struct process *p = process_current();
     if (!p) return;
     uint64_t daif = read_sysreg(daif);         /* no switch between the two writes */
     irq_disable_local();
-    p->tpidrro = value;
-    set_tpidrro_now(p);
+    struct uthread *ut = uthread_current();
+    ut->tpidrro = value;
+    set_tpidrro_now(p, ut);
     write_sysreg(daif, daif);
 }
 
 /* Scheduler lock held, interrupts masked, about to switch prev -> next. */
 void proc_switch(struct thread *prev, struct thread *next) {
-    struct process *a = prev->proc, *b = next->proc;
-    if (a) {
-        fpsimd_save(&a->fp);
-        a->tpidr = read_sysreg(tpidr_el0);
+    struct process *b = next->proc;
+    struct uthread *ua = prev->ut, *ub = next->ut;   /* K9: per thread */
+    if (ua) {
+        fpsimd_save(&ua->fp);
+        ua->tpidr = read_sysreg(tpidr_el0);
     }
     if (b) {
-        fpsimd_load(&b->fp);
-        write_sysreg(tpidr_el0, b->tpidr);
-        set_tpidrro_now(b);   /* K8: 0 for native, the CPU number or the process's value */
+        fpsimd_load(&ub->fp);
+        write_sysreg(tpidr_el0, ub->tpidr);
+        set_tpidrro_now(b, ub);   /* K8: 0 for native, the CPU number or the thread's value */
         write_sysreg(ttbr0_el1, b->vm.pt.root | (uint64_t)b->asid << 48);
         write_sysreg(tcr_el1, read_sysreg(tcr_el1) & ~TCR_EPD0);
         isb();
@@ -465,7 +550,21 @@ void user_fault(struct trap_frame *f, uint64_t vector) {
     struct process *p = process_current();
     uint32_t ec = (uint32_t)(f->esr >> 26);
     if (!p) panic("EL0 exception without a process");
-    if ((vector & 3) == 0 && vm_user_fault(p, f)) return;
+    int guard = 0;
+    if ((vector & 3) == 0 && vm_user_fault(p, f, &guard)) {
+        if (guard) {   /* K9: a guard page was used up: tell the personality or the program */
+            irq_enable_local();
+            signal_exception(f, guard);
+            irq_disable_local();
+        }
+        return;
+    }
+    if ((vector & 3) == 0) {   /* K9: the personality's handler, or a caught signal */
+        irq_enable_local();
+        int handled = signal_exception(f, 0);
+        irq_disable_local();
+        if (handled) return;
+    }
     if ((vector & 3) != 0) {
         kprintf("c2o: process %d '%s' killed: asynchronous %s at pc %p\n", p->pid, p->name,
                 (vector & 3) == 3 ? "SError" : "FIQ", (void *)f->elr);

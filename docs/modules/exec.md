@@ -95,4 +95,5 @@ status. `C2O_STATUS_BADSYS` (-130): unknown call in a personality.
   to 256 MiB) and pages are committed on first touch; see
   [user-vm.md](user-vm.md).
 - Placement is deterministic (no CSPRNG yet).
-- One thread per process: `thread_start`/`thread_exit` run once.
+- K9: `thread_start`/`thread_exit` run for every thread; exec with
+  threads first ends the others ([threads.md](threads.md)).

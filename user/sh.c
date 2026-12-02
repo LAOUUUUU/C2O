@@ -108,7 +108,13 @@ static void run(char **argv) {
     }
     if (st == C2O_STATUS_FAULT) say(name, "killed (fault)", 0);
     else if (st == C2O_STATUS_GATE) say(name, "killed (wrong system call gate)", 0);
-    else if (st) {
+    else if (st <= C2O_STATUS_SIGNAL(1) && st >= C2O_STATUS_SIGNAL(C2O_NSIG - 1)) {   /* K9 */
+        print("sh: ");
+        print(name);
+        print(": killed by signal ");
+        num(C2O_STATUS_SIGNAL(0) - st);
+        print("\n");
+    } else if (st) {
         print("sh: ");
         print(name);
         print(": exited with ");

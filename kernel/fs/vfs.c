@@ -20,6 +20,8 @@ static struct kmutex vfs_lock = KMUTEX_INIT("vfs");
 #define LOCK()   kmutex_lock(&vfs_lock)
 #define UNLOCK() kmutex_unlock(&vfs_lock)
 
+int vfs_lock_held(void) { return kmutex_held(&vfs_lock); }
+
 /* ---- I/O buffers ---- */
 
 int io_check(const struct iobuf *io, size_t n, int write) {
@@ -216,6 +218,17 @@ int vfs_open(const char *cwd, const char *path, size_t len, unsigned flags, stru
     return 0;
 }
 
+int vfs_file_new(struct vnode *v, unsigned flags, struct file **out) {
+    struct file *f = kmalloc(sizeof *f);
+    if (!f) return C2O_ENOMEM;
+    f->refs = 1;
+    f->flags = flags & (C2O_O_READ | C2O_O_WRITE);
+    f->off = 0;
+    f->v = v;
+    *out = f;
+    return 0;
+}
+
 void vfs_close(struct file *f) {
     LOCK();
     if (!f->refs) panic("file %p closed too often", (void *)f);
@@ -283,7 +296,7 @@ long vfs_write(struct file *f, const struct iobuf *io, size_t n) {
 
 long vfs_seek(struct file *f, int64_t off, int whence) {
     struct vnode *v = f->v;
-    if (v->type == C2O_T_DEV) return C2O_EINVAL;   /* devices are streams */
+    if (v->type == C2O_T_DEV || v->type == C2O_T_PIPE) return C2O_EINVAL;   /* devices and pipes are streams */
     long r;
     LOCK();
     uint64_t base = whence == C2O_SEEK_SET ? 0 : whence == C2O_SEEK_CUR ? f->off : size_of(v);
@@ -437,29 +450,109 @@ int vfs_read_file(const char *cwd, const char *path, size_t len, size_t max, voi
 
 /* ---- descriptor tables ---- */
 
-int fd_install(struct fdtable *t, struct file *f) {
+#define FD_LOCK(t)   kmutex_lock(&(t)->lock)
+#define FD_UNLOCK(t) kmutex_unlock(&(t)->lock)
+
+static int fd_ok(long fd) { return fd >= 0 && fd < C2O_FD_MAX; }
+
+static int lowest_free(const struct fdtable *t) {
     for (int i = 0; i < C2O_FD_MAX; i++)
-        if (!t->fd[i]) {
-            t->fd[i] = f;
-            return i;
-        }
+        if (!t->fd[i]) return i;
     return C2O_EMFILE;
 }
 
-struct file *fd_get(const struct fdtable *t, long fd) {
-    return fd >= 0 && fd < C2O_FD_MAX ? t->fd[fd] : 0;
+int fd_install(struct fdtable *t, struct file *f) {
+    FD_LOCK(t);
+    int i = lowest_free(t);
+    if (i >= 0) t->fd[i] = f;
+    FD_UNLOCK(t);
+    return i;
+}
+
+int fd_install2(struct fdtable *t, struct file *a, struct file *b, int fds[2]) {
+    FD_LOCK(t);
+    int i = lowest_free(t), j = C2O_EMFILE;
+    if (i >= 0) {
+        t->fd[i] = a;
+        j = lowest_free(t);
+        if (j < 0) t->fd[i] = 0;
+        else t->fd[j] = b;
+    }
+    FD_UNLOCK(t);
+    if (j < 0) return C2O_EMFILE;
+    fds[0] = i;
+    fds[1] = j;
+    return 0;
+}
+
+struct file *fd_get(struct fdtable *t, long fd) {
+    if (!fd_ok(fd)) return 0;
+    FD_LOCK(t);
+    struct file *f = t->fd[fd];
+    if (f) vfs_dup(f);
+    FD_UNLOCK(t);
+    return f;
 }
 
 int fd_close(struct fdtable *t, long fd) {
-    struct file *f = fd_get(t, fd);
-    if (!f) return C2O_EBADF;
+    if (!fd_ok(fd)) return C2O_EBADF;
+    FD_LOCK(t);
+    struct file *f = t->fd[fd];
     t->fd[fd] = 0;
+    FD_UNLOCK(t);
+    if (!f) return C2O_EBADF;
     vfs_close(f);
+    return 0;
+}
+
+int fd_close_file(struct fdtable *t, long fd, const struct file *f) {
+    if (!fd_ok(fd)) return C2O_EBADF;
+    FD_LOCK(t);
+    struct file *g = t->fd[fd];
+    int ours = g && g == f;
+    if (ours) t->fd[fd] = 0;
+    FD_UNLOCK(t);
+    if (!ours) return C2O_EBADF;
+    vfs_close(g);
     return 0;
 }
 
 void fd_close_all(struct fdtable *t) {
     for (int i = 0; i < C2O_FD_MAX; i++) fd_close(t, i);
+}
+
+int fd_dup2(struct fdtable *t, long fd, long newfd) {
+    if (!fd_ok(fd) || (newfd != -1 && !fd_ok(newfd))) return C2O_EBADF;
+    struct file *old = 0;
+    FD_LOCK(t);
+    struct file *f = t->fd[fd];
+    int r = C2O_EBADF;
+    if (f && newfd == fd) {
+        r = (int)fd;
+    } else if (f) {
+        r = newfd == -1 ? lowest_free(t) : (int)newfd;
+        if (r >= 0) {
+            old = t->fd[r];
+            t->fd[r] = vfs_dup(f);
+        }
+    }
+    FD_UNLOCK(t);
+    if (old) vfs_close(old);   /* outside the table's lock: it may be the last reference */
+    return r;
+}
+
+int fd_copy(struct fdtable *dst, struct fdtable *src, const int32_t *map, long n) {
+    if (n < 0 || n > C2O_FD_MAX) return C2O_EINVAL;
+    for (long i = 0; i < n; i++)
+        if (map[i] < -1) return C2O_EINVAL;
+    FD_LOCK(src);
+    int r = 0;
+    for (long i = 0; i < n && !r; i++)
+        if (map[i] >= 0 && (!fd_ok(map[i]) || !src->fd[map[i]])) r = C2O_EBADF;
+    for (long i = 0; i < n && !r; i++)
+        if (map[i] >= 0) dst->fd[i] = vfs_dup(src->fd[map[i]]);
+    FD_UNLOCK(src);
+    return r;
 }
 
 /* ---- the initial archive ---- */

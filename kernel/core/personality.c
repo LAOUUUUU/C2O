@@ -25,7 +25,7 @@ static int same_name(const char *a, const char *b) {
  * and a way to map errors if it reports them through the carry flag. */
 static int ops_ok(const struct pers_ops *o) {
     if (!o) return 1;
-    if (o->version != PERS_OPS_VERSION || o->reserved || (o->flags & ~(uint32_t)PERS_TPIDRRO_CPU)) return 0;
+    if (o->version < 1 || o->version > PERS_OPS_VERSION || o->reserved || (o->flags & ~(uint32_t)PERS_TPIDRRO_CPU)) return 0;
     if (o->ret != PERS_RET_NATIVE && o->ret != PERS_RET_CARRY) return 0;
     return o->ret != PERS_RET_CARRY || o->map_error;
 }
@@ -122,3 +122,11 @@ void personality_drop(const struct kmodule *m) {
 }
 
 void personality_reset(void) { count = 0; }
+
+int (*pers_fault_hook(const struct personality *p))(struct process *, struct trap_frame *, const struct pers_fault *) {
+    return p && p->ops && p->ops->version >= 2 ? p->ops->fault : 0;
+}
+
+int (*pers_signal_hook(const struct personality *p))(struct process *, struct trap_frame *, const struct pers_signal *) {
+    return p && p->ops && p->ops->version >= 2 ? p->ops->signal : 0;
+}

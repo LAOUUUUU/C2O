@@ -98,6 +98,36 @@ struct c2o_services {
     int (*vm_unmap)(uint64_t addr, uint64_t len);
     int (*vm_protect)(uint64_t addr, uint64_t len, unsigned prot);
     int (*vm_query)(uint64_t va, struct c2o_vminfo *info);
+
+    /* K9 (still version 1: the table grew again; check size before using
+     * these). Threads of the calling process: thread_create starts one
+     * (c2o_abi.h's request; data becomes its per-thread personality data,
+     * read with thread_data from its thread_start hook on) and gives its
+     * id; thread_exit ends the calling thread (the last one ends the
+     * process with value); thread_terminate ends any thread with value at
+     * its next way out to EL0; proc_terminate ends a process from outside
+     * (status value & 0xff, the value kept: TerminateProcess). */
+    int (*thread_create)(const struct c2o_thread_req *req, void *data);
+    __attribute__((noreturn)) void (*thread_exit)(uint32_t value);
+    int (*thread_id)(void);
+    void *(*thread_data)(void);
+    int (*thread_terminate)(int tid, uint32_t value);
+    int (*proc_terminate)(int pid, uint32_t value);
+    /* waits on the calling process's addresses (futex.h) */
+    int (*futex_wait)(uint64_t addr, uint64_t expected, unsigned size, uint64_t timeout_ns);
+    int (*futex_wake)(uint64_t addr, long n);
+    /* signals, in C2O's numbering (personalities translate theirs) */
+    int (*sig_action)(int sig, const struct c2o_sigaction *act, struct c2o_sigaction *old);
+    int (*sig_mask)(int how, uint64_t set, uint64_t *old);
+    int (*sig_send)(int pid, int tid, int sig);
+    /* Resume the calling thread with uc (NtContinue, Darwin sigreturn):
+     * sanitised (only NZCV of pstate; pc must be a user address), FP/SIMD
+     * and the mask back; afterwards svc_result leaves the frame alone.
+     * 0 or C2O_EINVAL (frame untouched). */
+    int (*frame_restore)(struct trap_frame *f, const struct c2o_ucontext *uc);
+    /* The other way: the calling thread's registers in f, its FP/SIMD
+     * state and signal mask into uc (to build an exception context). */
+    void (*frame_capture)(const struct trap_frame *f, struct c2o_ucontext *uc);
 };
 
 /* The table for version, or 0 if this kernel doesn't serve it. */

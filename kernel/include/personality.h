@@ -17,6 +17,8 @@ struct trap_frame;
 struct process;
 struct exec_ctx;
 struct pers_ops;
+struct pers_fault;
+struct pers_signal;
 
 struct personality {
     const char *name;
@@ -30,7 +32,9 @@ struct personality {
     const struct pers_ops *ops;   /* K8; 0 = native behaviour */
 };
 
-#define PERS_OPS_VERSION 1
+/* K9: version 2 adds fault and signal at the end; version 1 tables are
+ * still taken (and never read past thread_exit/exit). */
+#define PERS_OPS_VERSION 2
 
 /* pers_ops.flags */
 #define PERS_TPIDRRO_CPU 1     /* TPIDRRO_EL0 = the CPU number (Windows); else the process's value */
@@ -70,7 +74,50 @@ struct pers_ops {
     /* Give back data (what exec_setup put in pers_data) for p; why is a
      * PERS_EXIT_* reason. Called exactly once per non-0 data. */
     void (*exit)(struct process *p, void *data, int why);
+    /* ---- version 2 (K9) ---- */
+    /* An exception from EL0 the kernel didn't serve (or a guard page it
+     * did: PERS_EXC_GUARD, the access goes ahead when retried). It may
+     * rewrite f to run a handler (SEH: CONTEXT and EXCEPTION_RECORD below
+     * sp, pc at the dispatcher) and return 1; 0 = the native rule
+     * (signals); < 0 = kill. Interrupts on; it may sleep and copy to the
+     * process. A rewritten frame is sanitised: SPSR = NZCV only, pc below
+     * USER_TOP or the process is killed. */
+    int (*fault)(struct process *p, struct trap_frame *f, const struct pers_fault *info);
+    /* Build this personality's frame for a caught signal (d has the
+     * signal, its info, the action and the context to save in C2O's
+     * layout) and point f at the handler: 0, or < 0 to kill. Sanitised
+     * as above. Absent: the native frame (struct c2o_sigframe). */
+    int (*signal)(struct process *p, struct trap_frame *f, const struct pers_signal *d);
 };
+
+/* pers_fault.kind */
+#define PERS_EXC_ACCESS     1  /* data or instruction abort: far, access */
+#define PERS_EXC_GUARD      2  /* a one-shot guard page was touched (served) */
+#define PERS_EXC_ALIGN      3  /* alignment: data, pc or sp */
+#define PERS_EXC_ILLEGAL    4  /* undefined instruction, system register, WFI/WFE, FPAC */
+#define PERS_EXC_BREAKPOINT 5  /* BRK #imm */
+#define PERS_EXC_FP         6  /* a trapped FP exception */
+
+struct pers_fault {
+    uint32_t kind;             /* PERS_EXC_* */
+    uint32_t access;           /* 1 read, 2 write, 4 fetch (aborts, guards) */
+    uint64_t esr, far;         /* far: aborts, guards and alignment only */
+    uint32_t brk;              /* the BRK immediate */
+    uint32_t growth;           /* guard: a new guard page appeared under it (a stack growing) */
+};
+
+#include "c2o_abi.h"
+struct pers_signal {
+    int sig;
+    struct c2o_siginfo info;
+    struct c2o_sigaction act;
+    struct c2o_ucontext uc;    /* the interrupted registers, FP and mask, ready to save */
+};
+
+/* K9: a personality's v2 hooks, or 0 (no ops, or a version 1 table). */
+struct personality;
+int (*pers_fault_hook(const struct personality *p))(struct process *, struct trap_frame *, const struct pers_fault *);
+int (*pers_signal_hook(const struct personality *p))(struct process *, struct trap_frame *, const struct pers_signal *);
 
 #define PERSONALITY_MAX 8
 

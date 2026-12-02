@@ -100,7 +100,7 @@ MUTANTS = [
     ("ds-mach-ret", D, "        else f->x[0] = KERN_INVALID_ARGUMENT;", "        else ops->result(f, KERN_INVALID_ARGUMENT);", T_DARWIN),
     ("ds-platform", D, "        else ops->kill_badsys(0x80000000u, x16);", "        else f->x[0] = 0;", T_DARWIN),
     ("boot-kill-returns", G, "    S->proc_kill(C2O_STATUS_BADSYS);\n}", "}", T_BOOT("mac-unknown")),
-    ("boot-gate", G, "{ \"darwin\", DARWIN_SVC_IMM, DARWIN_NR_REG, dispatch, &darwin_ops }", "{ \"darwin\", 0x81, DARWIN_NR_REG, dispatch, &darwin_ops }", T_BOOT("mac-hello")),
+    ("boot-gate", G, "    .svc_imm = DARWIN_SVC_IMM,", "    .svc_imm = 0x81,", T_BOOT("mac-hello")),
     ("boot-unregister", G, "    int a = S->personality_unregister(&darwin), b = S->binfmt_unregister(&macho_format);", "    int a = 0, b = S->binfmt_unregister(&macho_format);", T_BOOT("mac-unload-refused")),
     # ---- M2: the parser's new rules ----
     ("m2-dyld-name", M, "        return lc_str_is(c, cmdsize, MACHO_DYLD_NAME) ? 0 : -MACHO_E_DYLD_NAME;", "        return lc_str_is(c, cmdsize, MACHO_DYLD_NAME) || 1 ? 0 : -MACHO_E_DYLD_NAME;", T_MACHO),
@@ -205,7 +205,7 @@ MUTANTS = [
     ("l-ftell-neg", "packs/mac/libsystem/stdio.c", "    if (pos < 0) {                        /* pushed back before the start: macOS says -1 */", "    if (pos < 0 && 0) {", T_LS("stdio")),
     # The check is the test: it is what catches b-tsd (a platform call that doesn't stick).
     ("l-tsd-check", "packs/mac/libsystem/init.c", "    if (__ls_get_tsd() != &main_tsd) __ls_fatal(\"the thread's TSD base didn't stick\");", "", T_BOOT("mac-m2-hello")),
-    ("boot-carry-ret", G, "PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, map_error,", "PERS_OPS_VERSION, 0, PERS_RET_NATIVE, 0, map_error,", T_BOOT("mac-errors")),
+    ("boot-carry-ret", G, "    .ret = PERS_RET_CARRY,", "    .ret = PERS_RET_NATIVE,", T_BOOT("mac-errors")),
 ]
 
 pristine = {}

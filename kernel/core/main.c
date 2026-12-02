@@ -172,6 +172,13 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, harden_tests[i], m + 1);
         if (contains(args, len, want)) ktest_harden(harden_tests[i]);
     }
+    static const char *const k9_tests[] = { "uthreads", "futex", "signals", "pipes", "k9-hooks", "k9-stress", "k9-all" };
+    for (unsigned i = 0; i < sizeof k9_tests / sizeof k9_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(k9_tests[i]);
+        memcpy(want + n, k9_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_k9(k9_tests[i]);
+    }
     return 1;
 }
 

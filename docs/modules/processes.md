@@ -90,3 +90,10 @@ is still preempted by the timer.
 Per process: its pages (hello: 3 pages of program + 16 stack pages + 4-5
 table pages ≈ 96 KiB), a 16 KiB kernel stack, 528 bytes of FP state in its
 slot. The slot table is 64 × ~700 bytes in .bss.
+
+## K9
+Processes have several threads since K9: per-thread state, exit, exec and
+kills with threads, signals and user exceptions are in
+[threads.md](threads.md). `user_fault` now first offers the fault to the
+personality's `fault` hook and to a caught signal; only unhandled faults
+are reported and killed as above.
