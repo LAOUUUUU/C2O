@@ -381,6 +381,34 @@
   the dev initfs under `/share/win/w1`. See docs/modules/nt.md, decision
   014 (011 went to the panic QR code).
 
+- **M1, Mac track** (2026-12-01, branch `claude/mac-m1`, on K8 part a): the
+  `mac` support pack. Its kernel module (module API 2, K8's service table)
+  registers the Mach-O format and the Darwin personality (`svc #0x80`, x16)
+  with no new kernel code: a pure, strict Mach-O parser (static arm64
+  `LC_UNIXTHREAD`, thin or fat; 16 KiB segments; `__PAGEZERO` a
+  `SEG_RESERVE` reservation; `maxprot` as `maxflags`; every refusal named),
+  and a Darwin call layer decoded as XNU does (low 32 bits signed, BSD
+  number in the low 16, 0 indirect with the number in x0's low 16) with
+  exit, write, getpid; results through `svc_result` with `PERS_RET_CARRY`
+  (carry + positive errno, x1 = 0); unknown calls `proc_kill(C2O_STATUS_BADSYS)`,
+  unknown Mach traps return `KERN_INVALID_ARGUMENT`. Fixtures built with
+  Apple `ld -static` from our own sources and committed; the pack is in the
+  development initfs. Host: `test_macho` (1,053 checks + 300,000 mutated
+  files under ASan/UBSan, accepted images re-checked by separate code and
+  by the kernel's `exec_image_check`) and `test_macho_darwin` (501 checks +
+  200,000 random frames); `macho_oracle.py` agreed with llvm-objdump on
+  6,500 accepted mutants (it found that obsolete commands were skipped,
+  now refused). Boot: 10 cases in `tests/boot/cases.d/mac.sh`, part of
+  `make test-boot`, and under HVF on the M3 (EL1, EL2, -cpu host). Sonnet
+  (high) review before the K8 wiring: no critical findings, all warnings
+  fixed (the arm64 slice on 16 KiB, slice-bound/entry-end/signature/
+  command-size tests, module header dependencies, the "exit left" check, a
+  safe mutate.py, a fault/exit-code case). On dev 7fd19bc (K8 parts a and b,
+  hardening with pac-ret, panic QR): 96 boot cases green (10 Mac), Mac
+  cases under HVF too. Mutation checks: 69, 68 caught, 1 equivalent (a fat slice placed on
+  its own table can only fail the header check first). See
+  docs/modules/mac-darwin.md, decision 012.
+
 ## In progress
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
@@ -403,6 +431,10 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- M1: static Mach-O only (dyld, the Darwin start-up stack and TPIDRRO_EL0
+  come in M2 on K8's hooks); the Mac boot cases can't check that every
+  page comes back (installed pack files stay in the RAM file system); the
+  shell prints a BADSYS kill as `exited with -130`.
 - Panic QR: no display driver yet (only the `struct panic_screen` hook;
   QEMU's ramfb through fw_cfg is the likely first user); the CoreImage oracle
   exists only on macOS (elsewhere the boot cases check the printed URL, and

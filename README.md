@@ -47,6 +47,11 @@ data is in the URL fragment ([docs/modules/panic.md](docs/modules/panic.md)).
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
+The Mac track has begun (M1): a `mac` pack whose kernel module adds the
+Mach-O format and the Darwin personality (`svc #0x80`, number in x16), so
+static arm64 Mach-O programs that make raw Darwin system calls run.
+Ordinary Mac programs need dyld (M2 onward); see
+[docs/modules/mac-darwin.md](docs/modules/mac-darwin.md).
 
 ## Building and running
 Builds and tests run on a Linux build box over SSH, never on the Mac. Copy
@@ -65,7 +70,14 @@ tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, termina
 tools/run-mac.sh --hvf --append c2o.test=pauth-cpus        # PAuth keys on every CPU, EL0's own key
 tools/run-mac.sh --hvf --append c2o.test=pauth-ret         # a forged return address must fault
 tools/box.sh test-k7       # module loader, packs and signature tests (K7)
+tools/box.sh test-mac      # Mach-O parser and Darwin call tests (Mac track M1)
+tools/box.sh test-mac-boot # only the Mac boot cases (also in `test`)
 ```
+
+The Mac track's Mach-O test programs are committed (`tests/fixtures/mac`);
+only rebuilding them needs a Mac (`tools/mac/mkfixtures.sh`, Apple's `ld`).
+`python3 tools/mac/macho_oracle.py` compares the Mach-O parser with
+`llvm-objdump`.
 
 Box needs: clang, lld, llvm (objcopy, nm, readelf; and lld-link,
 llvm-dlltool, llvm-readobj for the Windows test kit that `test-host`
@@ -122,25 +134,29 @@ see [docs/modules/modules-packs.md](docs/modules/modules-packs.md). The K8
 exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md)
 and the user address space in [docs/modules/user-vm.md](docs/modules/user-vm.md).
 Windows, Mac and Linux support come as Hub packs (see the
-[roadmap](docs/roadmap.md)). The Windows track runs its first programs
-(W1): in a dev-key build, `hub install /share/packs/windows-support.c2pack`
+[roadmap](docs/roadmap.md)). Both foreign tracks run their first programs.
+**Windows (W1):** in a dev-key build, `hub install /share/packs/windows-support.c2pack`
 installs the signed Windows Support pack (the `nt` kernel module and our
 own ntdll), and our ARM64 console test programs then run from the shell,
 e.g. `/share/win/w1/w1-hello.exe` ([docs/modules/nt.md](docs/modules/nt.md)).
 They are built with clang and lld-link and no Microsoft files
 ([docs/modules/pe.md](docs/modules/pe.md)); programs that need kernel32
 or a C runtime come with W2-W3.
+**Mac (M1):** `hub install /share/packs/mac.c2pack` installs the Mac pack, and
+`/packs/mac/test/hello` is a static Mach-O program running through the Darwin
+personality ([docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)); ordinary Mac
+programs need dyld (M2 onward). Linux support comes later.
 
 ## Repository map
 - [brand/](brand/README.md): logo directions.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
 - [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
-- [packs/](packs/README.md): Hub support pack sources (Windows: the PE parser, the `nt` module and our ntdll).
+- [packs/](packs/README.md): Hub support pack sources (Mac: the `mac` pack, M1; Windows: the PE parser, the `nt` module and our ntdll, W0-W1).
 - [rootfs/](rootfs/README.md): extra files for the initial file system.
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
-- [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit).
-- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, panic QR tests).
+- [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit), `mac/` (Mac track tools).
+- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, panic QR tests, the Mac track).
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules
