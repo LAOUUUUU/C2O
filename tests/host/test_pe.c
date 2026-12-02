@@ -1377,6 +1377,16 @@ static void test_reloc_iter(void) {
     CHECK(pe_reloc_next(&it, &rva) == PE_END && pe_reloc_next(&it, &rva) == PE_END);
     CHECK(pe_reloc_begin(t, d->size - 4, &img, &it) == PE_ERELOC);   /* not the directory's size */
     /* A block size that isn't a multiple of 4, or runs past the table. */
+    {   /* a 10-byte block followed by a good one: only the size rule refuses it */
+        struct pe_image im2 = img;
+        uint8_t u[18];
+        put32(u, 0x2000); put32(u + 4, 10); put16(u + 8, 0xa000);
+        put32(u + 10, 0x2000); put32(u + 14, 8);
+        im2.dir[PE_DIR_BASERELOC].size = 18;
+        CHECK(pe_reloc_begin(u, 18, &im2, &it) == PE_ERELOC);
+        put32(u + 4, 12);                                           /* 12: fine, then 6 bytes left: short */
+        CHECK(pe_reloc_begin(u, 18, &im2, &it) == PE_ERELOC);
+    }
     put32(t + 4, 10);
     CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
     put32(t + 4, 6);
@@ -1402,7 +1412,8 @@ static void test_reloc_iter(void) {
      * one that holds the table but not all of SizeOfHeaders is refused. */
     len = build();
     struct pe_image hi;
-    CHECK(pe_parse_head(file, 0x100, len, &hi) == PE_ESHORT);
+    CHECK(pe_parse_head(file, 0x100, len, &hi) == PE_ESHORT);         /* ends inside the optional header */
+    CHECK(pe_parse_head(file, SECT + 8, len, &hi) == PE_ESHORT);       /* ends inside the section table */
     CHECK(pe_parse_head(file, SECT + 40 * 3, len, &hi) == PE_EHEADER);
     CHECK(pe_parse_head(file, 0x400, len, &hi) == PE_OK);
     /* pe_movable: stripped never; relocations, or DYNAMIC_BASE with none. */
