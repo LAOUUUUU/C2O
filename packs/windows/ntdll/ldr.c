@@ -635,9 +635,10 @@ static void detach(struct ldr_mod *m, void *reserved) {
 
 static void unmap(struct ldr_mod *m) {
     free_tls(m);
-    /* If the kernel can't take the image away, keep its record (listed,
-     * detached, no references) rather than forget memory that is mapped. */
-    if (!m->is_exe && m != ntdll_mod && NtUnmapViewOfSection(SELF, m->e.dll_base)) return;
+    /* The record goes whatever the kernel says: a record left behind would
+     * be found by name with its dependencies released and its operation
+     * gone. If the unmap ever failed, the cost is address space only. */
+    if (!m->is_exe && m != ntdll_mod) NtUnmapViewOfSection(SELF, m->e.dll_base);
     free_record(m);
 }
 
