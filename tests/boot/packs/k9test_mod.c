@@ -32,7 +32,7 @@ struct k9rec {
 static int fault(struct process *p, struct trap_frame *f, const struct pers_fault *in) {
     (void)p;
     if (in->kind == PERS_EXC_GUARD) {
-        guard_hits++;
+        __atomic_fetch_add(&guard_hits, 1, __ATOMIC_RELAXED);
         return 0;                                   /* native rule: the access goes ahead */
     }
     if (in->kind == PERS_EXC_ILLEGAL) return -1;    /* refuse: the kernel kills */

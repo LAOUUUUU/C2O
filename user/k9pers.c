@@ -66,6 +66,19 @@ static int thread_fn(void *arg) {
     return 0;
 }
 
+static volatile long flag;
+static int flagger(void *arg) {
+    (void)arg;
+    sys_sleep_ms(20);
+    __atomic_store_n(&flag, 1, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static void ill_handler(long sig, struct c2o_ucontext *uc, long code) {
+    (void)sig; (void)uc; (void)code;
+    sys_exit(70);
+}
+
 static int spin_fn(void *arg) {
     (void)arg;
     for (;;) {}
@@ -74,9 +87,22 @@ static int spin_fn(void *arg) {
 int main(int argc, char **argv) {
     const char *m = argc > 1 ? argv[1] : "";
     k9call(201, (long)(uintptr_t)handler, 0);
-    if (is(m, "brk")) return k9_brk() == 0x99 && seen == 1 ? 0 : 2;
+    if (is(m, "brk")) {
+        /* After the round trip interrupts must be on at EL0: on 1 CPU only
+         * the timer lets the flagger run while we spin. */
+        long sr = sys_mmap(0, 65536, RW, C2O_MAP_ANON, -1, 0);
+        long t = thread_start(flagger, 0, (void *)sr, 65536, 0, 0, 0);
+        if (k9_brk() != 0x99 || seen != 1) return 2;
+        while (!__atomic_load_n(&flag, __ATOMIC_ACQUIRE)) {}
+        sys_thread_join(t, 0, 0);
+        return 0;
+    }
     if (is(m, "access")) return k9_load(8) == 0x77 && seen == 1 ? 0 : 3;
-    if (is(m, "illegal")) return (int)k9_udf();
+    if (is(m, "illegal")) {   /* the hook refuses before the native rule: this handler never runs */
+        struct c2o_sigaction a = { (uint64_t)(uintptr_t)ill_handler, 0, 0, (uint64_t)(uintptr_t)k9_restorer };
+        if (sys_sigaction(C2O_SIGILL, &a, 0)) return 4;
+        return (int)k9_udf();
+    }
     if (is(m, "badpc")) {
         k9call(205, 0, 0);
         return (int)k9_brk();

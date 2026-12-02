@@ -110,7 +110,8 @@ prompt. Non-zero exits and kills are reported.
   everything written.
 - K9: no user memory is touched while `vfs_lock` is held: `read`/`write`
   go through a kernel buffer ([threads.md](threads.md)); console reads are
-  interruptible (`C2O_EINTR`).
+  interruptible (`C2O_EINTR`). A read from the console or a pipe returns
+  at most 4 KiB (callers loop, as for any short read).
 
 ## Tests
 - Host: `test_kmalloc` (sizes 1 byte to the largest block, 200,000 random

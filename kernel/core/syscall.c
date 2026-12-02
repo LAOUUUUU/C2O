@@ -439,19 +439,26 @@ static long sys_pipe(struct process *p, struct trap_frame *f) {
     if (uaccess_check(&p->vm.pt, f->x[0], sizeof out, 1)) return C2O_EFAULT;
     int r = pipe_create(&rd, &wr);
     if (r) return r;
+    /* An extra reference each until the result is out: another thread may
+     * close the new fds meanwhile, and the files must not be freed (and
+     * their addresses reused) under us. */
+    vfs_dup(rd);
+    vfs_dup(wr);
     if ((r = fd_install2(&p->fds, rd, wr, fds))) {
         vfs_close(rd);
         vfs_close(wr);
-        return r;
+    } else {
+        out[0] = fds[0];
+        out[1] = fds[1];
+        if (copy_to_user(&p->vm.pt, f->x[0], out, sizeof out)) {
+            fd_close_file(&p->fds, fds[0], rd);   /* only if no other thread reused the numbers */
+            fd_close_file(&p->fds, fds[1], wr);
+            r = C2O_EFAULT;
+        }
     }
-    out[0] = fds[0];
-    out[1] = fds[1];
-    if (copy_to_user(&p->vm.pt, f->x[0], out, sizeof out)) {
-        fd_close_file(&p->fds, fds[0], rd);   /* only if no other thread reused the numbers */
-        fd_close_file(&p->fds, fds[1], wr);
-        return C2O_EFAULT;
-    }
-    return 0;
+    vfs_close(rd);
+    vfs_close(wr);
+    return r;
 }
 
 static long sys_dup2(struct process *p, struct trap_frame *f) { return fd_dup2(&p->fds, (long)f->x[0], (long)f->x[1]); }

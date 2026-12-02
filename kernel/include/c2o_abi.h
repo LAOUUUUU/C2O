@@ -296,7 +296,7 @@ struct c2o_dirent {
 #define C2O_ENOTEMPTY (-12)
 #define C2O_ENAMETOOLONG (-13)
 #define C2O_EMFILE  (-14) /* the process has C2O_FD_MAX files open */
-#define C2O_EBUSY   (-15) /* a mount point */
+#define C2O_EBUSY   (-15) /* a mount point; K9: sigaltstack while running on the alternate stack */
 #define C2O_E2BIG   (-16) /* arguments or program too big */
 #define C2O_ENOSPC  (-17) /* file too big, or no memory for its data */
 #define C2O_EROFS   (-18) /* the file system doesn't allow this */

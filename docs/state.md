@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx on claude/gui-gfx, merged with dev)
+**Updated:** 2026-12-01 (K9 on branch claude/quirky-perlman-479fa3, not merged; K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx on claude/gui-gfx, merged with dev)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -430,6 +430,41 @@
   scalar 8-bit decode/encode (next: NEON loads/stores, then threads).
   See docs/modules/gfx.md, decision 016.
 
+- **K9** (2026-12-01, on branch `claude/quirky-perlman-479fa3`, not
+  merged): threads in a process, futex waits, user exceptions, signals,
+  kill from outside, pipes. A user thread is a kernel thread plus a `struct
+  uthread` (FP/SIMD, TPIDR_EL0, TPIDRRO_EL0, mask, pending signals,
+  alternate stack, personality data); ids from the pid counter; 64 per
+  process; a `reaper` kernel thread joins dead threads before they are
+  counted out. Exit, exec and kills first make the caller the only thread
+  (`uthread_single`); exec builds first; the last thread's value ends the
+  process. The scheduler got interruptible and timed blocks
+  (`sched_block`, `thread_interrupt`, an `attn` flag checked on every way
+  back to EL0); `sleep_ms`, `wait`, joins, futex waits, console and pipe
+  I/O return `EINTR`. Futex waits on 64 eventcount buckets (sizes 1-8,
+  ns timeouts). Native signals 1-63 with handlers, masks, a program's
+  restorer, the alternate stack, `sigreturn`; faults raise SEGV/BUS/ILL/
+  TRAP/FPE when caught, else the K5 report; guard page hits told to
+  programs that catch SEGV. `pers_ops` version 2 (`fault`, `signal`; v1
+  still taken) and services (threads, futex, signals, `frame_restore`,
+  `frame_capture`); every frame back to EL0 keeps only NZCV and needs a
+  user pc. Pipes (two vnodes over a 64 KiB ring), `dup2`, `spawnx` fd maps,
+  locked fd tables with referenced `fd_get`, one `vm_lock` per process
+  around every VM change, fault and user copy (user I/O through a kernel
+  buffer). Calls 28-41, errors -22 to -27, `C2O_STATUS_SIGNAL(sig)`.
+  Host: `test_sigstate` (600,000 checks), `test_pipebuf` (1,000,000),
+  `test_vfs` (fd tables), `test_elf` (ops v1/v2); 30 host test programs
+  green. Boot: 12 new cases in `tests/boot/cases.d/k9.sh` (uthreads with
+  exit/exec/fault/kill and a 20-times exit race, futex, signals, pipes,
+  the `k9test` module for the v2 hooks, stress on 1/4/8 CPUs, k9-all on
+  1/8 CPUs, EL2, `-cpu max`); the full suite (113 cases before the hooks
+  case) green; HVF on the M3: 11 boots (k9-all at 4 CPUs x3, 8 CPUs/4 GiB,
+  1 CPU, EL2; k9-stress x5 at 8 CPUs) with PAN and PAuth (FPAC). Sonnet
+  (high) review: 1 critical (two last threads exiting at once left a
+  process with no threads) and 6 warnings fixed with regression tests;
+  kill permissions left for when users exist. Mutation checks: see below.
+  See docs/modules/threads.md, decision 018.
+
 ## In progress
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
@@ -462,12 +497,18 @@
   `test_qr` still runs the golden symbols); the website's `/panic` decoder
   page is not built yet (the website session builds it from
   docs/modules/panic.md).
-- K8 part b: one thread per process, so no lock per address space (K9);
-  file mappings are private copies (no shared mappings, no page cache);
-  guard hits aren't reported to programs until K9; the view window means a
-  big exec briefly holds the whole file in RAM.
-- K8 part a: placement is deterministic (no CSPRNG); one thread per
-  process, so `thread_start`/`thread_exit` run once; packs from before
+- K9: no permission checks on kill (no users); signals not queued, no
+  stop/continue, process groups or console Ctrl-C; interrupted calls
+  don't restart; no close-on-exec; futexes private to a process (shared
+  ones with K11a); user I/O copies through a kernel buffer; 64 KiB per
+  pipe; the kernel stack-slot tables grow with the most threads ever live.
+  The old K8 mutation harness (`k8_mutate.py`) has 3 anchors K9 removed
+  (`ops-version`, `vfs-io-no-prefault`, `ua-file-in-vfs`): they now report
+  BADMUT; `k9_mutate.py` covers those spots.
+- K8 part b: file mappings are private copies (no shared mappings, no page
+  cache); the view window means a big exec briefly holds the whole file in
+  RAM. (K9 added the address-space lock and guard-hit reports.)
+- K8 part a: placement is deterministic (no CSPRNG); packs from before
   API 2 must be rebuilt.
 - G6: no dashes, hairlines or mipmapped downscaling; bilinear sampling and
   the non-src-over blend modes are scalar (no NEON); one thread; coverage is
@@ -511,8 +552,10 @@
   typing are reaped at the next command); exec reads the whole program into
   one heap block (4 MiB max); the initfs archive stays in the kernel image;
   one global VFS lock; a failed copy after a console line is taken would
-  lose it (safe while processes have one thread).
-- K5: one thread per process; no fork/signals/kill-from-outside. (PAN is
+  lose it (safe while processes have one thread). (K9 adds `dup2`, pipes,
+  signals and interruptible console reads; a console read now asks only
+  for what the user buffer can take.)
+- K5: no fork (K9 adds threads, signals and kill from outside). (PAN is
   on since the hardening work; the registries got their lock in K7.) An ELF
   without a C2O note is refused.
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.

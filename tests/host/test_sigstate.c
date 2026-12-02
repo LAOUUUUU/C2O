@@ -130,6 +130,9 @@ static void test_frame_place(void) {
     CHECK(sig_frame_addr(8, 0, 0, 0, sz) == 0);
     CHECK(sig_frame_addr(USER_TOP + 0x10000, 0, 0, 0, sz) == 0);          /* sp in the kernel half */
     CHECK(sig_frame_addr(base + 0x100, base, size, 1, sz) == 0);         /* the alt stack is full */
+    /* an unaligned alternate stack: aligning down must not leave it */
+    CHECK(sig_frame_addr(0x7ffff000, 0x50000008, sz + 4, 1, sz) == 0);
+    CHECK(sig_frame_addr(0x7ffff000, 0x50000008, sz + 8, 1, sz) == 0x50000010);
 }
 
 static void test_uc_roundtrip(void) {

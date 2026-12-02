@@ -234,7 +234,9 @@ static int deliver(struct trap_frame *f, int sig, const struct c2o_siginfo *info
     if (sig_frame_sanitize(f)) return -1;
     uint64_t lf;
     lock(&lf);
+    uint64_t before = ut->sigmask;
     ut->sigmask = sig_handler_mask(ut->sigmask, sig, act);
+    if (ut->sigmask & ~before) signal_rehome_locked(p);   /* what it blocks now, another thread takes */
     unlock(lf);
     return 0;
 }
@@ -245,8 +247,10 @@ int signal_frame_restore(struct trap_frame *f, const struct c2o_ucontext *uc) {
     fp_from_uc(ut, uc);
     uint64_t lf;
     lock(&lf);
+    uint64_t before = ut->sigmask;
     ut->sigmask = uc->sigmask & SIG_BLOCKABLE;
     int more = deliverable(ut->p, ut);
+    if (ut->sigmask & ~before) signal_rehome_locked(ut->p);
     unlock(lf);
     ut->exec_done = 1;                       /* the frame is the program's now: no result over x0 */
     if (more) thread_current()->attn = 1;

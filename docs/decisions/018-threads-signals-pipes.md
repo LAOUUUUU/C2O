@@ -84,6 +84,12 @@ Module page: [docs/modules/threads.md](../modules/threads.md). Builds on
 - Inheriting every descriptor by default: a pipe's write end left open in
   a child stops the reader ever seeing the end.
 
+## Not yet
+- **No permission checks on kill**: any process may end any other, as
+  any could already (there are no users). The checks come with credentials
+  (the system-services plan's U milestones); restricting kills to
+  descendants now would break the planned `kill` command.
+
 ## Consequences
 - `struct process` lost its per-thread fields (`fp`, `tpidr`, `tpidrro`,
   `exec_done`, `building`, `in_vfs_io`); `thread_create_proc` takes the

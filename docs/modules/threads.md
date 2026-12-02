@@ -63,7 +63,10 @@ open (nothing starts). Without it, fd 0-2 as before. `execx` refuses it.
   (personalities set theirs), and the personality's `thread_start` hook.
 - FP/SIMD, TPIDR_EL0 and TPIDRRO_EL0 are saved and loaded per thread at
   every switch.
-- **Ending:** `thread_exit`, a terminate, or being told to end. A dead
+- **Ending:** `thread_exit`, a terminate, or being told to end. A thread
+  that ends decides "am I the last live one?" and marks itself as ending
+  under one lock, so of two threads ending at once exactly one is last; the
+  last ends the process with its value (or a pending kill's status). A dead
   thread's record keeps its value for a joiner; the `reaper` kernel thread
   joins its kernel thread (so it is off every CPU) and counts it out of
   `p->nthreads`; the record goes when it is reaped and joined or detached.
@@ -138,7 +141,11 @@ Private to a process.
   fail with `EPIPE` and send PIPE to the writing thread. Writes of up to
   4,096 bytes wait for room for all of it and are never split.
 - Descriptor tables have a lock; `fd_get` returns a reference the caller
-  gives back, so another thread can close the fd meanwhile.
+  gives back, so another thread can close the fd meanwhile. `pipe()` that
+  can't write its result closes only the two files it made
+  (`fd_close_file`), not numbers another thread reused.
+- A signal sent to the process goes to a thread that doesn't block it;
+  when that thread blocks it or ends first, it is handed to another.
 
 ## The address space with threads
 `p->vm_lock` (a kmutex) is held around every region change, every EL0
@@ -146,8 +153,12 @@ fault and every copy to or from user memory (taken by `uaccess_enter`
 when the tables are the calling process's own). Its order is vm_lock →
 vfs_lock (a file page's fault reads the file), so user memory is never
 touched under the VFS lock: `read`/`write` go through a kernel buffer of
-up to 64 KiB. A read asks for no more bytes than are writable at `buf`, so
-nothing is taken that can't be handed over; a write needs every byte.
+up to 64 KiB (4 KiB for devices and pipes, which may block: a read
+returns at most 4 KiB, a write goes out in 4 KiB pieces, so a 4 KiB pipe
+write stays whole). A read asks for no more bytes than are writable at
+`buf`, so nothing is taken that can't be handed over; a write needs every
+byte. If another thread unmaps the buffer while a read blocks, the bytes
+read are lost and the call fails with `EFAULT` (a race in the program).
 
 ## Services (table version 1, grown; check `size`)
 `thread_create(req, data)`, `thread_exit`, `thread_id`, `thread_data`,
@@ -202,4 +213,9 @@ record). `proc_set_tpidrro` now sets the calling thread's value.
 - No close-on-exec flag: exec keeps every descriptor; children get fd 0-2
   or exactly the map.
 - User I/O goes through a kernel buffer (one extra copy of up to 64 KiB).
-- No permission checks on kill (no users yet).
+- No permission checks on `kill`, `tkill` and the terminate services: any
+  process may end any other (no users yet; the checks come with the
+  system-services plan's credentials, U milestones).
+- Pipes hold 64 KiB each, so 32 descriptors can pin 1 MiB per process.
+- Wait queues are FIFO lists without a tail pointer: joining one walks it
+  (fine at today's queue lengths).
