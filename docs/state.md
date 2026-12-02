@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx on claude/gui-gfx, merged with dev; G1-G3 done on branch claude/gui-drivers, dev merged in)
+**Updated:** 2026-12-01 (K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx merged into dev 9a14684; G1-G3 done on branch claude/gui-drivers, dev merged in; G10 glass host part on claude/gui-material-g10, dev merged in, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -410,7 +410,7 @@
   cases under HVF too. Mutation checks: 69, 68 caught, 1 equivalent (a fat slice placed on
   its own table can only fail the header check first). See
   docs/modules/mac-darwin.md, decision 012.
-- **G6** (2026-12-01, branch `claude/gui-gfx`, not merged): the first
+- **G6** (2026-12-01, merged into dev 9a14684): the first
   desktop milestone ([plan](../research/desktop/RESEARCH.md)). c2o-gfx,
   `user/lib/gfx/`: a freestanding, deterministic C library for 2D drawing
   (only `memset`/`memcpy` from outside, caller's allocator). Paths (lines,
@@ -431,6 +431,24 @@
   buffer is 7.4 ms, over the plan's 2 ms compose budget, because of the
   scalar 8-bit decode/encode (next: NEON loads/stores, then threads).
   See docs/modules/gfx.md, decision 016.
+- **G10 host part** (2026-12-01, branch `claude/gui-material-g10`, not
+  merged): Twinlight's glass material in c2o-gfx (`gfx_glass.{h,c}`): a
+  blur pyramid aligned to 32 device px, lift, a contrast floor per
+  1/4-resolution texel (every used token at 4.5:1, body text on thin
+  glass 7:1, against adversarial backdrops), the foreground chosen per
+  region with 250 ms hysteresis and painted by the server from A8 masks,
+  the edge lens with dispersion, the rim, a reach/backdrop rect so
+  damage-only redraws equal full ones, and a blur cache that is never
+  stale. `test_gfx_glass`: about 500 checks under ASan/UBSan (the floor
+  over 13 backdrops x variants x levels x themes, hysteresis, reach on
+  random screens at scales 1-16, cache, errors, every allocation refused,
+  two goldens, a 300-region fuzz). Sonnet (high) review: undefined maths
+  on bad settings, three stale-cache paths, unchecked tokens and smaller
+  items fixed, each with a test that failed first. Mutation checks: 43
+  glass mutants, 41 caught, 2 equivalent (inside the reach's room). The
+  reach is about 1.5 times the measured support. Speed (M3, one core,
+  load 5.9): a 300x900 lensed sidebar 7.2 ms, five times the plan's
+  budget. See docs/modules/glass.md, decision 021.
 - **G1-G3** (2026-12-01, branch `claude/gui-drivers`, not merged): the
   first pixels and keys of the desktop plan. G1: QEMU fw_cfg over MMIO with
   DMA, ramfb, a physically contiguous frame carved from runs of 4 MiB buddy
@@ -526,6 +544,16 @@
 - K8 part a: placement is deterministic (no CSPRNG); one thread per
   process, so `thread_start`/`thread_exit` run once; packs from before
   API 2 must be rebuilt.
+- G10 host part: the per-pixel composite is double precision and scalar
+  (about five times the plan's glass budget for a sidebar); the floor is
+  recomputed for the whole region every frame (no per-tile reuse); the
+  reach is a safe bound about 1.5 times the measured support (so a
+  larger backdrop than needed is recomposed, and a mutation shaving a reach
+  term can't be caught); the
+  blur is sized in device pixels (half as wide in logical pixels at scale
+  2); no drop shadow, no pointer-following rim; starting values not yet
+  tuned by eye on a real screen; not linked into any program until the
+  window server (G9).
 - G6: no dashes, hairlines or mipmapped downscaling; bilinear sampling and
   the non-src-over blend modes are scalar (no NEON); one thread; coverage is
   exact only for outlines that don't overlap themselves inside one pixel;
