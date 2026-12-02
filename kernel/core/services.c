@@ -45,6 +45,23 @@ static int s_spawn(const struct spawn_req *req) {
     return process_spawnx(req, process_current());
 }
 
+static long s_vm_map(uint64_t addr, uint64_t len, unsigned prot, unsigned flags, long fd, uint64_t off) {
+    struct process *p = process_current();
+    return p ? vm_mmap(p, addr, len, prot, flags, fd, off) : C2O_EINVAL;
+}
+static int s_vm_unmap(uint64_t addr, uint64_t len) {
+    struct process *p = process_current();
+    return p ? vm_munmap(p, addr, len) : C2O_EINVAL;
+}
+static int s_vm_protect(uint64_t addr, uint64_t len, unsigned prot) {
+    struct process *p = process_current();
+    return p ? vm_mprotect(p, addr, len, prot) : C2O_EINVAL;
+}
+static int s_vm_query(uint64_t va, struct c2o_vminfo *info) {
+    struct process *p = process_current();
+    return p && info ? vm_query(p, va, info) : C2O_EINVAL;
+}
+
 static const struct c2o_services table = {
     .version = C2O_SERVICES_VERSION,
     .size = sizeof(struct c2o_services),
@@ -75,6 +92,10 @@ static const struct c2o_services table = {
     .copy_to_user = s_copy_to_user,
     .thread_yield = thread_yield,
     .cpu_id = cpu_id,
+    .vm_map = s_vm_map,
+    .vm_unmap = s_vm_unmap,
+    .vm_protect = s_vm_protect,
+    .vm_query = s_vm_query,
 };
 
 const struct c2o_services *c2o_services(uint32_t version) {

@@ -33,8 +33,8 @@ files are then "not a program C2O can run" again.
    them as one page). Movable, in 64 KiB steps, only if it has base
    relocations to apply (not `IMAGE_FILE_RELOCS_STRIPPED`, a non-empty
    relocation directory); otherwise it runs at its own base or not at all.
-   Stack size from `SizeOfStackReserve`, capped at 1 MiB, all of it
-   committed (K8 part a has no demand paging). The module is built with the
+   Stack size from `SizeOfStackReserve`, capped at 1 MiB (set before K8 part
+   b's demand paging landed; W2 can raise it). The module is built with the
    kernel's flags (`MODFLAGS`), so with `-mbranch-protection=pac-ret` like
    the kernel. A DLL with no entry point
    (ntdll) gets its first code section as a nominal entry for the kernel's
@@ -164,4 +164,5 @@ gate check.
   shell sees the low byte); k8's tests cover `proc_wait`.
 - Images linked above `USER_IMAGE_TOP` are refused (the kernel slides
   only upward).
-- Stack at most 1 MiB, all committed (until K8 part b).
+- Stack at most 1 MiB (W2 can raise it now that K8 part b pages stacks in
+  on demand).

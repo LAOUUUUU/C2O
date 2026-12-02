@@ -18,7 +18,7 @@
 
 #define NTDLL_PATH "/packs/windows-support/lib/ntdll.dll"
 #define NTDLL_HINT 0x180000000ull      /* ntdll's own base: used when it's free */
-#define STACK_MAX  0x100000ull         /* 1 MiB, all committed until demand-zero (K8 part b) */
+#define STACK_MAX  0x100000ull         /* 1 MiB (W2 can raise it: K8 part b pages stacks in on demand) */
 
 static const struct c2o_services *S;
 

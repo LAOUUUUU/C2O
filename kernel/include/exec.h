@@ -27,7 +27,6 @@ struct personality;
 
 /* Limits of spawnx/execx (c2o_abi.h has the user-visible ones). */
 #define EXEC_STACK_DEFAULT 0x10000ull   /* native: 64 KiB (more if the arguments need it) */
-#define EXEC_COMMIT_DEFAULT_MAX 0x100000ull   /* committed by default when an image asks for a big stack */
 
 struct exec_ctx {
     uint32_t version;            /* EXEC_CTX_VERSION */

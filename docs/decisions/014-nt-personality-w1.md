@@ -42,8 +42,8 @@
   so that Microsoft's "Parsing C command-line arguments" rules give back the
   same arguments.
 - **First registers:** x0 = PEB, sp = the top of a stack sized from the
-  image's `SizeOfStackReserve` (capped at 1 MiB and committed until part b's
-  demand paging), x18 = TEB in `thread_start` (every first entry to EL0).
+  image's `SizeOfStackReserve` (capped at 1 MiB, as written before K8 part b's
+  demand paging; W2 can raise it), x18 = TEB in `thread_start` (every first entry to EL0).
   TPIDRRO_EL0 holds the CPU number (`PERS_TPIDRRO_CPU`), as on Windows.
 - **Console handles stand for descriptors 0-2** (0x10, 0x14, 0x18 in the
   process parameters). `NtWriteFile` runs the native write on a scratch
