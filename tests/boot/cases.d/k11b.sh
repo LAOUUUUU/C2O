@@ -35,6 +35,7 @@ run_case k11b-channels-${n}cpu "virt,gic-version=3" $n \
   "c2o: user: chantest: messages, refusals, limits, close ok" \
   "c2o: user: chantest: descriptors ok" \
   "c2o: user: chantest: no cycles ok" \
+  "c2o: user: chantest: quotas ok" \
   "c2o: user: chantest: processes, credentials, shared memory, 2000 echoes ok" \
   "c2o: user: chantest: stress ok" \
   "c2o: test: /bin/chantest: all pages back" \
@@ -54,3 +55,14 @@ run_case k11b-wait-${n}cpu "virt,gic-version=3" $n \
   "c2o: powering off"
 done
 APPEND=""
+# wait_many on real devices: the console (typed on the serial line) and a
+# virtio keyboard a program owns (QMP key events). g5.sh's harness.
+for n in 1 4; do
+g5_case k11b-devices-${n}cpu "$G5V3" $n --device virtio-gpu-device --device "$G5KBD" --script "$G5DIR/interactive.script" \
+  --at "C2O shell.|1|type|waittest devices\r" \
+  --at "waittest: type a line|1|type|hi\r" \
+  --at "waittest: press a key|1|keys|esc" \
+  --at "console and input items ok|1|type|exit\r" \
+  --expect "c2o: user: waittest: console and input items ok" \
+  --expect "all pages back"
+done

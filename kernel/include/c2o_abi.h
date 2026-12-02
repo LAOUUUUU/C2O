@@ -350,7 +350,9 @@ struct c2o_wait {
  * carries channel ends and the other end is itself in a message nobody has
  * received; C2O_EBUSY: it carries an end with channel ends in its own
  * queue; C2O_EINVAL: it carries one of this channel's own ends; C2O_EPIPE:
- * the other end is closed. Read takes a whole message or leaves it:
+ * the other end is closed; C2O_ENOMEM: too much is queued in the machine
+ * (or charged to the process that made the channel): wait_many doesn't
+ * report that. Read takes a whole message or leaves it:
  * C2O_EMSGSIZE (len and nfds then say what it needs), C2O_EMFILE,
  * C2O_EAGAIN (none yet), C2O_EPIPE (none, and the other end is closed). It
  * doesn't block: wait_many does (READ, WRITE, HUP). */
@@ -359,6 +361,7 @@ struct c2o_wait {
 #define C2O_CHAN_FDS    16
 #define C2O_CHAN_QUEUE_MSGS  256          /* waiting at one end */
 #define C2O_CHAN_QUEUE_BYTES (1u << 20)
+#define C2O_CHAN_PROC   256               /* live channels one process made, wherever their ends are */
 #define C2O_CHAN_ALL    4096              /* channels in the machine */
 #define C2O_CHAN_MOVE   1                 /* write flags */
 #ifndef __ASSEMBLER__

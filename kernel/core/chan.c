@@ -30,6 +30,14 @@
 
 #define container_of(p, type, member) ((type *)((char *)(p) - __builtin_offsetof(type, member)))
 
+/* What one process made: charged to it, wherever the ends go. */
+struct acct {
+    struct acct *next;
+    int pid;
+    uint32_t chans;
+    uint64_t bytes;
+};
+
 struct chan;
 struct end {
     struct vnode v;
@@ -40,6 +48,7 @@ struct end {
 };
 struct chan {
     struct end e[2];
+    struct acct *acct;
     int ends;                    /* not yet released (atomic) */
     uint64_t id;
 };
@@ -47,7 +56,15 @@ struct chan {
 static struct spinlock lock = SPINLOCK_INIT("channels", LOCK_RANK_CHAN);
 static struct chan_msg *dead;    /* under lock */
 static uint64_t nchan, queued;   /* under lock; queued: bytes, message headers included */
-#define COST(len) (sizeof(struct chan_msg) + (len))
+static struct acct *accts;       /* under lock */
+
+/* The memory a message takes: big blocks are powers of two. */
+static uint64_t cost(uint64_t len) {
+    uint64_t n = sizeof(struct chan_msg) + len, block = 4096;
+    if (n <= 1024) return n;
+    while (block < n + 64) block <<= 1;
+    return block;
+}
 static uint64_t next_id = 1;
 
 static const struct vnode_ops chan_ops;
@@ -96,7 +113,8 @@ static void landed_locked(struct chan_msg *m) {
 static struct chan_msg *pop_locked(struct end *e) {
     struct chan_msg *m = chanq_pop(&e->q);
     if (m) {
-        queued -= COST(m->len);
+        queued -= cost(m->len);
+        e->c->acct->bytes -= cost(m->len);
         landed_locked(m);
     }
     return m;
@@ -118,9 +136,17 @@ static void chan_close(struct vnode *v) {
 
 static void chan_drop(struct chan *c) {
     if (__atomic_sub_fetch(&c->ends, 1, __ATOMIC_ACQ_REL)) return;
+    struct acct *gone = 0;
     uint64_t f = spin_lock_irqsave(&lock);
     nchan--;
+    if (!--c->acct->chans) {
+        struct acct **pp = &accts;
+        while (*pp != c->acct) pp = &(*pp)->next;
+        *pp = c->acct->next;
+        gone = c->acct;
+    }
     spin_unlock_irqrestore(&lock, f);
+    kfree(gone);
     kfree(c);
 }
 
@@ -153,8 +179,14 @@ long chan_create(struct process *p, uint64_t at) {
     int fds[2];
     if (uaccess_check(&p->vm.pt, at, sizeof out, 1)) return C2O_EFAULT;
     struct chan *c = kmalloc(sizeof *c);
-    if (!c) return C2O_ENOMEM;
+    struct acct *a0 = kmalloc(sizeof *a0), *ac;
+    if (!c || !a0) {
+        kfree(c);
+        kfree(a0);
+        return C2O_ENOMEM;
+    }
     memset(c, 0, sizeof *c);
+    *a0 = (struct acct){ .pid = p->pid };
     chanq_init(&c->e[0].q, &c->e[1].q);
     for (int i = 0; i < 2; i++) {
         c->e[i].v = (struct vnode){ &chan_ops, 1, C2O_T_CHANNEL };
@@ -163,12 +195,22 @@ long chan_create(struct process *p, uint64_t at) {
     }
     c->ends = 2;
     uint64_t f = spin_lock_irqsave(&lock);
-    int ok = nchan < C2O_CHAN_ALL;
+    for (ac = accts; ac && ac->pid != p->pid; ac = ac->next) {}
+    int ok = nchan < C2O_CHAN_ALL && (!ac || ac->chans < C2O_CHAN_PROC);
     if (ok) {
+        if (!ac) {
+            ac = a0;
+            a0 = 0;
+            ac->next = accts;
+            accts = ac;
+        }
+        ac->chans++;
+        c->acct = ac;
         nchan++;
         c->id = next_id++;
     }
     spin_unlock_irqrestore(&lock, f);
+    kfree(a0);
     if (!ok) {
         kfree(c);
         return C2O_EAGAIN;
@@ -248,9 +290,12 @@ long chan_write(struct process *p, long fd, uint64_t at, uint64_t flags) {
         for (uint32_t i = 0; i < n; i++) keep[i] = move ? vfs_dup(m->file[i]) : 0;
         struct end *to = end_of(e->q.peer);
         uint64_t f = spin_lock_irqsave(&lock);
-        r = queued + COST(len) > cap ? C2O_EAGAIN : chanq_push(&to->q, m);
+        struct acct *ac = e->c->acct;
+        if (queued + cost(len) > cap || ac->bytes + cost(len) > cap / 4) r = to->q.closed ? C2O_EPIPE : C2O_ENOMEM;
+        else r = chanq_push(&to->q, m);
         if (!r) {
-            queued += COST(len);
+            queued += cost(len);
+            ac->bytes += cost(len);
             waitq_wake_all(&to->wq);
         }
         spin_unlock_irqrestore(&lock, f);

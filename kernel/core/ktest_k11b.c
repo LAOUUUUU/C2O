@@ -125,7 +125,64 @@ static void latency(const char *what, int urgent) {
             (unsigned long)late[190], (unsigned long)late[199]);
 }
 
+/* Two urgent threads woken at once by a thread on CPU 0, with one CPU idle
+ * and a hog on every other: both must run soon, not at the next tick. */
+static struct waitq pair_q = WAITQ_INIT;
+static volatile uint64_t pair_t0;
+static volatile int pair_ready, pair_done;
+static uint64_t pair_late[2][100];
+
+static int pair_waiter(void *arg) {
+    int me = (int)(uintptr_t)arg;
+    thread_set_class(THREAD_URGENT);
+    for (int i = 0; i < 100; i++) {
+        uint32_t seq = waitq_seq(&pair_q);
+        __atomic_add_fetch(&pair_ready, 1, __ATOMIC_SEQ_CST);
+        waitq_wait(&pair_q, seq);
+        pair_late[me][i] = (counter_now() - pair_t0) * 1000000 / counter_freq();
+        __atomic_add_fetch(&pair_done, 1, __ATOMIC_SEQ_CST);
+        for (uint64_t e = counter_now() + counter_freq() / 200; counter_now() < e;) {}   /* keep the CPU 5 ms */
+    }
+    return 0;
+}
+
+static int pair_waker(void *arg) {
+    (void)arg;
+    for (int i = 0; i < 100; i++) {
+        while (__atomic_load_n(&pair_ready, __ATOMIC_SEQ_CST) != 2 * (i + 1)) {}
+        uint64_t f = counter_now() + counter_freq() / 50;   /* they are asleep, and have their share again */
+        while (counter_now() < f) {}
+        pair_t0 = counter_now();
+        waitq_wake_all(&pair_q);
+        while (__atomic_load_n(&pair_done, __ATOMIC_SEQ_CST) != 2 * (i + 1)) {}
+    }
+    return 0;
+}
+
+static void test_pair(void) {
+    unsigned n = cpus_online();
+    if (n < 4) return;
+    struct thread *h[MAX_CPUS], *a, *b, *w;
+    stop_hogs = 0;
+    for (unsigned i = 1; i + 1 < n; i++)
+        if (!(h[i] = thread_create("hog", hog, 0, (int)i))) panic("urgent: can't create");
+    a = thread_create("pair0", pair_waiter, (void *)0, THREAD_ANY_CPU);
+    b = thread_create("pair1", pair_waiter, (void *)1, THREAD_ANY_CPU);
+    w = thread_create("waker", pair_waker, 0, 0);
+    if (!a || !b || !w) panic("urgent: can't create");
+    thread_join(w, 0);
+    thread_join(a, 0);
+    thread_join(b, 0);
+    stop_hogs = 1;
+    for (unsigned i = 1; i + 1 < n; i++) thread_join(h[i], 0);
+    int slow = 0;
+    for (int i = 0; i < 100; i++) slow += pair_late[0][i] > 2500 || pair_late[1][i] > 2500;
+    kprintf("c2o: test: two urgent threads woken at once: %d of 100 rounds slow\n", slow);
+    if (slow > 20) panic("urgent: the second of two waited for a tick");
+}
+
 static void test_urgent(void) {
+    test_pair();
     latency("normal thread", 0);
     latency("urgent thread", 1);
     if (late[100] > 2000) panic("urgent: woke late");
@@ -186,6 +243,7 @@ void ktest_k11b(const char *name) {
         warm_stack_tables();
         run("/bin/timertest");
         run("/bin/timertest");
+        test_deadlines();   /* whatever it set, sleeps are still exact */
     }
     if (!strcmp(name, "channels")) {
         uint64_t chans, bytes;

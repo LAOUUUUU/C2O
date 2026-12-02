@@ -52,25 +52,46 @@ static uint64_t window(void) { return counter_freq() / 1000 * URGENT_WINDOW_MS; 
 
 static int can_run(const struct thread *t, unsigned cpu) { return t->rq.pin < 0 || (unsigned)t->rq.pin == cpu; }
 
-/* An urgent thread is ready and no CPU is idle: make one that runs a
- * normal thread look again, best one with urgent time left. Lock held. */
-static void preempt_for(struct thread *t) {
-    unsigned self = this_cpu()->id;
+/* Urgent time c has left, counting the thread it runs. Lock held. */
+static uint64_t left_now(const struct cpu *c, uint64_t now, uint64_t w) {
+    struct urgent_budget b = c->ub;
+    if (c->urgent_since && c->urgent_since < now) ub_charge(&b, w, c->urgent_since, now);
+    return ub_left(&b, w, now);
+}
+
+static void make_look(struct cpu *c) {
+    c->need_resched = 1;
+    irq_send_ipi(c->id, SGI_WAKE);                     /* also to this CPU: taken once interrupts are on */
+}
+
+/* t is in its queue and no CPU was told. Urgent: make a CPU that runs a
+ * normal thread look again, best one with urgent time left. Normal: make
+ * one look whose urgent thread has had its share (or isn't being timed,
+ * as nobody was waiting). Lock held. */
+static void preempt_for(const struct thread *t) {
+    unsigned self = this_cpu()->id, idle = 0;
     uint64_t now = counter_now(), w = window();
     struct cpu *best = 0;
+    uint64_t best_left = 0;
     for (unsigned i = 0; i < MAX_CPUS; i++) {
         struct cpu *c = cpu_by_id(i);
-        if (!c->online || !c->current || !can_run(t, i) || c->current->cls == THREAD_URGENT) continue;
-        if (c->current == c->idle) {                   /* it is about to look (this CPU, or one already kicked) */
+        if (!c->online || !c->current || !can_run(t, i)) continue;
+        if (c->current == c->idle) {                   /* about to look: this CPU, or one already told */
             if (i == self) c->need_resched = 1;
-            return;
+            idle++;
+            continue;
         }
-        int left = ub_left(&c->ub, w, now) != 0;
-        if (!best || (left && !ub_left(&best->ub, w, now)) || (left && i == self)) best = c;
+        uint64_t left = left_now(c, now, w);
+        if (t->cls == THREAD_NORMAL) {
+            if (c->current->cls == THREAD_URGENT && (!left || !c->budget_at)) best = c;
+        } else if (c->current->cls == THREAD_NORMAL && (!best || (left && (!best_left || i == self)))) {
+            best = c;
+            best_left = left;
+        }
     }
-    if (!best) return;                                 /* urgent threads everywhere: its turn comes */
-    best->need_resched = 1;
-    irq_send_ipi(best->id, SGI_WAKE);                  /* also to this CPU: taken once interrupts are on */
+    /* Each idle CPU takes one; there may be more of them than that. */
+    if (t->cls == THREAD_URGENT ? idle >= rq[THREAD_URGENT].count : idle != 0) return;
+    if (best) make_look(best);                         /* none: its turn comes */
 }
 
 /* Tell an idle CPU there's work: 1 if one was told. Lock held. */
@@ -97,10 +118,16 @@ static void arm_head(void) {
     if (wakearm_want(&warm, sleepq_next_deadline(&sq), (int)c->id, &c->wake_at)) timer_program();
 }
 
+static int urgent_running(void) {
+    for (unsigned i = 0; i < MAX_CPUS; i++)
+        if (cpu_by_id(i)->urgent_since) return 1;
+    return 0;
+}
+
 static void make_ready(struct thread *t) {
     t->state = T_READY;
     runq_push(&rq[t->cls], &t->rq);
-    if (!kick(t) && t->cls == THREAD_URGENT) preempt_for(t);
+    if (!kick(t) && (t->cls == THREAD_URGENT || rq[THREAD_URGENT].count || urgent_running())) preempt_for(t);
 }
 
 /* Count the urgent thread running here up to now. Lock held. */
@@ -247,7 +274,7 @@ int thread_set_class(int cls) {
     charge(this_cpu(), counter_now());
     t->cls = (uint8_t)(cls == THREAD_URGENT);
     this_cpu()->urgent_since = t->cls == THREAD_URGENT ? counter_now() : 0;
-    this_cpu()->need_resched = 1;                       /* the timer and the queues look again at the next interrupt */
+    make_look(this_cpu());                              /* the timer and the queues */
     spin_unlock_irqrestore(&sched_lock, f);
     return old;
 }

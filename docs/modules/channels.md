@@ -17,9 +17,12 @@ Waiting for messages: [waiting.md](waiting.md).
 
 ## Rules
 - Two ends, messages both ways, whole and in order, up to 64 KiB and 16
-  descriptors. 256 messages and 1 MiB of data wait at one end; 4,096
-  channels and an eighth of RAM in queued messages (headers included) in
-  the machine. Full is `C2O_EAGAIN`.
+  descriptors. 256 messages and 1 MiB of data wait at one end (full is
+  `C2O_EAGAIN`).
+- **Quotas:** 4,096 channels in the machine and 256 per process that made
+  them (`C2O_EAGAIN`), wherever their ends are; an eighth of RAM in queued
+  messages, and a quarter of that per maker (`C2O_ENOMEM`, which
+  `wait_many` doesn't report). A message counts as the memory block it takes.
 - **Write** copies the bytes and takes references to the files before it
   queues; `C2O_CHAN_MOVE` closes the sender's fds once queued. On an error
   nothing changed.

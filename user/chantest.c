@@ -162,6 +162,53 @@ static void rules(void) {
     OK("no cycles ok");
 }
 
+/* Quotas: what a process makes is charged to it even when nothing holds an
+ * fd on it any more (the ends sit in a queue). */
+static void quotas(void) {
+    int32_t s[2], x[2];
+    long r = 0;
+    int n = 1;                                            /* s itself */
+    chan(s);
+    while (n < 4 * C2O_CHAN_PROC && !(r = sys_channel_create(x))) {
+        n++;
+        if ((r = send(s[0], "", 0, x, 2, C2O_CHAN_MOVE))) fail(N, "stash a channel", r);
+    }
+    if (r != C2O_EAGAIN || n != C2O_CHAN_PROC) fail(N, "channels per process", n);
+    int32_t in[2];
+    char b[4];
+    if ((r = recv(s[1], b, 4, in, 2)) || got_fds != 2) fail(N, "take one back", r);
+    sys_close(in[0]);
+    sys_close(in[1]);
+    if ((r = sys_channel_create(x))) fail(N, "room for one again", r);
+    sys_close(x[0]);
+    sys_close(x[1]);
+    sys_close(s[0]);
+    sys_close(s[1]);                                      /* and all the stashed ones go */
+    if ((r = sys_channel_create(x))) fail(N, "everything given back", r);
+    sys_close(x[0]);
+    sys_close(x[1]);
+    /* bytes: a process can't fill the machine's share: C2O_ENOMEM, not
+     * "try again", and closing gives it all back */
+    static char big[C2O_CHAN_BYTES];
+    int32_t c[100][2];
+    int chans = 0;
+    for (r = 0; chans < 100 && r != C2O_ENOMEM; chans++) {
+        chan(c[chans]);
+        while (!(r = send(c[chans][0], big, sizeof big, 0, 0, 0))) {}
+        if (r != C2O_EAGAIN && r != C2O_ENOMEM) fail(N, "fill", r);
+    }
+    if (r != C2O_ENOMEM) fail(N, "bytes per process", r);
+    while (chans--) {
+        sys_close(c[chans][0]);
+        sys_close(c[chans][1]);
+    }
+    chan(x);
+    if ((r = send(x[0], big, sizeof big, 0, 0, 0))) fail(N, "bytes given back", r);
+    sys_close(x[0]);
+    sys_close(x[1]);
+    OK("quotas ok");
+}
+
 static long spawn(const char *args, size_t len, long fd) {
     static const char path[] = "/bin/chantest";
     int32_t map[4] = { 0, 1, 2, (int32_t)fd };
@@ -302,6 +349,7 @@ int main(int argc, char **argv) {
     basics();
     handles();
     rules();
+    quotas();
     processes();
     stress();
     return 0;

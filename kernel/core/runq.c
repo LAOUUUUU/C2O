@@ -85,6 +85,7 @@ void wakearm_init(struct wakearm *w) {
 }
 
 int wakearm_want(struct wakearm *w, uint64_t head, int cpu, uint64_t *mine) {
+    if (!head) head = 1;           /* 0 is "none" in *mine */
     if (head >= w->at) return 0;   /* someone fires first (or nobody sleeps: ~0) */
     w->at = head;
     w->cpu = cpu;

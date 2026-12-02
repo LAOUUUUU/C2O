@@ -32,6 +32,11 @@ static void wakearm_rules(void) {
     CHECK(!wakearm_fired(&w, 500, 0, &mine[0]) && mine[0] == 0);    /* cpu 0's old arm is stale, and dropped */
     CHECK(wakearm_fired(&w, 600, 1, &mine[1]) && mine[1] == 0);
     CHECK(!wakearm_fired(&w, 600, 1, &mine[1]));                    /* nothing armed */
+    /* a deadline of 0 (a timer set in the past) is a deadline like any other */
+    CHECK(wakearm_want(&w, 0, 0, &mine[0]) && mine[0]);
+    CHECK(wakearm_fired(&w, 700, 0, &mine[0]) && !mine[0]);
+    CHECK(wakearm_want(&w, 900, 1, &mine[1]) && mine[1] == 900);
+    CHECK(wakearm_fired(&w, 900, 1, &mine[1]));
 }
 
 static void wakearm_model(void) {
@@ -39,6 +44,7 @@ static void wakearm_model(void) {
     struct sleepq s;
     struct sleep_node n[NS];
     int in[NS] = { 0 };
+    uint64_t added[NS] = { 0 };                          /* when: one added already due isn't late */
     uint64_t mine[NCPU] = { 0 }, now = 1000, fires = 0, adds = 0, late = 0, unarmed = 0;
     wakearm_init(&w);
     sleepq_init(&s);
@@ -46,14 +52,18 @@ static void wakearm_model(void) {
         unsigned cpu = (unsigned)(rnd() % NCPU);
         int i = (int)(rnd() % NS);
         if (rnd() % 3 && !in[i]) {
-            sleepq_add(&s, &n[i], now + 1 + rnd() % 400);
+            uint64_t d = rnd() % 8 ? now + 1 + rnd() % 400 : rnd() % 2 ? 0 : now - rnd() % 500;   /* some already due */
+            sleepq_add(&s, &n[i], d);
             in[i] = 1;
+            added[i] = now;
             adds++;
             wakearm_want(&w, sleepq_next_deadline(&s), (int)cpu, &mine[cpu]);
         } else if (in[i] && rnd() % 4 == 0) {
             sleepq_remove(&s, &n[i]);
             in[i] = 0;
         }
+        if (rnd() % 16 == 0)                             /* some CPU's tick takes what is due */
+            for (struct sleep_node *d; (d = sleepq_pop_due(&s, now));) in[d - n] = 0;
         /* time moves to the next armed deadline, or a little */
         uint64_t to = now + rnd() % 60;
         for (;;) {
@@ -65,7 +75,7 @@ static void wakearm_model(void) {
             fires++;
             int look = wakearm_fired(&w, now, c, &mine[c]);
             for (struct sleep_node *d; (d = sleepq_pop_due(&s, now));) {
-                if (d->deadline != now) late++;
+                if (d->deadline != now && d->deadline >= added[d - n]) late++;
                 in[d - n] = 0;
             }
             if (look) wakearm_want(&w, sleepq_next_deadline(&s), c, &mine[c]);

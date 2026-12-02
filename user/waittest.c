@@ -1,6 +1,7 @@
 /* K11b: wait_many. Our own code.
  *   waittest        every check below
- *   waittest nap N  child: sleep N ms, exit with 7 */
+ *   waittest nap N  child: sleep N ms, exit with 7
+ *   waittest devices  the console and /dev/input/0, typed at by the harness */
 #include "c2o.h"
 
 #define N "waittest"
@@ -233,7 +234,30 @@ static void classes(void) {
     OK("classes ok");
 }
 
+/* Wait on the console and an owned keyboard together; each of them in turn
+ * is the one that becomes ready. Before anything came: not ready. */
+static int devices(void) {
+    long r, in = sys_open("/dev/input/0", 12, C2O_O_READ | C2O_O_WRITE);
+    if (in < 0) fail(N, "open /dev/input/0", in);
+    struct c2o_wait w[2] = { on_fd(0, C2O_WAIT_READ | C2O_WAIT_WRITE), on_fd(in, C2O_WAIT_READ) };
+    if ((r = sys_wait_many(w, 2, 0, 0)) != 1 || w[0].got != C2O_WAIT_WRITE || w[1].got) fail(N, "nothing came yet", r);
+    w[0].want = C2O_WAIT_READ;
+    print("c2o: user: waittest: type a line\n");
+    print_flush();
+    if ((r = sys_wait_many(w, 2, NEVER, 0)) != 1 || w[0].got != C2O_WAIT_READ || w[1].got) fail(N, "the console", r);
+    char b[16];
+    if ((r = sys_read(0, b, sizeof b)) != 3 || memcmp(b, "hi\n", 3)) fail(N, "the line", r);
+    print("c2o: user: waittest: press a key\n");
+    print_flush();
+    if ((r = sys_wait_many(w, 2, NEVER, 0)) != 1 || w[0].got || w[1].got != C2O_WAIT_READ) fail(N, "the keyboard", r);
+    struct c2o_input_event ev[8];
+    if ((r = sys_read((int)in, ev, sizeof ev)) < (long)sizeof ev[0] || ev[0].type != C2O_INPUT_KEY) fail(N, "the event", r);
+    OK("console and input items ok");
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 2) return devices();
     if (argc == 3) {
         sys_sleep_ms(20);
         return 7;

@@ -62,7 +62,7 @@ struct wakearm {
     int cpu;
 };
 void wakearm_init(struct wakearm *w);
-/* 1 if cpu must arm its timer for head (then *mine is head). */
+/* 1 if cpu must arm its timer for head (then *mine is head, or 1 for 0). */
 int wakearm_want(struct wakearm *w, uint64_t head, int cpu, uint64_t *mine);
 /* cpu's timer fired: drop its armed deadline if due. 1 if it was the
  * owner: it must call wakearm_want with the new first deadline. */

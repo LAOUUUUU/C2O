@@ -35,7 +35,9 @@
   (before: up to 10 ms more). The boot test is `c2o.test=deadlines`.
 - **The urgent class (K11b):** two run queues. An urgent thread runs before
   normal ones; waking it kicks an idle CPU, else makes a CPU that runs a
-  normal thread switch (`preempt_for`). On each CPU urgent threads go first
+  normal thread switch (`preempt_for`; of several urgent threads woken at once, as many as there
+  are idle CPUs go there). A normal thread that becomes ready makes a CPU
+  look whose urgent thread has had its share. On each CPU urgent threads go first
   for at most half of each 16 ms window while normal ones wait there
   (`struct urgent_budget`; `budget_at` arms the timer for the moment that
   share ends, or comes back). With a hog on every CPU, an urgent thread
