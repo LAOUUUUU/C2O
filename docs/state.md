@@ -720,8 +720,8 @@
 
 ## Next
 - K11b (doing, branch `claude/kernel-k11b`, brief research/k11b-channels):
-  step 1a done (deadlines between ticks); then timer descriptors, wait-many,
-  channels, the urgent class.
+  step 1 done (deadlines between ticks, timer descriptors, calls 66-67; docs/modules/waiting.md);
+  then wait-many, channels, the urgent class.
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).

@@ -39,6 +39,7 @@ Unit tests for kernel code that has no hardware dependency. Each test is one pro
 | [qr_ref.py](qr_ref.py) | Helper: draws a symbol with the Python `qrcode` package for given segments, version and mask, so `test_qr` can compare modules. Optional: without the package the comparison is skipped. |
 | [qr_golden.h](qr_golden.h) | Known-answer symbols (segments, version, level, mask and the expected modules as bits), drawn once by Python's `qrcode` and checked in. `test_qr` compares against them on every platform. |
 | [test_sigstate.c](test_sigstate.c) | K9: `kernel/core/sigstate.c`: masks, picking, defaults, action checks, fault mapping, frame placement, contexts round trip, sanitising (only NZCV, user pc), 200,000 random mask/pick operations against a model. Built by `mk/k9.mk`. |
+| [test_timerst.c](test_timerst.c) | K11b: timer expiry arithmetic (`timerst.h`): one-shot, periodic against a walk, far ends without wrapping. |
 | [test_shm.c](test_shm.c) | K11a: `kernel/mm/shm.c`: create/put against a model, ids never reused, zeroed pages, per-owner and machine limits, out of memory leaving nothing, driver objects and their release. Built by `mk/k11a.mk`. |
 | [test_pipebuf.c](test_pipebuf.c) | K9: `kernel/fs/pipebuf.c`: spans at every position, wrap-around, full and empty, 500,000 random puts and takes against a byte model. Built by `mk/k9.mk`. |
 | [gfx/](gfx/README.md) | G6: the c2o-gfx tests (`test_gfx_math`, `_color`, `_path`, `_raster`, `_canvas`) and the speed benchmark, run by `make -f mk/gfx.mk test-gfx` ([mk/gfx.mk](../../mk/README.md)). |

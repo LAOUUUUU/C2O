@@ -291,10 +291,26 @@ int thread_sleep_intr(uint64_t ms) {
     return r;
 }
 
-void waitq_wake_all(struct waitq *q) {
-    uint64_t f = spin_lock_irqsave(&sched_lock);
+static void wake_all_locked(struct waitq *q) {
     __atomic_store_n(&q->seq, q->seq + 1, __ATOMIC_RELEASE);
     while (q->head) unblock(q->head, SCHED_WOKEN);
+}
+
+void waitq_wake_all(struct waitq *q) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    wake_all_locked(q);
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+void sched_timer_set(struct sched_timer *t, uint64_t deadline) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    if (t->queued) sleepq_remove(&sq, &t->sl);
+    t->queued = deadline != ~0ull;
+    t->sl.timer = 1;
+    if (t->queued) {
+        sleepq_add(&sq, &t->sl, deadline);
+        arm_head();
+    }
     spin_unlock_irqrestore(&sched_lock, f);
 }
 
@@ -345,6 +361,12 @@ void sched_tick(int ticked) {
     uint64_t now = counter_now();
     int owner = wakearm_fired(&warm, now, (int)c->id, &c->wake_at);
     for (struct sleep_node *s; (s = sleepq_pop_due(&sq, now));) {
+        if (s->timer) {
+            struct sched_timer *tm = container_of(s, struct sched_timer, sl);
+            tm->queued = 0;
+            wake_all_locked(tm->q);
+            continue;
+        }
         struct thread *t = container_of(s, struct thread, sl);
         t->timed = 0;
         wq_unlink(t);                       /* a timed block on a queue: off it too */

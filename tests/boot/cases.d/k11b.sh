@@ -13,4 +13,14 @@ run_case k11b-deadlines-el2 "virt,gic-version=3,virtualization=on" 4 \
   "c2o: entered at EL2, running at EL1" \
   "c2o: test: deadlines ok" \
   "c2o: powering off (psci smc)"
+APPEND="c2o.test=timer-fds"
+for n in 1 4 8; do
+run_case k11b-timers-${n}cpu "virt,gic-version=3" $n \
+  "c2o: user: timertest: once, relative and absolute ok" \
+  "c2o: user: timertest: periodic ok" \
+  "c2o: user: timertest: set wakes a reader, disarm ok" \
+  "c2o: user: timertest: limits, close while armed, many at once ok" \
+  "c2o: test: /bin/timertest: all pages back" \
+  "c2o: powering off"
+done
 APPEND=""

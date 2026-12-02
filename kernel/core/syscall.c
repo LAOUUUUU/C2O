@@ -30,6 +30,7 @@
 #include "signal.h"
 #include "sysreg.h"
 #include "thread.h"
+#include "timerfd.h"
 #include "timer.h"
 #include "trap.h"
 #include "uaccess.h"
@@ -697,6 +698,11 @@ static long sys_devctl(struct process *p, struct trap_frame *f) {
     return r;
 }
 
+static long sys_timer_create(struct process *p, struct trap_frame *f) { return timerfd_create(p, f->x[0]); }
+static long sys_timer_set(struct process *p, struct trap_frame *f) {
+    return timerfd_set(p, (long)f->x[0], f->x[1], f->x[2], f->x[3]);
+}
+
 static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame *) = {
     [SYS_EXIT] = sys_exit,         [SYS_WRITE] = sys_write,   [SYS_YIELD] = sys_yield,
     [SYS_SLEEP_MS] = sys_sleep_ms, [SYS_GETPID] = sys_getpid, [SYS_SPAWN] = sys_spawn,
@@ -725,6 +731,7 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_FTRUNCATE] = sys_ftruncate,         [SYS_CLOCK_NS] = sys_clock_ns,
     [SYS_GETENTROPY] = sys_getentropy,
     [SYS_DEVCTL] = sys_devctl,
+    [SYS_TIMER_CREATE] = sys_timer_create,   [SYS_TIMER_SET] = sys_timer_set,
 };
 
 long svc_native(struct trap_frame *f, uint64_t nr) {

@@ -25,6 +25,7 @@ int runq_remove(struct runq *q, struct rq_node *n);           /* 0, or -1 if not
 struct sleep_node {
     struct sleep_node *next;
     uint64_t deadline;
+    uint8_t timer;               /* K11b: part of a struct sched_timer, not of a thread */
 };
 
 struct sleepq {

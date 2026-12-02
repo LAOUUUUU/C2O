@@ -40,6 +40,14 @@ uint64_t clock_ticks_to_ns(uint64_t ticks, uint64_t freq) {
     return quo;
 }
 
+uint64_t clock_ns_to_ticks(uint64_t ns, uint64_t freq) {
+    uint64_t q = ns / 1000000000u, r = ns % 1000000000u, a, b, t;
+    if (__builtin_mul_overflow(q, freq, &a)) return UINT64_MAX;
+    if (freq <= 18000000000ull) b = (r * freq + 999999999u) / 1000000000u;
+    else if (__builtin_mul_overflow(r, freq / 1000000000u + 1, &b)) return UINT64_MAX;
+    return __builtin_add_overflow(a, b, &t) ? UINT64_MAX : t;
+}
+
 uint64_t clock_monotonic_ns(void) { return clock_ticks_to_ns(counter_now(), counter_freq()); }
 
 void clock_set_wall(uint64_t unix_seconds, uint64_t counter) {

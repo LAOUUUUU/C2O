@@ -4,6 +4,8 @@
 #include "kernel.h"
 #include "ktest.h"
 #include "percpu.h"
+#include "pmm.h"
+#include "process.h"
 #include "thread.h"
 #include "timer.h"
 
@@ -62,7 +64,38 @@ static void test_deadlines(void) {
     kprintf("c2o: test: deadlines ok\n");
 }
 
+static int nap(void *arg) {
+    (void)arg;
+    thread_sleep_ms(30);
+    return 0;
+}
+
+/* Stack tables stay once made: make them before counting pages. */
+static void warm_stack_tables(void) {
+    enum { WARM = 128 };
+    static struct thread *t[WARM];
+    for (int i = 0; i < WARM; i++)
+        if (!(t[i] = thread_create("warm", nap, 0, THREAD_ANY_CPU))) panic("k11b test: warm-up thread %d", i);
+    for (int i = 0; i < WARM; i++) thread_join(t[i], 0);
+}
+
+/* Run /bin/prog; its status must be 0 and every page must come back. */
+static void run(const char *path) {
+    uint64_t free0 = pmm_free_pages();
+    int st = 999, pid = process_spawn(path, 0, 0, 0);
+    if (pid <= 0) panic("k11b test: can't start %s (%d)", path, pid);
+    if (process_wait(pid, &st, 0) != pid || st) panic("k11b test: %s ended with %d", path, st);
+    process_reap_kernel_children();
+    if (process_count()) panic("k11b test: %d processes left", process_count());
+    if (pmm_free_pages() != free0) panic("k11b test: %s: %ld pages lost", path, (long)(free0 - pmm_free_pages()));
+    kprintf("c2o: test: %s: all pages back\n", path);
+}
+
 void ktest_k11b(const char *name) {
-    (void)name;
-    test_deadlines();
+    if (!strcmp(name, "deadlines")) test_deadlines();
+    if (!strcmp(name, "timer-fds")) {
+        warm_stack_tables();
+        run("/bin/timertest");
+        run("/bin/timertest");
+    }
 }

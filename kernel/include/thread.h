@@ -104,6 +104,16 @@ void thread_interrupt(struct thread *t);
 /* The counter value ns nanoseconds from now (saturating; ~0 = never). */
 uint64_t sched_deadline_ns(uint64_t ns);
 
+/* K11b: wake everyone on q at a deadline (counter ticks), no thread
+ * needed. Zeroed and with q set: ready to use. Setting replaces the old
+ * deadline; ~0 cancels (afterwards nothing touches it any more). */
+struct sched_timer {
+    struct sleep_node sl;
+    struct waitq *q;
+    uint8_t queued;
+};
+void sched_timer_set(struct sched_timer *t, uint64_t deadline);
+
 void sched_init(void);                       /* boot CPU, after vm_init */
 struct thread *sched_new_idle(unsigned cpu); /* for a CPU about to start */
 __attribute__((noreturn)) void sched_cpu_run(void);   /* a started CPU's idle loop */

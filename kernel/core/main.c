@@ -195,6 +195,7 @@ static int run_test_hooks(const struct fdt *f) {
         if (contains(args, len, want)) ktest_k10(k10_tests[i]);
     }
     if (contains(args, len, "c2o.test=deadlines")) ktest_k11b("deadlines");
+    if (contains(args, len, "c2o.test=timer-fds")) ktest_k11b("timer-fds");
     return 1;
 }
 
