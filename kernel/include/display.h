@@ -136,6 +136,19 @@ struct display_client {
     void (*resume)(const struct display_surface *s);
 };
 void display_set_client(const struct display_client *c);
+/* G5: one program owns the screen (/dev/display0, devdisplay.cpp). While
+ * owned, the client stays suspended, and after a host mode change the
+ * frame is cleared to black instead of redrawn (the owner redraws: it sees
+ * the new display_generation). display_acquire: 0, or -1 (no display, or
+ * already owned). display_release: the client resumes on the current frame
+ * (the console redraws itself), or with no client the redraw function's
+ * frame is drawn and flushed. Thread context; they take the display lock. */
+int display_acquire(void);
+void display_release(void);
+int display_owned(void);
+/* Counts mode changes (also failed attempts: the frame may have moved).
+ * Read it with the display lock held to pair it with a surface. */
+uint32_t display_generation(void);
 
 /* Boot tests: print "c2o: display: frame done TAG-WxH" and wait for the
  * harness's line (it screendumps in between). */

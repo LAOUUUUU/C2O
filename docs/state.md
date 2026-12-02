@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K10 on branch claude/kernel-k10 with dev b3bec40 merged in, not merged into dev; see the K10 entry)
+**Updated:** 2026-12-01 (K10 on branch claude/kernel-k10 with dev 66f3981 merged in (K11a, M2, W2, G5), not merged into dev; see the K10 entry)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -630,7 +630,45 @@
   led to a `maxprot`-with-X host check and the `k11a-shm-1cpu` case.
   See docs/modules/threads.md, decision 018.
 
-- **K10** (2026-12-01, branch `claude/kernel-k10`, dev b3bec40 merged in, not merged into dev): the
+- **G5** (2026-12-01, on branch `claude/gui-g5`, not merged): display and
+  input for one program (decision 025, docs/modules/devices.md): the first
+  program that draws on the screen itself. `/dev/display0` and
+  `/dev/input/N` are claimed by being open (new optional vnode hooks
+  `open`/`close`/`devctl` in `vfs.h`, called outside the VFS lock; every
+  other open is `C2O_EBUSY` until the last fd closes, also at exit or a
+  kill); devfs takes nodes drivers add at boot (`devfs_add`, one level of
+  subdirectory). Call 64 `devctl(fd, op, arg, len)` with exact lengths:
+  INFO, MAP (an fd on a kernel-owned shm buffer for the mode), FLUSH
+  (rectangles copied into the frame and shown; `C2O_ESTALE` after a mode
+  change: generations), WAIT (a 60 Hz counter clock, no vblank exists; it
+  also returns the generation), input INFO and SET_FLAGS; reads return
+  whole 24-byte events from the holder's own ring. The checks live in a
+  pure core (`devctl_core.cpp`) behind an environment of calls; the kernel
+  side is `devdisplay.cpp`. The console steps aside while the screen is
+  held and repaints itself after; keys go to the holder. `/bin/paint`
+  draws with c2o-gfx (toolbar swatches, a round brush, a ring at the
+  pointer; damage flushes, WAIT pacing, Esc ends; `-t N` for the boot
+  cases); `/bin/g5test` checks the rules from user space. Host:
+  `test_devctl` (597,887 checks, 300,000 random calls against a model of
+  the frame and every buffer reference), `test_vfs_dev` (134, the real
+  `vfs_init`), `make g5-goldens` (paint's frames replayed on the host
+  through the same drawing code; QEMU's screendumps hash the same). Boot:
+  `cases.d/g5.sh`, 9 cases (paint on virtio-gpu, ramfb, modern at EL2 by
+  golden hash with its event log and the console back after; the rules
+  with a crash and a kill; interactive paint on a mouse with Esc; a host
+  resize while owned; the panic screen over a program on virtio-gpu and
+  ramfb with its QR decoded; no display), all green under TCG and HVF on
+  the M3. Sonnet (high) review: no lifetime, lock-order or exit-path bug;
+  fixed: a MAP whose answer another thread unmapped left an fd behind (now
+  closed again), a read-only open could steal the keyboard from the console
+  (claims now need read+write), paint leaked its old buffer on a resize and
+  dropped events after ESTALE, one fuzz gap (a frame smaller than the
+  buffer); a read blocked in another thread keeps the claim until it
+  returns (documented). Mutation checks (`tests/boot/g5/mutate.py`): 42
+  mutants, 39 caught, 2 equivalent, 1 documented survivor (the console
+  resumed during a resize while owned); the first run's survivors added
+  three checks.
+- **K10** (2026-12-01, branch `claude/kernel-k10`, dev 66f3981 merged in, not merged into dev): the
   file-system basics, time and randomness both compatibility tracks and the
   desktop need (KP6, KP10's clock, K-e's VFS part, K-g, sysplan P1-P3).
   Limits: 255-byte names, 4 KiB paths (page-sized path buffers, never on
@@ -673,7 +711,7 @@
   only). Jitter under HVF (24 MHz counter, big L1) first failed its health
   tests; the walk now reads across the kernel image and is sized to the
   counter. `small-ram` moved from 8 to 9 MiB (the 2 MiB initfs lives
-  twice). @MUTATION@
+  twice; G5 made the same change). @MUTATION@
   See docs/modules/vfs-time-random.md, decision 024.
 
 ## In progress
@@ -700,6 +738,13 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- **The initfs is held twice** (found by G5, 2026-12-01): embedded in the
+  kernel image and unpacked into ramfs, so every KiB in `/bin` costs about
+  2 KiB of RAM. At 8 MiB the kernel (3,648 KiB with G5) leaves 3 MiB free
+  and the unpack failed with ENOSPC once G5 added `/bin/paint` (58 KiB,
+  already gc-sectioned) and `/bin/g5test` (21 KiB); the `small-ram` boot
+  case now runs at 9 MiB. Fix: free the embedded archive's pages after
+  unpacking, or let ramfs point at the archive's data copy-on-write.
 - Mac (M2): dyld maps `/usr/lib/<name>` only (no `@rpath`, frameworks,
   re-exports, `dlopen`, TLV, opcode tables: M3); the program's slide is
   fixed and dyld's cycles through 16 places, and `getentropy` needs RNDR

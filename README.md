@@ -69,6 +69,12 @@ events to one kernel queue ([docs/modules/display.md](docs/modules/display.md)).
 With G4 the shell runs on the screen: a text console in our own font shows
 everything the serial console prints, a virtio keyboard types into it, and
 a panic draws its QR code on the screen.
+With G5 a program draws on the screen itself: `paint` (type it at the
+shell, with `-device virtio-tablet-device` or `virtio-mouse-device`) opens
+`/dev/display0` and an input device, maps a buffer the kernel gives it,
+paints with c2o-gfx and flushes what changed; Esc ends it and the console
+comes back. One program at a time holds each device
+([docs/modules/devices.md](docs/modules/devices.md)).
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
@@ -201,9 +207,9 @@ programs that need kernel32 or a C runtime come with W3.
 `/packs/mac/test/hello` is a static Mach-O program running through the Darwin
 personality ([docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)); ordinary Mac
 programs need dyld (M2 onward). Linux support comes later.
-**Desktop (G6, G10):** c2o-gfx, a CPU drawing library in `user/lib/gfx/` that
-draws into memory (nothing is on a screen yet;
-[docs/modules/gfx.md](docs/modules/gfx.md)), and the algorithms of Twinlight's
+**Desktop (G6, G10):** c2o-gfx, a CPU drawing library in `user/lib/gfx/`
+([docs/modules/gfx.md](docs/modules/gfx.md); `/bin/paint` draws with it on
+the screen since G5), and the algorithms of Twinlight's
 glass material that the window server will use
 ([docs/modules/glass.md](docs/modules/glass.md)).
 

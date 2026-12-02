@@ -1,0 +1,18 @@
+# G5: /bin/paint (no -t) on a relative mouse; keys go to paint while it
+# runs (x types nothing into the shell), Esc ends it.
+[mouse]
+[{"type":"rel","data":{"axis":"x","value":-200}},{"type":"rel","data":{"axis":"y","value":-100}}]
+sleep 0.1
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+sleep 0.1
+[{"type":"rel","data":{"axis":"x","value":120}},{"type":"rel","data":{"axis":"y","value":40}}]
+sleep 0.1
+[{"type":"rel","data":{"axis":"x","value":80}},{"type":"rel","data":{"axis":"y","value":-60}}]
+sleep 0.1
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+sleep 0.2
+send-key x
+sleep 0.2
+send-key esc
+[esc]
+send-key esc

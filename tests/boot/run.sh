@@ -516,9 +516,9 @@ run_case uart-shell "virt,gic-version=3" 2 \
 INPUT=""
 
 # A tiny machine: the allocator and its self-test must cope without a free
-# 4 MiB block. K10: 9 MiB (was 8): the initfs (about 2 MiB since M2/W2)
-# lives twice, in the image and unpacked, and 8 MiB no longer holds it; the
-# kernel at 0x40200000-0x405xxxxx still splits every 4 MiB-aligned block.
+# 4 MiB block. 9 MiB since G5: the initfs is held twice (embedded in the
+# kernel and unpacked into ramfs), so /bin costs about 2x its size, and at
+# 8 MiB (3 MiB free) G5's programs no longer fit (tech debt in docs/state.md).
 MEM=9M INPUT="$EXIT"
 run_case small-ram "virt,gic-version=3" 1 \
   "c2o: memory: 9 MiB RAM" \

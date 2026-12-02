@@ -118,6 +118,16 @@ int input_device_get(int i, struct input_device_info *out);
 int input_read(struct input_event *ev, int max, int nonblock);
 uint32_t input_leds(void);
 uint32_t input_dropped(void);
+/* G5: a program owns device i (/dev/input/N, devdisplay.cpp). Its events
+ * then go only to the owner's ring (not the kernel queue, and keys don't
+ * type into the console) until input_release. 0, -1 (no such device, or
+ * already owned) or -2 (no memory). Threads only. */
+int input_acquire(int i);
+void input_release(int i);
+/* Up to max events of owned device i; blocks for the first one unless
+ * nonblock. The count, or C2O_EINTR (a signal or a kill came), or
+ * C2O_EINVAL if i isn't owned. */
+int input_owner_read(int i, struct input_event *ev, int max, int nonblock);
 
 #ifdef __cplusplus
 }

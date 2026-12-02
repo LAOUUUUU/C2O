@@ -686,6 +686,17 @@ static long sys_getentropy(struct process *p, struct trap_frame *f) {
     return r;
 }
 
+/* G5: devctl(fd, op, arg, len) on a device file (decision 025). */
+static long sys_devctl(struct process *p, struct trap_frame *f) {
+    if (f->x[1] > 0xffffffffull) return C2O_EINVAL;
+    struct file *fl = fd_get(&p->fds, (long)f->x[0]);
+    if (!fl) return C2O_EBADF;
+    struct iobuf io = { &p->vm.pt, f->x[2] };
+    long r = vfs_devctl(fl, (uint32_t)f->x[1], &io, f->x[3]);
+    vfs_close(fl);
+    return r;
+}
+
 static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame *) = {
     [SYS_EXIT] = sys_exit,         [SYS_WRITE] = sys_write,   [SYS_YIELD] = sys_yield,
     [SYS_SLEEP_MS] = sys_sleep_ms, [SYS_GETPID] = sys_getpid, [SYS_SPAWN] = sys_spawn,
@@ -713,6 +724,7 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_READLINK] = sys_readlink,           [SYS_STATFS] = sys_statfs,
     [SYS_FTRUNCATE] = sys_ftruncate,         [SYS_CLOCK_NS] = sys_clock_ns,
     [SYS_GETENTROPY] = sys_getentropy,
+    [SYS_DEVCTL] = sys_devctl,
 };
 
 long svc_native(struct trap_frame *f, uint64_t nr) {

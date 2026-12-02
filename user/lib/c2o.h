@@ -138,6 +138,10 @@ static inline long sys_clock_ns(long clock) { return c2o_syscall(SYS_CLOCK_NS, c
 static inline long sys_getentropy(void *buf, size_t len, long flags) {
     return c2o_syscall(SYS_GETENTROPY, (long)buf, (long)len, flags);
 }
+/* G5: device control (decision 025). */
+static inline long sys_devctl(long fd, uint32_t op, void *arg, size_t len) {
+    return c2o_syscall4(SYS_DEVCTL, fd, (long)op, (long)arg, (long)len);
+}
 
 /* thr.S: new threads start here with x0 = fn, x1 = arg and end with
  * thread_exit(fn(arg)); handlers return to c2o_sigrestorer, which calls

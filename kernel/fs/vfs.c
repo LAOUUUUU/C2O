@@ -496,6 +496,13 @@ int vfs_open_mode(const char *cwd, const char *path, size_t len, unsigned flags,
         f->dev = dev;
     }
     UNLOCK();
+    /* G5: a device may refuse (an exclusive one already open). */
+    if (!e && v->ops->open && (e = v->ops->open(v, f->flags))) {
+        LOCK();
+        vnode_put(v);
+        put0(under);
+        UNLOCK();
+    }
     if (e) {
         kfree(f);
         return e;
@@ -525,12 +532,24 @@ void vfs_close(struct file *f) {
     LOCK();
     if (!f->refs) panic("file %p closed too often", (void *)f);
     int last = --f->refs == 0;
-    if (last) {
-        vnode_put(f->v);
-        put0(f->under);
-    }
+    struct vnode *v = f->v;
+    int hook = last && v->ops->close;
+    if (last && !hook) vnode_put(v);
+    if (last) put0(f->under);        /* K10: a merged directory's real half */
     UNLOCK();
+    if (hook) {          /* G5: outside the lock (a device may sleep); the file's reference keeps v */
+        v->ops->close(v);
+        LOCK();
+        vnode_put(v);
+        UNLOCK();
+    }
     if (last) kfree(f);
+}
+
+long vfs_devctl(struct file *f, uint32_t op, const struct iobuf *io, uint64_t len) {
+    /* The caller's reference to f keeps the vnode; no lock (devices may sleep). */
+    if (!f->v->ops->devctl) return C2O_EINVAL;
+    return f->v->ops->devctl(f->v, op, io, len);
 }
 
 struct file *vfs_dup(struct file *f) {
