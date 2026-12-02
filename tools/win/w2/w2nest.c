@@ -6,6 +6,7 @@
 #include "w2lib.h"
 __declspec(thread) int n_tls = 1;
 static int cb1_ok, cb2_seen, main_ok;
+__declspec(dllimport) int d_value(void);            /* a static import too */
 static void __stdcall cb1(void *module, unsigned long reason, void *reserved) {
     (void)module; (void)reserved;
     uint64_t h;
@@ -17,7 +18,7 @@ static void __stdcall cb2(void *module, unsigned long reason, void *reserved) {
 }
 __attribute__((section(".CRT$XLB"), used)) static void (__stdcall *const c1)(void *, unsigned long, void *) = cb1;
 __attribute__((section(".CRT$XLC"), used)) static void (__stdcall *const c2)(void *, unsigned long, void *) = cb2;
-int nest_ok(void) { return cb1_ok && cb2_seen && main_ok && n_tls == 1; }
+int nest_ok(void) { return cb1_ok && cb2_seen && main_ok && n_tls == 1 && d_value() == 4; }
 int __stdcall DllMainCRTStartup(void *module, unsigned long reason, void *reserved) {
     (void)module;
     w2_dllmain("w2nest", reason, reserved);

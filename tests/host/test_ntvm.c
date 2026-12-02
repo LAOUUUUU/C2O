@@ -293,6 +293,18 @@ static void test_calls(void) {
     CHECK(ALLOC(0, 0x4000, NT_MEM_RESERVE | NT_MEM_COMMIT, NT_PAGE_READWRITE) == NT_ST_NO_MEMORY);
     fail_map_after = -1;
     CHECK(used_pages() == before && vm.n == n0);
+    /* A kernel-mapped region next to an allocation, same attributes: the
+     * query's run stops at the allocation. */
+    CHECK(f_map(0x30000000, 0x10000, C2O_PROT_READ | C2O_PROT_WRITE, C2O_MAP_ANON | C2O_MAP_FIXED, -1, 0) == 0x30000000);
+    base = 0x30010000; size = 0x10000;
+    CHECK(nt_vm_allocate(&ops, &vm, &base, 0, &size, NT_MEM_RESERVE | NT_MEM_COMMIT, NT_PAGE_READWRITE) == 0);
+    struct nt_mbi q;
+    CHECK(nt_vm_query(&ops, &vm, 0x30008000, &q) == 0 && q.region_size == 0x8000 && q.allocation_base == 0x30000000);
+    /* The list refuses overlaps and empty ranges. */
+    CHECK(nt_vm_add(&ops, &vm, 0x30018000, 0x1000, NT_MEM_PRIVATE, 4, 0) == -1);
+    CHECK(nt_vm_add(&ops, &vm, 0x3000f000, 0x2000, NT_MEM_PRIVATE, 4, 0) == -1);
+    CHECK(nt_vm_add(&ops, &vm, 0x30020000, 0, NT_MEM_PRIVATE, 4, 0) == -1);
+    CHECK(nt_vm_add(&ops, &vm, 0x30020000, 0x1000, NT_MEM_PRIVATE, 4, 0) == 0);
     nt_vm_clear(&ops, &vm);
     CHECK(live_allocs == 0);
 }

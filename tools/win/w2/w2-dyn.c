@@ -64,7 +64,7 @@ int main(void) {
     st = w2_load("/share/win/w2/w2-load.exe", 0, &x);    check(st == (long)BAD_IMAGE, "an exe", st);
     /* Dynamic TLS. */
     uint64_t t = 0;
-    st = w2_load("w2tls2", 0, &t);                       check(st == 0, "w2tls2", st);
+    st = w2_load("W2TLS2", 0, &t);                       check(st == 0, "W2TLS2 (file name in lower case)", st);
     check(call(t, "t2_get", 0) == 99 && call(t, "t2_get", 0) == 100, "dynamic tls", 0);
     LdrUnloadDll(t);
     /* Forwarders through GetProcAddress: one that resolves loads w2d. */
@@ -103,6 +103,10 @@ int main(void) {
     uint64_t nst = 0;
     st = w2_load("w2nest", 0, &nst);                     check(st == 0, "nested load", st);
     check(call(nst, "nest_ok", 0) == 1, "nest_ok", 0);
+    /* w2nest's DllMain loaded w2d itself (and never freed it): unloading
+     * w2nest must leave w2d, whatever the failed inner load rolled back. */
+    st = LdrUnloadDll(nst);                              check(st == 0, "unload w2nest", st);
+    st = w2_handle("w2d", &x);                           check(st == 0, "w2d kept by w2nest's own load", st);
     w2_say(fails ? "win: dyn FAIL" : "win: dyn ok", 0, 0);
     return fails;
 }

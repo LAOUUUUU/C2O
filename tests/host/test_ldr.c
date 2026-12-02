@@ -69,6 +69,7 @@ static void test_names(void) {
     CHECK(ldr_apiset_host("ext-c2o-w2test-l1-1-12.DLL") != NULL);
     CHECK(ldr_apiset_host("ext-c2o-w2test-l1-2-0") == NULL);          /* another major/level: not ours */
     CHECK(ldr_apiset_host("ext-c2o-w2test-l1-1") == NULL);            /* no minor version: a different name */
+    CHECK(ldr_apiset_host("ext-c2o-w2test-l1-12-0") == NULL);         /* a longer name, not a prefix match */
     CHECK(ldr_apiset_host("api-ms-win-core-nothing-l1-1-0.dll") == NULL);
     CHECK(ldr_apiset_host("w2d.dll") == NULL);
 
@@ -293,10 +294,13 @@ static void test_bind_real(void) {
             slots++;
         }
     CHECK(slots == 2);
-    /* A slot past the descriptor's terminator isn't the DLL's. */
+    /* A slot past the descriptor's terminator isn't the DLL's, even when
+     * the name table goes on after it. */
     if (pe_delay_dll(x->view, x->v.size, &x->pe, 0, &d) == PE_OK) {
         struct ldr_delay dl;
         CHECK(ldr_delay_slot(x->view, &x->pe, x->pe.dir[PE_DIR_DELAY_IMPORT].rva, d.iat_rva + 8 * 2, &dl) == -1);
+        memcpy(x->view + d.lookup_rva + 8 * 3, x->view + d.lookup_rva, 8);
+        CHECK(ldr_delay_slot(x->view, &x->pe, x->pe.dir[PE_DIR_DELAY_IMPORT].rva, d.iat_rva + 8 * 3, &dl) == -1);
     }
 }
 
@@ -321,7 +325,9 @@ static void test_refusals(void) {
         char *p = find(e->view, e->v.size, "w2d.d_value", 12);
         CHECK(p != NULL);
         if (p) memcpy(p, "w2e.e_chain", 12);                       /* e_chain -> itself */
+        get_calls = 0;
         CHECK(ldr_resolve(&fops, f, "f_chain", 0, 0, &va, &what) == LDR_ENTRYPOINT_NOT_FOUND);
+        CHECK(get_calls == LDR_FORWARD_MAX + 1);                   /* bounded: 16 hops, then refused */
         if (p) memcpy(p, "w2d.#5\0\0\0\0\0", 12);
         CHECK(ldr_resolve(&fops, f, "f_chain", 0, 0, &va, &what) == 0);
         if (p) memcpy(p, "w2d\\x.y\0\0\0\0", 12);                  /* a path in a forwarder */

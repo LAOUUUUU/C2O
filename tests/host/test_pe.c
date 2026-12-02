@@ -867,7 +867,7 @@ static void check_head(const uint8_t *f, size_t n) {
     memcpy(h, f, head);
     int rb = pe_parse_head(h, head, n, b);
     if (ra == PE_OK && a->size_of_headers <= head) CHECK(rb == PE_OK && !memcmp(a, b, sizeof *a));
-    if (rb == PE_OK) CHECK(ra == PE_OK && !memcmp(a, b, sizeof *a));
+    if (rb == PE_OK) CHECK(ra == PE_OK && !memcmp(a, b, sizeof *a) && b->size_of_headers <= head);
     CHECK(pe_parse_head(h, head, head ? head - 1 : 0, b) == (head ? PE_EVIEW : PE_ESHORT) || head == 0);
     free(h);
     free(a);
@@ -1391,6 +1391,19 @@ static void test_reloc_iter(void) {
     put32(t, 0x3000);                                               /* into the table itself */
     put16(t + 8, 0xa000);
     CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    /* The table must be exactly the directory's size: one more (valid,
+     * empty) block past it is refused too. */
+    memcpy(t, view + d->rva, d->size);
+    put32(t + d->size, 0x2000);
+    put32(t + d->size + 4, 8);
+    CHECK(pe_reloc_begin(t, d->size + 8, &img, &it) == PE_ERELOC);
+    /* pe_parse_head: a head that ends inside the section table is short;
+     * one that holds the table but not all of SizeOfHeaders is refused. */
+    len = build();
+    struct pe_image hi;
+    CHECK(pe_parse_head(file, 0x100, len, &hi) == PE_ESHORT);
+    CHECK(pe_parse_head(file, SECT + 40 * 3, len, &hi) == PE_EHEADER);
+    CHECK(pe_parse_head(file, 0x400, len, &hi) == PE_OK);
     /* pe_movable: stripped never; relocations, or DYNAMIC_BASE with none. */
     struct pe_image m;
     memset(&m, 0, sizeof m);

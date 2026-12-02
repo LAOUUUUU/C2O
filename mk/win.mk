@@ -194,6 +194,7 @@ W2_BASE_w2base := /base:0x140000000
 $(WIN_B)/w2/w2a.dll: $(WIN_B)/w2/w2b.lib $(WIN_B)/w2/w2c.lib
 $(WIN_B)/w2/w2b.dll $(WIN_B)/w2/w2c.dll: $(WIN_B)/w2/w2d.lib
 $(WIN_B)/w2/w2cyc1.dll: $(WIN_B)/w2/w2cyc2.lib
+$(WIN_B)/w2/w2nest.dll: $(WIN_B)/w2/w2d.lib
 $(WIN_B)/w2/w2cyc2.dll: $(WIN_B)/w2/w2cyc1.lib
 # A damaged DLL (a section both writable and executable): refused.
 $(WIN_B)/w2/w2bad.dll: $(WIN_B)/w2/w2d.dll tools/win/damage_pe.py
