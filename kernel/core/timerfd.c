@@ -61,6 +61,15 @@ static long timer_read(struct vnode *v, uint64_t off, const struct iobuf *io, si
     }
 }
 
+static unsigned timer_ready(struct vnode *v, struct waitq **q) {
+    struct timerfd *t = container_of(v, struct timerfd, v);
+    *q = &t->q;
+    kmutex_lock(&t->lock);
+    uint64_t n = timerst_pending(&t->st, clock_monotonic_ns());
+    kmutex_unlock(&t->lock);
+    return n ? C2O_WAIT_READ : 0;
+}
+
 static void timer_stat(struct vnode *v, struct c2o_stat *st) {
     st->type = C2O_T_TIMER;
     st->nlink = 0;
@@ -84,6 +93,7 @@ static void timer_release(struct vnode *v) {
 
 static const struct vnode_ops timer_ops = {
     .flags = VOPS_UNLOCKED_IO, .read = timer_read, .stat = timer_stat, .release = timer_release,
+    .ready = timer_ready,
 };
 
 long timerfd_create(struct process *p, uint64_t flags) {

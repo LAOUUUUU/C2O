@@ -15,4 +15,9 @@ struct process;
 int futex_wait(struct process *p, uint64_t addr, uint64_t expected, unsigned size, uint64_t timeout_ns);
 /* Wake at most n threads of p waiting on addr: how many (n < 0: C2O_EINVAL). */
 int futex_wake(struct process *p, uint64_t addr, long n);
+/* K11b: for wait_many. 1 if the value at addr isn't expected, 0 if it is,
+ * or C2O_EFAULT/C2O_EINVAL as above. */
+int futex_differs(struct process *p, uint64_t addr, uint64_t expected, unsigned size);
+struct waitq;
+struct waitq *futex_queue(struct process *p, uint64_t addr);   /* keyed by {p, addr} */
 #endif

@@ -23,4 +23,16 @@ run_case k11b-timers-${n}cpu "virt,gic-version=3" $n \
   "c2o: test: /bin/timertest: all pages back" \
   "c2o: powering off"
 done
+APPEND="c2o.test=wait-many"
+for n in 1 4 8; do
+run_case k11b-wait-${n}cpu "virt,gic-version=3" $n \
+  "c2o: user: waittest: pipes, files, timers, deadlines ok" \
+  "c2o: user: waittest: refusals ok" \
+  "c2o: user: waittest: futex items ok" \
+  "c2o: user: waittest: children ok" \
+  "c2o: user: waittest: 3000 rounds, no wakeup lost" \
+  "c2o: user: waittest: close during a wait ok" \
+  "c2o: test: /bin/waittest: all pages back" \
+  "c2o: powering off"
+done
 APPEND=""

@@ -12,4 +12,6 @@
 long tty_read(const struct iobuf *io, size_t n);
 /* Console output from io, in pieces that each stay together. */
 long tty_write(const struct iobuf *io, size_t n);
+/* K11b: as vnode_ops.ready (a write is always ready). */
+unsigned tty_ready(struct waitq **q);
 #endif

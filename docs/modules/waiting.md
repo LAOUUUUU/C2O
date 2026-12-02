@@ -1,8 +1,8 @@
 # Deadlines, timers and waiting (K11b)
 
 Design: [research/k11b-channels/RESEARCH.md](../../research/k11b-channels/RESEARCH.md).
-Built so far: step 1 (deadlines between ticks, timer descriptors).
-Wait-many, channels and the urgent class follow.
+Built so far: steps 1 and 2 (deadlines between ticks, timer descriptors,
+wait-many). Channels and the urgent class follow.
 
 ## Files
 | File | What |
@@ -11,7 +11,8 @@ Wait-many, channels and the urgent class follow.
 | `kernel/core/sched.c`, `kernel/drivers/timer.cpp` | arming (`arm_head`, `timer_program`), `struct sched_timer` |
 | `kernel/include/timerst.h` | a timer's arithmetic (pure) |
 | `kernel/core/timerfd.c` | timer descriptors, calls 66 `timer_create` and 67 `timer_set` |
-| `kernel/core/ktest_k11b.c`, `user/timertest.c` | boot tests `c2o.test=deadlines`, `timer-fds` |
+| `kernel/core/waitmany.c` | call 65 `wait_many` |
+| `kernel/core/ktest_k11b.c`, `user/timertest.c`, `user/waittest.c` | boot tests `c2o.test=deadlines`, `timer-fds`, `wait-many` |
 | `tests/host/test_runq.c`, `test_timerst.c`, `test_clock.c` | host tests |
 
 ## Deadlines
@@ -44,7 +45,29 @@ that returns nothing touches the timer any more.
 - Locks: a kmutex per timer, then the scheduler's lock. The list of timers
   has its own kmutex, also taken inside the VFS lock (a release runs there).
 
+## wait_many
+- `wait_many(items, n, deadline_ns, flags)`: up to 64 items, any of them;
+  returns how many are ready, 0 at the deadline (monotonic ns; 0 = only
+  look, ~0 = none; no items = a sleep), `C2O_EINTR` for a signal. Each
+  item's `got` says what holds **now** (state, not edges), so a caller that
+  loses a race to another reader just waits again. A bad item fails the
+  whole call.
+- Items: an fd (pipes, the console, `/dev/input/N`, timers; files and
+  directories are always ready; devices without the hook and shared memory
+  are `C2O_EINVAL`), a futex word (ready when its value isn't the given
+  one), a child (ready when `wait` wouldn't block). `HUP` (the other end of
+  a pipe is closed) is reported unasked. A pipe is writable when an atomic
+  write fits.
+- **The hook:** `vnode_ops.ready(v, &q)` gives what holds and the one queue
+  that moves when it may have changed.
+- **Watches** (`struct wq_watch`, `thread.h`): a wait can't put its thread on
+  many queues, so it puts a watch on each, which passes every wake on to
+  one queue of its own. Watch, check, sleep by that queue's count: no lost
+  wakeups. A watch on a futex bucket is keyed, and isn't counted by
+  `futex_wake`, so it never uses up a wake meant for a sleeper.
+- File references are held throughout: an fd closed during the wait stays
+  waited on (G5's rule for reads).
+
 ## Not done yet
-Waiting on timers together with other things (`wait_many`), and the
-service-table entries. The sleep queue is a sorted list: an insert walks
-it with interrupts off.
+The service-table entries, channels, the urgent class. The sleep queue
+is a sorted list: an insert walks it with interrupts off.

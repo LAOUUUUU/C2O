@@ -291,9 +291,37 @@ int thread_sleep_intr(uint64_t ms) {
     return r;
 }
 
-static void wake_all_locked(struct waitq *q) {
+static void wake_plain(struct waitq *q) {
     __atomic_store_n(&q->seq, q->seq + 1, __ATOMIC_RELEASE);
     while (q->head) unblock(q->head, SCHED_WOKEN);
+}
+
+/* Lock held. A watch's target has no watches of its own. */
+static void wake_all_locked(struct waitq *q) {
+    wake_plain(q);
+    for (struct wq_watch *w = q->watch; w; w = w->next) wake_plain(w->to);
+}
+
+void waitq_watch(struct wq_watch *w, struct waitq *on, struct waitq *to) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    w->on = on;
+    w->to = to;
+    w->next = on->watch;
+    on->watch = w;
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+void waitq_unwatch(struct wq_watch *w) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    if (w->on) {
+        for (struct wq_watch **pp = &w->on->watch; *pp; pp = &(*pp)->next)
+            if (*pp == w) {
+                *pp = w->next;
+                break;
+            }
+        w->on = 0;
+    }
+    spin_unlock_irqrestore(&sched_lock, f);
 }
 
 void waitq_wake_all(struct waitq *q) {
@@ -327,6 +355,8 @@ int waitq_wake_key(struct waitq *q, uint64_t k0, uint64_t k1, int n) {
         }
         t = next;
     }
+    for (struct wq_watch *w = q->watch; w; w = w->next)
+        if (!w->keyed || (w->k0 == k0 && w->k1 == k1)) wake_plain(w->to);
     spin_unlock_irqrestore(&sched_lock, f);
     return woken;
 }

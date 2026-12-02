@@ -24,13 +24,20 @@ static struct waitq *bucket(const struct process *p, uint64_t addr) {
     return &buckets[h >> 58];
 }
 
-int futex_wait(struct process *p, uint64_t addr, uint64_t expected, unsigned size, uint64_t timeout_ns) {
+struct waitq *futex_queue(struct process *p, uint64_t addr) { return bucket(p, addr); }
+
+int futex_differs(struct process *p, uint64_t addr, uint64_t expected, unsigned size) {
     if ((size != 1 && size != 2 && size != 4 && size != 8) || addr % size || addr >= USER_TOP) return C2O_EINVAL;
-    struct waitq *q = bucket(p, addr);
-    uint32_t seq = waitq_seq(q);
     uint64_t v = 0, mask = size == 8 ? ~0ull : (1ull << (8 * size)) - 1;
     if (copy_from_user(&p->vm.pt, &v, addr, size)) return C2O_EFAULT;   /* little-endian: the low bytes */
-    if (v != (expected & mask)) return C2O_EAGAIN;
+    return v != (expected & mask);
+}
+
+int futex_wait(struct process *p, uint64_t addr, uint64_t expected, unsigned size, uint64_t timeout_ns) {
+    struct waitq *q = bucket(p, addr);
+    uint32_t seq = waitq_seq(q);
+    int d = futex_differs(p, addr, expected, size);
+    if (d) return d < 0 ? d : C2O_EAGAIN;
     if (!timeout_ns) return C2O_ETIMEDOUT;
     uint64_t deadline = timeout_ns == C2O_FUTEX_FOREVER ? 0 : sched_deadline_ns(timeout_ns);
     if (deadline == ~0ull) deadline = 0;   /* too far to tell from forever */

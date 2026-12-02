@@ -80,11 +80,13 @@ struct thread *thread_current(void);
  * condition first, then calls waitq_wake_all, which bumps the count and
  * readies every waiter, so a wakeup between the check and the wait is
  * never lost. Waiters re-check their condition after waking. */
+struct wq_watch;
 struct waitq {
     volatile uint32_t seq;
     struct thread *head;
+    struct wq_watch *watch;      /* K11b: others told when it moves */
 };
-#define WAITQ_INIT { 0, 0 }
+#define WAITQ_INIT { 0, 0, 0 }
 uint32_t waitq_seq(struct waitq *q);
 void waitq_wait(struct waitq *q, uint32_t seq);   /* returns at once if seq is stale */
 void waitq_wake_all(struct waitq *q);             /* any context, also interrupts */
@@ -103,6 +105,21 @@ int waitq_wake_key(struct waitq *q, uint64_t k0, uint64_t k1, int n);
 void thread_interrupt(struct thread *t);
 /* The counter value ns nanoseconds from now (saturating; ~0 = never). */
 uint64_t sched_deadline_ns(uint64_t ns);
+
+/* K11b: a watch passes every wake of one queue on to another (to), so a
+ * thread can wait for several: watch each with `to` a queue of its own,
+ * check every condition, then wait on that queue by its count, as with
+ * any eventcount. Keyed: only waitq_wake_key wakes of that key (or
+ * wake_all) pass, and they aren't counted. Unwatch before `to` or the
+ * watched queue goes; afterwards nothing touches either. */
+struct wq_watch {
+    struct wq_watch *next;
+    struct waitq *on, *to;
+    uint64_t k0, k1;
+    uint8_t keyed;
+};
+void waitq_watch(struct wq_watch *w, struct waitq *on, struct waitq *to);
+void waitq_unwatch(struct wq_watch *w);   /* no-op if never watched (zeroed) */
 
 /* K11b: wake everyone on q at a deadline (counter ticks), no thread
  * needed. Zeroed and with q set: ready to use. Setting replaces the old

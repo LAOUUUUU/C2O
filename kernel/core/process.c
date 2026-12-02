@@ -472,6 +472,20 @@ int process_wait_full(int pid, int *status, uint32_t *value, int flags) {
     }
 }
 
+int process_child_ready(struct process *p, int pid) {
+    int r = C2O_ECHILD;
+    if (pid <= 0 && pid != -1) return r;
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    for (int i = 0; i < PROC_MAX && r != 1; i++) {
+        struct process *c = &procs[i];
+        if ((c->state == P_LIVE || c->state == P_ZOMBIE) && c->parent == p && c->spawned && !c->waited &&
+            (pid == -1 || c->pid == pid))
+            r = c->state == P_ZOMBIE;
+    }
+    spin_unlock_irqrestore(&proc_lock, f);
+    return r;
+}
+
 int process_reap_kernel_children(void) {
     int n = 0;
     while (process_wait(-1, 0, 0) > 0) n++;

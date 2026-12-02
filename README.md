@@ -56,7 +56,7 @@ the wall clock from the RTC, nanosecond clocks and a kernel random number
 generator with `getentropy` (calls 48-58,
 [docs/modules/vfs-time-random.md](docs/modules/vfs-time-random.md)). K11b (in
 progress, on its own branch) wakes sleepers at their deadline instead of
-the next 10 ms tick and adds timer descriptors (calls 66-67,
+the next 10 ms tick and adds timer descriptors and `wait_many` (calls 65-67,
 [docs/modules/waiting.md](docs/modules/waiting.md)). The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where

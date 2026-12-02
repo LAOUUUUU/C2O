@@ -38,6 +38,7 @@ int io_check(const struct iobuf *io, size_t n, int write);
 
 struct vnode;
 struct file;
+struct waitq;
 
 #define VOPS_UNLOCKED_IO 1       /* read/write are called without vfs_lock */
 
@@ -87,6 +88,10 @@ struct vnode_ops {
     int (*open)(struct vnode *v, unsigned flags);
     void (*close)(struct vnode *v);
     long (*devctl)(struct vnode *v, uint32_t op, const struct iobuf *io, uint64_t len);
+    /* K11b, optional: what holds now (C2O_WAIT_READ/WRITE/HUP), and in *q
+     * the queue that moves whenever that may have changed (the same one
+     * every time). Runs without vfs_lock and doesn't block for long. */
+    unsigned (*ready)(struct vnode *v, struct waitq **q);
 };
 
 struct vnode {

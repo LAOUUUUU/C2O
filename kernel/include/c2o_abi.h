@@ -77,7 +77,8 @@
 #define SYS_GETENTROPY  58  /* getentropy(buf, len, flags): 0; len at most C2O_ENTROPY_MAX */
 /* G5: devices a program drives itself (decision 025). 48-63 are K10's. */
 #define SYS_DEVCTL        64  /* devctl(fd, op, arg, len): the op's result (>= 0) */
-/* K11b (decision 026): 65 is wait_many's. */
+/* K11b (decision 026) */
+#define SYS_WAIT_MANY     65  /* wait_many(struct c2o_wait *, n, deadline_ns, flags 0): how many are ready, 0 at the deadline */
 #define SYS_TIMER_CREATE  66  /* timer_create(flags 0): a timer fd (disarmed) */
 #define SYS_TIMER_SET     67  /* timer_set(fd, deadline_ns, period_ns, flags): 0 */
 #define SYS_COUNT     68
@@ -306,6 +307,31 @@ struct c2o_sigframe {
 #define C2O_TIMER_PERIOD_MIN 100000ull   /* 100 us */
 #define C2O_TIMER_PROC       64          /* live timers one process made */
 #define C2O_TIMER_ALL        1024        /* and all of them */
+
+/* K11b: wait_many. Up to C2O_WAIT_MAX items; each says what it wants and
+ * gets in got what holds now (state, not edges; another reader may still
+ * be faster). deadline: monotonic ns, 0 = only look, ~0 = none. HUP is
+ * reported unasked. An fd closed during the wait stays waited on.
+ *   FD     id = fd; pipes, the console, /dev/input/N, timers; files and
+ *          directories are always ready; others C2O_EINVAL
+ *   FUTEX  id = address, size 1, 2, 4 or 8: READ when the value isn't
+ *          `value`. Not counted by futex_wake
+ *   CHILD  id = pid or -1: READ when one has ended (wait won't block) */
+#define C2O_WAIT_MAX   64
+#define C2O_WAIT_FD    1
+#define C2O_WAIT_FUTEX 2
+#define C2O_WAIT_CHILD 3
+#define C2O_WAIT_READ  1u
+#define C2O_WAIT_WRITE 2u
+#define C2O_WAIT_HUP   4u
+#ifndef __ASSEMBLER__
+struct c2o_wait {
+    uint32_t kind, want;      /* C2O_WAIT_FD..., events wanted */
+    uint64_t id, value;
+    uint32_t size;
+    uint32_t got;             /* out */
+};
+#endif
 
 /* K11a: shared-memory limits (decision 023). */
 #define C2O_SHM_SIZE_MAX     (256ull << 20)   /* one object */

@@ -70,6 +70,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [fold.h](fold.h) | K10: WTF-8 checks and the frozen fold rule for case-insensitive file systems (`fold_unit`, `fold_name`, `fold_equal`, `FOLD_OUT_MAX`). |
 | [clock.h](clock.h) | K10: `clock_monotonic_ns`, `clock_realtime` (ENOENT without an RTC), `clock_file_ns`, `clock_set_wall`, `clock_ticks_to_ns`; K11b: `clock_ns_to_ticks` (rounds up). |
 | [timerst.h](timerst.h) | K11b: a timer descriptor's arithmetic (pure, host-tested): pending expiries, taking them, the next one. |
+| [waitmany.h](waitmany.h) | K11b: `wait_many`. |
 | [timerfd.h](timerfd.h) | K11b: `timerfd_create`, `timerfd_set`. |
 | [random.h](random.h) | K10: the random number generator: `random_early`, `random_add`, `random_bytes`, `random_u64`, `random_below`, `random_wait_seeded`, sources `RNG_*`, the jitter estimate and health tests. |
 | [chacha20.h](chacha20.h) | K10: `chacha20_block` (RFC 8439). |

@@ -98,4 +98,9 @@ void ktest_k11b(const char *name) {
         run("/bin/timertest");
         run("/bin/timertest");
     }
+    if (!strcmp(name, "wait-many")) {
+        warm_stack_tables();
+        run("/bin/waittest");
+        run("/bin/waittest");
+    }
 }

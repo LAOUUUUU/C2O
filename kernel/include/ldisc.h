@@ -40,4 +40,6 @@ int ldisc_input(struct ldisc *ld, char c, char *echo, size_t *echo_len);
  * Returns the count, 0 for an end of input (or n == 0), or -1 if nothing
  * is ready. */
 long ldisc_read(struct ldisc *ld, char *out, size_t n);
+/* K11b: 1 if a read of n > 0 bytes would return at once. */
+int ldisc_ready(const struct ldisc *ld);
 #endif

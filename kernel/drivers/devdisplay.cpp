@@ -259,9 +259,11 @@ long in_devctl(vnode *v, uint32_t op, const iobuf *io, uint64_t len) {
     return r;
 }
 
+unsigned in_ready(vnode *v, waitq **q) { return input_owner_ready(in_of(v)->st.device, q) ? C2O_WAIT_READ : 0; }
+
 const vnode_ops input_ops = {
     .flags = VOPS_UNLOCKED_IO, .read = in_read, .stat = dev_stat, .open = in_open, .close = in_close,
-    .devctl = in_devctl,
+    .devctl = in_devctl, .ready = in_ready,
 };
 
 }  // namespace

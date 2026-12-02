@@ -21,7 +21,9 @@ static void type(const char *s) {
 
 static const char *rd(size_t n) {
     static char out[600];
+    int ready = ldisc_ready(&ld);          /* K11b: says what a read would do */
     long r = ldisc_read(&ld, out, n);
+    CHECK(ready == (r >= 0));
     if (r < 0) return "(none)";
     if (r == 0) return "(eof)";
     out[r] = 0;
@@ -140,7 +142,9 @@ int main(void) {
         CHECK(n <= LDISC_ECHO_MAX);
         if (r % 5 == 0) {
             char out[LDISC_LINE + 8];
+            int ready = ldisc_ready(&ld);
             long got = ldisc_read(&ld, out, sizeof out);
+            CHECK(ready == (got >= 0));
             CHECK(got <= LDISC_LINE);
             if (got > 0) CHECK(!memchr(out, '\n', (size_t)got - 1));
         }
