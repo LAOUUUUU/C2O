@@ -74,3 +74,7 @@ Research briefs under `research/` record the sources read.
   codes to the evdev numbering. We use the names and numbers only (an
   interface, not code), and the ones we use are confirmed by QMP
   `input-send-event` observation.
+- **Console font (G4):** the 8x16 bitmap font is our own drawing, kept as
+  text in `kernel/drivers/display_font.txt` and turned into
+  `display_font.h` by `tests/boot/display/font_table.py`. It was drawn on
+  the grid by us and not traced or converted from any other font.
