@@ -162,3 +162,24 @@ Terminal node: uleb128 terminalSize, then uleb128 flags, then either address (re
 - https://www.emergetools.com/blog/posts/iOS15LaunchTime (also the lazy-binding and gating claims)
 
 Not reached: Apple WWDC21 "Discover Link-time optimizations" talk, Jonathan Levin write-ups, ld64 source, dyld_info man page.
+
+## Verified for M2 (2026-12-01)
+Checked against the public SDK header `mach-o/fixup-chains.h` (Command Line
+Tools, macOS 27.2 SDK; read as documentation, nothing copied) and against
+`llvm-objdump --macho --dyld-info` on real files:
+- `DYLD_CHAINED_PTR_64` / `_64_OFFSET` rebase: target 36 bits, high8 8,
+  reserved 7 (zero), next 12 (4-byte stride), bind 0. **high8 is applied
+  after the slide for format 2 and before it for format 6.**
+- Bind: ordinal 24, **addend 8 bits unsigned (0-255)**, reserved 19,
+  next 12, bind 1.
+- Import ordinals are signed: 8-bit 0xF1-0xFF = -15..-1, 16-bit
+  0xFFF1-0xFFFF the same; special values 0 self, -1 main, -2 flat, -3 weak
+  (`loader.h`'s BIND_SPECIAL_DYLIB_*).
+- `DYLD_CHAINED_PTR_START_MULTI` (0x8000) is for 32-bit formats.
+- `starts_in_image.seg_count` = every `LC_SEGMENT_64`, `__PAGEZERO` included.
+- Formats seen: Apple ld (Xcode, macOS 13+ targets) writes format 6;
+  ld64.lld 23 writes format 2 for executables and dylibs. Programs built
+  for macOS 11 get `LC_DYLD_INFO_ONLY` and import `dyld_stub_binder`.
+- `EXPORT_SYMBOL_FLAGS_*` from `loader.h`: kind mask 3 (regular 0,
+  thread-local 1, absolute 2), weak 4, re-export 8, stub-and-resolver 0x10,
+  static resolver 0x20.

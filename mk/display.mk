@@ -75,6 +75,8 @@ $(DISP_HB)/console_replay.o: kernel/include/display.h
 $(B)/host/console_replay: $(DISP_HB)/console_replay.o $(DISP_HB)/display_console_core.o $(DISP_HB)/display_draw.o $(DISP_HB)/qr.o
 	$(HOSTCXX) -fsanitize=address,undefined $^ -o $@
 test-display-boot: $(B)/host/console_replay
+# The display cases in tests/boot/cases.d/display.sh run under plain test-boot too.
+test-boot: $(B)/host/console_replay
 
 # The panic screen's QR decoder (CoreImage, macOS only).
 SCREEN_QR := $(B)/host/screen-qr
@@ -83,4 +85,5 @@ $(SCREEN_QR): tests/boot/display/screen_qr.swift
 	$(SWIFTC) -O $< -o $@
 ifeq ($(shell uname -s),Darwin)
 test-display-boot: $(SCREEN_QR)
+test-boot: $(SCREEN_QR)
 endif

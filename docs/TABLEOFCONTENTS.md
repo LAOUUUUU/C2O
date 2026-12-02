@@ -15,7 +15,7 @@
 - [modules/ci.md](modules/ci.md): GitHub CI, leak checks, the local hooks (CI task)
 - [decisions/013](decisions/013-ci-and-leak-checks.md): leak checks over full history, hardened workflows, no deploy job
 - [modules/pe.md](modules/pe.md): the PE32+ parser and the ARM64 Windows test kit (W0)
-- [modules/nt.md](modules/nt.md): the NT personality and ntdll v0: ARM64 console `.exe` files run (W1)
+- [modules/nt.md](modules/nt.md): the NT personality and our ntdll: ARM64 console `.exe` files run (W1) and load DLLs (W2)
 - [modules/panic.md](modules/panic.md): the panic QR code: report in a URL, the URL format, boot options, safety in the panic path
 - [decisions/011](decisions/011-panic-qr-code.md): panics end with a QR code; data in the URL fragment; our own encoder and compressor
 - [decisions/007](decisions/007-pe-parser-and-test-kit.md): one PE parser for the kernel module and ntdll; a test kit with no Microsoft files
@@ -24,9 +24,12 @@
 - [decisions/006](decisions/006-modules-and-packs.md): modules, support packs and C2O signatures
 - [modules/mac-darwin.md](modules/mac-darwin.md): the mac pack: Mach-O format and Darwin personality (Mac track M1)
 - [decisions/012](decisions/012-mach-o-and-darwin-personality.md): Mach-O loading and the Darwin personality as a pack
+- [modules/mac-dyld.md](modules/mac-dyld.md): c2o-dyld and libSystem v0: ordinary Mac programs (Mac track M2)
+- [decisions/019](decisions/019-dyld-and-libsystem-v0.md): our own dyld and libSystem, the start-up stack, the fixed M2 slide
 - [modules/exec.md](modules/exec.md): exec build, personality hooks, service table, static PIE, spawnx/execx, exit values (K8 part a)
 - [modules/user-vm.md](modules/user-vm.md): regions, demand paging, mmap/munmap/mprotect, guard pages, file mappings, exec without the 4 MiB limit (K8 part b)
 - [decisions/014](decisions/014-nt-personality-w1.md): the NT personality and our ntdll, SVCs only from ntdll (W1)
+- [decisions/020](decisions/020-dlls-and-the-ntdll-loader.md): DLLs: the kernel maps images, our ntdll links them (W2)
 - [decisions/009](decisions/009-personality-services-v2.md): personality services v2, module API 2, exec hooks, SPSR rule
 - [decisions/010](decisions/010-user-vm.md): user VM: lazy regions, private file mappings, one-shot guard pages, TLBI by ASID, exec through a view window
 - [modules/threads.md](modules/threads.md): threads in a process, futex waits, signals and user exceptions, kill from outside, pipes, `dup2`, children's descriptors (K9)

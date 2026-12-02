@@ -383,6 +383,39 @@
   the dev initfs under `/share/win/w1`. See docs/modules/nt.md, decision
   014 (011 went to the panic QR code).
 
+- **W2** (2026-12-01, branch `claude/win-w2`, not merged): DLLs and our
+  ntdll loader (decision 020, docs/modules/nt.md). Kernel (`nt` module,
+  no kernel/ files touched): a private map-image call (first page parsed in
+  kernel memory with `pe_parse_head`; reserve at the DLL's base or a
+  64 KiB-aligned free place; commit; sections read straight from the file;
+  relocations one field at a time from a kernel copy of the table; final
+  protections through `protect`, never W+X; nothing left on an error),
+  `NtAllocate/Free/Protect/QueryVirtualMemory` with Windows' rules and a
+  per-process allocation list, `NtUnmapViewOfSection`; exec's fixup also
+  relocates per field now (W1's 4 MiB image copy gone) and writes the real
+  `ImageBase`; one movability rule (`pe_movable`: relocations or
+  `DYNAMIC_BASE`). ntdll: binds every import itself (moved out of the
+  kernel), forwarders, API sets (our own table and rule), delay-loads, TLS
+  for every module (W1's 16 KiB limit gone), `DllMain` in dependency order
+  under a loader lock, load operations rolled back whole on failure,
+  `PEB_LDR_DATA`, `LdrLoadDll`/`LdrGetProcedureAddress`/`LdrUnloadDll`/
+  `LdrGetDllHandle`/search folders, `RtlExitUserProcess` (detach at exit).
+  Test kit: crt0's TLS directory split out (`tls.c`) so DLLs can have TLS,
+  a real delay-load helper, 15 W2 DLLs and 14 programs in `tools/win/w2`.
+  Tests: host `test_ntvm` (page model of the VM services, random
+  operations against a Windows model, real DLLs mapped vs `pe_map` +
+  `pe_relocate`, 6,000 damaged DLLs), `test_ldr` (binding the real W2
+  programs, refusals, hostile tables, 30,000 damaged import/export tables
+  under ASan), `test_pe` additions; boot cases `win-dll`, `win-dll-1cpu`,
+  `win-dyn`, `win-dll-bad` with `DllMain` order checks (plus `w2nest`:
+  loads nested in a TLS callback and a `DllMain`). Sonnet (high) review:
+  9 findings fixed and re-checked (`STATUS_INVALID_PARAMETER_n` off by
+  one, nested load operations, unloading an imported DLL, protect across
+  allocations, ...). Mutation checks (`tests/boot/w2_mutate.py`, scratch
+  copy): 92 mutants, 89 caught, 3 equivalent (defensive double checks:
+  `map-gran`, `mod-out-check`, `ldr-nest-outer`). Open: W3 brings
+  kernel32/kernelbase, `C:` and Windows paths; W4 threads
+  (`DLL_THREAD_ATTACH`, TLS per thread, a real lock wait).
 - **M1, Mac track** (2026-12-01, branch `claude/mac-m1`, on K8 part a): the
   `mac` support pack. Its kernel module (module API 2, K8's service table)
   registers the Mach-O format and the Darwin personality (`svc #0x80`, x16)
@@ -410,6 +443,30 @@
   cases under HVF too. Mutation checks: 69, 68 caught, 1 equivalent (a fat slice placed on
   its own table can only fail the header check first). See
   docs/modules/mac-darwin.md, decision 012.
+- **M2, Mac track** (2026-12-01, branch `claude/mac-m2`, dev d8387d4 (K9)
+  merged in): ordinary Mac programs run. The `mac` pack (0.2) maps an Xcode-built
+  `LC_MAIN` program at a fixed 64 MiB slide and **our own dyld** in place of
+  `/usr/lib/dyld` (one of 16 places, a new one per program), with XNU's
+  start-up stack and `apple[]`. dyld v0 (`packs/mac/dyld/`) rebases itself,
+  maps `/usr/lib/<name>` from the pack with mmap, applies chained fixups
+  (formats 2 and 6) through export tries, binds missing functions to named
+  stubs and refuses missing data. **libSystem v0** (`packs/mac/libsystem/`,
+  clean-room, freestanding clang + ld64.lld, Apple's install name and
+  symbols, 202 exports, our own `libSystem.tbd`): strings and fortify,
+  ctype, printf with exact floats, stdio, malloc, stdlib, start-up. New
+  Darwin calls: read, open, close, lseek, pread, mmap/munmap/mprotect,
+  fstat64, sysctlbyname, issetugid, getentropy (RNDR only until K10), the
+  TSD platform call, Mach traps -3/-89. Tests: ~16M host checks (test_dyld
+  against llvm-objdump at five slides + fuzz; test_ls_* against the host
+  libc; the parser and call layer with the M2 rules), 14 new boot cases
+  (eight **differential**: Xcode-built fixtures print exactly what they
+  printed on macOS 27.2), 167/167 boot cases and 39/39 display cases
+  (`make test-display-boot`) on the tree merged with K9, Mac cases 7x under
+  HVF. The module's tables are designated initializers (K9 grew pers_ops). Reviews:
+  Sonnet (high) on the loader and module, Opus on the Sonnet-written
+  libSystem parts; all warnings fixed. Mutation checks: 164, 159 caught, 5
+  documented (3 equivalent, 1 not reachable with our files, 1 is the check
+  itself). See docs/modules/mac-dyld.md, mac-darwin.md, decision 019.
 - **G6** (2026-12-01, merged into dev 9a14684): the first
   desktop milestone ([plan](../research/desktop/RESEARCH.md)). c2o-gfx,
   `user/lib/gfx/`: a freestanding, deterministic C library for 2D drawing
@@ -597,10 +654,14 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
-- M1: static Mach-O only (dyld, the Darwin start-up stack and TPIDRRO_EL0
-  come in M2 on K8's hooks); the Mac boot cases can't check that every
-  page comes back (installed pack files stay in the RAM file system); the
-  shell prints a BADSYS kill as `exited with -130`.
+- Mac (M2): dyld maps `/usr/lib/<name>` only (no `@rpath`, frameworks,
+  re-exports, `dlopen`, TLV, opcode tables: M3); the program's slide is
+  fixed and dyld's cycles through 16 places, and `getentropy` needs RNDR
+  (EIO otherwise), until K10's CSPRNG; `pread` is seek-read-seek (needs a native positioned
+  read before K9's threads share fds); no Darwin path overlay (K10);
+  stdout is always line-buffered (no `isatty` yet); the Mac boot cases
+  can't check that every page comes back (installed pack files stay in the
+  RAM file system); the shell prints a BADSYS kill as `exited with -130`.
 - Panic QR: no display driver yet (only the `struct panic_screen` hook;
   QEMU's ramfb through fw_cfg is the likely first user); the CoreImage oracle
   exists only on macOS (elsewhere the boot cases check the printed URL, and

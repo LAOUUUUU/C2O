@@ -1,0 +1,3 @@
+LIBRARY w2fail.dll
+EXPORTS
+    fail_value

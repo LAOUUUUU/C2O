@@ -169,3 +169,28 @@ Read only for numbers and dispatch shape; nothing copied.
 - (M1, 2026-12-01, own probe) Indirect calls (`x16 = 0`) take the number
   from **x0's low 16 bits**: x0 = 0x10014 and x0 = 0x1_0000_0014 both ran
   `getpid`. After every BSD call x1 = 0 (success and error); x9 kept.
+
+## M2 measurements (macOS 27.2, Xcode clang 21, 2026-12-01)
+Our own probe programs, sizes and offsets printed with `sizeof`/`offsetof`:
+- `struct stat` (64-bit inodes): 144 bytes; dev 0, mode 4 (16-bit), nlink 6
+  (16-bit), ino 8, uid 16, gid 20, rdev 24, atime 32, mtime 48, ctime 64,
+  birthtime 80, size 96, blocks 104, blksize 112, flags 116, gen 120.
+- `FILE`: 152 bytes; `_p` 0, `_r` 8, `_w` 12, `_flags` 16, `_file` 18,
+  `_bf` 24, `_lbfsize` 40. The SDK inlines `__sgetc`/`__sputc` (used by
+  `getc_unlocked`/`putc_unlocked`), which fall into `__srget`/`__swbuf`.
+- `_RuneLocale`: 3208 bytes, `__runetype` at 60, `__maplower` 1084,
+  `__mapupper` 2108; `isalpha` and friends read the table inline for
+  c < 128 and call `___maskrune` otherwise.
+- `hw.pagesize` is 8 bytes (16384); `hw.ncpu` 4 bytes; a too-small buffer
+  gives -1/ENOMEM; `oldp` NULL returns the size.
+- `jmp_buf` is 192 bytes.
+- Flags: `O_CREAT` 0x200, `O_TRUNC` 0x400, `O_EXCL` 0x800, `O_APPEND` 8,
+  `O_CLOEXEC` 0x1000000, `O_NONBLOCK` 4, `O_NOFOLLOW` 0x100,
+  `O_DIRECTORY` 0x100000; `MAP_ANON` 0x1000, `MAP_FIXED` 0x10,
+  `MAP_PRIVATE` 2, `MAP_SHARED` 1, `MAP_JIT` 0x800, `MAP_NORESERVE` 0x40.
+- Apple's `ld` ignores `-no_pie` for arm64: every arm64 program is PIE.
+- A frame over a page calls `___chkstk_darwin` from libSystem with the
+  frame's size in bytes in **x9** (via `blr x16`).
+- An ordinary hello imports only `_puts`; with `_FORTIFY_SOURCE` (on by
+  default with -O) programs import `___strcpy_chk` and friends, and
+  `-fstack-protector` (default) `___stack_chk_guard`/`___stack_chk_fail`.
