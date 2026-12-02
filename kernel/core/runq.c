@@ -99,3 +99,22 @@ int wakearm_fired(struct wakearm *w, uint64_t now, int cpu, uint64_t *mine) {
     wakearm_init(w);
     return 1;
 }
+
+uint64_t ub_left(const struct urgent_budget *b, uint64_t w, uint64_t now) {
+    uint64_t used = now / w == b->window ? b->used : 0;
+    return used < w / 2 ? w / 2 - used : 0;
+}
+
+uint64_t ub_end(const struct urgent_budget *b, uint64_t w, uint64_t now) {
+    (void)b;
+    return (now / w + 1) * w;
+}
+
+void ub_charge(struct urgent_budget *b, uint64_t w, uint64_t from, uint64_t to) {
+    uint64_t win = to / w, start = win * w;
+    if (win != b->window) {
+        b->window = win;
+        b->used = 0;
+    }
+    b->used += to - (from > start ? from : start);
+}

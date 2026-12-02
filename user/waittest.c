@@ -221,6 +221,18 @@ static void close_during(void) {
     OK("close during a wait ok");
 }
 
+/* Classes: refusals, and a wake while urgent is as good as any. */
+static void classes(void) {
+    long r;
+    if ((r = sys_thread_class(1, 0)) != C2O_EINVAL) fail(N, "another thread's class", r);
+    if ((r = sys_thread_class(0, 2)) != C2O_EINVAL) fail(N, "unknown class", r);
+    if ((r = sys_thread_class(0, C2O_CLASS_URGENT)) != C2O_CLASS_NORMAL) fail(N, "was normal", r);
+    if ((r = sys_thread_class(0, C2O_CLASS_URGENT)) != C2O_CLASS_URGENT) fail(N, "was urgent", r);
+    races();
+    if ((r = sys_thread_class(0, C2O_CLASS_NORMAL)) != C2O_CLASS_URGENT) fail(N, "back to normal", r);
+    OK("classes ok");
+}
+
 int main(int argc, char **argv) {
     if (argc == 3) {
         sys_sleep_ms(20);
@@ -232,6 +244,7 @@ int main(int argc, char **argv) {
     futexes();
     children();
     races();
+    classes();
     close_during();
     /* left blocked in a wait when the process ends */
     gate = 0;

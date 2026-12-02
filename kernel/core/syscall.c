@@ -700,6 +700,11 @@ static long sys_devctl(struct process *p, struct trap_frame *f) {
     return r;
 }
 
+static long sys_thread_class(struct process *p, struct trap_frame *f) {
+    (void)p;
+    if (f->x[0] || f->x[1] > C2O_CLASS_URGENT) return C2O_EINVAL;
+    return thread_set_class(f->x[1] == C2O_CLASS_URGENT ? THREAD_URGENT : THREAD_NORMAL);
+}
 static long sys_channel_create(struct process *p, struct trap_frame *f) { return chan_create(p, f->x[0]); }
 static long sys_channel_write(struct process *p, struct trap_frame *f) {
     return chan_write(p, (long)f->x[0], f->x[1], f->x[2]);
@@ -745,7 +750,7 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_DEVCTL] = sys_devctl,
     [SYS_WAIT_MANY] = sys_wait_many,
     [SYS_CHANNEL_CREATE] = sys_channel_create, [SYS_CHANNEL_WRITE] = sys_channel_write,
-    [SYS_CHANNEL_READ] = sys_channel_read,
+    [SYS_CHANNEL_READ] = sys_channel_read,   [SYS_THREAD_CLASS] = sys_thread_class,
     [SYS_TIMER_CREATE] = sys_timer_create,   [SYS_TIMER_SET] = sys_timer_set,
 };
 

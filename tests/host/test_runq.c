@@ -84,7 +84,34 @@ static void wakearm_model(void) {
     if (fires > adds + adds / 2) printf("fires %llu adds %llu\n", (unsigned long long)fires, (unsigned long long)adds);
 }
 
+/* K11b: an urgent thread's share of a CPU: half of each window. */
+static void budget(void) {
+    struct urgent_budget b = { 0, 0 };
+    const uint64_t W = 1600;                                   /* a window; half is 800 */
+    CHECK(ub_left(&b, W, 100) == 800 && ub_end(&b, W, 100) == 1600);
+    ub_charge(&b, W, 100, 400);
+    CHECK(ub_left(&b, W, 400) == 500);
+    ub_charge(&b, W, 500, 1000);
+    CHECK(ub_left(&b, W, 1000) == 0 && ub_left(&b, W, 1599) == 0);
+    CHECK(ub_left(&b, W, 1600) == 800 && ub_end(&b, W, 1600) == 3200);   /* a new window */
+    ub_charge(&b, W, 1500, 1700);                              /* only what fell in the new one counts */
+    CHECK(ub_left(&b, W, 1700) == 700);
+    ub_charge(&b, W, 1700, 9000);                              /* windows later: 8000..9000 */
+    CHECK(ub_left(&b, W, 9000) == 0 && ub_end(&b, W, 9000) == 9600);
+    CHECK(ub_left(&b, W, ~0ull - 5) == 800);
+    /* a greedy thread that runs whenever it may gets exactly half */
+    struct urgent_budget g = { 0, 0 };
+    uint64_t ran = 0;
+    for (uint64_t t = 0; t < W * 100; t++)
+        if (ub_left(&g, W, t)) {
+            ub_charge(&g, W, t, t + 1);
+            ran++;
+        }
+    CHECK(ran == 800 * 100);
+}
+
 int main(void) {
+    budget();
     wakearm_rules();
     wakearm_model();
     struct runq q;

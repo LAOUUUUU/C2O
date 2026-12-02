@@ -138,7 +138,8 @@ static inline long sys_clock_ns(long clock) { return c2o_syscall(SYS_CLOCK_NS, c
 static inline long sys_getentropy(void *buf, size_t len, long flags) {
     return c2o_syscall(SYS_GETENTROPY, (long)buf, (long)len, flags);
 }
-/* K11b: channels, wait_many, timers. */
+/* K11b: channels, wait_many, timers, classes. */
+static inline long sys_thread_class(long tid, long cls) { return c2o_syscall(SYS_THREAD_CLASS, tid, cls, 0); }
 static inline long sys_channel_create(int32_t fds[2]) { return c2o_syscall(SYS_CHANNEL_CREATE, (long)fds, 0, 0); }
 static inline long sys_channel_write(long fd, const struct c2o_msg *m, long flags) {
     return c2o_syscall(SYS_CHANNEL_WRITE, fd, (long)m, flags);

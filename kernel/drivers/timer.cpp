@@ -80,6 +80,7 @@ extern "C" void timer_program(void) {
     cpu *c = this_cpu();
     uint64_t at = c->next_deadline;
     if (c->wake_at && c->wake_at < at) at = c->wake_at;
+    if (c->budget_at && c->budget_at < at) at = c->budget_at;
     write_sysreg(cntv_cval_el0, at);
     isb();
 }

@@ -1,8 +1,7 @@
 # Deadlines, timers and waiting (K11b)
 
 Design: [research/k11b-channels/RESEARCH.md](../../research/k11b-channels/RESEARCH.md).
-Built so far: steps 1 and 2 (deadlines between ticks, timer descriptors,
-wait-many). Channels: [channels.md](channels.md). The urgent class follows.
+Decision [026](../decisions/026-channels-waiting-urgent.md). Channels: [channels.md](channels.md). The urgent class: [smp.md](smp.md).
 
 ## Files
 | File | What |
@@ -69,5 +68,5 @@ that returns nothing touches the timer any more.
   waited on (G5's rule for reads).
 
 ## Not done yet
-The service-table entries, the urgent class. The sleep queue
+The sleep queue
 is a sorted list: an insert walks it with interrupts off.

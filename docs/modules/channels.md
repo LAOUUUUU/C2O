@@ -2,7 +2,8 @@
 
 Messages between programs that carry bytes and open descriptors, with a
 sender nobody can forge. Design:
-[research/k11b-channels/RESEARCH.md](../../research/k11b-channels/RESEARCH.md).
+[research/k11b-channels/RESEARCH.md](../../research/k11b-channels/RESEARCH.md),
+decision [026](../decisions/026-channels-waiting-urgent.md).
 Waiting for messages: [waiting.md](waiting.md).
 
 ## Files
@@ -57,5 +58,5 @@ still refuses a message with ends.
   recurses.
 
 ## Not done yet
-Service-table entries for the Mac and Windows packs; a `uid` to fill in. A
+A `uid` to fill in. A
 64 KiB message takes a 128 KiB block (its header pushes it over).

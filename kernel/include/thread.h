@@ -41,6 +41,7 @@ struct thread {
     uint8_t timed;               /* in the sleep queue (a deadline) */
     uint8_t woke;                /* why its last block ended: SCHED_* */
     volatile uint8_t attn;       /* a kill or a signal to see to before EL0 */
+    uint8_t cls;                 /* K11b: THREAD_NORMAL or THREAD_URGENT (under sched_lock) */
     uint8_t chan_reaping;        /* K11b: it is freeing dead messages (chan.c) */
     char name[24];
 };
@@ -106,6 +107,13 @@ int waitq_wake_key(struct waitq *q, uint64_t k0, uint64_t k1, int n);
 void thread_interrupt(struct thread *t);
 /* The counter value ns nanoseconds from now (saturating; ~0 = never). */
 uint64_t sched_deadline_ns(uint64_t ns);
+
+/* K11b: the calling thread's class. Urgent threads run before normal ones
+ * and preempt them when they wake, for at most half of each 16 ms on a CPU
+ * while normal threads wait there. Returns the old class. */
+#define THREAD_NORMAL 0
+#define THREAD_URGENT 1
+int thread_set_class(int cls);
 
 /* K11b: a watch passes every wake of one queue on to another (to), so a
  * thread can wait for several: watch each with `to` a queue of its own,

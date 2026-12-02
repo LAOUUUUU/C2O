@@ -84,7 +84,8 @@
 #define SYS_CHANNEL_CREATE 68 /* channel_create(int32_t fds[2]): 0 */
 #define SYS_CHANNEL_WRITE 69  /* channel_write(fd, const struct c2o_msg *, flags): 0 */
 #define SYS_CHANNEL_READ  70  /* channel_read(fd, struct c2o_msg *, flags 0): 0 */
-#define SYS_COUNT     71
+#define SYS_THREAD_CLASS 71   /* thread_class(tid 0, C2O_CLASS_*): the calling thread's old class */
+#define SYS_COUNT     72
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -335,6 +336,12 @@ struct c2o_wait {
     uint32_t got;             /* out */
 };
 #endif
+
+/* K11b: urgent threads run before normal ones and preempt them when they
+ * wake, for at most half of each 16 ms on a CPU while normal threads wait
+ * there. Any thread may ask until users exist. New threads are normal. */
+#define C2O_CLASS_NORMAL 0
+#define C2O_CLASS_URGENT 1
 
 /* K11b: channels: two ends, messages both ways, each up to C2O_CHAN_BYTES
  * and C2O_CHAN_FDS descriptors, whole and in order. Write copies the

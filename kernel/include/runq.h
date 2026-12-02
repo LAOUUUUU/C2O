@@ -40,6 +40,17 @@ struct sleep_node *sleepq_pop_due(struct sleepq *s, uint64_t now);
 int sleepq_remove(struct sleepq *s, struct sleep_node *n);    /* 0, or -1 if not there */
 uint64_t sleepq_next_deadline(const struct sleepq *s);        /* ~0 if empty */
 
+/* K11b: how long urgent threads go first on a CPU: half of each window of
+ * w counter ticks (windows start at multiples of w). Past that, normal
+ * threads go first until the next one. */
+struct urgent_budget {
+    uint64_t window;             /* which window used belongs to */
+    uint64_t used;
+};
+uint64_t ub_left(const struct urgent_budget *b, uint64_t w, uint64_t now);
+uint64_t ub_end(const struct urgent_budget *b, uint64_t w, uint64_t now);   /* when the next window starts */
+void ub_charge(struct urgent_budget *b, uint64_t w, uint64_t from, uint64_t to);
+
 /* K11b: which CPU's timer is armed for the first sleeper. One CPU at a
  * time owns that deadline, so it costs one interrupt, not one per CPU.
  * The rule: at <= the sleep queue's first deadline, always (call want

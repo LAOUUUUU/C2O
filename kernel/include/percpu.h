@@ -6,6 +6,7 @@
 #define C2O_PERCPU_H
 #include <stdint.h>
 #include "lockrank.h"
+#include "runq.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -28,6 +29,9 @@ struct cpu {
     uint32_t slice;                /* ticks left for current */
     uintptr_t gicr;                /* this CPU's GIC redistributor */
     uint64_t next_deadline;        /* timer: the next tick */
+    struct urgent_budget ub;       /* K11b, with the two below under sched_lock: urgent time used here */
+    uint64_t urgent_since;         /* current is urgent, and charged up to here; 0 = it isn't */
+    uint64_t budget_at;            /* when to look again: the budget ends, or comes back; 0 = no need */
     uint64_t wake_at;              /* K11b: a sleeper this CPU's timer is armed for, 0 = none (under sched_lock) */
     volatile uint64_t timer_irqs;
     volatile uint64_t switches;    /* context switches */

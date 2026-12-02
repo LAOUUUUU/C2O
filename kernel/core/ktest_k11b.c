@@ -65,6 +65,93 @@ static void test_deadlines(void) {
     kprintf("c2o: test: deadlines ok\n");
 }
 
+/* The urgent class: woken on time with a hog on every CPU, and unable to
+ * starve a normal thread. */
+static volatile int stop_hogs;
+static volatile uint64_t spins[2];   /* counter ticks each class ran */
+
+static int hog(void *arg) {
+    (void)arg;
+    while (!stop_hogs) __asm__ volatile("" ::: "memory");
+    return 0;
+}
+
+/* arg: the class. A gap over 0.2 ms: it wasn't running (preempted, or the
+ * host took the CPU: the same for both classes, so they are compared with
+ * each other). */
+static int counting_hog(void *arg) {
+    int cls = (int)(uintptr_t)arg;
+    thread_set_class(cls);
+    uint64_t used = 0, last = counter_now();
+    while (!stop_hogs) {
+        uint64_t now = counter_now();
+        if (now - last < counter_freq() / 5000) used += now - last;
+        last = now;
+    }
+    __atomic_add_fetch(&spins[cls], used, __ATOMIC_RELAXED);
+    return 0;
+}
+
+static uint64_t late[200];
+
+static int sleeper(void *arg) {
+    if (arg) thread_set_class(THREAD_URGENT);
+    for (unsigned i = 0; i < 200; i++) {
+        uint64_t due = sched_deadline_ns(2000000);
+        struct waitq q = WAITQ_INIT;
+        sched_block(&q, waitq_seq(&q), due, 0);
+        late[i] = (counter_now() - due) * 1000000 / counter_freq();
+    }
+    return 0;
+}
+
+static void latency(const char *what, int urgent) {
+    unsigned n = cpus_online();
+    struct thread *h[MAX_CPUS], *s;
+    stop_hogs = 0;
+    for (unsigned i = 0; i < n; i++)
+        if (!(h[i] = thread_create("hog", hog, 0, (int)i))) panic("urgent: can't create");
+    if (!(s = thread_create("sleeper", sleeper, (void *)(uintptr_t)urgent, THREAD_ANY_CPU))) panic("urgent: can't create");
+    thread_join(s, 0);
+    stop_hogs = 1;
+    for (unsigned i = 0; i < n; i++) thread_join(h[i], 0);
+    for (int i = 1; i < 200; i++)                     /* sort */
+        for (int j = i; j > 0 && late[j] < late[j - 1]; j--) {
+            uint64_t x = late[j];
+            late[j] = late[j - 1];
+            late[j - 1] = x;
+        }
+    kprintf("c2o: test: %s woke late by (us): half %lu, 95%% %lu, worst %lu\n", what, (unsigned long)late[100],
+            (unsigned long)late[190], (unsigned long)late[199]);
+}
+
+static void test_urgent(void) {
+    latency("normal thread", 0);
+    latency("urgent thread", 1);
+    if (late[100] > 2000) panic("urgent: woke late");
+
+    unsigned n = cpus_online();
+    struct thread *u[MAX_CPUS], *c[MAX_CPUS];
+    stop_hogs = 0;
+    spins[0] = spins[1] = 0;
+    for (unsigned i = 0; i < n; i++) {
+        c[i] = thread_create("normal", counting_hog, (void *)(uintptr_t)THREAD_NORMAL, (int)i);
+        u[i] = thread_create("urgent", counting_hog, (void *)(uintptr_t)THREAD_URGENT, (int)i);
+        if (!c[i] || !u[i]) panic("urgent: can't create");
+    }
+    thread_sleep_ms(600);
+    stop_hogs = 1;
+    for (unsigned i = 0; i < n; i++) {
+        thread_join(u[i], 0);
+        thread_join(c[i], 0);
+    }
+    unsigned long share = (unsigned long)(spins[THREAD_NORMAL] * 100 / (spins[0] + spins[1] + 1));
+    kprintf("c2o: test: normal threads got %lu%% beside urgent ones\n", share);
+    if (share < 30) panic("urgent: normal threads starve");
+    if (share > 70) panic("urgent: urgent threads got too little");
+    kprintf("c2o: test: urgent ok\n");
+}
+
 static int nap(void *arg) {
     (void)arg;
     thread_sleep_ms(30);
@@ -94,6 +181,7 @@ static void run(const char *path) {
 
 void ktest_k11b(const char *name) {
     if (!strcmp(name, "deadlines")) test_deadlines();
+    if (!strcmp(name, "urgent")) test_urgent();
     if (!strcmp(name, "timer-fds")) {
         warm_stack_tables();
         run("/bin/timertest");
