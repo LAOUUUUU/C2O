@@ -121,8 +121,11 @@ API 2 (`--api 2`).
   unregister).
   `HVF=1 sh tools/mac/boot.sh build/c2o.img` runs them under Apple's
   hypervisor.
-- `tools/mac/mutate.py SCRATCH`: 67 mutants (parser, call layer, module);
-  it refuses a live checkout.
+- `tools/mac/mutate.py SCRATCH`: 69 mutants (parser, call layer, module),
+  68 caught, 1 equivalent; it refuses a live checkout and deletes the test
+  binaries and module objects before each mutant (make 3.81 compares
+  times to the second, so a mutant written in the same second as the last
+  build would otherwise run the old binary).
 
 ## Fixtures
 Our own sources in `tests/fixtures/mac/src`, built by

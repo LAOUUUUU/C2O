@@ -332,8 +332,11 @@
   (high) review before the K8 wiring: no critical findings, all warnings
   fixed (the arm64 slice on 16 KiB, slice-bound/entry-end/signature/
   command-size tests, module header dependencies, the "exit left" check, a
-  safe mutate.py, a fault/exit-code case). Mutation checks: see the latest
-  commit. See docs/modules/mac-darwin.md, decision 012.
+  safe mutate.py, a fault/exit-code case). On dev with K8 part a, hardening
+  (pac-ret) and panic QR: 92 boot cases green (10 Mac), Mac cases under HVF
+  too. Mutation checks: 69, 68 caught, 1 equivalent (a fat slice placed on
+  its own table can only fail the header check first). See
+  docs/modules/mac-darwin.md, decision 012.
 
 ## In progress
 - K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,
