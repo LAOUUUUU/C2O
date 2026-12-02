@@ -10,6 +10,7 @@
 #include "memory.h"
 #include "vm.h"
 #include "psci.h"
+#include "panic.h"
 #include "process.h"
 #include "sysreg.h"
 #include "timer.h"
@@ -45,6 +46,28 @@ static int run_test_hooks(const struct fdt *f) {
     uint32_t len;
     const char *args = chosen >= 0 ? fdt_prop(f, chosen, "bootargs", &len) : 0;
     if (!args || !contains(args, len, "c2o.test=")) return 0;
+    /* The panic QR code (tests/boot/run.sh decodes it): a plain panic, one
+     * with the console lock held, and a fault inside the QR code itself
+     * (one line, then halt). Longer names first: "panic" is in them. */
+    if (contains(args, len, "c2o.test=panic-qr-nested")) {
+        kprintf("c2o: test: panic-qr-nested\n");
+        panic_qr_test_nested = 1;
+        panic("deliberate panic, then a fault while making its QR code");
+    }
+    if (contains(args, len, "c2o.test=panic-qr-long")) {
+        static char x[1500];             /* over PANIC_MSG_MAX: cut in the code, flag 2 */
+        memset(x, 'x', sizeof x - 1);
+        kprintf("c2o: test: panic-qr-long\n");
+        panic("long message: %s.", x);
+    }
+    if (contains(args, len, "c2o.test=panic-qr-locked")) {
+        kprintf("c2o: test: panic-qr-locked\n");
+        console_test_panic_locked();
+    }
+    if (contains(args, len, "c2o.test=panic")) {
+        kprintf("c2o: test: panic\n");
+        panic("deliberate panic for the panic QR test (%s, %d)", "c2o.test=panic", 42);
+    }
     if (contains(args, len, "c2o.test=brk")) {
         kprintf("c2o: test: brk\n");
         __asm__ volatile("brk #1000");
@@ -197,6 +220,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
 
     drivers_probe(&boot_fdt);
     if (!console_ready()) early_panic("no console found in the device tree");
+    panic_qr_init(&boot_fdt);
 
     kprintf("Hello from C2O\n");
     kprintf("c2o: entered at EL%lu, running at EL%lu\n", (unsigned long)entry_el,

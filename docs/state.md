@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6, K7, W0 and K8 part a on dev; hardening merged with dev on branch claude/kernel-harden-c7e229; K8 part b in progress)
+**Updated:** 2026-12-01 (K6, K7, W0 and K8 part a on dev; hardening merged with dev on branch claude/kernel-harden-c7e229; K8 part b in progress; panic QR code merged with dev on branch claude/kernel-panic-qr-21bc7f)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -277,6 +277,39 @@
   host gaps the first run found (a zero-size region at a window's end,
   unbuildable mutants) were fixed. See docs/modules/hardening.md, decision 008.
 
+- **Panic QR code** (2026-12-01, branch claude/kernel-panic-qr-21bc7f, not
+  merged): after the usual report, a panic or fatal exception draws a QR
+  code on the serial console (Unicode half blocks, ANSI black on white)
+  holding the whole report as `https://getc2o.com/panic#1.<digits>`: a
+  zlib-compressed record (message, flags, build id, CPU, uptime, thread, the
+  trap frame on a fault, the newest log lines that fit), 13 bits per 4
+  decimal digits in QR numeric mode, in the URL fragment so it never reaches
+  a server. New: `kernel/lib/qr.c` (encoder, versions 1-40, L and M),
+  `deflate.c` (zlib compressor), `panic_payload.c` (record, digits, fitting,
+  rendering), `kernel/core/klog.c` (16 KiB lock-free log ring of kprintf
+  output), `panic_qr.c` (kernel glue, `panic_fault`, nested-panic guard, the
+  `struct panic_screen` hook); `console.c`, `main.c` and `trap.c` changed.
+  No lock and no heap in the panic path. Options `c2o.panic_qr=0|1|plain`,
+  `c2o.panic_qr_max=N` (default 15). Tools: `tools/panic-decode.py`
+  (reference decoder), `tools/qr-oracle.swift` (CoreImage decoder as test
+  oracle). Tests: 19 host test programs green (`test_qr`, `test_deflate`,
+  `test_klog`, `test_panic` are new; symbols compared with CoreImage and
+  Python's `qrcode`, streams with Python's zlib, 250 fuzzed reports under
+  ASan/UBSan); 67 boot cases green (60 + `panic-qr`, `panic-qr-fault`,
+  `panic-qr-locked`, `panic-qr-long`, `panic-qr-plain`, `panic-qr-off`,
+  `panic-qr-nested`),
+  each code decoded off the serial log and compared with the printed report.
+  Review fixed: the message-cut flag (flag 2), decoder limits for untrusted
+  input (digits, inflate size, Adler-32, trailing bytes, ULEB128 length),
+  known-answer symbols in `qr_golden.h` (so the encoder has a check without
+  CoreImage), more tests. Mutation checks (`tests/boot/panic_mutate.py`, on a
+  scratch copy): 59 mutants, 58 caught, 1 equivalent.
+  Merged with dev aa205fb (W0, K8 part a, hardening): 20 host test programs
+  and 82 boot cases green, the kernel built with PAuth (`pac-ret`); the
+  panic cases moved to `tests/boot/cases.d/panic.sh`, plus `panic-qr-pauth`
+  and `panic-qr-pauth-nofpac` (a forged return still draws its code).
+  See docs/modules/panic.md, decision 011 (009 and 010 went to K8).
+
 ## In progress
 - K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,
   file mappings, and exec without the 4 MiB limit, on the region list part a
@@ -302,6 +335,12 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- Panic QR: no display driver yet (only the `struct panic_screen` hook;
+  QEMU's ramfb through fw_cfg is the likely first user); the CoreImage oracle
+  exists only on macOS (elsewhere the boot cases check the printed URL, and
+  `test_qr` still runs the golden symbols); the website's `/panic` decoder
+  page is not built yet (the website session builds it from
+  docs/modules/panic.md).
 - W0: `pe.c` doesn't read the load configuration, resources, debug data or
   certificates; only lld-link images were checked against the oracle (no
   Microsoft-linked image yet); raw data offsets must be file-aligned

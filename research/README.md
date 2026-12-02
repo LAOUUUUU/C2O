@@ -12,3 +12,4 @@ Research briefs written before each phase of the [roadmap](../docs/roadmap.md), 
 | [hardening](hardening/RESEARCH.md) | PAN, PAuth (pac-ret, keys, EnIA covers EL0, HCR_EL2.APK/API, FPAC), BTI cost, `ranges` translation |
 | [k7-modules-packs](k7-modules-packs/RESEARCH.md) | K7: module format (ELF `ET_REL`, AArch64 relocations), `.c2pack` container, Ed25519 signing, trust model, anti-rollback |
 | [k8-personality-services](k8-personality-services/RESEARCH.md) | K8 part a: exec and personality hooks for the Mac and Windows packs, service table, static PIE, user address space; ARM details in `EXTERNAL-arm.md` |
+| [panic-qr](panic-qr/RESEARCH.md) | Panic QR code (2026-12-01): QR facts, a compact URL format, compression, what fits, safety in the panic path |

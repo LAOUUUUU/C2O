@@ -38,6 +38,7 @@ HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/hos
               $(B)/host/test_kmalloc $(B)/host/test_path $(B)/host/test_ldisc $(B)/host/test_initfs \
               $(B)/host/test_vfs $(B)/host/test_registry $(B)/host/test_uvm
 include mk/win.mk
+include mk/panic.mk
 
 # User programs: freestanding static ELF64, our own sources. They go into
 # /bin of the initial file system (build/initfs.img, embedded in the kernel
@@ -241,7 +242,7 @@ $(B)/host/test_vfs: tests/host/test_vfs.c kernel/fs/vfs.c kernel/fs/ramfs.c kern
 	$(HOSTCC) $(HOSTFLAGS) -DINITFS_IMG='"$(B)/initfs.img"' $(filter %.c,$^) -o $@
 $(B)/host/virt.dtb:
 	@mkdir -p $(dir $@)
-	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic >/dev/null
+	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic -nic none >/dev/null
 
 test-host: $(HOST_TESTS)
 	@for t in $(HOST_TESTS); do $$t || exit 1; done

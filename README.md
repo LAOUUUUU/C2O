@@ -38,6 +38,10 @@ x2 = envp. User memory (mmap and demand paging) is part b. The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where
 the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).
+A panic or fatal
+exception ends with a QR code on the serial console holding the whole
+report (message, registers, build, log lines) as a getc2o.com link; the
+data is in the URL fragment ([docs/modules/panic.md](docs/modules/panic.md)).
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
@@ -81,6 +85,12 @@ nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
 nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, about 1.5 minutes)
 ```
 
+Boot options for the panic QR code (kernel command line): `c2o.panic_qr=0`
+turns it off, `c2o.panic_qr=plain` draws it without colour codes,
+`c2o.panic_qr_max=N` sets the largest QR version (1-40, default 15). Try it
+with `tools/run-mac.sh --append c2o.test=panic`; `tools/panic-decode.py URL`
+reads a link on the command line.
+
 ## Layout
 | Folder | What's in it |
 |---|---|
@@ -93,7 +103,7 @@ nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, abo
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
 | `packs/` | sources of the Hub support packs (not in the base image): the Windows pack's PE parser so far |
-| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit and PE parser test) |
+| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit and PE parser test; `panic.mk`: panic QR tests) |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -123,7 +133,7 @@ builds Windows test programs with no Microsoft files
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
 - [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit).
-- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit).
+- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, panic QR tests).
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules
