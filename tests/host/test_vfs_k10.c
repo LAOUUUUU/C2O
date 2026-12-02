@@ -454,6 +454,7 @@ static void test_overlay(void) {
     CHECK(vfs_mkdir("/", S("/usr")) == 0 && vfs_mkdir("/", S("/usr/lib")) == 0);
     CHECK(put_file("/usr/lib/real.txt", "real") == 0 && put_file("/usr/lib/both.txt", "real-both") == 0);
     CHECK(vfs_mkdir("/", S("/usr/lib/realdir")) == 0 && vfs_mkdir("/", S("/usr/lib/sub")) == 0);
+    CHECK(put_file("/usr/lib/realdir/under", "under") == 0);
     CHECK(put_file("/usr/lib/sub/r", "r") == 0);
     CHECK(vfs_mkdir("/", S("/pk")) == 0 && vfs_mkdir("/", S("/pk/lib")) == 0 && vfs_mkdir("/", S("/pk/sys")) == 0);
     CHECK(put_file("/pk/lib/pack.dylib", "pack") == 0 && put_file("/pk/lib/both.txt", "pack-both") == 0);
@@ -483,6 +484,7 @@ static void test_overlay(void) {
     CHECK_STR(get_file("/usr", "lib/sub/p"), "p");                  /* merged directories */
     CHECK_STR(get_file("/usr", "lib/sub/r"), "r");
     CHECK_STR(get_file("/", "/usr/lib/realdir"), "a file hides the real directory");
+    CHECK_STR(get_file("/", "/usr/lib/realdir/under"), "error -9");   /* hidden for deeper paths too: ENOTDIR */
     CHECK_STR(get_file("/", "/System/core"), "core");               /* only in the overlay */
     CHECK_STR(list("/usr/lib"), "pack.dylib both.txt sub realdir alias real.txt");
     CHECK_STR(list("/usr/lib/sub"), "p r");
@@ -544,6 +546,11 @@ static void test_edges(void) {
     CHECK(rr->ops->create(rr, "A", 1, &nf, &nA) == 0);             /* another name without folding */
     CHECK(fr->ops->create(fr, "Ab", 2, &nf, &nb) == 0);
     CHECK(fr->ops->create(fr, "aB", 2, &nf, &vx) == C2O_EEXIST);
+    struct c2o_setattr wide = { C2O_SET_MODE, 0177777, 0, 0, 0, 0, 0, 0, 0 };   /* the file system masks too */
+    struct c2o_statx sx;
+    CHECK(na->ops->setattr(na, &wide) == 0);
+    na->ops->statx(na, &sx);
+    CHECK(sx.mode == 07777);
     vnode_put(na);
     vnode_put(nA);
     vnode_put(nb);
@@ -557,6 +564,7 @@ static void test_edges(void) {
     CHECK(open_("/", "/q/far", C2O_O_READ | C2O_O_WRITE | C2O_O_CREATE, &g) == 0);
     CHECK(open_("/", "/q/fill", C2O_O_WRITE | C2O_O_CREATE, &f) == 0);
     while (wr(f, chunk, sizeof chunk) > 0) {}
+    CHECK(ramfs_data_pages() <= pmm_total_pages() / 2);           /* data and tree pages within the quota */
     struct file *h;
     CHECK(open_("/", "/q/more", C2O_O_WRITE | C2O_O_CREATE, &h) == C2O_ENOSPC);   /* even a node needs room */
     CHECK(vfs_seek(g, 100ll << 30, C2O_SEEK_SET) == (100l << 30));
@@ -565,6 +573,25 @@ static void test_edges(void) {
     vfs_close(g);
     vfs_close(f);
     CHECK(vfs_unlink("/", S("/q/fill")) == 0 && vfs_unlink("/", S("/q/far")) == 0);
+    /* truncating into a deep tree keeps what's before the cut; shrinking
+     * inside a page and growing again reads zeros */
+    static uint8_t pat[1 << 20];
+    for (size_t i = 0; i < sizeof pat; i++) pat[i] = (uint8_t)(i * 13 + 7);
+    CHECK(open_("/", "/q/deep", C2O_O_READ | C2O_O_WRITE | C2O_O_CREATE, &g) == 0);
+    for (int k = 0; k < 5; k++)                                   /* 5 MiB: past 64 KiB + 2 MiB, a 2-level tree */
+        for (size_t at = 0; at < sizeof pat;) { long w = wr(g, pat + at, sizeof pat - at); CHECK(w > 0); if (w <= 0) break; at += (size_t)w; }
+    CHECK(vfs_ftruncate(g, (1 << 20) + 100) == 0);
+    static uint8_t back[1 << 20];
+    CHECK(vfs_seek(g, 0, C2O_SEEK_SET) == 0);
+    for (size_t at = 0; at < sizeof back;) { long r = rd(g, back + at, sizeof back - at); CHECK(r > 0); if (r <= 0) break; at += (size_t)r; }
+    CHECK(!memcmp(back, pat, sizeof pat));
+    uint8_t tail[200];
+    CHECK(rd(g, tail, sizeof tail) == 100 && !memcmp(tail, pat, 100));
+    CHECK(vfs_ftruncate(g, 3) == 0 && vfs_ftruncate(g, 4096) == 0);
+    CHECK(vfs_seek(g, 0, C2O_SEEK_SET) == 0 && rd(g, back, 4096) == 4096);
+    CHECK(!memcmp(back, pat, 3) && back[3] == 0 && back[100] == 0 && back[4095] == 0);
+    vfs_close(g);
+    CHECK(vfs_unlink("/", S("/q/deep")) == 0);
     /* a trailing slash means a directory (POSIX): following a link to one */
     CHECK(put_file("/q/file", "f") == 0 && vfs_mkdir("/", S("/q/dir")) == 0);
     CHECK(vfs_symlink("/", S("dir"), S("/q/dl")) == 0 && vfs_symlink("/", S("file"), S("/q/fl")) == 0);

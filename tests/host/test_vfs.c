@@ -307,6 +307,11 @@ int main(void) {
     CHECK(vfs_unlink("/", S("/dev")) == C2O_EBUSY);
     CHECK(vfs_unlink("/", S("/")) == C2O_EBUSY);
     CHECK(vfs_unlink("/", S("/dev/zero")) == C2O_EROFS);
+    /* K10: rename never hands one file system another's vnode */
+    CHECK(put_file("/xf", "x") == 0);
+    CHECK(vfs_rename("/", S("/xf"), S("/dev/xf"), 0) == C2O_EXDEV);
+    CHECK(vfs_rename("/", S("/dev/zero"), S("/zero"), 0) == C2O_EXDEV);
+    CHECK(vfs_unlink("/", S("/xf")) == 0);
     CHECK(vfs_mkdir("/", S("/dev/new")) == C2O_EROFS);
     CHECK(open_("/", "/dev/new", C2O_O_WRITE | C2O_O_CREATE, &f) == C2O_EROFS);
     CHECK(vfs_mkdir("/", S("/dev")) == C2O_EEXIST);

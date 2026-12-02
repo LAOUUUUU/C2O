@@ -26,8 +26,8 @@ $(G5_HB)/initfs_dev.o: tests/host/g5/initfs_dev.S $(G5_HB)/initfs_dev.img
 	$(HOSTCC) -DINITFS_DEV_IMG='"$(G5_HB)/initfs_dev.img"' -c $< -o $@
 HOST_TESTS += $(B)/host/test_vfs_dev
 $(B)/host/test_vfs_dev: tests/host/test_vfs_dev.c $(G5_HB)/initfs_dev.o kernel/fs/vfs.c kernel/fs/devfs.c \
-                        kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c kernel/mm/kmalloc.c kernel/mm/pmm.c \
-                        kernel/mm/uaccess.c kernel/mm/pgtable.c kernel/include/vfs.h mk/g5.mk
+                        kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c kernel/lib/fold.c kernel/mm/kmalloc.c \
+                        kernel/mm/pmm.c kernel/mm/uaccess.c kernel/mm/pgtable.c kernel/include/vfs.h mk/g5.mk
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $(filter %.c %.o,$^) -o $@
 

@@ -18,6 +18,10 @@
 #define MiB (1024ull * 1024)
 #define S(p) (p), strlen(p)
 
+/* K10: the VFS asks for the caller's view (overlays) and file times. */
+const void *vfs_view(void) { return 0; }
+int64_t clock_file_ns(void) { return 0; }
+
 void panic(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
