@@ -277,6 +277,15 @@ gate check.
     a missing delay-loaded DLL failing only at its first call (53); each
     message checked; `main` never runs.
 
+- **Mutation checks** (`tests/boot/w2_mutate.py`, run in a scratch copy
+  with `nice -n 15`): 92 mutants over `pe.c`'s W2 parts, `nt_vm.c`,
+  `ldr_core.c`, `ldr.c` and `nt_module.c`; 89 caught, 3 equivalent (the
+  64 KiB check on kernel-picked addresses, the map call's early check of
+  its out pointers, restoring the outer operation after a nested one:
+  each is a second line of defence nothing reaches today).
+- **HVF**: `HVF=1 tools/win/boot.sh build/c2o.img` runs the Windows cases
+  under Apple's hypervisor on the Mac.
+
 ## Limits
 - No kernel32 or CRT yet (W3): programs call ntdll themselves.
 - One thread (W4): the loader lock spins, new threads get no

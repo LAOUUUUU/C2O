@@ -407,7 +407,13 @@
   `pe_relocate`, 6,000 damaged DLLs), `test_ldr` (binding the real W2
   programs, refusals, hostile tables, 30,000 damaged import/export tables
   under ASan), `test_pe` additions; boot cases `win-dll`, `win-dll-1cpu`,
-  `win-dyn`, `win-dll-bad` with `DllMain` order checks. Open: W3 brings
+  `win-dyn`, `win-dll-bad` with `DllMain` order checks (plus `w2nest`:
+  loads nested in a TLS callback and a `DllMain`). Sonnet (high) review:
+  9 findings fixed and re-checked (`STATUS_INVALID_PARAMETER_n` off by
+  one, nested load operations, unloading an imported DLL, protect across
+  allocations, ...). Mutation checks (`tests/boot/w2_mutate.py`, scratch
+  copy): 92 mutants, 89 caught, 3 equivalent (defensive double checks:
+  `map-gran`, `mod-out-check`, `ldr-nest-outer`). Open: W3 brings
   kernel32/kernelbase, `C:` and Windows paths; W4 threads
   (`DLL_THREAD_ATTACH`, TLS per thread, a real lock wait).
 - **M1, Mac track** (2026-12-01, branch `claude/mac-m1`, on K8 part a): the
