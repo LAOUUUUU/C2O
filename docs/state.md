@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6 and K7 on dev; K8 part a done on branch claude/kernel-k8-1306a8, not merged; part b in progress)
+**Updated:** 2026-12-01 (K6 and K7 on dev; K8 part a done on branch claude/kernel-k8-1306a8, not merged; part b in progress; G1-G3 done on branch claude/gui-drivers, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -247,6 +247,35 @@
   clean isn't needed there; unverified). HVF on the M3: 9 boots (`k8-all` 3x
   at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
   See docs/modules/exec.md and decision 009.
+- **G1-G3** (2026-12-01, branch `claude/gui-drivers`, not merged): the
+  first pixels and keys of the desktop plan. G1: QEMU fw_cfg over MMIO with
+  DMA, ramfb, a physically contiguous frame carved from runs of 4 MiB buddy
+  blocks at boot, the kernel display API (`display.h`: mode, frame, flush of
+  damaged rectangles, mode changes, cursor, display lock, lock-free panic
+  takeover), the boot frame with the brand's C2O mark (polygons generated
+  from `brand/c2o-mark-geometry.json`, branch `claude/brand-c2o-mark`), the
+  test pattern, `c2o.display=WxH|off`. G2: a virtio core for legacy
+  (QEMU's default on `virt`) and modern MMIO with split queues that check
+  everything a device writes; virtio-gpu 2D (display info, resources,
+  backing, scanout, batched transfer + flush, cursor queue, display events
+  followed by a worker thread, a 3 s watchdog on every wait, panic redraw by
+  re-initialising the device); ramfb stays the fallback. G3: virtio-input
+  keyboards, mice and tablets into one kernel event format and queue, lock
+  keys with LEDs. Host: `test_display`, `test_fwcfg`, `test_virtq`,
+  `test_virtio_gpu`, `test_input` (fuzzed under ASan/UBSan). Boot: 30 cases
+  in `tests/boot/cases.d/display.sh` (screendumps by golden hash at three
+  sizes, EL1/EL2, both transports, damage, hot resize through QEMU's VNC
+  server with a concurrent drawer, panic takeover, cursor, QMP input scripts
+  against exact event logs), green under TCG and HVF on the M3; with them
+  `make test-boot` runs 96 cases. Sonnet (high) review: one critical (a lost
+  edge-triggered interrupt: the handler now loops until the status is 0) and
+  ten warnings fixed (watchdog timeouts, frame lifetime under the display
+  lock, clipping under the lock, publish-then-free on resize, clean fallback
+  on a failed start, bounded runtime carving, virtio-input registered last,
+  queue size checks, release/acquire on completions). Found by observation:
+  QEMU's virtio-input status queue reports bytes read as a read-only
+  buffer's used length (accepted, reported as 0). See
+  docs/modules/display.md and decision 015.
 
 ## In progress
 - K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,
@@ -262,6 +291,9 @@
   disk, the index `serial`/`expires` (website, schema 2).
 - W1 (Windows track): an ARM64 console `.exe` runs through our ntdll; needs
   the exec/personality hooks from K8 part a (requested in STATUS.md).
+- G4 (after G1-G3 are merged): the text console on the display, the shell
+  typed from the virtio keyboard, panics and the panic QR on screen (through
+  `display_panic_surface` + `display_panic_present`).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -282,6 +314,12 @@
   committed at exec (part b); placement is deterministic (no CSPRNG); one
   thread per process, so `thread_start`/`thread_exit` run once; packs from
   before API 2 must be rebuilt.
+- G1-G3: one primary display and one scanout; no EDID; the frame is
+  physically contiguous (a resize past it can fail on fragmented memory);
+  `display_flush` sleeps (G4's console needs a deferred flush); the cursor
+  move waits for its answer; one kernel input queue for all devices (G5
+  splits it); virtio-mmio only (UTM needs virtio-pci and USB HID, G-utm);
+  the input scripts wait a fixed 0.3 s after sending events.
 - K7: modules import kernel functions only (no module-to-module exports,
   no kernel data); veneers have no BTI landing pad (BTI is off
   kernel-wide); module pages keep a RW alias in the linear map (W^X per

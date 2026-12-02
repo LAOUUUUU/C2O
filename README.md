@@ -34,7 +34,12 @@ module API 2 and a versioned service table, exec hooks on a personality
 (extra mappings, an interpreter image, its own stack layout, thread and
 exit hooks), static PIE ELF files placed at a slide, and `spawnx`/`execx`
 (calls 23 and 24) that pass an environment, so native programs start with
-x2 = envp. User memory (mmap and demand paging) is part b. The plan is in
+x2 = envp. User memory (mmap and demand paging) is part b. The desktop's
+first steps (G1-G3, on their own branch) put pixels and keys in: with
+`-device ramfb` or `-device virtio-gpu-device` the kernel draws the C2O mark
+on the screen at boot, and virtio keyboards, mice and tablets deliver
+events to one kernel queue ([docs/modules/display.md](docs/modules/display.md)).
+The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
 
@@ -73,6 +78,14 @@ export PATH=$PATH:/opt/homebrew/opt/llvm/bin
 nice -n 10 make -j3 test-host   # host unit tests
 nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
 nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, about 1.5 minutes)
+nice -n 10 make test-display-boot   # display and input cases alone (also part of test-boot)
+```
+
+To see the boot frame, add a display (QEMU opens a window):
+
+```sh
+qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a76 -m 512M -serial stdio \
+  -device virtio-gpu-device -device virtio-keyboard-device -device virtio-tablet-device -kernel build/c2o.img
 ```
 
 ## Layout
@@ -87,7 +100,7 @@ nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, abo
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
 | `packs/` | sources of the Hub support packs (not in the base image): the Windows pack's PE parser so far |
-| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit and PE parser test) |
+| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit and PE parser test; `display.mk`: display and input tests) |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -117,7 +130,7 @@ builds Windows test programs with no Microsoft files
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
 - [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit).
-- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit).
+- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, display and input tests).
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules

@@ -52,3 +52,6 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [uvm.h](uvm.h) | K8: `struct uvm`, a process's address space as page tables plus a region list (anon, reserved, guard); the one place user W^X is checked. |
 | [vfs.h](vfs.h) | The VFS: `struct iobuf` and `io_*`, `struct vnode` and `vnode_ops` (`VOPS_UNLOCKED_IO`), `vfs_mount`, `struct file` and the `vfs_*` calls, `struct fdtable` and `fd_*`, `ramfs_new`, `initfs_unpack`, `vfs_init`. |
 | [vm.h](vm.h) | Address-space constants (`KERNEL_VBASE`, `DEVICE_VBASE`, `STACK_VBASE`), `phys_to_virt`, `virt_to_phys`, `ioremap`, `vm_init`, `vm_stack_alloc/free`. |
+| [display.h](display.h) | G1-G2: the display API (`display_get`, `display_surface_get`, `display_lock`, `display_flush`, `display_set_mode`, cursor, panic takeover), `struct display_dev`/`display_ops` for drivers, drawing (`display_c2o_mark`, the test pattern, the boot frame), the carve-out, `display_bootarg`. |
+| [virtio.h](virtio.h) | G2: split virtqueues (`virtq_*`) and the MMIO transport (`virtio_probe/find/begin/queue_setup/ready/add/get_used/kick/abandon`, config access, the panic restart); `LOCK_RANK_VIRTIO` 45. |
+| [input.h](input.h) | G3: `struct input_event`, types and codes, lock-key LEDs, device kinds, the event ring, `input_register/report/read`. |
