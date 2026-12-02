@@ -1,0 +1,2 @@
+# Allowlist for check-private.sh. Format (tab separated): rule, path regex, match regex, #reason.
+# Both regexes must match fully. Empty on purpose: add an entry only for a reviewed false positive.

@@ -1,0 +1,21 @@
+# gitleaks configuration for C2O (public repository).
+# The default ruleset stays fully on. Allowlist entries are added only for a
+# finding that was reviewed and is not a secret, each with the reason.
+title = "C2O gitleaks"
+
+[extend]
+useDefault = true
+
+# RFC 8032 section 7.1 test vectors, copied into a research note. They are
+# printed in the RFC itself, so they are not secrets. Both conditions must
+# hold (path AND value), so the same value anywhere else is still reported.
+[[allowlists]]
+description = "RFC 8032 section 7.1 test vectors in the K7 Ed25519 research note"
+condition = "AND"
+paths = ['''research/k7-modules-packs/EXTERNAL-ed25519\.md''']
+regexes = [
+  '''9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60''',
+  '''d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a''',
+  '''4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb''',
+  '''3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c''',
+]

@@ -1,0 +1,51 @@
+name: Set up the C2O toolchain
+description: >-
+  Installs clang 18, lld, the llvm tools and (optionally) QEMU from Ubuntu
+  24.04 packages and puts the unversioned llvm tools on PATH. The downloaded
+  packages are cached. Uses no secrets and needs no token.
+inputs:
+  qemu:
+    description: "Also install qemu-system-arm (provides qemu-system-aarch64): 'true' or 'false'"
+    required: false
+    default: "false"
+runs:
+  using: composite
+  steps:
+    - name: Cache the downloaded packages
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/apt-archives
+        key: apt-${{ runner.os }}-${{ runner.arch }}-qemu-${{ inputs.qemu }}-${{ hashFiles('.github/actions/setup-toolchain/action.yml') }}
+
+    - name: Install the packages
+      shell: bash
+      env:
+        WITH_QEMU: ${{ inputs.qemu }}
+      run: |
+        pkgs="clang-18 lld-18 llvm-18 libclang-rt-18-dev make"
+        if [ "$WITH_QEMU" = "true" ]; then pkgs="$pkgs qemu-system-arm"; fi
+        mkdir -p "$RUNNER_TEMP/apt-archives/partial"
+        sudo apt-get update -qq
+        # shellcheck disable=SC2086
+        sudo apt-get install -y -qq --no-install-recommends \
+          -o Dir::Cache::archives="$RUNNER_TEMP/apt-archives" $pkgs
+        sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/apt-archives"
+        # clang-18's own folder has every tool under its plain name
+        # (ld.lld, lld-link, llvm-objcopy, llvm-dlltool, ...).
+        echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+
+    - name: Check that every tool the build needs is there
+      shell: bash
+      env:
+        WITH_QEMU: ${{ inputs.qemu }}
+      run: |
+        need="clang clang++ ld.lld lld-link llvm-objcopy llvm-nm llvm-readelf llvm-readobj llvm-dlltool llvm-lib make python3 openssl"
+        if [ "$WITH_QEMU" = "true" ]; then need="$need qemu-system-aarch64"; fi
+        missing=""
+        for t in $need; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
+        if [ -n "$missing" ]; then echo "missing tools:$missing" >&2; exit 1; fi
+        clang --version | head -1
+        make --version | head -1
+        python3 --version
+        openssl version
+        if [ "$WITH_QEMU" = "true" ]; then qemu-system-aarch64 --version | head -1; fi

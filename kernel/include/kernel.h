@@ -9,6 +9,10 @@ extern "C" {
 
 int kprintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void console_set(void (*putc)(char c));
+/* G4: a second output, the text console on the display. Called with the
+ * console's output lock held (interrupts off): it must not sleep, wake
+ * threads or take a lock ranked at or below LOCK_RANK_CONSOLE_OUT. */
+void console_set_screen(void (*putc)(char c));
 int console_ready(void);
 void console_write(const char *s, size_t n);   /* raw bytes, one piece */
 void console_input(char c);     /* called by the console driver's interrupt (tty.c) */

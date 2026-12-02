@@ -24,7 +24,7 @@ GFX_HDR   := $(wildcard $(GFX_DIR)/*.h)
 # No contraction into fused multiply-add: the same pixels on every compiler.
 GFX_FLAGS := -ffp-contract=off -fno-math-errno -I$(GFX_DIR) -Itests/host/gfx
 GFX_TESTS := $(B)/host/test_gfx_math $(B)/host/test_gfx_color $(B)/host/test_gfx_path \
-             $(B)/host/test_gfx_raster $(B)/host/test_gfx_canvas
+             $(B)/host/test_gfx_raster $(B)/host/test_gfx_canvas $(B)/host/test_gfx_glass
 
 HOST_TESTS += $(GFX_TESTS)
 
@@ -59,6 +59,7 @@ test-gfx: $(GFX_TESTS) $(B)/user/gfx/freestanding.ok
 bench-gfx: $(B)/gfx/bench_gfx
 	$(B)/gfx/bench_gfx
 
-gfx-goldens: $(B)/host/test_gfx_canvas
+gfx-goldens: $(B)/host/test_gfx_canvas $(B)/host/test_gfx_glass
 	@mkdir -p $(B)/gfx
 	GFX_WRITE_PPM=$(B)/gfx $(B)/host/test_gfx_canvas
+	GFX_WRITE_PPM=$(B)/gfx $(B)/host/test_gfx_glass

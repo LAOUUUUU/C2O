@@ -1,0 +1,30 @@
+c2o: input: ev keyboard key 30 1
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 30 0
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 58 1
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 58 0
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 42 1
+c2o: input: ev keyboard key 48 1
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 48 0
+c2o: input: ev keyboard key 42 0
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 28 1
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 28 0
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 58 1
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 58 0
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 69 1
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 69 0
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 103 1
+c2o: input: ev keyboard sync
+c2o: input: ev keyboard key 103 0
+c2o: input: ev keyboard sync

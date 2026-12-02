@@ -1,0 +1,10 @@
+# SHA-256 of each golden frame as QEMU's screendump writes it (binary PPM).
+# Written by frames.py record from the host test's frames after checking them by eye.
+boot-1024x768 d93af47ac72e4fb62a6ba9387b2efd9c2ac608c8604d9af5ebf2c39b99969a24
+boot-1280x800 4eee0fb166a4ed7d34ea94f0eca6c640dac30d6b10229468df87f6e059aad503
+boot-1920x1080 3dd6ddd6eae2eb0c2b2247577d8ce57079870b3336db7802c65e003b247a8ab5
+boot-640x480 c654fe85d70aeeb47a47c19e08bdb13c6c235e0af407d458387404a329ce032c
+damage-1280x800 2bd834d978d5fac9bd66910a668c4763deaa561f79aebb966146dbfd74dea238
+pattern-1280x800 a8fad9dc3205f212c2da8fdd062fc992e07db9910f057eb053705d031c62d4fa
+pattern-1920x1080 4fdf4a07e2ef60b10f10dae2935a977968487149d447d61bd8a52b814b9f3b27
+pattern-640x480 b8ebeafa2c7db95ee7a85e3e38bb8bfe70aa4133f5410087f1197fdb0220010c

@@ -9,6 +9,7 @@
 #include <time.h>
 #include "gfx.h"
 #include "gfx_internal.h"
+#include "gfx_glass.h"
 
 static void *b_alloc(size_t n, void *u) { (void)u; return malloc(n); }
 static void b_free(void *p, void *u) { (void)u; free(p); }
@@ -104,6 +105,59 @@ static void c_clip(void *c) {
     gfx_restore(&cv8);
 }
 
+/* ---- glass (G10) ---- */
+static gfx_glass gl;
+static gfx_image gscreen, gframe, gback;
+static gfx_irect gbr;
+static gfx_glass_cache gcache;
+static gfx_irect gnone = { 0, 0, 0, 0 };
+static void g_prep(gfx_irect r, enum gfx_glass_variant v, enum gfx_glass_level l) {
+    memset(&gl, 0, sizeof gl);
+    gl.rect = r; gl.radius = 18; gl.smoothing = 0.6f; gl.variant = v; gl.level = l; gl.scale = 1;
+    gl.tokens = GFX_TOKEN_TEXT | GFX_TOKEN_TEXT2; gl.prefer = GFX_FG_LIGHT;
+    gbr = gfx_glass_backdrop_rect(&gl, W, H);
+    free(gback.data);
+    gback = image(gbr.w, gbr.h, GFX_RGBA16);
+    for (int y = 0; y < gbr.h; y++)
+        memcpy(gback.data + (size_t)y * (size_t)gback.stride, gscreen.data + (size_t)(y + gbr.y) * (size_t)gscreen.stride + (size_t)gbr.x * 8,
+               (size_t)gbr.w * 8);
+    gfx_glass_cache_free(&gcache);
+}
+static void g_render(void *c) {
+    (void)c;
+    gfx_glass_out o;
+    gfx_glass_render(&gl, &gback, gbr, W, H, &gframe, NULL, NULL, NULL, 0, &b_al, &o);
+}
+static void g_cached(void *c) {
+    (void)c;
+    gfx_glass_out o;
+    gfx_glass_render(&gl, &gback, gbr, W, H, &gframe, &gnone, &gcache, NULL, 0, &b_al, &o);
+}
+
+static void bench_glass(int runs) {
+    gscreen = image(W, H, GFX_RGBA16);
+    gframe = image(W, H, GFX_RGBA16);
+    gfx_convert(&gscreen, &argb, 0);
+    struct { const char *name; gfx_irect r; enum gfx_glass_variant v; enum gfx_glass_level l; } cases[] = {
+        { "glass: sidebar 300x900, standard, lensed", { 40, 100, 300, 900 }, GFX_GLASS_STANDARD, GFX_GLASS_LENSED },
+        { "glass: sidebar 300x900, standard, frosted", { 40, 100, 300, 900 }, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED },
+        { "glass: top bar 1920x36, thin, frosted", { 0, 0, 1920, 36 }, GFX_GLASS_THIN, GFX_GLASS_FROSTED },
+        { "glass: button 120x44, lens, lensed", { 900, 600, 120, 44 }, GFX_GLASS_LENS, GFX_GLASS_LENSED },
+        { "glass: sidebar 300x900, solid (reduce transparency)", { 40, 100, 300, 900 }, GFX_GLASS_STANDARD, GFX_GLASS_SOLID },
+    };
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        g_prep(cases[i].r, cases[i].v, cases[i].l);
+        double area = (double)cases[i].r.w * cases[i].r.h;
+        double m = mpx(g_render, NULL, area, runs);
+        printf("| %s (backdrop %dx%d) | %.0f | %.2f |\n", cases[i].name, gbr.w, gbr.h, m, area / m / 1e3);
+        if (i == 0) {
+            g_cached(NULL); /* fill the cache */
+            m = mpx(g_cached, NULL, area, runs);
+            printf("| %s, blur from the cache | %.0f | %.2f |\n", cases[i].name, m, area / m / 1e3);
+        }
+    }
+}
+
 static void bench_more(int runs, double px) {
     gfx_canvas_init(&cv8, &argb, &b_al);
     gfx_canvas_init(&cv16, &rgba16, &b_al);
@@ -174,5 +228,6 @@ int main(int argc, char **argv) {
     ROW("load + src-over + store (8-bit target)", b_pipeline);
     ROW("convert RGBA16 -> ARGB8888 dithered (whole frame)", b_convert);
     bench_more(runs, px);
+    bench_glass(runs);
     return 0;
 }
