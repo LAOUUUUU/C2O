@@ -67,6 +67,26 @@ MUTANTS = [
     ("no-work-limit", L + "gfx_internal.h", "#define GFX_MAX_WORK 6.4e7", "#define GFX_MAX_WORK 6.4e17"),
     ("raw-path-unclosed", L + "gfx_raster.c", "if (!open && vb != GFX_MOVE && vb != GFX_CLOSE) { start = cur; open = 1; }", "(void)0;"),
     ("huge-angle", L + "gfx_math.c", "        if (!(x > -1e15 && x < 1e15)) x = 0;", ""),
+    # the glass material (G10)
+    ("glass-floor-ratio", L + "gfx_glass.c", "(k == 0 && g->variant == GFX_GLASS_THIN ? 7.0 : 4.5) * 1.02", "(k == 0 && g->variant == GFX_GLASS_THIN ? 7.0 : 4.0) * 1.02"),
+    ("glass-floor-channel", L + "gfx_glass.c", "fb->t1[i] = (float)need_tint(f, lum(p[0] / 65535.0, p[1] / 65535.0, p[2] / 65535.0));", "fb->t1[i] = (float)need_tint(f, lum(p[1] / 65535.0, p[1] / 65535.0, p[1] / 65535.0));"),
+    ("glass-floor-window", L + "gfx_glass.c", "static int32_t floor_window(const gfx_glass *g) { return 2 +", "static int32_t floor_window(const gfx_glass *g) { return 0 +"),
+    ("glass-no-max-window", L + "gfx_glass.c", "    max_window(fb->t1, alpha, fb->t2, s.w, s.h, FLOOR_BOX);\n    box(alpha, fb->t1, fb->t2, s.w, s.h, FLOOR_BOX);", "    box(fb->t1, alpha, fb->t2, s.w, s.h, FLOOR_BOX);\n    __builtin_memcpy(fb->t1, alpha, (size_t)s.w * (size_t)s.h * sizeof(float));"),
+    ("glass-min-tint", L + "gfx_glass.c", "double a = fb->t1[i] < vmin ? vmin : fb->t1[i];", "double a = fb->t1[i];"),
+    ("glass-light-bound", L + "gfx_glass.c", "if (v > hi) hi = v;\n                    if (v < lo) lo = v;", "if (v > hi) hi = v;\n                    if (v < lo) lo = v;\n                    if (d == 0) hi = v;"),
+    ("glass-hysteresis", L + "gfx_glass.c", "now_ms - st->pending_since_ms >= GFX_GLASS_HYSTERESIS_MS", "now_ms - st->pending_since_ms >= 0"),
+    ("glass-fg-rule", L + "gfx_glass.c", "int other_better = need_pref > 0.6 && need_other + 0.3 < need_pref;", "int other_better = need_other < need_pref;"),
+    ("glass-reach-floor", L + "gfx_glass.c", "int32_t floor_px = 4 * (1 + 2 * FLOOR_BOX + floor_window(g));", "int32_t floor_px = 4 * (1 + FLOOR_BOX);"),
+    ("glass-reach-blur", L + "gfx_glass.c", "for (int k = levels; k >= 1; k--) r += 4 << k;   /* pyramid up */", "for (int k = levels; k >= 2; k--) r += 4 << k;   /* pyramid up */"),
+    ("glass-align", L + "gfx_glass.c", "#define GFX_GLASS_ALIGN 32", "#define GFX_GLASS_ALIGN 16"),
+    ("glass-down-kernel", L + "gfx_glass.c", "uint32_t s = r[3 * clampi(2 * x - 1, 0, w - 1) + k] + 3u * r[3 * clampi(2 * x, 0, w - 1) + k] +", "uint32_t s = r[3 * clampi(2 * x - 1, 0, w - 1) + k] + 3u * r[3 * clampi(2 * x - 1, 0, w - 1) + k] +"),
+    ("glass-lift", L + "gfx_glass.c", "double v[3] = { L + 1.4 * (r - L), L + 1.4 * (g - L), L + 1.4 * (b - L) };", "double v[3] = { 1.4 * r, 1.4 * g, 1.4 * b };"),
+    ("glass-lens-direction", L + "gfx_glass.c", "double su = u + nx * off[k] / 4.0, sv = v + ny * off[k] / 4.0;", "double su = u - nx * off[k] / 4.0, sv = v - ny * off[k] / 4.0;"),
+    ("glass-rim-light", L + "gfx_glass.c", "double ra = 0.06 + 0.16 * (up > 0 ? up : 0);", "double ra = 0.06;"),
+    ("glass-cache-reach", L + "gfx_glass.c", "int hit = changed->w > 0 && changed->h > 0 && changed->x < zx1", "int hit = 0 && changed->w > 0 && changed->h > 0 && changed->x < zx1"),
+    ("glass-solid-strength", L + "gfx_glass.c", "int solid = g->level == GFX_GLASS_SOLID || g->strength >= 1.0f;", "int solid = g->level == GFX_GLASS_SOLID;"),
+    ("glass-inner-shortcut", L + "gfx_glass.c", "int32_t edge = (int32_t)__builtin_ceil(band + 2.2 * rad) + rim + 4;", "int32_t edge = rim + 1;"),
+    ("glass-fg-mask", L + "gfx_glass.c", "uint32_t cv = m[i] * 257u, ic = 65535u - cv;", "uint32_t cv = m[i] * 256u, ic = 65535u - cv;"),
     ("lut-premultiply", L + "gfx_canvas.c", "s->lut[i].r = gfx_mul16((uint32_t)(ch[0] + 0.5), al);", "s->lut[i].r = (uint16_t)(ch[0] + 0.5);"),
 ]
 
@@ -88,7 +108,7 @@ def setup(scratch):
 def run(scratch, log):
     with open(log, "w") as f:
         build = subprocess.run(["make", "-f", "mk/gfx.mk", "-j3", "B=build"] +
-                               ["build/host/test_gfx_" + t for t in ("math", "color", "path", "raster", "canvas")],
+                               ["build/host/test_gfx_" + t for t in ("math", "color", "path", "raster", "canvas", "glass")],
                                cwd=scratch, stdout=f, stderr=subprocess.STDOUT)
         if build.returncode:
             return "INVALID"
