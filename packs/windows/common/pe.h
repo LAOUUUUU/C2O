@@ -120,6 +120,12 @@ int pe_probe(const void *head, size_t len);
  * or heap commit larger than its reserve is clamped to the reserve. */
 int pe_parse(const void *file, size_t len, struct pe_image *img);
 
+/* pe_parse() for an image that is already mapped: view holds at least its
+ * headers (view_len bytes readable, which must cover SizeOfHeaders). The
+ * same rules, except that section data is at its RVA, so raw_off = rva and
+ * raw_size = vsize, and the file offsets in the section table are ignored. */
+int pe_parse_view(const void *view, size_t view_len, struct pe_image *img);
+
 /* Lay the file out as an image view in view[0, view_len), which must be
  * exactly img->size_of_image bytes: headers, sections, zero elsewhere.
  * Every copy is re-checked against len and view_len first (the image need

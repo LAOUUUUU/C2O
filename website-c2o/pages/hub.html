@@ -1,12 +1,12 @@
 <!--
 title: The Hub and support packs | C2O
-description: How C2O support packs are meant to work: signed with Ed25519, chosen per device and installed from getc2o.com by the Hub. Planned, not built yet.
+description: How C2O support packs work: signed with Ed25519, chosen per device and installed from getc2o.com. The hub command exists; real packs are still to come.
 -->
 <div class="wrap intro">
-<p><span class="tag">Planned, not built yet</span></p>
+<p><span class="tag now">Partly built</span></p>
 <h1>The Hub adds what your machine needs</h1>
 <p class="lead">The base system is meant to stay tiny. Support for other programs and hardware arrives as signed packs, installed by the Hub from getc2o.com.</p>
-<p class="measure">This page describes the design. No Hub, no pack and no installer exists today.</p>
+<p class="measure">The kernel side is built (K7): it checks a pack's Ed25519 signature, loads its module and installs it with the <code>hub</code> command, tested with packs signed by a development key. No real support pack, download, graphical Hub or installer exists yet.</p>
 </div>
 
 <section class="band">
@@ -46,6 +46,6 @@ description: How C2O support packs are meant to work: signed with Ed25519, chose
 <tr><th scope="row">File formats</th><td data-label="Adds">Decoders for documents, pictures, sound, video and archives</td><td data-label="Status">Planned</td></tr>
 </tbody>
 </table>
-<p>A <code>hub</code> command comes first, with kernel milestone K7. The graphical Hub follows once C2O has a window server.</p>
+<p>The <code>hub</code> command came first, with kernel milestone K7: <code>hub list</code>, <code>hub install FILE</code> and <code>hub remove NAME</code> (<a href="/docs/modules/modules-packs">how it works</a>). Downloads from getc2o.com and the graphical Hub follow; the Hub needs the window server first.</p>
 </div>
 </section>

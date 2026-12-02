@@ -112,10 +112,44 @@ static void test_hooks(void) {
     end("k8-hooks");
 }
 
+/* K8 part b: the memory calls, pages on demand, big programs. */
+static void test_vm(void) {
+    begin();
+    uint64_t before = pmm_free_pages();
+    wait_full(spawnx("/bin/vmtest", B("vmtest"), 0, 0, 0, 0), 0, 0, "vmtest");
+    /* 1 GiB mapped in a 512 MiB machine: only the touched pages are made. */
+    wait_full(spawnx("/bin/vmtest", B("vmtest\0big"), 0, 0, 0, 0), 0, 0, "vmtest big");
+    /* A program file over 6 MiB: /bin/bigprog plus padding, in /tmp. */
+    void *prog;
+    size_t plen;
+    struct file *out;
+    check(vfs_read_file("/", "/bin/bigprog", 12, kmalloc_max(), &prog, &plen) == 0, "read bigprog");
+    check(vfs_open("/", "/tmp/bigprog", 12, C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC, &out) == 0, "create /tmp/bigprog");
+    struct iobuf io = IOBUF_KERNEL(prog);
+    check(vfs_write(out, &io, plen) == (long)plen, "write bigprog");
+    uint8_t *pad = kmalloc(C2O_IO_MAX);
+    check(pad != 0, "kmalloc");
+    memset(pad, 0xa5, C2O_IO_MAX);
+    for (int i = 0; i < (6 << 20) / C2O_IO_MAX; i++) {
+        struct iobuf pio = IOBUF_KERNEL(pad);
+        check(vfs_write(out, &pio, C2O_IO_MAX) == C2O_IO_MAX, "pad bigprog");
+    }
+    vfs_close(out);
+    kfree(pad);
+    kfree(prog);
+    wait_full(spawnx("/tmp/bigprog", B("/tmp/bigprog"), 0, 0, 0, 0), 0, 0, "bigprog over 6 MiB");
+    check(vfs_unlink("/", "/tmp/bigprog", 12) == 0, "remove /tmp/bigprog");
+    check(vm_view_pages() == 0, "the file view window is empty again");
+    check(pmm_free_pages() == before, "pages back after each program");
+    kprintf("c2o: test: mmap, munmap, mprotect, demand-zero, guard pages, file mappings, a 6 MiB program file\n");
+    end("user-vm");
+}
+
 void ktest_exec(const char *name) {
     int all = !strcmp(name, "k8-all");
     if (all || !strcmp(name, "user-env")) test_env();
     if (all || !strcmp(name, "user-pie")) test_pie();
     if (all || !strcmp(name, "k8-hooks")) test_hooks();
+    if (all || !strcmp(name, "user-vm")) test_vm();
     if (all) kprintf("c2o: test: k8-all ok\n");
 }
