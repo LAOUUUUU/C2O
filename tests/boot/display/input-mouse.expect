@@ -1,0 +1,21 @@
+c2o: input: ev mouse rel 0 10
+c2o: input: ev mouse rel 1 -5
+c2o: input: ev mouse sync
+c2o: input: ev mouse key 272 1
+c2o: input: ev mouse sync
+c2o: input: ev mouse rel 0 -300
+c2o: input: ev mouse sync
+c2o: input: ev mouse key 272 0
+c2o: input: ev mouse sync
+c2o: input: ev mouse key 273 1
+c2o: input: ev mouse sync
+c2o: input: ev mouse key 273 0
+c2o: input: ev mouse sync
+c2o: input: ev mouse rel 8 1
+c2o: input: ev mouse sync
+c2o: input: ev mouse key 337 0
+c2o: input: ev mouse sync
+c2o: input: ev mouse rel 8 -1
+c2o: input: ev mouse sync
+c2o: input: ev mouse key 336 0
+c2o: input: ev mouse sync

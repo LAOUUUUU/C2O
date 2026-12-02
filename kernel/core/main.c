@@ -1,4 +1,6 @@
 /* C2O kernel entry from start.S. */
+#include "display.h"
+#include "input.h"
 #include "driver.h"
 #include "fdt.h"
 #include "harden.h"
@@ -256,6 +258,8 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     smp_start(&boot_fdt);
     process_init();
     vfs_init();
+    display_init(&boot_fdt);   /* G1-G2: virtio-gpu or ramfb, the boot frame */
+    input_init(&boot_fdt);     /* G3: virtio-input keyboards, mice, tablets */
 
     if (!run_test_hooks(&boot_fdt)) run_init();
 
