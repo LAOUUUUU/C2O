@@ -99,8 +99,9 @@ int main(void) {
 
     /* ---- log2 and the estimate against floating point ---- */
     static uint64_t d[4096];
+    CHECK(jitter_min_entropy_milli(d, 1025) == 0);   /* over 1,024 samples: no estimate */
     for (int t = 0; t < 400; t++) {
-        unsigned n = 512 + (unsigned)(next() % 3585);
+        unsigned n = 512 + (unsigned)(next() % 513);
         unsigned range = 1 + (unsigned)(next() % (t % 3 == 0 ? 4 : t % 3 == 1 ? 64 : 5000));
         for (unsigned i = 0; i < n; i++) d[i] = 1000 + next() % range;
         if (t % 7 == 0)                               /* a skewed source */

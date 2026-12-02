@@ -42,8 +42,8 @@ MUT = [
     ("ring-write-wrap", PB, "    return space < run ? space : run;", "    return space;", H_PIPE),
     ("fd-get-noref", V, "    if (f) vfs_dup(f);\n    FD_UNLOCK(t);\n    return f;", "    FD_UNLOCK(t);\n    return f;", H_VFS),
     ("dup2-keep-old", V, "    if (old) vfs_close(old);   /* outside the table's lock: it may be the last reference */", "    (void)old;", H_VFS),
-    ("fdcopy-unchecked", V, "        if (map[i] >= 0 && (!fd_ok(map[i]) || !src->fd[map[i]])) r = C2O_EBADF;", "        if (map[i] >= C2O_FD_MAX) r = C2O_EBADF;", H_VFS),
-    ("install2-half", V, "        if (j < 0) t->fd[i] = 0;", "        (void)0;", H_VFS),
+    ("fdcopy-unchecked", V, "        if (map[i] >= 0 && (!fd_ok(map[i]) || !file_at(src, map[i]))) r = C2O_EBADF;", "        if (map[i] >= C2O_FD_MAX) r = C2O_EBADF;", H_VFS),
+    ("install2-half", V, "        if (j < 0) *slot_of(t, i) = 0;", "        (void)0;", H_VFS),
     ("ops-v1-hooks", PE, "return p && p->ops && p->ops->version >= 2 ? p->ops->fault : 0;", "return p && p->ops ? p->ops->fault : 0;", H_ELF),
     ("ops-version", PE, "if (o->version < 1 || o->version > PERS_OPS_VERSION || o->reserved", "if (o->reserved", H_ELF),
     # ---- threads ----

@@ -945,34 +945,60 @@ int vfs_read_file(const char *cwd, const char *path, size_t len, size_t max, voi
 
 #define FD_LOCK(t)   kmutex_lock(&(t)->lock)
 #define FD_UNLOCK(t) kmutex_unlock(&(t)->lock)
+#define FD_MORE      (C2O_FD_MAX - FD_INLINE)
 
 static int fd_ok(long fd) { return fd >= 0 && fd < C2O_FD_MAX; }
 
-static int lowest_free(const struct fdtable *t) {
-    for (int i = 0; i < C2O_FD_MAX; i++)
+/* The slot for fd (fd_ok), or 0 when it is past the inline part and the
+ * block isn't there. Table locked (or not yet shared). */
+static struct file **slot_of(struct fdtable *t, long fd) {
+    if (fd < FD_INLINE) return &t->fd[fd];
+    return t->more ? &t->more[fd - FD_INLINE] : 0;
+}
+
+static struct file *file_at(struct fdtable *t, long fd) {
+    struct file **s = slot_of(t, fd);
+    return s ? *s : 0;
+}
+
+/* K10: make the block for fds past FD_INLINE: 0, or C2O_ENOMEM. */
+static int grow(struct fdtable *t) {
+    if (t->more) return 0;
+    t->more = kmalloc(FD_MORE * sizeof *t->more);   /* zeroed */
+    return t->more ? 0 : C2O_ENOMEM;
+}
+
+/* The lowest free fd (the block made if the inline part is full), or
+ * C2O_EMFILE / C2O_ENOMEM. */
+static int lowest_free(struct fdtable *t) {
+    for (int i = 0; i < FD_INLINE; i++)
         if (!t->fd[i]) return i;
+    int r = grow(t);
+    if (r) return r;
+    for (int i = 0; i < FD_MORE; i++)
+        if (!t->more[i]) return FD_INLINE + i;
     return C2O_EMFILE;
 }
 
 int fd_install(struct fdtable *t, struct file *f) {
     FD_LOCK(t);
     int i = lowest_free(t);
-    if (i >= 0) t->fd[i] = f;
+    if (i >= 0) *slot_of(t, i) = f;
     FD_UNLOCK(t);
     return i;
 }
 
 int fd_install2(struct fdtable *t, struct file *a, struct file *b, int fds[2]) {
     FD_LOCK(t);
-    int i = lowest_free(t), j = C2O_EMFILE;
+    int i = lowest_free(t), j = i < 0 ? i : C2O_EMFILE;
     if (i >= 0) {
-        t->fd[i] = a;
+        *slot_of(t, i) = a;
         j = lowest_free(t);
-        if (j < 0) t->fd[i] = 0;
-        else t->fd[j] = b;
+        if (j < 0) *slot_of(t, i) = 0;
+        else *slot_of(t, j) = b;
     }
     FD_UNLOCK(t);
-    if (j < 0) return C2O_EMFILE;
+    if (j < 0) return j;
     fds[0] = i;
     fds[1] = j;
     return 0;
@@ -981,7 +1007,7 @@ int fd_install2(struct fdtable *t, struct file *a, struct file *b, int fds[2]) {
 struct file *fd_get(struct fdtable *t, long fd) {
     if (!fd_ok(fd)) return 0;
     FD_LOCK(t);
-    struct file *f = t->fd[fd];
+    struct file *f = file_at(t, fd);
     if (f) vfs_dup(f);
     FD_UNLOCK(t);
     return f;
@@ -990,8 +1016,8 @@ struct file *fd_get(struct fdtable *t, long fd) {
 int fd_close(struct fdtable *t, long fd) {
     if (!fd_ok(fd)) return C2O_EBADF;
     FD_LOCK(t);
-    struct file *f = t->fd[fd];
-    t->fd[fd] = 0;
+    struct file **s = slot_of(t, fd), *f = s ? *s : 0;
+    if (s) *s = 0;
     FD_UNLOCK(t);
     if (!f) return C2O_EBADF;
     vfs_close(f);
@@ -1001,9 +1027,9 @@ int fd_close(struct fdtable *t, long fd) {
 int fd_close_file(struct fdtable *t, long fd, const struct file *f) {
     if (!fd_ok(fd)) return C2O_EBADF;
     FD_LOCK(t);
-    struct file *g = t->fd[fd];
+    struct file **s = slot_of(t, fd), *g = s ? *s : 0;
     int ours = g && g == f;
-    if (ours) t->fd[fd] = 0;
+    if (ours) *s = 0;
     FD_UNLOCK(t);
     if (!ours) return C2O_EBADF;
     vfs_close(g);
@@ -1012,21 +1038,27 @@ int fd_close_file(struct fdtable *t, long fd, const struct file *f) {
 
 void fd_close_all(struct fdtable *t) {
     for (int i = 0; i < C2O_FD_MAX; i++) fd_close(t, i);
+    FD_LOCK(t);
+    struct file **m = t->more;
+    t->more = 0;
+    FD_UNLOCK(t);
+    kfree(m);
 }
 
 int fd_dup2(struct fdtable *t, long fd, long newfd) {
     if (!fd_ok(fd) || (newfd != -1 && !fd_ok(newfd))) return C2O_EBADF;
     struct file *old = 0;
     FD_LOCK(t);
-    struct file *f = t->fd[fd];
+    struct file *f = file_at(t, fd);
     int r = C2O_EBADF;
     if (f && newfd == fd) {
         r = (int)fd;
     } else if (f) {
-        r = newfd == -1 ? lowest_free(t) : (int)newfd;
+        r = newfd == -1 ? lowest_free(t) : newfd >= FD_INLINE && grow(t) ? C2O_ENOMEM : (int)newfd;
         if (r >= 0) {
-            old = t->fd[r];
-            t->fd[r] = vfs_dup(f);
+            struct file **s = slot_of(t, r);
+            old = *s;
+            *s = vfs_dup(f);
         }
     }
     FD_UNLOCK(t);
@@ -1038,13 +1070,20 @@ int fd_copy(struct fdtable *dst, struct fdtable *src, const int32_t *map, long n
     if (n < 0 || n > C2O_FD_MAX) return C2O_EINVAL;
     for (long i = 0; i < n; i++)
         if (map[i] < -1) return C2O_EINVAL;
+    /* dst is new and not shared yet: its block is made before src's lock */
+    for (long i = FD_INLINE; i < n; i++)
+        if (map[i] >= 0 && grow(dst)) return C2O_ENOMEM;
     FD_LOCK(src);
     int r = 0;
     for (long i = 0; i < n && !r; i++)
-        if (map[i] >= 0 && (!fd_ok(map[i]) || !src->fd[map[i]])) r = C2O_EBADF;
+        if (map[i] >= 0 && (!fd_ok(map[i]) || !file_at(src, map[i]))) r = C2O_EBADF;
     for (long i = 0; i < n && !r; i++)
-        if (map[i] >= 0) dst->fd[i] = vfs_dup(src->fd[map[i]]);
+        if (map[i] >= 0) *slot_of(dst, i) = vfs_dup(file_at(src, map[i]));
     FD_UNLOCK(src);
+    if (r) {
+        kfree(dst->more);
+        dst->more = 0;
+    }
     return r;
 }
 

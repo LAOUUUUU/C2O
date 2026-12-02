@@ -136,7 +136,11 @@ static long sys_open(struct process *p, struct trap_frame *f) {
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
     struct file *fl;
-    r = vfs_open_mode(p->cwd, path, (size_t)r, (unsigned)f->x[2], (uint32_t)mode, &fl);
+    {
+        struct cwd *cw = process_cwd_get(p);
+        r = vfs_open_mode(cwd_str(cw), path, (size_t)r, (unsigned)f->x[2], (uint32_t)mode, &fl);
+        cwd_put(cw);
+    }
     path_put(path);
     if (r) return r;
     if ((r = fd_install(&p->fds, fl)) < 0) vfs_close(fl);
@@ -160,7 +164,11 @@ static long sys_stat(struct process *p, struct trap_frame *f) {
     char *path;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
-    r = vfs_stat(p->cwd, path, (size_t)r, &st);
+    {
+        struct cwd *cw = process_cwd_get(p);
+        r = vfs_stat(cwd_str(cw), path, (size_t)r, &st);
+        cwd_put(cw);
+    }
     path_put(path);
     if (r) return r;
     return copy_to_user(&p->vm.pt, f->x[2], &st, sizeof st) ? C2O_EFAULT : 0;
@@ -192,7 +200,11 @@ static long sys_mkdir(struct process *p, struct trap_frame *f) {
     char *path;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
-    r = vfs_mkdir(p->cwd, path, (size_t)r);
+    {
+        struct cwd *cw = process_cwd_get(p);
+        r = vfs_mkdir(cwd_str(cw), path, (size_t)r);
+        cwd_put(cw);
+    }
     path_put(path);
     return r;
 }
@@ -201,7 +213,11 @@ static long sys_unlink(struct process *p, struct trap_frame *f) {
     char *path;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
-    r = vfs_unlink(p->cwd, path, (size_t)r);
+    {
+        struct cwd *cw = process_cwd_get(p);
+        r = vfs_unlink(cwd_str(cw), path, (size_t)r);
+        cwd_put(cw);
+    }
     path_put(path);
     return r;
 }
@@ -211,18 +227,25 @@ static long sys_chdir(struct process *p, struct trap_frame *f) {
     if (!dir) return C2O_ENOMEM;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r >= 0) {
-        r = vfs_resolve_dir(p->cwd, path, (size_t)r, dir);
+        {
+            struct cwd *cw = process_cwd_get(p);
+            r = vfs_resolve_dir(cwd_str(cw), path, (size_t)r, dir);
+            cwd_put(cw);
+        }
         path_put(path);
-        if (!r) memcpy(p->cwd, dir, strlen(dir) + 1);
+        if (!r) r = process_set_cwd(p, dir);   /* K10: swapped, never written in place */
     }
     path_put(dir);
     return r;
 }
 
 static long sys_getcwd(struct process *p, struct trap_frame *f) {
-    size_t n = strlen(p->cwd);
-    if (f->x[1] < n + 1) return C2O_E2BIG;
-    return copy_to_user(&p->vm.pt, f->x[0], p->cwd, n + 1) ? C2O_EFAULT : (long)n;
+    struct cwd *cw = process_cwd_get(p);
+    const char *s = cwd_str(cw);
+    size_t n = strlen(s);
+    long r = f->x[1] < n + 1 ? C2O_E2BIG : copy_to_user(&p->vm.pt, f->x[0], s, n + 1) ? C2O_EFAULT : (long)n;
+    cwd_put(cw);
+    return r;
 }
 
 static long sys_yield(struct process *p, struct trap_frame *f) { (void)p; (void)f; thread_yield(); return 0; }
@@ -367,7 +390,11 @@ static long sys_pack_install(struct process *p, struct trap_frame *f) {
     char *path;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
-    r = pack_install(p->cwd, path);
+    {
+        struct cwd *cw = process_cwd_get(p);
+        r = pack_install(cwd_str(cw), path);
+        cwd_put(cw);
+    }
     path_put(path);
     return r;
 }
@@ -520,7 +547,11 @@ static long sys_statx(struct process *p, struct trap_frame *f) {
     char *path;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
-    r = vfs_statx(p->cwd, path, (size_t)r, (unsigned)f->x[2], &st);
+    {
+        struct cwd *cw = process_cwd_get(p);
+        r = vfs_statx(cwd_str(cw), path, (size_t)r, (unsigned)f->x[2], &st);
+        cwd_put(cw);
+    }
     path_put(path);
     if (r) return r;
     return copy_to_user(&p->vm.pt, f->x[3], &st, sizeof st) ? C2O_EFAULT : 0;
@@ -543,7 +574,11 @@ static long sys_setattr(struct process *p, struct trap_frame *f) {
     char *path;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
-    r = vfs_setattr(p->cwd, path, (size_t)r, (unsigned)f->x[2], &a);
+    {
+        struct cwd *cw = process_cwd_get(p);
+        r = vfs_setattr(cwd_str(cw), path, (size_t)r, (unsigned)f->x[2], &a);
+        cwd_put(cw);
+    }
     path_put(path);
     return r;
 }
@@ -564,7 +599,9 @@ static long sys_rename(struct process *p, struct trap_frame *f) {
     int la = get_path(p, f->x[0], f->x[1], &a);
     if (la < 0) return la;
     int lb = get_path(p, f->x[2], f->x[3], &b);
-    int r = lb < 0 ? lb : vfs_rename(p->cwd, a, (size_t)la, b, (size_t)lb, (unsigned)f->x[4]);
+    struct cwd *cw = process_cwd_get(p);
+    int r = lb < 0 ? lb : vfs_rename(cwd_str(cw), a, (size_t)la, b, (size_t)lb, (unsigned)f->x[4]);
+    cwd_put(cw);
     path_put(a);
     path_put(b);
     return r;
@@ -576,7 +613,9 @@ static long sys_symlink(struct process *p, struct trap_frame *f) {
     int lt = get_path(p, f->x[0], f->x[1], &t);
     if (lt < 0) return lt;
     int lp = get_path(p, f->x[2], f->x[3], &path);
-    int r = lp < 0 ? lp : vfs_symlink(p->cwd, t, (size_t)lt, path, (size_t)lp);
+    struct cwd *cw = process_cwd_get(p);
+    int r = lp < 0 ? lp : vfs_symlink(cwd_str(cw), t, (size_t)lt, path, (size_t)lp);
+    cwd_put(cw);
     path_put(t);
     path_put(path);
     return r;
@@ -587,7 +626,11 @@ static long sys_readlink(struct process *p, struct trap_frame *f) {
     if (!buf) return C2O_ENOMEM;
     long r = get_path(p, f->x[0], f->x[1], &path);
     if (r >= 0) {
-        r = vfs_readlink(p->cwd, path, (size_t)r, buf, C2O_PATH_MAX);
+        {
+            struct cwd *cw = process_cwd_get(p);
+            r = vfs_readlink(cwd_str(cw), path, (size_t)r, buf, C2O_PATH_MAX);
+            cwd_put(cw);
+        }
         path_put(path);
         uint64_t give = r > 0 && (uint64_t)r < f->x[3] ? (uint64_t)r : f->x[3];
         if (r > 0 && give && copy_to_user(&p->vm.pt, f->x[2], buf, give)) r = C2O_EFAULT;
@@ -602,7 +645,11 @@ static long sys_statfs(struct process *p, struct trap_frame *f) {
     char *path;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
-    r = vfs_statfs(p->cwd, path, (size_t)r, &st);
+    {
+        struct cwd *cw = process_cwd_get(p);
+        r = vfs_statfs(cwd_str(cw), path, (size_t)r, &st);
+        cwd_put(cw);
+    }
     path_put(path);
     if (r) return r;
     return copy_to_user(&p->vm.pt, f->x[2], &st, sizeof st) ? C2O_EFAULT : 0;

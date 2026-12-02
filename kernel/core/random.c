@@ -140,7 +140,7 @@ static uint64_t isqrt(uint64_t v) {
 
 /* The count of the most common value among the n deltas. */
 static unsigned most_common(const uint64_t *d, unsigned n) {
-    enum { SLOTS = 4096 };
+    enum { SLOTS = 2048 };                  /* n <= 1024: at most half full */
     static uint64_t key[SLOTS];
     static uint16_t cnt[SLOTS];
     memset(cnt, 0, sizeof cnt);
@@ -155,7 +155,7 @@ static unsigned most_common(const uint64_t *d, unsigned n) {
 }
 
 unsigned jitter_min_entropy_milli(const uint64_t *d, unsigned n) {
-    if (n < 2 || n > 4096) return 0;
+    if (n < 2 || n > 1024) return 0;
     /* p = c/n and its 99% upper bound p + 2.576 sqrt(p(1-p)/(n-1)), in
      * units of 2^-32; then -log2(p_u). */
     uint64_t c = most_common(d, n), one = 1ull << 32;
@@ -229,7 +229,7 @@ static unsigned add_rndr(int want) {
 
 /* One jitter sample: the counter time of a data-dependent walk over a
  * buffer bigger than the L1 cache. */
-static uint8_t jbuf[32768];
+static uint8_t jbuf[16384];
 static uint64_t jstate = 0x853c49e6748fea9bull;
 static uint64_t jitter_sample(void) {
     uint64_t t0 = counter(), x = jstate;

@@ -145,9 +145,11 @@ int vfs_read_file(const char *cwd, const char *path, size_t len, size_t max, voi
  * and fd_get hands out a reference of the caller's own: another thread
  * may close the fd while the file is in use. A zeroed table is empty and
  * ready. */
+#define FD_INLINE 32             /* K10: fds 0-31 live in the table, 32 up in a block made when needed */
 struct fdtable {
     struct kmutex lock;
-    struct file *fd[C2O_FD_MAX];
+    struct file *fd[FD_INLINE];
+    struct file **more;          /* K10: fds FD_INLINE .. C2O_FD_MAX-1, or 0 (freed by fd_close_all) */
 };
 int fd_install(struct fdtable *t, struct file *f);   /* the lowest free fd (takes f's reference), or C2O_EMFILE */
 /* Two at once (a pipe's ends): 0 and fds[0], fds[1], or C2O_EMFILE and

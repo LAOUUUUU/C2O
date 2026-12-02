@@ -69,6 +69,42 @@ struct process *process_current(void) {
     return t ? t->proc : 0;
 }
 
+/* ---- K10: working directories ---- */
+
+struct cwd *cwd_new(const char *s) {
+    size_t n = strlen(s);
+    struct cwd *c = kmalloc(sizeof *c + n + 1);
+    if (!c) return 0;
+    c->refs = 1;
+    memcpy(c->s, s, n + 1);
+    return c;
+}
+
+void cwd_put(struct cwd *c) {
+    if (c && __atomic_sub_fetch(&c->refs, 1, __ATOMIC_ACQ_REL) == 0) kfree(c);
+}
+
+/* The pointer only changes under fds.lock, and a reference is taken
+ * under it, so the string can't be freed between the load and the get. */
+struct cwd *process_cwd_get(struct process *p) {
+    kmutex_lock(&p->fds.lock);
+    struct cwd *c = p->cwd;
+    if (c) __atomic_add_fetch(&c->refs, 1, __ATOMIC_RELAXED);
+    kmutex_unlock(&p->fds.lock);
+    return c;
+}
+
+int process_set_cwd(struct process *p, const char *s) {
+    struct cwd *c = strcmp(s, "/") ? cwd_new(s) : 0;
+    if (strcmp(s, "/") && !c) return C2O_ENOMEM;
+    kmutex_lock(&p->fds.lock);
+    struct cwd *old = p->cwd;
+    p->cwd = c;
+    kmutex_unlock(&p->fds.lock);
+    cwd_put(old);
+    return 0;
+}
+
 /* K10: the VFS's view of the caller: its process's personality (a key for
  * path overlays), 0 in a kernel thread. */
 const void *vfs_view(void) {
@@ -125,6 +161,8 @@ static struct process *proc_alloc(void) {
  * ASID are invalidated on every CPU before the ASID and pages are reused. */
 static void proc_free(struct process *p) {
     fd_close_all(&p->fds);            /* left only if the spawn failed */
+    cwd_put(p->cwd);                  /* K10 */
+    p->cwd = 0;
     /* K8: data of a program that never ran (its thread couldn't start). */
     if (p->pers_data && p->pers && p->pers->ops && p->pers->ops->exit)
         p->pers->ops->exit(p, p->pers_data, PERS_EXIT_ABORT);
@@ -236,8 +274,7 @@ int process_spawnx_fds(const struct spawn_req *req0, struct process *parent, con
     }
     p->threads = ut;
     p->nthreads = p->nrecords = 1;
-    const char *cwd = parent ? parent->cwd : "/";
-    memcpy(p->cwd, cwd, strlen(cwd) + 1);
+    p->cwd = parent ? process_cwd_get(parent) : 0;   /* K10: shared until one of them changes it */
     p->parent = parent;
     set_name(p, req.path);
     struct exec_build *b = kmalloc(sizeof *b);

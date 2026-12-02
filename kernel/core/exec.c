@@ -332,7 +332,10 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
     if (req->startup_len > C2O_STARTUP_MAX || (req->startup_len && !req->startup)) return C2O_E2BIG;
 
     const struct binfmt *fmt = 0;
-    if ((r = read_file(caller ? caller->cwd : "/", req->path, &b->file, &b->len))) return r;
+    struct cwd *cw = caller ? process_cwd_get(caller) : 0;   /* K10: another thread may chdir */
+    r = read_file(cwd_str(cw), req->path, &b->file, &b->len);
+    cwd_put(cw);
+    if (r) return r;
     if (!(b->img = kmalloc(sizeof *b->img))) r = C2O_ENOMEM;
     else r = load(b->file, b->len, req->path, b->img, &fmt);
     if (!r && exec_image_check(b->img, b->len, 0, 0) == EXEC_IMG_ENAME) r = C2O_ENOEXEC;

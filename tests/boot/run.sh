@@ -516,10 +516,12 @@ run_case uart-shell "virt,gic-version=3" 2 \
 INPUT=""
 
 # A tiny machine: the allocator and its self-test must cope without a free
-# 4 MiB block.
-MEM=8M INPUT="$EXIT"
+# 4 MiB block. K10: 9 MiB (was 8): the initfs (about 2 MiB since M2/W2)
+# lives twice, in the image and unpacked, and 8 MiB no longer holds it; the
+# kernel at 0x40200000-0x405xxxxx still splits every 4 MiB-aligned block.
+MEM=9M INPUT="$EXIT"
 run_case small-ram "virt,gic-version=3" 1 \
-  "c2o: memory: 8 MiB RAM" \
+  "c2o: memory: 9 MiB RAM" \
   "c2o: pmm ok" \
   "c2o: powering off"
 # More RAM than the boot tables map (they cover 1-2 GiB): the rest joins

@@ -352,8 +352,18 @@ static void test_meta(void) {
     CHECK(vfs_statfs("/", S("/t"), &fs) == 0);
     CHECK(fs.kind == C2O_FSK_RAM && fs.block_size == 4096 && fs.name_max == 255 && fs.flags == 0 && fs.dev == 1);
     CHECK(fs.total_bytes == pmm_total_pages() / 2 * 4096 && fs.free_bytes <= fs.total_bytes && fs.files >= 3);
-    CHECK(put_file("/t/big", "x") == 0);                            /* a data page and the tree's node */
-    CHECK(vfs_statfs("/", S("/t/big"), &fs2) == 0 && fs2.free_bytes == fs.free_bytes - 2 * 4096 && fs2.files == fs.files + 1);
+    uint64_t pages_before = ramfs_data_pages();
+    CHECK(put_file("/t/big", "x") == 0);                            /* one data page: small files need no tree */
+    CHECK(ramfs_data_pages() == pages_before + 1);
+    CHECK(vfs_statfs("/", S("/t/big"), &fs2) == 0 && fs2.free_bytes <= fs.free_bytes - 4096 && fs2.files == fs.files + 1);
+    /* 64 KiB still without a tree; one page more starts it */
+    struct file *bf;
+    static uint8_t blk[65536 + 4096];
+    CHECK(open_("/", "/t/big", C2O_O_WRITE | C2O_O_TRUNC, &bf) == 0);
+    CHECK(wr(bf, blk, 65536) == 65536 && ramfs_data_pages() == pages_before + 16);
+    CHECK(wr(bf, blk, 4096) == 4096 && ramfs_data_pages() == pages_before + 18);
+    CHECK(vfs_ftruncate(bf, 3) == 0 && ramfs_data_pages() == pages_before + 1);
+    vfs_close(bf);
     CHECK(vfs_statfs("/", S("/m2"), &fs2) == 0 && fs2.dev == 2 && fs2.files == 1);
     CHECK(vfs_statfs("/", S("/nope"), &fs2) == C2O_ENOENT);
     rm_rf("/t");

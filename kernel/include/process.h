@@ -54,7 +54,10 @@ struct process {
     uint64_t stack_lo;         /* the lowest address of its stack (fault reports) */
     struct waitq child_wq;     /* woken when one of its children ends */
     struct fdtable fds;        /* every thread's (locked) */
-    char cwd[C2O_PATH_MAX];    /* canonical (path.h) */
+    /* K10: the working directory, canonical (path.h): a shared, counted
+     * string (0 = "/"), swapped by chdir under fds.lock. Use
+     * process_cwd_get/cwd_put around any use: another thread may chdir. */
+    struct cwd *cwd;
     char name[PROC_NAME_MAX];  /* the program file's name */
     /* K9: threads (uthread.h), under proc_lock */
     struct uthread *threads;   /* every record not yet freed */
@@ -72,6 +75,21 @@ struct process {
     int32_t sigpid[C2O_NSIG];  /* who sent each */
     struct c2o_sigaction sigact[C2O_NSIG];
 };
+
+/* K10: working directories (paths up to 4 KiB, so on the heap, shared
+ * by a parent and its children until one of them changes it). */
+struct cwd {
+    uint32_t refs;             /* atomic */
+    char s[];                  /* NUL-terminated */
+};
+/* A new one holding s (one reference), or 0 when out of memory. */
+struct cwd *cwd_new(const char *s);
+/* A reference to p's working directory (0 means "/"); cwd_put it. */
+struct cwd *process_cwd_get(struct process *p);
+void cwd_put(struct cwd *c);
+static inline const char *cwd_str(const struct cwd *c) { return c ? c->s : "/"; }
+/* chdir: p's working directory becomes s. 0 or C2O_ENOMEM. */
+int process_set_cwd(struct process *p, const char *s);
 
 /* K9: slots, pids, thread lists, kills and signals (rank LOCK_RANK_PROC). */
 extern struct spinlock proc_lock;

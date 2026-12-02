@@ -8,7 +8,8 @@
  *
  * A node lives while it is in a directory (linked) or someone holds a
  * reference: a file unlinked while open keeps its data until the last
- * close. An instance made with RAMFS_FOLD compares names by their folded
+ * close. A file's first NDIRECT pages hang off the node itself, so small
+ * files need no tree pages. An instance made with RAMFS_FOLD compares names by their folded
  * form (fold.h), keeps each name as it was given, and refuses names that
  * aren't WTF-8 (C2O_EILSEQ). Decision 024. */
 #include "c2o_abi.h"
@@ -28,6 +29,7 @@ void panic(const char *fmt, ...);
 #define PAGE 4096ull
 #define SLOTS 512ull                    /* entries in a radix node */
 #define MAX_DEPTH 3                     /* 512^3 pages = 512 GiB */
+#define NDIRECT 16                      /* pages in the node itself: files up to 64 KiB need no tree */
 _Static_assert(RAMFS_FILE_MAX == PAGE * SLOTS * SLOTS * SLOTS, "the radix tree covers RAMFS_FILE_MAX");
 #define DAY_NS (86400ll * 1000000000ll)
 
@@ -47,7 +49,8 @@ struct rnode {
     struct rnode *parent;               /* directories: the one holding it */
     struct rfs *fs;
     uint64_t ino, size;
-    uint64_t root;                      /* files: the radix tree's top node, 0 if none */
+    uint64_t direct[NDIRECT];           /* files: their first pages */
+    uint64_t root;                      /* files: the radix tree's top node (pages NDIRECT on), 0 if none */
     uint64_t pages;                     /* files: data pages it holds */
     char *name, *key;                   /* key: the folded name (== name without folding) */
     char *target;                       /* links: the target, size bytes */
@@ -99,6 +102,8 @@ static void put_page(uint64_t pa, uint64_t *counter) {
 
 /* The slot for page pg, made if alloc (0 when it can't be, or isn't there). */
 static uint64_t *slot(struct rnode *f, uint64_t pg, int alloc) {
+    if (pg < NDIRECT) return &f->direct[pg];
+    pg -= NDIRECT;                      /* the tree's own numbering */
     if (pg >= SLOTS * SLOTS * SLOTS) return 0;
     while (pg >= (f->depth ? 1ull << (9 * f->depth) : 0)) {   /* grow a level on top */
         if (!alloc) return 0;
@@ -139,9 +144,16 @@ static void free_from(struct rnode *f, uint64_t node, unsigned level, uint64_t b
 }
 
 static void free_data(struct rnode *f, uint64_t from_page) {
+    for (uint64_t i = from_page; i < NDIRECT; i++)
+        if (f->direct[i]) {
+            put_page(f->direct[i], &data_pages);
+            f->direct[i] = 0;
+            f->pages--;
+        }
     if (!f->root) return;
-    free_from(f, f->root, f->depth, 0, from_page);
-    if (!from_page) {
+    uint64_t from = from_page > NDIRECT ? from_page - NDIRECT : 0;
+    free_from(f, f->root, f->depth, 0, from);
+    if (!from) {
         put_page(f->root, &meta_pages);
         f->root = 0;
         f->depth = 0;

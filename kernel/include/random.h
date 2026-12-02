@@ -57,7 +57,7 @@ void random_start_devices(void);
  * credited: a most-common-value min-entropy estimate (SP 800-90B 6.3.1,
  * 99% upper bound) in whole bits per sample, times n, divided by 8; 0 if
  * the repetition-count or adaptive-proportion test (SP 800-90B 4.4, alpha
- * 2^-20, cut-offs for 1 bit per sample) fails. n >= 512. */
+ * 2^-20, cut-offs for 1 bit per sample) fails. 512 <= n <= 1024. */
 unsigned jitter_credit(const uint64_t *delta, unsigned n);
 /* The estimate itself, in 1/1024 bits per sample (rounded down). */
 unsigned jitter_min_entropy_milli(const uint64_t *delta, unsigned n);
