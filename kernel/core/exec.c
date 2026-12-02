@@ -12,6 +12,7 @@
 #include "kmalloc.h"
 #include "personality.h"
 #include "process.h"
+#include "uthread.h"
 #include "uvm.h"
 #include "vfs.h"
 #include "vm.h"
@@ -308,8 +309,8 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
     x->path = req->path;
     x->proc = proc;
     x->caller = caller;
-    if (caller) {
-        caller->building++;   /* services refuse to end it mid-build */
+    if (caller && caller == process_current()) {
+        uthread_current()->building++;   /* services refuse to end it mid-build (K9: per thread) */
         b->counted = 1;
     }
     x->args = req->args;
@@ -380,7 +381,7 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
 
 void exec_build_end(struct exec_build *b, int ok) {
     struct exec_ctx *x = &b->x;
-    if (b->counted) x->caller->building--;
+    if (b->counted) uthread_current()->building--;
     b->counted = 0;
     if (!ok) {
         if (x->pers_data && x->pers && x->pers->ops && x->pers->ops->exit)

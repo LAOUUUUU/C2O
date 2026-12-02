@@ -519,10 +519,10 @@ static void test_personalities(void) {
     /* K8: hooks of this version only, a known return convention, carry
      * needs an error map. */
     static const struct pers_ops ok = { PERS_OPS_VERSION, PERS_TPIDRRO_CPU, PERS_RET_NATIVE, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-        carry = { PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, map_err, 0, 0, 0, 0, 0 },
+        carry = { PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, map_err, 0, 0, 0, 0, 0, 0, 0 },
         carry_nomap = { PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
         old = { PERS_OPS_VERSION + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
-        badret = { PERS_OPS_VERSION, 0, 2, 0, map_err, 0, 0, 0, 0, 0 },
+        badret = { PERS_OPS_VERSION, 0, 2, 0, map_err, 0, 0, 0, 0, 0, 0, 0 },
         badflag = { PERS_OPS_VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
         resv = { PERS_OPS_VERSION, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
     static const struct personality h1 = { "h1", 0x30, 16, disp, &ok }, h2 = { "h2", 0x31, 16, disp, &carry },

@@ -63,7 +63,7 @@ struct thread *thread_create(const char *name, int (*fn)(void *), void *arg, int
 struct process;
 struct uthread;
 struct thread *thread_create_proc(const char *name, int (*fn)(void *), void *arg, int cpu,
-                                  struct process *proc);
+                                  struct process *proc, struct uthread *ut);
 /* Where a user thread's EL0 trap frame lives. */
 #define THREAD_USER_FRAME(t) ((struct trap_frame *)((uintptr_t)(t) - 288))
 __attribute__((noreturn)) void thread_exit(int code);

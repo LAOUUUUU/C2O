@@ -49,9 +49,10 @@ include mk/k9.mk
 UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmodel=small \
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
-          hub pktest packcalls envtest pie k8main k8interp vmtest bigprog pacuser
+          hub pktest packcalls envtest pie k8main k8interp vmtest bigprog pacuser \
+          thrtest futextest sigtest pipetest k9stress
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
-ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o
+ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o $(B)/user/lib/thr.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
 ULD    := $(LD) -T user/user.ld -nostdlib -static -z max-page-size=4096 --strip-all
 
@@ -97,6 +98,8 @@ $(B)/%.o: %.cpp
 $(B)/user/fp.elf: $(B)/user/fp.o $(B)/user/fp_asm.o $(ULIB) user/user.ld
 	$(ULD) -o $@ $(filter %.o,$^)
 $(B)/user/regs.elf: $(B)/user/regs.o $(B)/user/regs_asm.o $(ULIB) user/user.ld
+	$(ULD) -o $@ $(filter %.o,$^)
+$(B)/user/sigtest.elf: $(B)/user/sigtest.o $(B)/user/sig_asm.o $(ULIB) user/user.ld
 	$(ULD) -o $@ $(filter %.o,$^)
 $(B)/user/tpers.elf: $(B)/user/tpers.o $(UTLIB) user/user.ld
 	$(ULD) -o $@ $(filter %.o,$^)

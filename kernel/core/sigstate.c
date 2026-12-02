@@ -9,6 +9,11 @@
 #define EC_FP64   0x2c
 #define DFSC_ALIGN 0x21
 
+/* user/lib/thr.S's restorer finds the context 32 bytes into the frame. */
+_Static_assert(__builtin_offsetof(struct c2o_sigframe, uc) == 32, "c2o_sigframe layout");
+_Static_assert(sizeof(struct c2o_sigframe) % 16 == 0, "c2o_sigframe keeps sp aligned");
+_Static_assert(__builtin_offsetof(struct c2o_ucontext, v) % 16 == 0, "q registers aligned");
+
 int sig_valid(int sig) { return sig > 0 && sig < C2O_NSIG; }
 
 int sig_disposition(int sig, const struct c2o_sigaction *a) {

@@ -9,6 +9,7 @@
 #include "process.h"
 #include "thread.h"
 #include "trap.h"
+#include "uthread.h"
 
 #define TEST_BRK_RESUME 0x77   /* BRK #0x77: step over it (trap_frame_selftest) */
 #define TEST_FRAME_FLIP 0xffff0000ull   /* vectors.S expects bits 31:16 flipped */
@@ -75,7 +76,9 @@ void trap_entry(struct trap_frame *f, uint64_t vector) {
         } else {
             user_fault(f, vector);        /* kills the process, never the kernel */
         }
-        sched_irq_exit();                 /* a switch that came due runs before EL0 does */
+        /* A switch that came due runs before EL0 does; then (K9) a kill or
+         * a signal for this thread is seen to. */
+        uthread_return_check(f);
         return;
     }
     if (src == 1 && kind == 1) {          /* IRQ while in the kernel */

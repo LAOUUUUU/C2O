@@ -27,6 +27,7 @@ struct uthread {
     struct thread *t;
     struct process *p;
     struct uthread *next;       /* in p->threads */
+    struct uthread *reap_next;  /* in the reaper's list once dead */
     int tid;
     uint8_t state;              /* UT_* */
     uint8_t detached;           /* nobody may join it; the record goes once reaped */
@@ -35,7 +36,7 @@ struct uthread {
     uint8_t killed;             /* it must end (another thread ends or execs the process) */
     uint8_t exec_done;          /* the frame was replaced (exec, sigreturn): write no result */
     uint8_t building;           /* an exec build it asked for runs (services refuse proc_exit) */
-    uint8_t pad;
+    uint8_t counted_out;        /* no longer counts against C2O_THREAD_MAX (joined, or dead and detached) */
     uint32_t exit_value;
     uint64_t tpidr, tpidrro;
     uint64_t clear_tid;         /* 0, or where 0 goes (and a futex wake) when it ends */

@@ -12,6 +12,7 @@
 #include "sysreg.h"
 #include "thread.h"
 #include "timer.h"
+#include "uthread.h"
 #include "vm.h"
 
 #define container_of(p, type, member) ((type *)((char *)(p) - __builtin_offsetof(type, member)))
@@ -126,7 +127,7 @@ static struct thread *new_thread(const char *name, int (*fn)(void *), void *arg,
 }
 
 struct thread *thread_create_proc(const char *name, int (*fn)(void *), void *arg, int cpu,
-                                  struct process *proc) {
+                                  struct process *proc, struct uthread *ut) {
     if (!sched_running() || !fn) return 0;
     if (cpu != THREAD_ANY_CPU && (cpu < 0 || cpu >= MAX_CPUS || !cpu_by_id((unsigned)cpu)->online))
         return 0;
@@ -134,6 +135,8 @@ struct thread *thread_create_proc(const char *name, int (*fn)(void *), void *arg
     if (!t) return 0;
     if (proc) {
         t->proc = proc;
+        t->ut = ut;
+        if (ut) __atomic_store_n(&ut->t, t, __ATOMIC_RELEASE);   /* K9: before it can run */
         t->ctx.sp = (uintptr_t)THREAD_USER_FRAME(t);   /* kernel code stays below the EL0 frame */
     }
     uint64_t f = spin_lock_irqsave(&sched_lock);
@@ -143,7 +146,7 @@ struct thread *thread_create_proc(const char *name, int (*fn)(void *), void *arg
 }
 
 struct thread *thread_create(const char *name, int (*fn)(void *), void *arg, int cpu) {
-    return thread_create_proc(name, fn, arg, cpu, 0);
+    return thread_create_proc(name, fn, arg, cpu, 0, 0);
 }
 
 void thread_exit(int code) {

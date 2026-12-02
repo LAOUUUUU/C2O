@@ -75,6 +75,8 @@ struct process {
 
 /* K9: slots, pids, thread lists, kills and signals (rank LOCK_RANK_PROC). */
 extern struct spinlock proc_lock;
+extern struct process procs[PROC_MAX];   /* the slots, under proc_lock */
+int proc_new_id_locked(void);           /* the next pid or thread id */
 
 /* Register the built-in formats and personalities. */
 void process_init(void);
@@ -87,6 +89,9 @@ void process_init(void);
 int process_spawn(const char *path, const char *args, size_t args_len, struct process *parent);
 /* K8: the same with an environment and a start-up block (exec.h). */
 int process_spawnx(const struct spawn_req *req, struct process *parent);
+/* K9: and with the child's descriptors from the parent's by map
+ * (fd_copy; map 0: fd 0-2 as before). */
+int process_spawnx_fds(const struct spawn_req *req, struct process *parent, const int32_t *map, long nmap);
 /* Replace the calling process's program (from its system call, frame f).
  * On success the frame enters the new program and the result is the argc
  * its x0 must hold; on failure (negative) the old program carries on. */
@@ -112,6 +117,8 @@ void process_set_init(int pid);
 __attribute__((noreturn)) void process_exit(int code);
 /* K8: end with a 32-bit exit value; the status is value & 0xff. */
 __attribute__((noreturn)) void process_exit_value(uint32_t value);
+/* K9: end with both a status and a 32-bit value (kills from outside). */
+__attribute__((noreturn)) void process_exit_status(int status, uint32_t value);
 /* K8: TPIDRRO_EL0 for the calling thread (K9: per thread), and this CPU now. */
 void process_set_tpidrro(uint64_t value);
 

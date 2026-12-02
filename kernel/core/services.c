@@ -2,14 +2,17 @@
  * a kernel function or a thin wrapper that applies it to the calling
  * process, so a module never needs struct process's layout. */
 #include "binfmt.h"
+#include "futex.h"
 #include "kernel.h"
 #include "kmalloc.h"
 #include "percpu.h"
 #include "personality.h"
 #include "process.h"
 #include "services.h"
+#include "signal.h"
 #include "thread.h"
 #include "uaccess.h"
+#include "uthread.h"
 
 static int s_pid(const struct process *p) { return p ? p->pid : 0; }
 static void *s_data(const struct process *p) { return p ? p->pers_data : 0; }
@@ -26,16 +29,46 @@ static int s_copy_to_user(uint64_t dst, const void *src, uint64_t len) {
 
 /* Ending the caller from inside an exec hook would abandon the build (its
  * pages, the new slot, the personality's use): a module bug, stopped here. */
+static void no_end_in_build(const char *what) {
+    struct uthread *ut = uthread_current();
+    if (ut && ut->building) panic("module: %s inside an exec hook (pid %d)", what, ut->p->pid);
+}
+
 static __attribute__((noreturn)) void s_exit(uint32_t value) {
-    struct process *p = process_current();
-    if (p && p->building) panic("module: proc_exit inside an exec hook (pid %d)", p->pid);
+    no_end_in_build("proc_exit");
     process_exit_value(value);
 }
 
 static __attribute__((noreturn)) void s_kill(int status) {
-    struct process *p = process_current();
-    if (p && p->building) panic("module: proc_kill inside an exec hook (pid %d)", p->pid);
+    no_end_in_build("proc_kill");
     process_kill(status);
+}
+
+/* ---- K9 ---- */
+static int s_thread_create(const struct c2o_thread_req *req, void *data) {
+    struct process *p = process_current();
+    return p && req ? uthread_create(p, req, data) : C2O_EINVAL;
+}
+static __attribute__((noreturn)) void s_thread_exit(uint32_t value) {
+    no_end_in_build("thread_exit");
+    uthread_exit(value);
+}
+static int s_thread_id(void) {
+    struct uthread *ut = uthread_current();
+    return ut ? ut->tid : 0;
+}
+static void *s_thread_data(void) {
+    struct uthread *ut = uthread_current();
+    return ut ? ut->pers_tdata : 0;
+}
+static int s_proc_terminate(int pid, uint32_t value) { return process_terminate(pid, (int)(value & 0xff), value); }
+static int s_futex_wait(uint64_t addr, uint64_t expected, unsigned size, uint64_t timeout_ns) {
+    struct process *p = process_current();
+    return p ? futex_wait(p, addr, expected, size, timeout_ns) : C2O_EINVAL;
+}
+static int s_futex_wake(uint64_t addr, long n) {
+    struct process *p = process_current();
+    return p ? futex_wake(p, addr, n) : C2O_EINVAL;
 }
 
 static int s_spawn(const struct spawn_req *req) {
@@ -96,6 +129,18 @@ static const struct c2o_services table = {
     .vm_unmap = s_vm_unmap,
     .vm_protect = s_vm_protect,
     .vm_query = s_vm_query,
+    .thread_create = s_thread_create,
+    .thread_exit = s_thread_exit,
+    .thread_id = s_thread_id,
+    .thread_data = s_thread_data,
+    .thread_terminate = uthread_terminate,
+    .proc_terminate = s_proc_terminate,
+    .futex_wait = s_futex_wait,
+    .futex_wake = s_futex_wake,
+    .sig_action = signal_action,
+    .sig_mask = signal_mask,
+    .sig_send = signal_send,
+    .frame_restore = signal_frame_restore,
 };
 
 const struct c2o_services *c2o_services(uint32_t version) {

@@ -87,7 +87,7 @@ struct c2o_spawnx {
  * c2o_spawnx_fds; the child's fd i is the parent's fd map[i] (-1: closed),
  * for i < map_len (at most C2O_FD_MAX). Without it the child gets the
  * parent's fd 0-2. */
-#define C2O_SPAWNX_FDMAP 1
+#define C2O_SPAWNX_FDMAP 0x100
 #ifndef __ASSEMBLER__
 struct c2o_spawnx_fds {
     struct c2o_spawnx x;      /* x.flags has C2O_SPAWNX_FDMAP */

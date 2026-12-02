@@ -81,6 +81,57 @@ static inline uint64_t read_tpidrro(void) {
     return v;
 }
 
+/* K9: threads, waits on addresses, signals, pipes. */
+static inline long sys_thread_create(const struct c2o_thread_req *r) { return c2o_syscall(SYS_THREAD_CREATE, (long)r, 0, 0); }
+static inline __attribute__((noreturn)) void sys_thread_exit(long value) {
+    c2o_syscall(SYS_THREAD_EXIT, value, 0, 0);
+    __builtin_unreachable();
+}
+static inline long sys_thread_join(long tid, uint32_t *value, long flags) {
+    return c2o_syscall(SYS_THREAD_JOIN, tid, (long)value, flags);
+}
+static inline long sys_gettid(void) { return c2o_syscall(SYS_GETTID, 0, 0, 0); }
+static inline long sys_futex_wait(const void *addr, uint64_t expected, long size, uint64_t timeout_ns) {
+    return c2o_syscall4(SYS_FUTEX_WAIT, (long)addr, (long)expected, size, (long)timeout_ns);
+}
+static inline long sys_futex_wake(const void *addr, long n) { return c2o_syscall(SYS_FUTEX_WAKE, (long)addr, n, 0); }
+static inline long sys_sigaction(long sig, const struct c2o_sigaction *a, struct c2o_sigaction *old) {
+    return c2o_syscall(SYS_SIGACTION, sig, (long)a, (long)old);
+}
+static inline long sys_sigmask(long how, uint64_t set, uint64_t *old) { return c2o_syscall(SYS_SIGMASK, how, (long)set, (long)old); }
+static inline long sys_sigreturn(const struct c2o_ucontext *uc) { return c2o_syscall(SYS_SIGRETURN, (long)uc, 0, 0); }
+static inline long sys_kill(long pid, long sig) { return c2o_syscall(SYS_KILL, pid, sig, 0); }
+static inline long sys_tkill(long tid, long sig) { return c2o_syscall(SYS_TKILL, tid, sig, 0); }
+static inline long sys_sigaltstack(uint64_t base, uint64_t size) { return c2o_syscall(SYS_SIGALTSTACK, (long)base, (long)size, 0); }
+static inline long sys_pipe(int32_t fds[2]) { return c2o_syscall(SYS_PIPE, (long)fds, 0, 0); }
+static inline long sys_dup2(long fd, long newfd) { return c2o_syscall(SYS_DUP2, fd, newfd, 0); }
+
+/* thr.S: new threads start here with x0 = fn, x1 = arg and end with
+ * thread_exit(fn(arg)); handlers return to c2o_sigrestorer, which calls
+ * sigreturn on the frame's context. */
+void c2o_thread_entry(void);
+void c2o_sigrestorer(void);
+/* A thread running fn(arg) on [stack, stack + size) (16-byte aligned top),
+ * TPIDR_EL0 = tpidr, flags C2O_THREAD_*: its id or an error. */
+static inline long thread_start(int (*fn)(void *), void *arg, void *stack, uint64_t size, uint64_t tpidr,
+                                uint32_t *clear_tid, long flags) {
+    struct c2o_thread_req r = { 0, 0, { 0 }, 0, 0, 0 };
+    r.pc = (uint64_t)(uintptr_t)c2o_thread_entry;
+    r.sp = ((uint64_t)(uintptr_t)stack + size) & ~15ull;
+    r.x[0] = (uint64_t)(uintptr_t)fn;
+    r.x[1] = (uint64_t)(uintptr_t)arg;
+    r.tpidr = tpidr;
+    r.clear_tid = (uint64_t)(uintptr_t)clear_tid;
+    r.flags = (uint64_t)flags;
+    return sys_thread_create(&r);
+}
+/* A handler for sig with the library's restorer: 0 or an error. */
+static inline long set_handler(int sig, void (*h)(int, struct c2o_siginfo *, struct c2o_ucontext *), uint64_t mask,
+                               long flags) {
+    struct c2o_sigaction a = { (uint64_t)(uintptr_t)h, mask, (uint64_t)flags, (uint64_t)(uintptr_t)c2o_sigrestorer };
+    return sys_sigaction(sig, &a, 0);
+}
+
 size_t strlen(const char *s);
 void *memset(void *d, int c, size_t n);
 void *memcpy(void *d, const void *s, size_t n);
