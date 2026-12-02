@@ -1,0 +1,53 @@
+# Host tests, module/pack tests and the QEMU boot suite on ARM64 Linux
+# runners (free for public repositories). The commands are the ones the
+# README gives for a local build. No secrets, no deploy, read-only token.
+name: build
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    name: ${{ matrix.target }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: ${{ matrix.minutes }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # host unit tests under ASan/UBSan, the PE parser and the Windows test kit
+          # (qemu: the fdt test dumps the virt machine's device tree with qemu-system-aarch64)
+          - { target: test-host, qemu: "true", minutes: 20 }
+          # modules, packs and signatures (needs openssl 3)
+          - { target: test-k7, qemu: "false", minutes: 20 }
+          # builds build/c2o.img, then boots it in QEMU (about 2 minutes on an M3)
+          - { target: test-boot, qemu: "true", minutes: 30 }
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Toolchain
+        uses: ./.github/actions/setup-toolchain
+        with:
+          qemu: ${{ matrix.qemu }}
+
+      - name: make ${{ matrix.target }}
+        env:
+          TARGET: ${{ matrix.target }}
+        run: make -j4 "$TARGET"
