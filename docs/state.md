@@ -449,7 +449,8 @@
   sizes, EL1/EL2, both transports, damage, hot resize through QEMU's VNC
   server with a concurrent drawer, panic takeover, cursor, QMP input scripts
   against exact event logs), green under TCG and HVF on the M3; with them
-  `make test-boot` runs 96 cases. Sonnet (high) review: one critical (a lost
+  `make test-boot` runs 96 cases (132 after merging dev 9a14684, all green,
+  the 30 display cases also under HVF with PAN and PAuth on). Sonnet (high) review: one critical (a lost
   edge-triggered interrupt: the handler now loops until the status is 0) and
   ten warnings fixed (watchdog timeouts, frame lifetime under the display
   lock, clipping under the lock, publish-then-free on resize, clean fallback
