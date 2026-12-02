@@ -164,6 +164,8 @@ static void check_round_rect(float x, float y, float w, float h, float r, float 
     seg s[64];
     int n = segments(&p, s, 64);
     CHECK(n > 4);
+    /* the straight top edge runs forwards: the corners fit (E <= w/2) */
+    CHECK(p.pts[1].x >= p.pts[0].x - 1e-3f);
     /* inside the rectangle (control points too: the curve stays in their hull) */
     for (uint32_t i = 0; i < p.npts; i++) {
         if (p.pts[i].x < x - 1e-3f || p.pts[i].x > x + w + 1e-3f || p.pts[i].y < y - 1e-3f || p.pts[i].y > y + h + 1e-3f) {

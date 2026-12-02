@@ -30,7 +30,7 @@ HOST_TESTS += $(GFX_TESTS)
 
 $(B)/host/test_gfx_%: tests/host/gfx/test_gfx_%.c tests/host/gfx/gfx_test.h $(GFX_SRC) $(GFX_HDR) mk/gfx.mk
 	@mkdir -p $(dir $@)
-	$(HOSTCC) $(HOSTFLAGS) -fsanitize=float-cast-overflow $(GFX_FLAGS) $(filter %.c,$^) -o $@
+	$(HOSTCC) $(HOSTFLAGS) -fsanitize=float-cast-overflow -fno-sanitize-recover=all $(GFX_FLAGS) $(filter %.c,$^) -o $@
 
 # The benchmark: release flags, no sanitizers.
 $(B)/gfx/bench_gfx: tests/host/gfx/bench_gfx.c $(GFX_SRC) $(GFX_HDR) mk/gfx.mk

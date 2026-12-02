@@ -75,6 +75,48 @@ meant outside code in the base system (the plan's decision 4: our own text
 and drawing stack) and none of them promises bit-identical output across
 runs. The whole library is about 2,300 lines.
 
+## Speed (M3, one core)
+`make -f mk/gfx.mk bench-gfx`, 2026-12-01 19:23, best of 15 runs, on the
+M3 MacBook (on the Mac host, not under HVF) with a load average of 3.3 (another
+session's QEMU busy on one core; this benchmark is single-threaded). The
+first table of G6 (the plan's "speed table first" deliverable):
+
+| Stage (1920x1080) | Mpx/s | ms per frame |
+|---|---|---|
+| load ARGB8888 row -> RGBA16 linear | 1329 | 1.56 |
+| store RGBA16 -> ARGB8888, rounded | 878 | 2.36 |
+| store RGBA16 -> ARGB8888, dithered | 555 | 3.73 |
+| blend src-over, NEON | 1185 | 1.75 |
+| blend src-over, scalar | 1077 | 1.92 |
+| blend screen / multiply, scalar | 299 / 267 | 6.93 / 7.77 |
+| load + src-over + store, 8-bit target | 357 | 5.80 |
+| fill rect, opaque solid, 8-bit target | 961 | 2.16 |
+| fill rect, translucent solid, 8-bit / RGBA16 target | 266 / 485 | 7.78 / 4.28 |
+| fill a circle r = 500 (raster + blend; per covered px) | 261 | 3.01 |
+| 2,000 rounded rects 24x24 (per covered px) | 134 | 8.58 for all |
+| stroke a circle r = 500, w = 4 (per stroked px) | 13 | 0.97 for all |
+| linear gradient, full frame | 206 | 10.07 |
+| image 1280x720 -> 1920x1080, bilinear / nearest | 78 / 157 | 26.53 / 13.24 |
+| clip mask from a circle r = 500 (per frame px) | 2900 | 0.72 |
+| composite a 1080p client buffer (half translucent) onto an 8-bit / RGBA16 target | 181 / 280 | 11.45 / 7.40 |
+
+What it says against the plan's frame budget (section 2.5: compose
+damaged rects ≤ 2 ms, the whole server ≤ 5 ms at 60 Hz, one core):
+- Typical damage fits: a 300x900 region composited onto RGBA16 is about
+  1 ms; drawing a control is microseconds.
+- **Full-screen damage does not fit on one core yet:** compositing a whole
+  1080p client buffer is 7.4 ms (RGBA16 target). The cost is in the 8-bit
+  decode and encode (scalar table lookups: 1.6 + 2.4 ms per frame), not in
+  blending (1.75 ms in NEON). Next, in this order: NEON loads and stores
+  (gathers of the decode table, a polynomial or a two-level table for the
+  encode), then 64x64 tiles over worker threads once K9 brings threads.
+- The rasteriser is not the bottleneck (a full-frame rectangle's coverage
+  is about 2 ms, most of it the span pass).
+- Bilinear image drawing (26.5 ms for a full-frame upscale) is far too
+  slow for animated scaling; the plan already uses half-resolution
+  snapshots for that (section 1.6), and the bilinear path is the next
+  scalar loop to vectorise.
+
 ## Left for later
 - Dashes, hairline (0-width) strokes, conic/elliptical arcs in user space,
   image sampling better than bilinear (mipmaps for downscaling), NEON for

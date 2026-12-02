@@ -63,6 +63,16 @@ static void test_fill_basic(void) {
     w.opacity = 32896; /* 128/255 */
     gfx_fill_rect(&c3, 0, 0, 2, 2, &w, GFX_BLEND_SRC_OVER);
     CHECK(abs((int)(t_px32(&o, 0, 0) & 255) - (int)(t_px32(&k, 0, 0) & 255)) <= 1);
+    /* opacity scales alpha too: black at half opacity over white is grey */
+    gfx_image wbg = fresh(2, 2, 0xFFFFFFFF);
+    gfx_canvas c4;
+    gfx_canvas_init(&c4, &wbg, &t_al);
+    gfx_paint blk = solid(0xFF000000);
+    blk.opacity = 32896;
+    gfx_fill_rect(&c4, 0, 0, 2, 2, &blk, GFX_BLEND_SRC_OVER);
+    CHECK(abs((int)(t_px32(&wbg, 0, 0) & 255) - (int)lround(enc)) <= 1);
+    gfx_canvas_free(&c4);
+    free(wbg.data);
     gfx_canvas_free(&c); gfx_canvas_free(&c2); gfx_canvas_free(&c3);
     free(im.data); free(k.data); free(o.data);
 }
@@ -176,6 +186,18 @@ static void test_mask_image(void) {
         for (int x = 0; x < 4; x++) if (t_px32(&dst, x + 2, y + 3) != t_px32(&src, x, y)) bad++;
     CHECK_EQ(bad, 0);
     CHECK_EQ(t_px32(&dst, 1, 3), 0xFF000000);
+    /* an image at a whole-pixel offset with opacity = a solid with that opacity */
+    gfx_image wimg = fresh(3, 3, 0xFFFFFFFF), ga = fresh(8, 8, 0xFF000000), gb = fresh(8, 8, 0xFF000000);
+    gfx_canvas cga, cgb;
+    gfx_canvas_init(&cga, &ga, &t_al);
+    gfx_canvas_init(&cgb, &gb, &t_al);
+    gfx_draw_image(&cga, &wimg, gfx_matrix_translate(2, 2), GFX_NEAREST, 30000, GFX_BLEND_SRC_OVER);
+    gfx_paint half = solid(0xFFFFFFFF);
+    half.opacity = 30000;
+    gfx_fill_rect(&cgb, 2, 2, 3, 3, &half, GFX_BLEND_SRC_OVER);
+    CHECK(t_hash(&ga) == t_hash(&gb));
+    gfx_canvas_free(&cga); gfx_canvas_free(&cgb);
+    free(wimg.data); free(ga.data); free(gb.data);
     /* bilinear 1:1 at pixel centres is exact too */
     gfx_draw_image(&cd, &src, gfx_matrix_translate(2, 3), GFX_BILINEAR, 65535, GFX_BLEND_SRC);
     bad = 0;
@@ -233,6 +255,20 @@ static void test_gradients(void) {
     gfx_fill_rect(&c, 0, 0, 64, 8, &r, GFX_BLEND_SRC);
     CHECK((t_px32(&im, 32, 4) & 255) < 50); /* the centre pixel is 0.7 px from the centre */
     CHECK((t_px32(&im, 63, 4) & 255) > 250);
+    /* translucent stops are premultiplied: a flat translucent gradient = that solid */
+    gfx_stop flat[2] = { { 0, 0x80FF8040 }, { 1, 0x80FF8040 } };
+    gfx_image ga = fresh(8, 4, 0xFF000000), gb = fresh(8, 4, 0xFF000000);
+    gfx_canvas cga, cgb;
+    gfx_canvas_init(&cga, &ga, &t_al);
+    gfx_canvas_init(&cgb, &gb, &t_al);
+    gfx_paint fl = g;
+    fl.stops = flat;
+    gfx_fill_rect(&cga, 0, 0, 8, 4, &fl, GFX_BLEND_SRC_OVER);
+    gfx_paint sl = solid(0x80FF8040);
+    gfx_fill_rect(&cgb, 0, 0, 8, 4, &sl, GFX_BLEND_SRC_OVER);
+    CHECK(t_hash(&ga) == t_hash(&gb));
+    gfx_canvas_free(&cga); gfx_canvas_free(&cgb);
+    free(ga.data); free(gb.data);
     /* bad stops are refused */
     gfx_stop bad[2] = { { 0.8f, 0xFF000000 }, { 0.2f, 0xFFFFFFFF } };
     r.stops = bad;
@@ -333,6 +369,40 @@ static void test_strokes(void) {
     gfx_stroke s4 = { 6, GFX_CAP_ROUND, GFX_JOIN_ROUND, 4 };
     gfx_stroke_path(&cdot, &p, &s4, &w, GFX_BLEND_SRC_OVER);
     CHECK_NEAR(covered(&dot, 0xFF000000), 3.14159265 * 9, 0.1);
+    /* a narrow V with a wide pen: the inner corner can't meet inside the
+     * legs, so the contour must pivot; every point of both legs is covered */
+    gfx_image v = fresh(64, 64, 0xFF000000);
+    gfx_canvas cv;
+    gfx_canvas_init(&cv, &v, &t_al);
+    gfx_path_reset(&p);
+    gfx_path_move_to(&p, 26, 10);
+    gfx_path_line_to(&p, 32, 40);
+    gfx_path_line_to(&p, 38, 10);
+    gfx_stroke sv = { 12, GFX_CAP_BUTT, GFX_JOIN_MITER, 10 };
+    gfx_stroke_path(&cv, &p, &sv, &w, GFX_BLEND_SRC_OVER);
+    int holes = 0;
+    for (int i = 1; i < 20; i++) {
+        double t = i / 20.0;
+        int x0 = (int)(26 + 6 * t), x1 = (int)(38 - 6 * t), y = (int)(10 + 30 * t);
+        if (t_px32(&v, x0, y) != 0xFFFFFFFF || t_px32(&v, x1, y) != 0xFFFFFFFF) holes++;
+    }
+    CHECK_EQ(holes, 0);
+    /* narrower still: the inner offsets cross above the legs' ends, so a
+     * contour meeting there would poke a spike up between them */
+    gfx_image v2 = fresh(64, 64, 0xFF000000);
+    gfx_canvas cv2;
+    gfx_canvas_init(&cv2, &v2, &t_al);
+    gfx_path_reset(&p);
+    gfx_path_move_to(&p, 29, 10);
+    gfx_path_line_to(&p, 32, 40);
+    gfx_path_line_to(&p, 35, 10);
+    gfx_stroke_path(&cv2, &p, &sv, &w, GFX_BLEND_SRC_OVER);
+    CHECK_EQ(t_px32(&v2, 32, 5), 0xFF000000); /* above the butt ends: nothing */
+    CHECK_EQ(t_px32(&v2, 32, 30), 0xFFFFFFFF);
+    gfx_canvas_free(&cv2);
+    free(v2.data);
+    gfx_canvas_free(&cv);
+    free(v.data);
     /* bad stroke values are refused */
     gfx_stroke bad = { NAN, GFX_CAP_BUTT, GFX_JOIN_MITER, 4 };
     gfx_stroke_path(&cdot, &p, &bad, &w, GFX_BLEND_SRC_OVER);

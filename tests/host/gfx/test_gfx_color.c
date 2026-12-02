@@ -165,6 +165,12 @@ static void test_rows(void) {
         if ((q >> 24) != (p >> 24)) bad++;
     }
     CHECK_EQ(bad, 0);
+    /* exact rounding: 8-bit unpremultiply rounds to nearest (101 * 255 / 200 = 128.8 -> 129) */
+    gfx_image one = t_image(1, 1, GFX_ARGB8888);
+    t_set32(&one, 0, 0, 200u << 24 | 101u << 16);
+    gfx_load_row(row, &one, 0, 0, 1);
+    CHECK_EQ(row[0], gfx_mul16(gfx_srgb8_to_linear16(129), 200 * 257));
+    free(one.data);
     /* XRGB: alpha read as opaque and written as 0xFF */
     gfx_image xr = t_image(1, 1, GFX_XRGB8888);
     t_set32(&xr, 0, 0, 0x00102030);
@@ -180,6 +186,9 @@ static void test_rows(void) {
     row[7] = 100 * 257;
     gfx_store_row(&m, 0, 0, 2, row, 0);
     CHECK_EQ(m.data[1], 100);
+    row[7] = 100 * 257 + 200; /* 100.78 -> 101: rounded, not truncated */
+    gfx_store_row(&m, 0, 0, 2, row, 0);
+    CHECK_EQ(m.data[1], 101);
     /* RGBA16: identity */
     gfx_image w = t_image(3, 1, GFX_RGBA16);
     uint16_t px[12] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };

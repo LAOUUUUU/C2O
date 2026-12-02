@@ -13,9 +13,10 @@ and the window server, G9).
 - **`mk/gfx.mk`**: its host tests, a benchmark and a freestanding check.
   `make -f mk/gfx.mk test-gfx` runs on its own; once the root Makefile has
   `include mk/gfx.mk` after `HOST_TESTS`, the tests join `make test-host`.
-- **`tests/host/gfx/`**: five test programs (about 1,000 checks, a
-  300,000-path rasteriser fuzz and a 20,000-target canvas fuzz under
-  ASan/UBSan), three golden scenes, the speed table.
+- **`tests/host/gfx/`**: five test programs (1,047 checks, a 300,000-path
+  rasteriser fuzz and a 20,000-target canvas fuzz under ASan/UBSan with
+  float-cast checks, any sanitizer report fatal), three golden scenes, the
+  speed table, mutation checks.
 
 ## Files
 | File | What |
@@ -134,6 +135,19 @@ nothing; a non-finite width or limit is an error. No dashes yet.
 The freestanding check (`build/user/gfx/freestanding.ok`) compiles the
 library with the user-program flags for `aarch64-none-elf` and fails on any
 outside symbol but `memset` and `memcpy`.
+
+**Mutation checks** (`tests/host/gfx/mutate.py`, on a scratch copy outside
+the checkout, `nice -n 15`): 49 mutants across every file (series
+coefficients, rounding, table construction, blend formulas, NEON, dither,
+corner geometry, rasteriser conservation and clipping, stroker joins and
+caps, canvas state and masks, the review's fixes), all caught. The first
+run caught 35 of 50: nine survivors showed real gaps (exact rounding of
+8-bit unpremultiply and A8 stores, a corner too big for its rectangle,
+image and solid opacity, translucent gradient stops, hand-written paths,
+the inner-corner bound, and that UBSan only printed), each closed with a
+test; five mutants didn't compile and were rewritten. One is equivalent
+and left out: stroking a closed two-point path as two loops instead of one
+draws the same pixels.
 
 ## Speed
 `make -f mk/gfx.mk bench-gfx` prints the single-thread table (1920x1080,

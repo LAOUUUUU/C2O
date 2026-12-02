@@ -262,7 +262,13 @@
   scenes with exact hashes), a benchmark (`bench-gfx`) and a check that the
   library compiles freestanding for user space. Not in the root Makefile yet
   (one `include mk/gfx.mk` line after `HOST_TESTS`, by request); no kernel
-  files touched. See docs/modules/gfx.md, decision 016.
+  files touched. Sonnet (high) review: 2 critical (a double free after 17
+  saves, a path clip that failed open) and 9 more fixed, each with a test.
+  Mutation checks: 49 mutants, all caught (one more is equivalent). Speed
+  table (M3, one core) in decision 016: compositing a full 1080p client
+  buffer is 7.4 ms, over the plan's 2 ms compose budget, because of the
+  scalar 8-bit decode/encode (next: NEON loads/stores, then threads).
+  See docs/modules/gfx.md, decision 016.
 
 ## In progress
 - K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,

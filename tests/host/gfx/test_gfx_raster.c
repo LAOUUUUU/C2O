@@ -240,6 +240,7 @@ static void test_raw_path(void) {
     p.al = t_al;
     render(&p, gfx_matrix_identity(), GFX_NONZERO, 16, 16, full(16, 16));
     CHECK_EQ(covbuf[5 * 16 + 14], 0); /* right of the shape: nothing */
+    CHECK_EQ(covbuf[1 * 16 + 4], 65535); /* the wedge only the closing edge bounds is filled */
     CHECK_EQ(covbuf[5 * 16 + 5], 65535);
     /* inconsistent counts are refused */
     p.npts = 2;
