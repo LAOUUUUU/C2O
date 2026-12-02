@@ -16,6 +16,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "c2o_abi.h"
+#include "kmutex.h"
 #include "pgtable.h"
 
 /* Where data goes to or comes from: user memory in a process's tables
@@ -98,13 +99,29 @@ int vfs_resolve_dir(const char *cwd, const char *path, size_t len, char *out);
  * *size (kfree it), C2O_E2BIG over max bytes, or another error. */
 int vfs_read_file(const char *cwd, const char *path, size_t len, size_t max, void **buf, size_t *size);
 
-/* File descriptor tables: one per process, touched only by its own
- * thread (and its spawner before the process starts). */
-struct fdtable { struct file *fd[C2O_FD_MAX]; };
-int fd_install(struct fdtable *t, struct file *f);   /* the lowest free fd, or C2O_EMFILE */
-struct file *fd_get(const struct fdtable *t, long fd);   /* 0 if not open */
+/* File descriptor tables: one per process. K9: every thread of the
+ * process uses it, so it has a lock (order: the table's, then vfs_lock),
+ * and fd_get hands out a reference of the caller's own: another thread
+ * may close the fd while the file is in use. A zeroed table is empty and
+ * ready. */
+struct fdtable {
+    struct kmutex lock;
+    struct file *fd[C2O_FD_MAX];
+};
+int fd_install(struct fdtable *t, struct file *f);   /* the lowest free fd (takes f's reference), or C2O_EMFILE */
+/* Two at once (a pipe's ends): 0 and fds[0], fds[1], or C2O_EMFILE and
+ * neither installed (the references stay the caller's). */
+int fd_install2(struct fdtable *t, struct file *a, struct file *b, int fds[2]);
+struct file *fd_get(struct fdtable *t, long fd);      /* a new reference (vfs_close it), or 0 if not open */
 int fd_close(struct fdtable *t, long fd);             /* 0 or C2O_EBADF */
 void fd_close_all(struct fdtable *t);
+/* newfd becomes a copy of fd (closed first if open; nothing if the same);
+ * newfd -1: the lowest free one. The fd, C2O_EBADF or C2O_EMFILE. */
+int fd_dup2(struct fdtable *t, long fd, long newfd);
+/* An empty table dst gets dst->fd[i] = src's map[i] (-1: closed) for i < n:
+ * 0, C2O_EINVAL (n over C2O_FD_MAX, an entry under -1) or C2O_EBADF (an
+ * fd not open in src); on an error dst stays empty. */
+int fd_copy(struct fdtable *dst, struct fdtable *src, const int32_t *map, long n);
 
 /* RAM file system (ramfs.c): a new, empty one, its root with one
  * reference for the caller. 0 if out of memory. */
@@ -115,6 +132,13 @@ uint64_t ramfs_data_pages(void);
 /* Unpack an initfs archive (initfs.h) under dir (canonical). Returns the
  * number of entries, or a negative error (then some may be unpacked). */
 int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *bytes);
+
+/* K9: 1 if the calling thread holds the VFS lock (lock-order checks). */
+int vfs_lock_held(void);
+
+/* K9: a new open file on v (taking the caller's reference to v), for
+ * objects that aren't in a directory (pipes): 0 or C2O_ENOMEM. */
+int vfs_file_new(struct vnode *v, unsigned flags, struct file **out);
 
 /* Kernel boot: ramfs at /, the embedded initfs, devfs at /dev. */
 void vfs_init(void);

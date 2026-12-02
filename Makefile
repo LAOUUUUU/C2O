@@ -40,6 +40,7 @@ HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/hos
 include mk/win.mk
 include mk/panic.mk
 include mk/gfx.mk
+include mk/k9.mk
 
 # User programs: freestanding static ELF64, our own sources. They go into
 # /bin of the initial file system (build/initfs.img, embedded in the kernel

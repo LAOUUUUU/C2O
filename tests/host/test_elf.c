@@ -477,6 +477,14 @@ static void test_binfmt(void) {
 
 static void disp(struct trap_frame *f) { (void)f; }
 static long map_err(long e) { return -e; }
+static int fault_hook(struct process *p, struct trap_frame *f, const struct pers_fault *i) {
+    (void)p; (void)f; (void)i;
+    return 0;
+}
+static int sig_hook(struct process *p, struct trap_frame *f, const struct pers_signal *d) {
+    (void)p; (void)f; (void)d;
+    return 0;
+}
 static void test_personalities(void) {
     static const struct personality a = { "c2o", 0xC2, 8, disp, 0 }, b = { "test", 0x7E, 16, disp, 0 },
         same_gate = { "other", 0xC2, 8, disp, 0 }, same_name = { "c2o", 0x10, 8, disp, 0 },
@@ -510,13 +518,13 @@ static void test_personalities(void) {
     personality_reset();
     /* K8: hooks of this version only, a known return convention, carry
      * needs an error map. */
-    static const struct pers_ops ok = { PERS_OPS_VERSION, PERS_TPIDRRO_CPU, PERS_RET_NATIVE, 0, 0, 0, 0, 0, 0, 0 },
+    static const struct pers_ops ok = { PERS_OPS_VERSION, PERS_TPIDRRO_CPU, PERS_RET_NATIVE, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
         carry = { PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, map_err, 0, 0, 0, 0, 0 },
-        carry_nomap = { PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, 0, 0, 0, 0, 0, 0 },
-        old = { PERS_OPS_VERSION + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        carry_nomap = { PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        old = { PERS_OPS_VERSION + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
         badret = { PERS_OPS_VERSION, 0, 2, 0, map_err, 0, 0, 0, 0, 0 },
-        badflag = { PERS_OPS_VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0 },
-        resv = { PERS_OPS_VERSION, 0, 0, 1, 0, 0, 0, 0, 0, 0 };
+        badflag = { PERS_OPS_VERSION, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        resv = { PERS_OPS_VERSION, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0 };
     static const struct personality h1 = { "h1", 0x30, 16, disp, &ok }, h2 = { "h2", 0x31, 16, disp, &carry },
         h3 = { "h3", 0x32, 16, disp, &carry_nomap }, h4 = { "h4", 0x33, 16, disp, &old },
         h5 = { "h5", 0x34, 16, disp, &badret }, h6 = { "h6", 0x35, 16, disp, &badflag },
@@ -529,6 +537,24 @@ static void test_personalities(void) {
     CHECK(personality_register(&h6) == -1);
     CHECK(personality_register(&h7) == -1);
     CHECK(personality_find("h2") == &h2 && personality_find("h3") == 0);
+    personality_reset();
+    /* K9: version 2 adds the fault and signal hooks; version 1 tables
+     * (the M1 and W1 modules) are still taken, and only a version 2 table
+     * is ever read past the K8 fields. Version 0 and 3 are refused. */
+    static const struct pers_ops v1 = { 1, 0, PERS_RET_NATIVE, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        v2 = { 2, 0, PERS_RET_NATIVE, 0, 0, 0, 0, 0, 0, 0, fault_hook, sig_hook },
+        v0 = { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 }, v3 = { 3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 },
+        v1_with = { 1, 0, PERS_RET_NATIVE, 0, 0, 0, 0, 0, 0, 0, fault_hook, sig_hook };
+    static const struct personality k1 = { "k1", 0x40, 8, disp, &v1 }, k2 = { "k2", 0x41, 8, disp, &v2 },
+        k0 = { "k0", 0x42, 8, disp, &v0 }, k3 = { "k3", 0x43, 8, disp, &v3 }, k4 = { "k4", 0x44, 8, disp, &v1_with },
+        kn = { "kn", 0x45, 8, disp, 0 };
+    CHECK(PERS_OPS_VERSION == 2);
+    CHECK(personality_register(&k1) == 0 && personality_register(&k2) == 0 && personality_register(&k4) == 0);
+    CHECK(personality_register(&k0) == -1 && personality_register(&k3) == -1);
+    CHECK(pers_fault_hook(&k2) == fault_hook && pers_signal_hook(&k2) == sig_hook);
+    CHECK(pers_fault_hook(&k1) == 0 && pers_signal_hook(&k1) == 0);
+    CHECK(pers_fault_hook(&k4) == 0 && pers_signal_hook(&k4) == 0);   /* fields past a v1 table are never read */
+    CHECK(pers_fault_hook(&kn) == 0 && pers_signal_hook(&kn) == 0);
     personality_reset();
 }
 

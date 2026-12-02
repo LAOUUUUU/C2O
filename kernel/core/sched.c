@@ -189,38 +189,132 @@ void thread_sleep_ms(uint64_t ms) {
     struct thread *cur = this_cpu()->current;
     if (cur == this_cpu()->idle) panic("the idle thread may not sleep");
     cur->state = T_SLEEPING;
+    cur->timed = 1;
     sleepq_add(&sq, &cur->sl, until);
     schedule_locked();
     spin_unlock_irqrestore(&sched_lock, f);
 }
 
+/* Lock held: take t off the wait queue it is on (a singly linked list). */
+static void wq_unlink(struct thread *t) {
+    struct waitq *q = t->wq_on;
+    if (!q) return;
+    for (struct thread **pp = &q->head; *pp; pp = &(*pp)->wq_next)
+        if (*pp == t) {
+            *pp = t->wq_next;
+            break;
+        }
+    t->wq_next = 0;
+    t->wq_on = 0;
+}
+
+/* Lock held: end t's block for reason why. */
+static void unblock(struct thread *t, int why) {
+    wq_unlink(t);
+    if (t->timed) {
+        sleepq_remove(&sq, &t->sl);
+        t->timed = 0;
+    }
+    t->woke = (uint8_t)why;
+    t->intr = 0;
+    make_ready(t);
+}
+
 uint32_t waitq_seq(struct waitq *q) { return __atomic_load_n(&q->seq, __ATOMIC_ACQUIRE); }
 
-void waitq_wait(struct waitq *q, uint32_t seq) {
+int sched_block(struct waitq *q, uint32_t seq, uint64_t deadline, int intr) {
     uint64_t f = spin_lock_irqsave(&sched_lock);
     struct thread *cur = this_cpu()->current;
     if (cur == this_cpu()->idle) panic("the idle thread may not block");
-    if (q->seq == seq) {
-        cur->state = T_BLOCKED;
-        cur->wq_next = q->head;
-        q->head = cur;
-        schedule_locked();             /* back once waitq_wake_all readied us */
+    int r = SCHED_WOKEN;
+    if (intr && cur->attn) {
+        r = SCHED_INTR;
+    } else if (q->seq == seq) {
+        if (deadline && deadline <= counter_now()) {
+            r = SCHED_TIMEOUT;
+        } else {
+            cur->state = T_BLOCKED;
+            cur->wq_next = q->head;
+            q->head = cur;
+            cur->wq_on = q;
+            cur->intr = (uint8_t)(intr != 0);
+            cur->woke = SCHED_WOKEN;
+            if (deadline) {
+                cur->timed = 1;
+                sleepq_add(&sq, &cur->sl, deadline);
+            }
+            schedule_locked();             /* back once woken, timed out or interrupted */
+            cur = this_cpu()->current;
+            r = cur->woke;
+        }
     }
     spin_unlock_irqrestore(&sched_lock, f);
+    return r;
+}
+
+void waitq_wait(struct waitq *q, uint32_t seq) { sched_block(q, seq, 0, 0); }
+
+int waitq_wait_intr(struct waitq *q, uint32_t seq) { return sched_block(q, seq, 0, 1); }
+
+int thread_sleep_intr(uint64_t ms) {
+    uint64_t until = counter_now() + ms * counter_freq() / 1000;
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    struct thread *cur = this_cpu()->current;
+    int r = SCHED_INTR;
+    if (!cur->attn) {
+        cur->state = T_SLEEPING;
+        cur->timed = 1;
+        cur->intr = 1;
+        cur->woke = SCHED_TIMEOUT;
+        sleepq_add(&sq, &cur->sl, until);
+        schedule_locked();
+        r = this_cpu()->current->woke;
+    }
+    spin_unlock_irqrestore(&sched_lock, f);
+    return r;
 }
 
 void waitq_wake_all(struct waitq *q) {
     uint64_t f = spin_lock_irqsave(&sched_lock);
     __atomic_store_n(&q->seq, q->seq + 1, __ATOMIC_RELEASE);
+    while (q->head) unblock(q->head, SCHED_WOKEN);
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+int waitq_wake_key(struct waitq *q, uint64_t k0, uint64_t k1, int n) {
+    int woken = 0;
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    __atomic_store_n(&q->seq, q->seq + 1, __ATOMIC_RELEASE);
     struct thread *t = q->head;
-    q->head = 0;
-    while (t) {
-        struct thread *n = t->wq_next;
-        t->wq_next = 0;
-        make_ready(t);
-        t = n;
+    while (t && woken < n) {
+        struct thread *next = t->wq_next;
+        if (t->wkey[0] == k0 && t->wkey[1] == k1) {
+            unblock(t, SCHED_WOKEN);
+            woken++;
+        }
+        t = next;
     }
     spin_unlock_irqrestore(&sched_lock, f);
+    return woken;
+}
+
+void thread_interrupt(struct thread *t) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    t->attn = 1;
+    if (t->intr && (t->state == T_BLOCKED || t->state == T_SLEEPING))
+        unblock(t, SCHED_INTR);
+    else if (t->state == T_RUNNING && (unsigned)t->cpu != this_cpu()->id)
+        irq_send_ipi((unsigned)t->cpu, SGI_WAKE);   /* the interrupt brings it into the kernel */
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+uint64_t sched_deadline_ns(uint64_t ns) {
+    if (ns == ~0ull) return ~0ull;
+    uint64_t hz = counter_freq(), now = counter_now();
+    uint64_t secs = ns / 1000000000ull, rest = ns % 1000000000ull;
+    if (secs > (~0ull - now) / hz) return ~0ull;
+    uint64_t d = now + secs * hz + rest * hz / 1000000000ull;
+    return d < now ? ~0ull : d;
 }
 
 /* Timer interrupt, every CPU: wake sleepers that are due, and ask for a
@@ -230,8 +324,14 @@ void sched_tick(void) {
     struct cpu *c = this_cpu();
     uint64_t f = spin_lock_irqsave(&sched_lock);
     uint64_t now = counter_now();
-    for (struct sleep_node *s; (s = sleepq_pop_due(&sq, now));)
-        make_ready(container_of(s, struct thread, sl));
+    for (struct sleep_node *s; (s = sleepq_pop_due(&sq, now));) {
+        struct thread *t = container_of(s, struct thread, sl);
+        t->timed = 0;
+        wq_unlink(t);                       /* a timed block on a queue: off it too */
+        t->woke = SCHED_TIMEOUT;
+        t->intr = 0;
+        make_ready(t);
+    }
     int waiting = runq_has_for(&rq, (int)c->id);
     if (c->current == c->idle) {
         if (waiting) c->need_resched = 1;

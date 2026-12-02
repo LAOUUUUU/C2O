@@ -44,7 +44,22 @@
 #define SYS_MMAP      25  /* mmap(addr, len, prot, flags, fd, off): the address */
 #define SYS_MUNMAP    26  /* munmap(addr, len): 0 */
 #define SYS_MPROTECT  27  /* mprotect(addr, len, prot): 0 */
-#define SYS_COUNT     28
+/* K9: threads, waits on user addresses, signals, pipes. */
+#define SYS_THREAD_CREATE 28  /* thread_create(const struct c2o_thread_req *): the new thread's id */
+#define SYS_THREAD_EXIT   29  /* thread_exit(value): never returns; the last thread ends the process with value */
+#define SYS_THREAD_JOIN   30  /* thread_join(tid, uint32_t *value or 0, flags): tid */
+#define SYS_GETTID        31  /* gettid(): the calling thread's id (the main thread's is the pid) */
+#define SYS_FUTEX_WAIT    32  /* futex_wait(addr, expected, size, timeout_ns): 0 when woken */
+#define SYS_FUTEX_WAKE    33  /* futex_wake(addr, n): how many threads were woken */
+#define SYS_SIGACTION     34  /* sigaction(sig, const struct c2o_sigaction *new or 0, struct c2o_sigaction *old or 0): 0 */
+#define SYS_SIGMASK       35  /* sigmask(how, set, uint64_t *old or 0): 0 (the calling thread's mask) */
+#define SYS_SIGRETURN     36  /* sigreturn(const struct c2o_ucontext *): resumes it; an error only if it is bad */
+#define SYS_KILL          37  /* kill(pid, sig): 0 (sig 0: only check that pid exists) */
+#define SYS_TKILL         38  /* tkill(tid, sig): 0, to one thread */
+#define SYS_SIGALTSTACK   39  /* sigaltstack(base, size): 0 (size 0: none) */
+#define SYS_PIPE          40  /* pipe(int32_t fds[2]): 0; fds[0] reads, fds[1] writes */
+#define SYS_DUP2          41  /* dup2(fd, newfd or -1): newfd (closed first if open), or the lowest free fd */
+#define SYS_COUNT     42
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -66,6 +81,18 @@ struct c2o_spawnx {
     uint64_t env, env_len;
     uint64_t startup, startup_len;
     uint64_t flags;           /* 0 */
+};
+#endif
+/* K9: spawnx flags. C2O_SPAWNX_FDMAP: the request is a struct
+ * c2o_spawnx_fds; the child's fd i is the parent's fd map[i] (-1: closed),
+ * for i < map_len (at most C2O_FD_MAX). Without it the child gets the
+ * parent's fd 0-2. */
+#define C2O_SPAWNX_FDMAP 1
+#ifndef __ASSEMBLER__
+struct c2o_spawnx_fds {
+    struct c2o_spawnx x;      /* x.flags has C2O_SPAWNX_FDMAP */
+    uint64_t map;             /* int32_t map[map_len] */
+    uint64_t map_len;
 };
 #endif
 #define C2O_ARGSX_MAX    65536   /* args, and env, bytes each */
@@ -104,6 +131,104 @@ struct c2o_vminfo {
 
 #define C2O_WNOHANG   1   /* wait: return 0 instead of blocking */
 
+/* K9: threads. A new thread starts at pc with sp, x0-x7 from x[] and
+ * TPIDR_EL0 = tpidr (every other register 0). clear_tid: 0, or a 4-byte
+ * aligned address where the kernel writes 0 and wakes one futex waiter
+ * when the thread ends. */
+#ifndef __ASSEMBLER__
+struct c2o_thread_req {
+    uint64_t pc, sp;
+    uint64_t x[8];
+    uint64_t tpidr;
+    uint64_t clear_tid;
+    uint64_t flags;           /* C2O_THREAD_* */
+};
+#endif
+#define C2O_THREAD_DETACHED 1     /* nobody joins it: its record goes when it ends */
+#define C2O_THREAD_MAX      64    /* threads per process, running or ended and not joined */
+#define C2O_JOIN_DETACH     1     /* thread_join: detach it instead of waiting */
+/* futex_wait: size 1, 2, 4 or 8 (addr aligned to it); timeout in ns,
+ * C2O_FUTEX_FOREVER for none, 0 to not sleep. It may return 0 without a
+ * wake for its address: callers re-check their condition. */
+#define C2O_FUTEX_FOREVER (~0ull)
+
+/* K9: signals 1-63, one bit each (bit n = signal n). Not queued: a
+ * signal pending twice is delivered once. */
+#define C2O_SIGHUP    1
+#define C2O_SIGINT    2
+#define C2O_SIGQUIT   3
+#define C2O_SIGILL    4    /* undefined instruction, system register access */
+#define C2O_SIGTRAP   5    /* BRK */
+#define C2O_SIGABRT   6
+#define C2O_SIGBUS    7    /* alignment faults */
+#define C2O_SIGFPE    8
+#define C2O_SIGKILL   9    /* can't be caught, blocked or ignored */
+#define C2O_SIGUSR1   10
+#define C2O_SIGSEGV   11   /* bad accesses; also guard pages (code C2O_SI_GUARD), if caught */
+#define C2O_SIGUSR2   12
+#define C2O_SIGPIPE   13   /* a write to a pipe nobody reads */
+#define C2O_SIGALRM   14
+#define C2O_SIGTERM   15   /* please end */
+#define C2O_SIGCHLD   17   /* a child ended (ignored by default) */
+#define C2O_NSIG      64   /* signals are 1 .. C2O_NSIG - 1 */
+#define C2O_SIGBIT(n) (1ull << (n))
+
+/* sigaction handler values besides an address */
+#define C2O_SIG_DFL   0
+#define C2O_SIG_IGN   1
+/* sigaction flags */
+#define C2O_SA_ONSTACK   1   /* run the handler on the alternate stack (sigaltstack) */
+#define C2O_SA_RESETHAND 2   /* back to the default once delivered */
+#define C2O_SA_NODEFER   4   /* don't block the signal while its handler runs */
+/* sigmask how */
+#define C2O_SIG_BLOCK    0
+#define C2O_SIG_UNBLOCK  1
+#define C2O_SIG_SETMASK  2
+
+/* siginfo codes */
+#define C2O_SI_USER   1   /* kill or tkill: pid and tid of the sender */
+#define C2O_SI_KERNEL 2   /* the kernel (SIGPIPE) */
+#define C2O_SI_FAULT  3   /* a fault: addr (FAR, for aborts) and esr */
+#define C2O_SI_GUARD  4   /* a guard page was touched at addr (the access went ahead once handled) */
+#define C2O_SI_CHILD  5   /* pid = the child that ended */
+
+#ifndef __ASSEMBLER__
+struct c2o_sigaction {
+    uint64_t handler;         /* C2O_SIG_DFL, C2O_SIG_IGN or an address */
+    uint64_t mask;            /* more signals blocked while it runs */
+    uint64_t flags;           /* C2O_SA_* */
+    uint64_t restorer;        /* with a handler: the code it returns to, which calls sigreturn */
+};
+
+struct c2o_siginfo {
+    int32_t sig, code;        /* C2O_SI_* */
+    int32_t pid, tid;         /* the sender (C2O_SI_USER) or the child (C2O_SI_CHILD) */
+    uint64_t addr;            /* faults and guard pages */
+    uint64_t esr;             /* faults: the exception syndrome */
+};
+
+/* The registers a handler interrupted, and what sigreturn puts back.
+ * pstate: only N Z C V (bits 31-28) are taken back; pc must be a user
+ * address. */
+struct c2o_ucontext {
+    uint64_t x[31];
+    uint64_t sp, pc, pstate;
+    uint64_t sigmask;         /* the thread's mask to restore */
+    uint64_t flags;           /* 0 */
+    uint64_t fpcr, fpsr;
+    uint64_t v[64];           /* q0-q31 */
+};
+
+/* A native handler starts with sp at one of these (16-byte aligned),
+ * x0 = sig, x1 = &info, x2 = &uc, x30 = the restorer. */
+struct c2o_sigframe {
+    struct c2o_siginfo info;
+    struct c2o_ucontext uc;
+};
+#endif
+#define C2O_PIPE_SIZE 65536   /* bytes a pipe holds */
+#define C2O_PIPE_ATOMIC 4096  /* writes up to this size are never split */
+
 /* open flags */
 #define C2O_O_READ    0x01
 #define C2O_O_WRITE   0x02
@@ -126,6 +251,7 @@ struct c2o_vminfo {
 #define C2O_T_FILE 1
 #define C2O_T_DIR  2
 #define C2O_T_DEV  3
+#define C2O_T_PIPE 4         /* K9 */
 
 #ifndef __ASSEMBLER__
 struct c2o_stat {
@@ -177,12 +303,20 @@ struct c2o_dirent {
 #define C2O_EBADPACK (-19) /* not a well-formed pack, or its module was refused */
 #define C2O_ESIG    (-20) /* not signed by a key the kernel trusts */
 #define C2O_ESTALE  (-21) /* older than a pack of that name seen before */
+#define C2O_EAGAIN  (-22) /* K9: futex value differed, or a limit (threads) was reached */
+#define C2O_ETIMEDOUT (-23)
+#define C2O_EINTR   (-24) /* a signal or a kill interrupted the wait */
+#define C2O_ESRCH   (-25) /* no such process or thread */
+#define C2O_EPIPE   (-26) /* a write to a pipe nobody reads */
+#define C2O_EDEADLK (-27) /* a thread joining itself */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */
 #define C2O_STATUS_FAULT (-128)   /* a fault (bad access, undefined instruction...) */
 #define C2O_STATUS_GATE  (-129)   /* svc with another personality's immediate */
 #define C2O_STATUS_BADSYS (-130)  /* K8: a call number its personality doesn't have (personalities kill with it) */
+/* K9: ended by a signal it didn't catch: -257 .. -319. */
+#define C2O_STATUS_SIGNAL(sig) (-256 - (sig))
 
 /* Programs name their personality in an ELF note: owner "C2O", type 1,
  * the description a NUL-terminated personality name ("c2o" for native). */

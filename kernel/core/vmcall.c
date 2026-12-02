@@ -2,10 +2,13 @@
  * the calling process's address space (uvm.h), the fault and uaccess
  * hooks that bring pages in, and files for UVM_FILE regions. Our own code.
  * Native calls 25-27 (c2o_abi.h) and the service table's vm_* entries come
- * here. Only the process's own thread touches its space. */
+ * here. K9: every thread of the process uses the space, so each of these,
+ * every EL0 fault and every user copy runs under p->vm_lock. */
 #include "binfmt.h"
 #include "c2o_abi.h"
 #include "kernel.h"
+#include "kmalloc.h"
+#include "kmutex.h"
 #include "process.h"
 #include "sysreg.h"
 #include "trap.h"
@@ -29,41 +32,80 @@ static void file_get(void *f) { vfs_dup(f); }
 static void file_put(void *f) { vfs_close(f); }
 static const struct uvm_file_ops vfs_files = { file_read, file_get, file_put };
 
-/* A user pointer whose page isn't there yet. Only the calling process's
- * own tables (the first member of its struct uvm) are served. Inside VFS
- * I/O a file page can't be read (vfs_lock is held): vm_vfs_io brought
- * them in before, so one still missing is a fault. */
+/* K9: every check and copy on the calling process's own tables runs under
+ * its vm_lock (uaccess.h), so no other thread can unmap a page in the
+ * middle of it. The order is vm_lock, then vfs_lock (a file page's fault
+ * reads the file); never the other way round, so taking it while holding
+ * the VFS lock is a bug (user I/O goes through a kernel buffer). */
+static int ua_enter(const struct pgtable *pt) {
+    struct process *p = process_current();
+    if (!p || pt != &p->vm.pt || kmutex_held(&p->vm_lock)) return 0;
+    if (vfs_lock_held()) panic("uaccess: user memory touched under the VFS lock (pid %d)", p->pid);
+    kmutex_lock(&p->vm_lock);
+    return 1;
+}
+
+static void ua_leave(const struct pgtable *pt, int token) {
+    (void)pt;
+    if (token) kmutex_unlock(&process_current()->vm_lock);
+}
+
+/* A user pointer whose page isn't there yet: vm_lock is held (ua_enter).
+ * Only the calling process's own tables are served. */
 static int ua_fault(const struct pgtable *pt, uint64_t va, int write) {
     struct process *p = process_current();
-    if (!p || pt != &p->vm.pt) return -1;
-    if (p->in_vfs_io) {
-        const struct uvm_region *r = uvm_find(&p->vm, va);
-        if (r && r->kind == UVM_FILE) return -1;
-    }
+    if (!p || pt != &p->vm.pt || !kmutex_held(&p->vm_lock)) return -1;
     return uvm_fault(&p->vm, va, write ? UVM_WRITE : UVM_READ);
+}
+
+/* How many bytes from buf on are writable (pages come in as needed), up
+ * to len. */
+static uint64_t writable_prefix(struct process *p, uint64_t buf, uint64_t len) {
+    uint64_t ok = 0;
+    while (ok < len) {
+        uint64_t n = PAGE - ((buf + ok) & (PAGE - 1));
+        if (n > len - ok) n = len - ok;
+        if (uaccess_check(&p->vm.pt, buf + ok, n, 1)) break;
+        ok += n;
+    }
+    return ok;
 }
 
 long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, int to_user) {
     if (len > C2O_IO_MAX) len = C2O_IO_MAX;
-    if (len && buf < USER_TOP && len <= USER_TOP - buf)
-        for (uint64_t a = buf & ~(PAGE - 1); a < buf + len; a += PAGE)
-            if (uvm_fault(&p->vm, a, to_user ? UVM_WRITE : UVM_READ)) break;   /* the copy stops there too */
-    struct iobuf io = { &p->vm.pt, buf };
-    p->in_vfs_io = 1;
-    long r = to_user ? vfs_read(fl, &io, len) : vfs_write(fl, &io, len);
-    p->in_vfs_io = 0;
+    if (!len) {
+        struct iobuf io = IOBUF_KERNEL(0);
+        return to_user ? vfs_read(fl, &io, 0) : vfs_write(fl, &io, 0);
+    }
+    /* A read asks for no more than the writable bytes at buf hold, so
+     * nothing is taken from the file (or the console, or a pipe) that
+     * can't be handed over; a write needs every byte. */
+    if (to_user && !(len = writable_prefix(p, buf, len))) return C2O_EFAULT;
+    void *k = kmalloc(len);
+    if (!k) return C2O_ENOMEM;
+    struct iobuf io = IOBUF_KERNEL(k);
+    long r;
+    if (to_user) {
+        r = vfs_read(fl, &io, len);
+        if (r > 0 && copy_to_user(&p->vm.pt, buf, k, (uint64_t)r)) r = C2O_EFAULT;   /* unmapped meanwhile */
+    } else {
+        r = copy_from_user(&p->vm.pt, k, buf, len) ? C2O_EFAULT : vfs_write(fl, &io, len);
+    }
+    kfree(k);
     return r;
 }
 
 void vm_calls_init(void) {
     uvm_set_file_ops(&vfs_files);
     uaccess_fault = ua_fault;
+    uaccess_enter = ua_enter;
+    uaccess_leave = ua_leave;
 }
 
 /* A translation or permission fault from EL0 (f's ESR) that the address
  * space can serve: 1 if served (return to EL0 and retry), else 0. Runs with
  * interrupts on (a file page may be read). */
-int vm_user_fault(struct process *p, struct trap_frame *f) {
+int vm_user_fault(struct process *p, struct trap_frame *f, int *guard) {
     uint32_t ec = (uint32_t)(f->esr >> 26), fsc = (uint32_t)(f->esr & 0x3f);
     if (ec != EC_DABT_LOWER && ec != EC_IABT_LOWER) return 0;
     if (ec == EC_DABT_LOWER && (f->esr >> 10 & 1)) return 0;   /* FnV: no fault address */
@@ -71,12 +113,26 @@ int vm_user_fault(struct process *p, struct trap_frame *f) {
     if (!translation && !permission) return 0;
     unsigned access = ec == EC_IABT_LOWER ? UVM_EXEC : (f->esr >> 6 & 1) ? UVM_WRITE : UVM_READ;
     irq_enable_local();
+    kmutex_lock(&p->vm_lock);
+    uint64_t hits = p->vm.guard_hits;
     int r = uvm_fault(&p->vm, f->far, access);
+    if (!r && p->vm.guard_hits != hits) {
+        /* A guard page was used up; did a new one appear right under it? */
+        uint64_t below = (f->far & ~(PAGE - 1)) - PAGE;
+        const struct uvm_region *g = f->far >= PAGE ? uvm_find(&p->vm, below) : 0;
+        *guard = g && (g->flags & UVM_F_GUARDPG) ? 2 : 1;
+    }
+    kmutex_unlock(&p->vm_lock);
     irq_disable_local();
     return r == 0;
 }
 
 static uint64_t round_len(uint64_t len) { return len > USER_TOP ? 0 : (len + PAGE - 1) & ~(PAGE - 1); }
+
+static long map_locked(struct process *p, uint64_t addr, uint64_t size, unsigned prot, unsigned flags,
+                       struct file *file, uint64_t off, uint64_t fsize);
+static long map_in(struct process *p, uint64_t addr, uint64_t size, unsigned prot, unsigned flags,
+                   struct file *file, uint64_t off, uint64_t fsize);
 
 long vm_mmap(struct process *p, uint64_t addr, uint64_t len, unsigned prot, unsigned flags, long fd, uint64_t off) {
     if ((flags & ~(unsigned)MAP_ALL) || (prot & ~(unsigned)PROT_ALL)) return C2O_EINVAL;
@@ -90,12 +146,31 @@ long vm_mmap(struct process *p, uint64_t addr, uint64_t len, unsigned prot, unsi
     if (!(flags & (C2O_MAP_ANON | C2O_MAP_RESERVE))) {
         if (off % PAGE) return C2O_EINVAL;
         if (!(file = fd_get(&p->fds, fd))) return C2O_EBADF;
-        if (!(file->flags & C2O_O_READ)) return C2O_EBADF;
         struct c2o_stat st;
         vfs_fstat(file, &st);
-        if (st.type != C2O_T_FILE) return C2O_EINVAL;
+        int bad = !(file->flags & C2O_O_READ) ? C2O_EBADF : st.type != C2O_T_FILE ? C2O_EINVAL : 0;
+        if (bad) {
+            vfs_close(file);
+            return bad;
+        }
         fsize = st.size > off ? st.size - off : 0;
     }
+    long r = map_locked(p, addr, size, prot, flags, file, off, fsize);
+    if (file) vfs_close(file);
+    return r;
+}
+
+/* vm_mmap with the file (if any) checked and referenced. */
+static long map_locked(struct process *p, uint64_t addr, uint64_t size, unsigned prot, unsigned flags,
+                       struct file *file, uint64_t off, uint64_t fsize) {
+    kmutex_lock(&p->vm_lock);
+    long res = map_in(p, addr, size, prot, flags, file, off, fsize);
+    kmutex_unlock(&p->vm_lock);
+    return res;
+}
+
+static long map_in(struct process *p, uint64_t addr, uint64_t size, unsigned prot, unsigned flags,
+                   struct file *file, uint64_t off, uint64_t fsize) {
     uint64_t at = addr;
     if (flags & (C2O_MAP_FIXED | C2O_MAP_NOREPLACE)) {
         if (at % PAGE || at < USER_MIN || at > USER_TOP - size) return C2O_EINVAL;
@@ -120,18 +195,33 @@ long vm_mmap(struct process *p, uint64_t addr, uint64_t len, unsigned prot, unsi
 int vm_munmap(struct process *p, uint64_t addr, uint64_t len) {
     uint64_t size = round_len(len);
     if (!size || addr % PAGE) return C2O_EINVAL;
-    return uvm_unmap(&p->vm, addr, size) ? C2O_EINVAL : 0;
+    kmutex_lock(&p->vm_lock);
+    int r = uvm_unmap(&p->vm, addr, size) ? C2O_EINVAL : 0;
+    kmutex_unlock(&p->vm_lock);
+    return r;
 }
 
 int vm_mprotect(struct process *p, uint64_t addr, uint64_t len, unsigned prot) {
     uint64_t size = round_len(len);
     if (!size || addr % PAGE || (prot & ~(unsigned)PROT_ALL)) return C2O_EINVAL;
-    return uvm_protect(&p->vm, addr, size, prot) ? C2O_EINVAL : 0;
+    kmutex_lock(&p->vm_lock);
+    int r = uvm_protect(&p->vm, addr, size, prot) ? C2O_EINVAL : 0;
+    kmutex_unlock(&p->vm_lock);
+    return r;
 }
+
+static int query_in(struct process *p, uint64_t va, struct c2o_vminfo *out);
 
 int vm_query(struct process *p, uint64_t va, struct c2o_vminfo *out) {
     memset(out, 0, sizeof *out);
     if (va >= USER_TOP) return C2O_EINVAL;
+    kmutex_lock(&p->vm_lock);
+    int r = query_in(p, va, out);
+    kmutex_unlock(&p->vm_lock);
+    return r;
+}
+
+static int query_in(struct process *p, uint64_t va, struct c2o_vminfo *out) {
     const struct uvm_region *r = uvm_find(&p->vm, va);
     if (r) {
         out->start = r->start;

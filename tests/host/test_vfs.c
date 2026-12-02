@@ -473,11 +473,57 @@ int main(void) {
     g = vfs_dup(f);
     CHECK(fd_install(&t, g) == C2O_EMFILE);
     vfs_close(g);
-    CHECK(fd_get(&t, -1) == 0 && fd_get(&t, C2O_FD_MAX) == 0 && fd_get(&t, 5) == f);
+    CHECK(fd_get(&t, -1) == 0 && fd_get(&t, C2O_FD_MAX) == 0);
+    /* K9: fd_get hands out a reference of its own (another thread may close the fd) */
+    uint32_t refs0 = f->refs;
+    g = fd_get(&t, 5);
+    CHECK(g == f && f->refs == refs0 + 1 && lock_depth == 0);
+    vfs_close(g);
     CHECK(fd_close(&t, 5) == 0 && fd_close(&t, 5) == C2O_EBADF && fd_get(&t, 5) == 0);
     CHECK(fd_install(&t, vfs_dup(f)) == 5);                    /* lowest free */
     fd_close_all(&t);
     CHECK(fd_get(&t, 0) == 0);
+
+    /* K9: dup2, child maps, two at once (pipes) */
+    struct file *a = 0, *b2 = 0;
+    CHECK(open_("/", "/f", C2O_O_READ, &a) == 0 && open_("/", "/f", C2O_O_READ, &b2) == 0);
+    CHECK(fd_install(&t, a) == 0 && fd_install(&t, b2) == 1);
+    CHECK(fd_dup2(&t, 0, 7) == 7 && t.fd[7] == a && a->refs == 2);
+    CHECK(fd_dup2(&t, 1, 7) == 7 && t.fd[7] == b2 && a->refs == 1 && b2->refs == 2);   /* 7 closed first */
+    CHECK(fd_dup2(&t, 1, 1) == 1 && b2->refs == 2);                                   /* onto itself: nothing */
+    CHECK(fd_dup2(&t, 0, -1) == 2 && t.fd[2] == a);                                   /* lowest free */
+    CHECK(fd_dup2(&t, 3, 4) == C2O_EBADF && t.fd[4] == 0);
+    CHECK(fd_dup2(&t, 0, C2O_FD_MAX) == C2O_EBADF && fd_dup2(&t, 0, -2) == C2O_EBADF);
+    CHECK(fd_dup2(&t, -1, 4) == C2O_EBADF && lock_depth == 0);
+    struct fdtable c;
+    memset(&c, 0, sizeof c);
+    int32_t map[4] = { 7, -1, 0, 2 };
+    CHECK(fd_copy(&c, &t, map, 4) == 0);
+    CHECK(c.fd[0] == b2 && c.fd[1] == 0 && c.fd[2] == a && c.fd[3] == a && a->refs == 4 && b2->refs == 3);
+    fd_close_all(&c);
+    CHECK(a->refs == 2 && b2->refs == 2);
+    int32_t bad[2] = { 0, 9 };                                  /* 9 isn't open: nothing copied */
+    CHECK(fd_copy(&c, &t, bad, 2) == C2O_EBADF && c.fd[0] == 0 && a->refs == 2);
+    int32_t far[2] = { 0, C2O_FD_MAX };
+    CHECK(fd_copy(&c, &t, far, 2) == C2O_EBADF && c.fd[0] == 0);
+    CHECK(fd_copy(&c, &t, map, C2O_FD_MAX + 1) == C2O_EINVAL);
+    int two[2] = { -9, -9 };
+    for (int i = 3; i < C2O_FD_MAX; i++)
+        if (i != 7) CHECK(fd_install(&t, vfs_dup(a)) == i);    /* the lowest free each time */
+    CHECK(fd_close(&t, 6) == 0);
+    /* one slot left (6): a pair doesn't fit and neither is installed */
+    CHECK(fd_install2(&t, a, b2, two) == C2O_EMFILE && t.fd[6] == 0 && two[0] == -9);
+    fd_close(&t, 5);
+    CHECK(fd_install2(&t, a, b2, two) == 0 && two[0] == 5 && two[1] == 6 && t.fd[5] == a && t.fd[6] == b2);
+    /* the pair took over the references passed in; keep one each past the close below */
+    vfs_dup(a);
+    vfs_dup(b2);
+    vfs_dup(a);
+    vfs_dup(b2);
+    fd_close_all(&t);
+    CHECK(a->refs == 1 && b2->refs == 1 && lock_depth == 0);
+    vfs_close(a);
+    vfs_close(b2);
 
     /* clean up: every page back */
     rm_rf("/d");
@@ -503,7 +549,9 @@ int main(void) {
         rm_rf("/bin"); rm_rf("/etc"); rm_rf("/tmp"); rm_rf("/share");   /* /share: K7's test packs */
         CHECK(count_dir("/") == 1);
     }
-    CHECK(max_depth == 1);
+    /* The VFS lock never nests in itself; K9's descriptor-table lock is the
+     * only one taken outside it (table, then VFS). */
+    CHECK(max_depth == 2);
     CHECK(lock_depth == 0);
 
     /* --- fuzz against the model, under /m --- */

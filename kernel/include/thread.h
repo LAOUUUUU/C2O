@@ -32,8 +32,22 @@ struct thread {
     struct thread *wq_next;      /* in a waitq's list while blocked on it */
     uintptr_t stack_bottom, stack_top;
     struct process *proc;        /* the user process it runs, or 0 */
+    /* K9 (all under sched_lock except attn, which is also read lock-free
+     * on the way back to EL0) */
+    struct uthread *ut;          /* its user thread state (uthread.h), or 0 */
+    struct waitq *wq_on;         /* the wait queue it is blocked on */
+    uint64_t wkey[2];            /* futex waits: the key it waits for */
+    uint8_t intr;                /* its wait or sleep may be interrupted */
+    uint8_t timed;               /* in the sleep queue (a deadline) */
+    uint8_t woke;                /* why its last block ended: SCHED_* */
+    volatile uint8_t attn;       /* a kill or a signal to see to before EL0 */
     char name[24];
 };
+
+/* Why a block ended (sched_block). */
+#define SCHED_WOKEN   0
+#define SCHED_TIMEOUT 1
+#define SCHED_INTR    2
 
 #define THREAD_ANY_CPU (-1)
 #define SCHED_SLICE_TICKS 2
@@ -47,6 +61,7 @@ struct thread *thread_create(const char *name, int (*fn)(void *), void *arg, int
  * its first switch-in loads proc's address space), and the top of its
  * stack is kept free for the frame that enters and leaves EL0. */
 struct process;
+struct uthread;
 struct thread *thread_create_proc(const char *name, int (*fn)(void *), void *arg, int cpu,
                                   struct process *proc);
 /* Where a user thread's EL0 trap frame lives. */
@@ -73,6 +88,21 @@ struct waitq {
 uint32_t waitq_seq(struct waitq *q);
 void waitq_wait(struct waitq *q, uint32_t seq);   /* returns at once if seq is stale */
 void waitq_wake_all(struct waitq *q);             /* any context, also interrupts */
+/* K9: block on q (if its count is still seq) until woken, until deadline
+ * (counter ticks; 0 = none), or, if intr, until thread_interrupt: a
+ * SCHED_* reason (SCHED_WOKEN also when seq was stale). An interruptible
+ * block returns SCHED_INTR at once while the thread's attn is set. */
+int sched_block(struct waitq *q, uint32_t seq, uint64_t deadline, int intr);
+int waitq_wait_intr(struct waitq *q, uint32_t seq);   /* SCHED_WOKEN or SCHED_INTR */
+int thread_sleep_intr(uint64_t ms);                   /* SCHED_TIMEOUT (slept) or SCHED_INTR */
+/* Wake at most n threads blocked on q whose wkey is {k0, k1} (and move
+ * q's count, as waitq_wake_all does); how many were woken. */
+int waitq_wake_key(struct waitq *q, uint64_t k0, uint64_t k1, int n);
+/* Set t's attn; wake it if it is in an interruptible block, or make the
+ * CPU it runs on take an interrupt, so it looks at attn before EL0. */
+void thread_interrupt(struct thread *t);
+/* The counter value ns nanoseconds from now (saturating; ~0 = never). */
+uint64_t sched_deadline_ns(uint64_t ns);
 
 void sched_init(void);                       /* boot CPU, after vm_init */
 struct thread *sched_new_idle(unsigned cpu); /* for a CPU about to start */
