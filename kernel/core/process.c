@@ -56,6 +56,7 @@ void process_init(void) {
     if (binfmt_register(&elf_binfmt) || personality_register(&native_personality) ||
         personality_register(&test_personality))
         panic("process: can't register the built-in formats");
+    vm_calls_init();
     kprintf("c2o: proc: formats elf; personalities c2o (svc #0x%x), test (svc #0x%x)\n",
             native_personality.svc_imm, test_personality.svc_imm);
 }
@@ -215,6 +216,7 @@ int process_spawnx(const struct spawn_req *req0, struct process *parent) {
         return r;
     }
     p->vm = b->vm;
+    uvm_set_asid(&p->vm, p->asid);   /* live from its first switch-in: unmaps invalidate TLBs */
     p->pers = b->x.pers;
     p->pers_data = b->x.pers_data;
     take_start(p, b);
@@ -276,6 +278,7 @@ long process_execx(struct trap_frame *f, const struct spawn_req *req0) {
      * in between. */
     irq_disable_local();
     p->vm = b->vm;
+    uvm_set_asid(&p->vm, p->asid);
     p->pers = b->x.pers;
     p->pers_data = b->x.pers_data;
     take_start(p, b);
@@ -456,11 +459,13 @@ static const char *fault_kind(uint32_t ec) {
     }
 }
 
-/* A fault in EL0: report it and end the process, never the kernel. */
+/* A fault in EL0: a page the address space can bring in (K8 part b), or
+ * report it and end the process, never the kernel. */
 void user_fault(struct trap_frame *f, uint64_t vector) {
     struct process *p = process_current();
     uint32_t ec = (uint32_t)(f->esr >> 26);
     if (!p) panic("EL0 exception without a process");
+    if ((vector & 3) == 0 && vm_user_fault(p, f)) return;
     if ((vector & 3) != 0) {
         kprintf("c2o: process %d '%s' killed: asynchronous %s at pc %p\n", p->pid, p->name,
                 (vector & 3) == 3 ? "SError" : "FIQ", (void *)f->elr);

@@ -60,8 +60,7 @@ void syscall_entry(struct trap_frame *f) {
 static long write_console(struct process *p, uint64_t buf, uint64_t len) {
     struct file *f = fd_get(&p->fds, 1);
     if (!f) return C2O_EBADF;
-    struct iobuf io = { &p->vm.pt, buf };
-    return vfs_write(f, &io, len > 4096 ? 4096 : len);
+    return vm_vfs_io(p, f, buf, len > 4096 ? 4096 : len, 0);
 }
 
 /* A (pointer, length) path from user memory into buf[C2O_PATH_MAX]. */
@@ -85,17 +84,15 @@ static long sys_exit(struct process *p, struct trap_frame *f) { (void)p; process
 static long sys_write(struct process *p, struct trap_frame *f) {
     struct file *fl = fd_get(&p->fds, (long)f->x[0]);
     if (!fl) return C2O_EBADF;
-    struct iobuf io = { &p->vm.pt, f->x[1] };
-    return vfs_write(fl, &io, f->x[2]);
+    return vm_vfs_io(p, fl, f->x[1], f->x[2], 0);
 }
 
 static long sys_read(struct process *p, struct trap_frame *f) {
     struct file *fl = fd_get(&p->fds, (long)f->x[0]);
     if (!fl) return C2O_EBADF;
-    struct iobuf io = { &p->vm.pt, f->x[1] };
     /* Only the bytes returned must be writable: ramfs copies what it has,
      * the console checks its own (capped) count before taking a line. */
-    return vfs_read(fl, &io, f->x[2]);
+    return vm_vfs_io(p, fl, f->x[1], f->x[2], 1);
 }
 
 static long sys_open(struct process *p, struct trap_frame *f) {
@@ -269,6 +266,19 @@ static long sys_execx(struct process *p, struct trap_frame *f) {
     return r;
 }
 
+/* ---- K8 part b: memory ---- */
+static long sys_mmap(struct process *p, struct trap_frame *f) {
+    if (f->x[2] > 0xffff || f->x[3] > 0xffff) return C2O_EINVAL;
+    return vm_mmap(p, f->x[0], f->x[1], (unsigned)f->x[2], (unsigned)f->x[3], (long)f->x[4], f->x[5]);
+}
+
+static long sys_munmap(struct process *p, struct trap_frame *f) { return vm_munmap(p, f->x[0], f->x[1]); }
+
+static long sys_mprotect(struct process *p, struct trap_frame *f) {
+    if (f->x[2] > 0xffff) return C2O_EINVAL;
+    return vm_mprotect(p, f->x[0], f->x[1], (unsigned)f->x[2]);
+}
+
 static long sys_wait(struct process *p, struct trap_frame *f) {
     uint64_t at = f->x[1];
     int status;
@@ -321,6 +331,7 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_PACK_INSTALL] = sys_pack_install, [SYS_PACK_REMOVE] = sys_pack_remove,
     [SYS_PACK_LIST] = sys_pack_list,
     [SYS_SPAWNX] = sys_spawnx,     [SYS_EXECX] = sys_execx,
+    [SYS_MMAP] = sys_mmap,         [SYS_MUNMAP] = sys_munmap, [SYS_MPROTECT] = sys_mprotect,
 };
 
 long svc_native(struct trap_frame *f, uint64_t nr) {

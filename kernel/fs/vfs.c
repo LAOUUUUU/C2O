@@ -252,6 +252,20 @@ long vfs_read(struct file *f, const struct iobuf *io, size_t n) {
     return r;
 }
 
+/* K8: a read at off that leaves the file's offset alone (file mappings
+ * read their pages this way, whoever else shares the open file). Regular
+ * files only. */
+long vfs_pread(struct file *f, uint64_t off, const struct iobuf *io, size_t n) {
+    struct vnode *v = f->v;
+    if (!(f->flags & C2O_O_READ)) return C2O_EBADF;
+    if (v->type != C2O_T_FILE || !v->ops->read) return C2O_EINVAL;
+    if (n > C2O_IO_MAX) n = C2O_IO_MAX;
+    LOCK();
+    long r = v->ops->read(v, off, io, n);
+    UNLOCK();
+    return r;
+}
+
 long vfs_write(struct file *f, const struct iobuf *io, size_t n) {
     struct vnode *v = f->v;
     if (!(f->flags & C2O_O_WRITE)) return C2O_EBADF;

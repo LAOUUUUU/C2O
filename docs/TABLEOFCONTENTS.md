@@ -20,7 +20,9 @@
 - [modules/modules-packs.md](modules/modules-packs.md): module loader, `.c2pack` packs, signatures, mkpack (K7 part 1)
 - [decisions/006](decisions/006-modules-and-packs.md): modules, support packs and C2O signatures
 - [modules/exec.md](modules/exec.md): exec build, personality hooks, service table, static PIE, spawnx/execx, exit values (K8 part a)
+- [modules/user-vm.md](modules/user-vm.md): regions, demand paging, mmap/munmap/mprotect, guard pages, file mappings, exec without the 4 MiB limit (K8 part b)
 - [decisions/009](decisions/009-personality-services-v2.md): personality services v2, module API 2, exec hooks, SPSR rule
+- [decisions/010](decisions/010-user-vm.md): user VM: lazy regions, private file mappings, one-shot guard pages, TLBI by ASID, exec through a view window
 - [modules/hardening.md](modules/hardening.md): PAN, kernel pointer authentication, `ranges` in `fdt_reg`
 - [decisions/008](decisions/008-pan-pauth-ranges.md): PAN, PAuth keys (EL0's own key), `ranges`
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats

@@ -8,6 +8,12 @@
 #include <stdint.h>
 #include "pgtable.h"
 
+/* K8 part b: pages that aren't there yet (demand-zero, file pages) are
+ * brought in through this hook when it is set: 0 if va's page may now be
+ * accessed (write: for writing). The kernel sets it to the user VM's fault
+ * handler; host tests leave it 0. */
+extern int (*uaccess_fault)(const struct pgtable *pt, uint64_t va, int write);
+
 /* 0 if [addr, addr+len) is user memory this access may touch, else -1.
  * len 0 is always fine. */
 int uaccess_check(const struct pgtable *pt, uint64_t addr, uint64_t len, int write);

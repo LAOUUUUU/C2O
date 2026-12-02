@@ -83,6 +83,8 @@ void vfs_close(struct file *f);                  /* drops one reference */
 struct file *vfs_dup(struct file *f);            /* one more reference */
 long vfs_read(struct file *f, const struct iobuf *io, size_t n);
 long vfs_write(struct file *f, const struct iobuf *io, size_t n);
+/* K8: read at off without moving the file's offset (regular files only). */
+long vfs_pread(struct file *f, uint64_t off, const struct iobuf *io, size_t n);
 long vfs_seek(struct file *f, int64_t off, int whence);
 int vfs_fstat(struct file *f, struct c2o_stat *st);
 int vfs_readdir(struct file *f, struct c2o_dirent *ent);
