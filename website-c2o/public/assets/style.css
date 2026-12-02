@@ -112,6 +112,7 @@ figcaption b { color: var(--text); font-weight: 650; }
 /* Home: hero and the boot log */
 .hero { padding-top: 64px; }
 .hero h1 { max-width: 15ch; margin-bottom: 0.45em; }
+.hero-mark { display: none; }
 .hero .lead { max-width: 34em; }
 .term { margin-top: 56px; }
 .term-frame { border: 1px solid var(--rule-strong); border-top: 3px solid var(--blue); }
@@ -334,6 +335,8 @@ tbody th { font-weight: 650; }
 	.search-button kbd { display: inline; }
 	.intro { padding-top: 72px; padding-bottom: 16px; }
 	.hero { padding-top: 96px; }
+	.hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 48px; align-items: center; }
+	.hero-mark { display: block; width: clamp(180px, 22vw, 300px); height: auto; }
 	.columns { grid-template-columns: 1fr 1fr; }
 	.steps > li { grid-template-columns: 4.5rem 1fr; }
 	.stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }

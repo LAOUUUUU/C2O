@@ -46,6 +46,7 @@ describe("built pages", () => {
 		expect(html).toContain(`<meta property="og:description" content="${description}">`);
 		expect(html).toContain('<meta property="og:image" content="https://getc2o.com/assets/og.png">');
 		expect(html).toContain('<link rel="icon" href="/assets/logo.svg" type="image/svg+xml">');
+		expect(html).toContain('<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">');
 		if (file === "404.html") expect(html).toContain('content="noindex"');
 		else expect(html).toContain(`<link rel="canonical" href="https://getc2o.com${routeOf(file)}">`);
 	});
@@ -116,6 +117,30 @@ describe("built pages", () => {
 		const listed = [...readFileSync(join(out, "sitemap.xml"), "utf8").matchAll(/<loc>([^<]+)<\/loc>/g)].map((m) => m[1]);
 		const expected = [...routes.keys()].filter((r) => r !== "/404").map((r) => `https://getc2o.com${r}`);
 		expect(listed.sort()).toEqual(expected.sort());
+	});
+
+	it("uses the C2O mark from brand/ (Lao's pick, 2026-12-01)", () => {
+		const asset = (name) => readFileSync(join(root, "public", name));
+		// Small mark (one C) under 96 px: header and favicons; full mark (C 2 O) above.
+		const small = asset("assets/logo.svg").toString();
+		const full = asset("assets/c2o-mark.svg").toString();
+		expect(small).toContain('viewBox="0 0 284.967 260.000"');
+		expect(small).toContain('id="C"');
+		expect(full).toContain('viewBox="0 0 326.733 260.000"');
+		for (const id of ["hexA", "hexB", "overlap", "C-steel", "C-overlap", "2", "O"]) expect(full).toContain(`id="${id}"`);
+		for (const svg of [small, full]) expect(svg).not.toMatch(/<(script|image|use|foreignObject)\b|href=/);
+		// The header's size keeps the small mark's shape.
+		const header = pages["index.html"].match(/<a class="brand" href="\/"><img src="\/assets\/logo.svg" alt="" width="(\d+)" height="(\d+)">/);
+		expect(Number(header[1]) / Number(header[2])).toBeCloseTo(284.967 / 260, 1);
+		// Link previews: 1200 x 630; home-screen icon: 180 x 180.
+		const size = (png) => [png.readUInt32BE(16), png.readUInt32BE(20)];
+		expect(size(asset("assets/og.png"))).toEqual([1200, 630]);
+		expect(size(asset("assets/apple-touch-icon.png"))).toEqual([180, 180]);
+		expect(asset("favicon.ico").readUInt16LE(4)).toBe(3);
+		// The full mark on the home page, at 96 px wide or more.
+		const hero = pages["index.html"].match(/<img class="hero-mark" src="\/assets\/c2o-mark.svg" alt="([^"]+)" width="(\d+)"/);
+		expect(hero[1]).toMatch(/C2O/);
+		expect(Number(hero[2])).toBeGreaterThanOrEqual(96);
 	});
 
 	it("has a robots.txt that disallows nothing", () => {

@@ -126,9 +126,14 @@ bomb, and 3,000 mangled links that must only ever give a `PanicError`.
 - **At go-live:** the roadmap page's phase 10.
 - **Docs pages:** edit `../docs/*.md`; the build picks them up. Everything in
   those top-level files is published on the site.
-- **Logo** (not final): replace `public/assets/logo.svg`, then remake
-  `public/assets/og.png` (1200x630) and `apple-touch-icon.png` (180x180), which
-  are flat PNG copies of the mark.
+- **Logo:** the C2O mark from `../brand/` (Lao's pick, 2026-12-01; rules in
+  `../brand/README.md`). Copies here: `public/assets/logo.svg` = the small
+  mark (`brand/web/favicon.svg`: header, favicon), `public/assets/c2o-mark.svg`
+  = the full mark (`brand/c2o-mark.svg`: the home page, 96 px wide and up),
+  `public/favicon.ico` and `public/assets/apple-touch-icon.png` from
+  `brand/web/`. `public/assets/og.png` (1200x630, link previews) is drawn from
+  the mark's geometry: `python3 scripts/og-image.py ../brand/c2o-mark-geometry.json public/assets/og.png`.
+  If the mark changes, copy the files again and redraw `og.png`.
 - **Colours:** the tokens at the top of `public/assets/style.css`. `--blue` and
   `--deep` are too dark for text on black; a test enforces this. Tests also
   keep the CSS flat (no gradients, shadows, blur, rounded corners) and on

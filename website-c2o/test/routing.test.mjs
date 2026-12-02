@@ -70,6 +70,8 @@ describe("routing", () => {
 		["/assets/logo.svg", "image/svg+xml"],
 		["/assets/style.css", "text/css"],
 		["/assets/og.png", "image/png"],
+		["/assets/c2o-mark.svg", "image/svg+xml"],
+		["/favicon.ico", "image/"],
 		["/assets/apple-touch-icon.png", "image/png"],
 		["/assets/site.js", "javascript"],
 		["/assets/search.mjs", "javascript"],

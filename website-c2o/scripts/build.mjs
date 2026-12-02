@@ -51,9 +51,10 @@ ${where}
 <meta property="og:image" content="${SITE}/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The C2O logo: two overlapping hexagons with a white C">
+<meta property="og:image:alt" content="The C2O mark: two overlapping hexagons, steel and blue, spelling C, 2 and O">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <link rel="stylesheet" href="/assets/style.css">
 <script src="/assets/site.js"></script>
@@ -62,7 +63,7 @@ ${where}
 <a class="skip" href="#_main">Skip to content</a>
 <header class="site-header">
 <div class="bar">
-<a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="28" height="28"><span>C2O</span></a>
+<a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="31" height="28"><span>C2O</span></a>
 <nav class="site-nav" aria-label="Main">
 <ul>
 ${NAV.map(link).join("\n")}
