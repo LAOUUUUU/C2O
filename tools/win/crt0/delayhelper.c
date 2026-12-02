@@ -1,9 +1,12 @@
-/* A placeholder delay-load helper so test programs with /delayload link
- * (Microsoft's delayimp.lib is not available to us, and lld-link expects
- * __delayLoadHelper2). W0 only parses delay-load tables; the real helper,
- * which loads the DLL and fills the slot, comes with the loader (W2).
- * Our own code. */
+/* The delay-load helper lld-link's /delayload thunks call: our ntdll does
+ * the work (C2oLdrResolveDelayImport loads the DLL once, fills this slot
+ * and returns the address the thunk jumps to). Microsoft's delayimp.lib is
+ * not available to us. The descriptor layout is from "Understand the delay
+ * load helper function" and the PE Format page. Our own code. */
+extern char __ImageBase;
+__declspec(dllimport) void *C2oLdrResolveDelayImport(unsigned long long image_base, const void *descriptor,
+                                                     void **slot);
+
 void *__delayLoadHelper2(const void *descriptor, void **iat_slot) {
-    (void)descriptor; (void)iat_slot;
-    __builtin_trap();
+    return C2oLdrResolveDelayImport((unsigned long long)&__ImageBase, descriptor, iat_slot);
 }

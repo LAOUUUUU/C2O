@@ -383,6 +383,39 @@
   the dev initfs under `/share/win/w1`. See docs/modules/nt.md, decision
   014 (011 went to the panic QR code).
 
+- **W2** (2026-12-01, branch `claude/win-w2`, not merged): DLLs and our
+  ntdll loader (decision 020, docs/modules/nt.md). Kernel (`nt` module,
+  no kernel/ files touched): a private map-image call (first page parsed in
+  kernel memory with `pe_parse_head`; reserve at the DLL's base or a
+  64 KiB-aligned free place; commit; sections read straight from the file;
+  relocations one field at a time from a kernel copy of the table; final
+  protections through `protect`, never W+X; nothing left on an error),
+  `NtAllocate/Free/Protect/QueryVirtualMemory` with Windows' rules and a
+  per-process allocation list, `NtUnmapViewOfSection`; exec's fixup also
+  relocates per field now (W1's 4 MiB image copy gone) and writes the real
+  `ImageBase`; one movability rule (`pe_movable`: relocations or
+  `DYNAMIC_BASE`). ntdll: binds every import itself (moved out of the
+  kernel), forwarders, API sets (our own table and rule), delay-loads, TLS
+  for every module (W1's 16 KiB limit gone), `DllMain` in dependency order
+  under a loader lock, load operations rolled back whole on failure,
+  `PEB_LDR_DATA`, `LdrLoadDll`/`LdrGetProcedureAddress`/`LdrUnloadDll`/
+  `LdrGetDllHandle`/search folders, `RtlExitUserProcess` (detach at exit).
+  Test kit: crt0's TLS directory split out (`tls.c`) so DLLs can have TLS,
+  a real delay-load helper, 15 W2 DLLs and 14 programs in `tools/win/w2`.
+  Tests: host `test_ntvm` (page model of the VM services, random
+  operations against a Windows model, real DLLs mapped vs `pe_map` +
+  `pe_relocate`, 6,000 damaged DLLs), `test_ldr` (binding the real W2
+  programs, refusals, hostile tables, 30,000 damaged import/export tables
+  under ASan), `test_pe` additions; boot cases `win-dll`, `win-dll-1cpu`,
+  `win-dyn`, `win-dll-bad` with `DllMain` order checks (plus `w2nest`:
+  loads nested in a TLS callback and a `DllMain`). Sonnet (high) review:
+  9 findings fixed and re-checked (`STATUS_INVALID_PARAMETER_n` off by
+  one, nested load operations, unloading an imported DLL, protect across
+  allocations, ...). Mutation checks (`tests/boot/w2_mutate.py`, scratch
+  copy): 92 mutants, 89 caught, 3 equivalent (defensive double checks:
+  `map-gran`, `mod-out-check`, `ldr-nest-outer`). Open: W3 brings
+  kernel32/kernelbase, `C:` and Windows paths; W4 threads
+  (`DLL_THREAD_ATTACH`, TLS per thread, a real lock wait).
 - **M1, Mac track** (2026-12-01, branch `claude/mac-m1`, on K8 part a): the
   `mac` support pack. Its kernel module (module API 2, K8's service table)
   registers the Mach-O format and the Darwin personality (`svc #0x80`, x16)

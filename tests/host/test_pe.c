@@ -553,6 +553,17 @@ static void test_tls(void) {
     CHECK(pe_tls_callback(view, IMG_SIZE, &img, 0x7f0000000000ull, &t, 1, &cb) == PE_OK && cb == 0x1020);
     CHECK(pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_ETLS);          /* wrong base: outside */
     CHECK(pe_tls(view, IMG_SIZE - 1, &img, BASE, &t) == PE_EVIEW);
+    /* Characteristics bits 20-23: the alignment (W2); 15 isn't a value. */
+    CHECK(t.align == 0);
+    len = tls_image(BASE);
+    put32(R(0x2024), 5u << 20);
+    CHECK(load_view(len) == PE_OK && pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_OK && t.align == 16);
+    len = tls_image(BASE);
+    put32(R(0x2024), 14u << 20 | 0x1234);
+    CHECK(load_view(len) == PE_OK && pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_OK && t.align == 8192);
+    len = tls_image(BASE);
+    put32(R(0x2024), 15u << 20);
+    CHECK(load_view(len) == PE_OK && pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_ETLS);
     /* No callbacks. */
     len = tls_image(BASE);
     put64(R(0x2018), 0);
@@ -828,6 +839,42 @@ static void check_rules(const struct pe_image *im, size_t len) {
     CHECK(ok);
 }
 
+/* Relocate a view the way the kernel's map-image call does: a copy of the
+ * table, then one field at a time. Must agree with pe_relocate. */
+static int iter_relocate(uint8_t *v, size_t n, const struct pe_image *im, uint64_t to) {
+    const struct pe_dir *d = &im->dir[PE_DIR_BASERELOC];
+    if ((uint64_t)d->rva + d->size > n) return PE_ERELOC;
+    uint8_t *t = malloc(d->size ? d->size : 1);
+    memcpy(t, v + d->rva, d->size);
+    struct pe_reloc_iter it;
+    int r = pe_reloc_begin(t, d->size, im, &it);
+    uint32_t rva;
+    if (!r) while (pe_reloc_next(&it, &rva) == PE_OK) {
+        CHECK((uint64_t)rva + 8 <= n);
+        put64(v + rva, get64(v + rva) + (to - im->image_base));
+    }
+    free(t);
+    return r;
+}
+
+/* pe_parse_head on the first head bytes agrees with pe_parse on the file
+ * whenever the headers fit in them, and never reads past them. */
+static void check_head(const uint8_t *f, size_t n) {
+    struct pe_image *a = malloc(sizeof *a), *b = malloc(sizeof *b);
+    int ra = pe_parse(f, n, a);
+    size_t head = n < 0x1000 ? n : 0x1000;
+    if (rand() % 2) head = n ? (size_t)rand() % n : 0;
+    uint8_t *h = malloc(head ? head : 1);
+    memcpy(h, f, head);
+    int rb = pe_parse_head(h, head, n, b);
+    if (ra == PE_OK && a->size_of_headers <= head) CHECK(rb == PE_OK && !memcmp(a, b, sizeof *a));
+    if (rb == PE_OK) CHECK(ra == PE_OK && !memcmp(a, b, sizeof *a) && b->size_of_headers <= head);
+    CHECK(pe_parse_head(h, head, head ? head - 1 : 0, b) == (head ? PE_EVIEW : PE_ESHORT) || head == 0);
+    free(h);
+    free(a);
+    free(b);
+}
+
 /* Run every walker over a mapped view; results must stay inside it. */
 static void walk_all(const struct pe_image *im, uint8_t *v) {
     size_t n = im->size_of_image;
@@ -869,6 +916,18 @@ static void walk_all(const struct pe_image *im, uint8_t *v) {
     uint8_t *copy = malloc(n);
     memcpy(copy, v, n);
     uint64_t to = im->image_base + ((uint64_t)(rnd() % 0x10000) << 16) - 0x80000000ull;
+    {   /* the one-field-at-a-time walk: the same bytes, the same verdict */
+        uint8_t *w = malloc(n);
+        memcpy(w, v, n);
+        int ri = iter_relocate(w, n, im, to);
+        uint8_t *x = malloc(n);
+        memcpy(x, v, n);
+        int rr = pe_relocate(x, n, im, to);
+        CHECK((ri == PE_OK) == (rr == PE_OK || (rr == PE_ERELOC && ((to & 0xffff) || (im->characteristics & PE_FILE_RELOCS_STRIPPED)))));
+        if (ri == PE_OK && rr == PE_OK) CHECK(!memcmp(w, x, n));
+        free(w);
+        free(x);
+    }
     if (pe_relocate(v, n, im, to) == PE_OK) {
         CHECK(pe_relocate(v, n, im, im->image_base) == PE_OK);   /* checks only: the base didn't change */
         struct pe_image moved = *im;
@@ -900,6 +959,7 @@ static void fuzz_one(const uint8_t *src, size_t len) {
     }
     struct pe_image *im = malloc(sizeof *im);
     pe_probe(f, n);
+    check_head(f, n);
     if (pe_parse(f, n, im) == PE_OK) {
         accepted++;
         check_rules(im, n);
@@ -952,7 +1012,7 @@ static void fuzz_structs(int rounds) {
         pe_export_by_ordinal(vc, V, &ex, R32(), &e);
         pe_export_name(vc, V, &ex, rnd() % 64, &e);
         pe_export_by_name(vc, V, &ex, "td_add", (uint16_t)rnd(), &e);
-        struct pe_tls t = { R32(), R32(), R32(), R32(), R32() };
+        struct pe_tls t = { R32(), R32(), R32(), R32(), R32(), 0 };
         uint32_t cb;
         pe_tls_callback(vc, V, &im, im.image_base, &t, rnd() % 4096, &cb);
         struct pe_function fn;
@@ -1301,7 +1361,79 @@ static void test_walk_cost(void) {
     free(v);
 }
 
+/* W2: the one-field relocation walk and pe_movable, directly. */
+static void test_reloc_iter(void) {
+    struct pe_reloc_iter it;
+    uint32_t rva;
+    uint16_t good[] = { 0xa000, 0x0000, 0xa008, 0x0000 };
+    size_t len = reloc_image(good, 4, 0x2000, 0);
+    CHECK(load_view(len) == PE_OK);
+    const struct pe_dir *d = &img.dir[PE_DIR_BASERELOC];
+    uint8_t t[64];
+    memcpy(t, view + d->rva, d->size);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_OK);
+    CHECK(pe_reloc_next(&it, &rva) == PE_OK && rva == 0x2000);       /* ABSOLUTE entries skipped */
+    CHECK(pe_reloc_next(&it, &rva) == PE_OK && rva == 0x2008);
+    CHECK(pe_reloc_next(&it, &rva) == PE_END && pe_reloc_next(&it, &rva) == PE_END);
+    CHECK(pe_reloc_begin(t, d->size - 4, &img, &it) == PE_ERELOC);   /* not the directory's size */
+    /* A block size that isn't a multiple of 4, or runs past the table. */
+    {   /* a 10-byte block followed by a good one: only the size rule refuses it */
+        struct pe_image im2 = img;
+        uint8_t u[18];
+        put32(u, 0x2000); put32(u + 4, 10); put16(u + 8, 0xa000);
+        put32(u + 10, 0x2000); put32(u + 14, 8);
+        im2.dir[PE_DIR_BASERELOC].size = 18;
+        CHECK(pe_reloc_begin(u, 18, &im2, &it) == PE_ERELOC);
+        put32(u + 4, 12);                                           /* 12: fine, then 6 bytes left: short */
+        CHECK(pe_reloc_begin(u, 18, &im2, &it) == PE_ERELOC);
+    }
+    put32(t + 4, 10);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    put32(t + 4, 6);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    put32(t + 4, d->size + 4);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    put32(t + 4, 16);
+    put16(t + 8, 0x3000);                                           /* an unknown type */
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    put16(t + 8, 0xaffc);                                           /* 0x4ffc: runs off the 0x5000-byte image */
+    put32(t, 0x4000);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == (0x4ffc + 8 > IMG_SIZE ? PE_ERELOC : PE_OK));
+    put32(t, 0x3000);                                               /* into the table itself */
+    put16(t + 8, 0xa000);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    /* The table must be exactly the directory's size: one more (valid,
+     * empty) block past it is refused too. */
+    memcpy(t, view + d->rva, d->size);
+    put32(t + d->size, 0x2000);
+    put32(t + d->size + 4, 8);
+    CHECK(pe_reloc_begin(t, d->size + 8, &img, &it) == PE_ERELOC);
+    /* pe_parse_head: a head that ends inside the section table is short;
+     * one that holds the table but not all of SizeOfHeaders is refused. */
+    len = build();
+    struct pe_image hi;
+    CHECK(pe_parse_head(file, 0x100, len, &hi) == PE_ESHORT);         /* ends inside the optional header */
+    CHECK(pe_parse_head(file, SECT + 8, len, &hi) == PE_ESHORT);       /* ends inside the section table */
+    CHECK(pe_parse_head(file, SECT + 40 * 3, len, &hi) == PE_EHEADER);
+    CHECK(pe_parse_head(file, 0x400, len, &hi) == PE_OK);
+    /* pe_movable: stripped never; relocations, or DYNAMIC_BASE with none. */
+    struct pe_image m;
+    memset(&m, 0, sizeof m);
+    CHECK(!pe_movable(&m));
+    m.dll_characteristics = PE_DLLCHAR_DYNAMIC_BASE;
+    CHECK(pe_movable(&m));
+    m.characteristics = PE_FILE_RELOCS_STRIPPED;
+    CHECK(!pe_movable(&m));
+    m.characteristics = 0;
+    m.dll_characteristics = 0;
+    m.dir[PE_DIR_BASERELOC].size = 12;
+    CHECK(pe_movable(&m));
+    m.characteristics = PE_FILE_RELOCS_STRIPPED;
+    CHECK(!pe_movable(&m));
+}
+
 int main(void) {
+    test_reloc_iter();
     test_probe();
     test_parse_good();
     test_parse_headers();

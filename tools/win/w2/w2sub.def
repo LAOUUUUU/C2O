@@ -1,0 +1,3 @@
+LIBRARY w2sub.dll
+EXPORTS
+    s_value

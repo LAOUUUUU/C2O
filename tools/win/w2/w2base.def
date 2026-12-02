@@ -1,0 +1,4 @@
+LIBRARY w2base.dll
+EXPORTS
+    base_ok
+    base_where

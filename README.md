@@ -174,13 +174,16 @@ and the user address space in [docs/modules/user-vm.md](docs/modules/user-vm.md)
 threads, signals and pipes in [docs/modules/threads.md](docs/modules/threads.md).
 Windows, Mac and Linux support come as Hub packs (see the
 [roadmap](docs/roadmap.md)). Both foreign tracks run their first programs.
-**Windows (W1):** in a dev-key build, `hub install /share/packs/windows-support.c2pack`
+**Windows (W1, W2):** in a dev-key build, `hub install /share/packs/windows-support.c2pack`
 installs the signed Windows Support pack (the `nt` kernel module and our
 own ntdll), and our ARM64 console test programs then run from the shell,
-e.g. `/share/win/w1/w1-hello.exe` ([docs/modules/nt.md](docs/modules/nt.md)).
-They are built with clang and lld-link and no Microsoft files
-([docs/modules/pe.md](docs/modules/pe.md)); programs that need kernel32
-or a C runtime come with W2-W3.
+e.g. `/share/win/w1/w1-hello.exe`. Since W2 they load DLLs: at start
+(`/share/win/w2/w2-load.exe` pulls in five, each `DllMain` in dependency
+order) and at run time (`LdrLoadDll`, forwarders, API sets, delay-loads,
+DLL TLS), plus `NtAllocateVirtualMemory`-style memory
+([docs/modules/nt.md](docs/modules/nt.md)). They are built with clang and
+lld-link and no Microsoft files ([docs/modules/pe.md](docs/modules/pe.md));
+programs that need kernel32 or a C runtime come with W3.
 **Mac (M1):** `hub install /share/packs/mac.c2pack` installs the Mac pack, and
 `/packs/mac/test/hello` is a static Mach-O program running through the Darwin
 personality ([docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)); ordinary Mac
@@ -195,7 +198,7 @@ glass material that the window server will use
 - [brand/](brand/README.md): the C2O mark (full and small), colours, construction and coordinates, icons.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
 - [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
-- [packs/](packs/README.md): Hub support pack sources (Mac: the `mac` pack, M1; Windows: the PE parser, the `nt` module and our ntdll, W0-W1).
+- [packs/](packs/README.md): Hub support pack sources (Mac: the `mac` pack, M1; Windows: the PE parser, the `nt` module and our ntdll with its DLL loader, W0-W2).
 - [rootfs/](rootfs/README.md): extra files for the initial file system.
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
