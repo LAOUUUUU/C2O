@@ -12,6 +12,8 @@
 - [modules/smp.md](modules/smp.md): threads, scheduler, spinlocks, SMP, exception stacks (K4)
 - [modules/processes.md](modules/processes.md): user processes, system calls, personalities, ELF/binfmt (K5)
 - [modules/files.md](modules/files.md): heap, wait queues, VFS, ramfs, devfs, initfs, console terminal, shell (K6)
+- [modules/ci.md](modules/ci.md): GitHub CI, leak checks, the local hooks (CI task)
+- [decisions/013](decisions/013-ci-and-leak-checks.md): leak checks over full history, hardened workflows, no deploy job
 - [modules/pe.md](modules/pe.md): the PE32+ parser and the ARM64 Windows test kit (W0)
 - [modules/nt.md](modules/nt.md): the NT personality and ntdll v0: ARM64 console `.exe` files run (W1)
 - [modules/panic.md](modules/panic.md): the panic QR code: report in a URL, the URL format, boot options, safety in the panic path

@@ -1,0 +1,70 @@
+# getc2o.com Worker: tests, types, dependency audit and a config check.
+# There is deliberately NO deploy job: deploys stay manual with a short-lived
+# token that never touches GitHub. No secrets, read-only token.
+name: website
+
+on:
+  push:
+    branches: [main, dev]
+    paths:
+      - "website-c2o/**"
+      - "docs/**" # the site build renders the docs
+      - "tools/ci/check-wrangler.py"
+      - ".github/workflows/website.yml"
+  pull_request:
+    paths:
+      - "website-c2o/**"
+      - "docs/**"
+      - "tools/ci/check-wrangler.py"
+      - ".github/workflows/website.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: website (config, types, tests, audit)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      WRANGLER_SEND_METRICS: "false"
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: website-c2o/package-lock.json
+
+      - name: wrangler.jsonc holds no secret-looking value
+        run: python3 -I tools/ci/check-wrangler.py website-c2o/wrangler.jsonc
+
+      - name: Install (exact lockfile, no install scripts)
+        working-directory: website-c2o
+        run: npm ci --ignore-scripts
+
+      - name: Types
+        working-directory: website-c2o
+        run: npm run typecheck
+
+      - name: Tests
+        working-directory: website-c2o
+        run: npm test
+
+      - name: Dependency audit (high and critical fail the build)
+        working-directory: website-c2o
+        run: npm audit --audit-level=high

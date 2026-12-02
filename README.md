@@ -120,6 +120,20 @@ turns it off, `c2o.panic_qr=plain` draws it without colour codes,
 with `tools/run-mac.sh --append c2o.test=panic`; `tools/panic-decode.py URL`
 reads a link on the command line.
 
+## CI and security checks
+The public repository is checked on GitHub (workflows in `.github/`) and locally (`tools/ci/`); see [docs/modules/ci.md](docs/modules/ci.md).
+
+- **Leaks:** gitleaks and a C2O pattern check (home paths, Tailscale addresses and names, e-mail addresses, key and environment files, commit identities) scan the **full history**. Run the second one yourself:
+  ```sh
+  tools/ci/check-private.sh                 # history of every local ref + the working tree
+  tools/ci/check-private.sh --history --rev origin/main --rev origin/dev   # only what is published
+  tools/ci/test-check-private.sh            # the checker's own tests
+  ```
+- **Local hooks** (recommended): `tools/ci/install-hooks.sh` installs `pre-commit`, `pre-merge-commit`, `commit-msg` and `pre-push` hooks that run the same check on what you are about to commit, merge or push. Extra private checks of your own (the real box address, account names) go outside the repo: patterns in `~/.config/c2o/private-patterns.txt`, scripts in `~/.config/c2o/hooks.d/`.
+- **Build and tests** run on ARM64 Linux runners with the same `make` targets as above; the website job runs `npm test`, the type check and `npm audit`. There is no deploy job: deploys stay manual.
+- **CodeQL** and **OpenSSF Scorecard** run weekly and on pushes; **Dependabot** proposes dependency updates. Every workflow has a read-only token, no secrets and SHA-pinned actions.
+- Report a security problem privately: see [SECURITY.md](SECURITY.md).
+
 ## Layout
 | Folder | What's in it |
 |---|---|
@@ -133,6 +147,7 @@ reads a link on the command line.
 | `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
 | `packs/` | sources of the Hub support packs (not in the base image): the Windows pack (PE parser, `nt` module, ntdll) |
 | `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit, the Windows Support pack and their tests; `display.mk`: display and input tests; `gfx.mk`: the drawing library's tests; `panic.mk`: panic QR tests) |
+| `.github/` | CI workflows (leaks, build, website, CodeQL, Scorecard), the toolchain setup action, Dependabot |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -175,6 +190,8 @@ draws into memory (nothing is on a screen yet;
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
 - [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit), `mac/` (Mac track tools).
 - [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, panic QR tests, the Mac track, display and input tests).
+- [SECURITY.md](SECURITY.md): how to report a vulnerability privately.
+- [.github/](.github/README.md): CI workflows, the toolchain action, Dependabot.
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules
