@@ -80,6 +80,10 @@ static size_t find_cmd(const uint8_t *m, uint32_t cmd, int nth) {
 #define LC_UUID       0x1bu
 #define LC_SOURCE_VERSION 0x2au
 #define LC_CODE_SIGNATURE 0x1du
+#define LC_LOAD_DYLINKER 0xeu
+#define LC_ID_DYLINKER 0xfu
+#define LC_LOAD_DYLIB 0xcu
+#define LC_MAIN 0x80000028u
 
 static size_t find_seg(const uint8_t *m, const char *name) {
     for (int i = 0; i < 16; i++) {
@@ -164,9 +168,20 @@ static int image_ok(const struct exec_image *img, size_t len, const char **why) 
     int has_entry = 0;
     if (img->nseg < 1 || img->nseg > MACHO_SEG_MAX) { *why = "nseg"; return 0; }
     if (strcmp(img->personality, "darwin") != 0) { *why = "personality"; return 0; }
-    if (img->flags || img->align || img->slide || img->stack_size || img->stack_commit) { *why = "extras"; return 0; }
-    /* The kernel's own check (binfmt.c), which exec runs on every image. */
+    if (img->flags == 0) {
+        /* static (M1): fixed, the personality's stack */
+        if (img->align || img->slide || img->stack_size || img->stack_commit) { *why = "extras"; return 0; }
+    } else {
+        /* dynamic program (slid to MACHO_MAIN_SLIDE, a stack) or dyld (slide 0, no stack) */
+        if (img->flags != IMG_RELOC || img->align != MACHO_PAGE || img->stack_commit) { *why = "reloc"; return 0; }
+        if (img->slide != 0 && img->slide != MACHO_MAIN_SLIDE) { *why = "slide"; return 0; }
+        if ((img->slide == 0) != (img->stack_size == 0)) { *why = "stack for dyld"; return 0; }
+        if (img->stack_size % MACHO_PAGE || img->stack_size > EXEC_STACK_MAX) { *why = "stack size"; return 0; }
+    }
+    /* The kernel's own check (binfmt.c), which exec runs on every image,
+     * where it lands and unslid. */
     if (exec_image_check(img, len, 0, 1) != EXEC_IMG_OK) { *why = "exec_image_check"; return 0; }
+    if (exec_image_check(img, len, img->slide, 1) != EXEC_IMG_OK) { *why = "exec_image_check slid"; return 0; }
     for (int i = 0; i < img->nseg; i++) {
         const struct exec_seg *s = &img->seg[i];
         if (s->flags == SEG_RESERVE) {
@@ -243,8 +258,18 @@ static void test_fixtures(void) {
     CHECK(err(slurp("intel.macho")) == -MACHO_E_INTEL);
     CHECK(err(slurp("hello-arm64e.macho")) == -MACHO_E_ARM64E);
     CHECK(err(slurp("intel-arm64e-fat.macho")) == -MACHO_E_ARM64E);
-    CHECK(err(slurp("lcmain.macho")) == -MACHO_E_NEEDS_DYLD);
     free(b.p); free(f.p); free(f64.p); free(s.p); free(e.p);
+
+    /* M2: an ordinary program built by Xcode (LC_MAIN, /usr/lib/dyld, PIE). */
+    struct blob m = slurp("lcmain.macho");
+    CHECK(load(m, &img) == 0);
+    CHECK(img.flags == IMG_RELOC && img.align == MACHO_PAGE && img.slide == MACHO_MAIN_SLIDE);
+    CHECK(img.stack_size == MACHO_STACK_DEFAULT && img.stack_commit == 0);
+    CHECK(img.seg[0].flags == SEG_RESERVE && img.seg[1].vaddr == 0x100000000ull);
+    size_t mc = find_cmd(m.p, LC_MAIN, 0);
+    CHECK(mc && img.entry == 0x100000000ull + rd64(m.p + mc + 8));
+    CHECK(image_ok(&img, m.n, &why));
+    free(m.p);
 }
 
 static void test_probe(void) {
@@ -319,11 +344,16 @@ static void test_commands(void) {
     c = dup_blob(h); wr32(c.p + uuid, 0x7f); CHECK(err(c) == 0);
     c = dup_blob(h); wr32(c.p + uuid, 0x8000007fu); CHECK(err(c) == -MACHO_E_REQ_DYLD);
     /* Commands that mean dyld. */
-    static const uint32_t dyldish[] = { 0xe, 0xc, 0x20, 0x22, 0x27, 0x80000022u, 0x80000034u, 0x80000033u,
+    static const uint32_t dyldish[] = { 0xc, 0x20, 0x22, 0x27, 0x80000022u, 0x80000034u, 0x80000033u,
                                         0x80000018u, 0x8000001fu, 0x80000023u, 0x8000001cu };
     for (size_t i = 0; i < sizeof dyldish / sizeof dyldish[0]; i++) {
         c = dup_blob(h); wr32(c.p + uuid, dyldish[i]); CHECK(err(c) == -MACHO_E_NEEDS_DYLD);
     }
+    /* LC_LOAD_DYLINKER in a static program: the name must still be ours,
+     * then it's a dynamic program without LC_MAIN. */
+    c = dup_blob(h); wr32(c.p + uuid, LC_LOAD_DYLINKER); wr32(c.p + uuid + 8, 24); CHECK(err(c) == -MACHO_E_DYLD_NAME);
+    c = dup_blob(h); wr32(c.p + uuid, LC_LOAD_DYLINKER); wr32(c.p + uuid + 8, 12); memcpy(c.p + uuid + 12, "/usr/lib/dyl", 12);
+    CHECK(err(c) == -MACHO_E_DYLD_NAME);          /* no NUL inside the command */
     /* Obsolete commands (and a 32-bit LC_SEGMENT, which maps memory) are
      * refused, not skipped; so are the ones that say "I am a library/dyld". */
     static const uint32_t obsolete[] = { 0x1, 0x3, 0x6, 0x7, 0x8, 0x9, 0xa, 0x10 };
@@ -383,6 +413,73 @@ static void test_commands(void) {
     free(h.p);
 }
 
+
+/* M2: dynamic programs and our dyld, made by editing lcmain.macho (an
+ * Xcode-built LC_MAIN program). */
+static struct blob dyld_shaped(struct blob m) {
+    struct blob d = dup_blob(m);
+    wr32(d.p + 12, MH_DYLINKER);
+    wr32(d.p + find_cmd(d.p, LC_LOAD_DYLINKER, 0), LC_ID_DYLINKER);
+    for (size_t at; (at = find_cmd(d.p, LC_LOAD_DYLIB, 0));) wr32(d.p + at, 0x7f);   /* unknown: skipped */
+    return d;
+}
+
+static void test_dynamic(void) {
+    struct blob m = slurp("lcmain.macho"), c;
+    struct exec_image img;
+    const char *why = "";
+    size_t dl = find_cmd(m.p, LC_LOAD_DYLINKER, 0), mc = find_cmd(m.p, LC_MAIN, 0), lib = find_cmd(m.p, LC_LOAD_DYLIB, 0);
+    size_t uuid = find_cmd(m.p, LC_UUID, 0), text = find_seg(m.p, "__TEXT");
+    CHECK(dl && mc && lib && uuid && text);
+    uint32_t noff = rd32(m.p + dl + 8);
+    CHECK(noff == 12 && memcmp(m.p + dl + noff, "/usr/lib/dyld", 14) == 0);
+
+    c = dup_blob(m); wr32(c.p + 24, rd32(c.p + 24) & ~MH_PIE); CHECK(err(c) == -MACHO_E_NOT_PIE);
+    c = dup_blob(m); c.p[dl + noff + 12] = 'e'; CHECK(err(c) == -MACHO_E_DYLD_NAME);      /* /usr/lib/dyle */
+    c = dup_blob(m); c.p[dl + noff + 13] = 'x'; CHECK(err(c) == -MACHO_E_DYLD_NAME);      /* /usr/lib/dyldx */
+    c = dup_blob(m); wr32(c.p + dl + 8, rd32(c.p + dl + 4)); CHECK(err(c) == -MACHO_E_DYLD_NAME);   /* offset at the end */
+    c = dup_blob(m); wr32(c.p + dl + 8, 0xfffffff0u); CHECK(err(c) == -MACHO_E_DYLD_NAME);
+    c = dup_blob(m); wr32(c.p + dl + 8, 4); CHECK(err(c) == -MACHO_E_DYLD_NAME);              /* inside the header */
+    c = dup_blob(m); wr32(c.p + uuid, LC_LOAD_DYLINKER); CHECK(err(c) == -MACHO_E_CMD_DUP);
+    c = dup_blob(m); wr32(c.p + mc, 0x7f); CHECK(err(c) == -MACHO_E_NO_ENTRY);              /* no LC_MAIN */
+    c = dup_blob(m); wr32(c.p + dl, 0x7f); CHECK(err(c) == -MACHO_E_NEEDS_DYLD);            /* no dyld named */
+    c = dup_blob(m); wr32(c.p + uuid, LC_MAIN); CHECK(err(c) == -MACHO_E_CMD_DUP);
+    c = dup_blob(m); wr32(c.p + uuid, LC_ID_DYLINKER); CHECK(err(c) == -MACHO_E_FILETYPE);  /* a program claiming to be dyld */
+    c = dup_blob(m); wr32(c.p + uuid, 0xd); CHECK(err(c) == -MACHO_E_FILETYPE);             /* LC_ID_DYLIB */
+    c = dup_blob(m); wr32(c.p + 12, 6); CHECK(err(c) == -MACHO_E_FILETYPE);                 /* MH_DYLIB */
+    /* LC_MAIN's entry: an offset inside __TEXT, in its code. */
+    uint64_t tsize = rd64(m.p + text + S_VMSIZE);
+    c = dup_blob(m); wr64(c.p + mc + 8, tsize); CHECK(err(c) == -MACHO_E_ENTRY);
+    c = dup_blob(m); wr64(c.p + mc + 8, ~0ull); CHECK(err(c) == -MACHO_E_ENTRY);
+    c = dup_blob(m); wr64(c.p + mc + 8, rd64(c.p + mc + 8) + 2); CHECK(err(c) == -MACHO_E_ENTRY);
+    c = dup_blob(m); wr64(c.p + mc + 8, tsize - 4); CHECK(err(c) == 0);
+    c = dup_blob(m); wr32(c.p + mc + 4, 16); CHECK(err(c) < 0);
+    /* The stack LC_MAIN asks for, rounded to 16 KiB; at most EXEC_STACK_MAX. */
+    c = dup_blob(m); wr64(c.p + mc + 16, 1); CHECK(load(c, &img) == 0 && img.stack_size == MACHO_PAGE);
+    c = dup_blob(m); wr64(c.p + mc + 16, 0x10001); CHECK(load(c, &img) == 0 && img.stack_size == 0x14000);
+    c = dup_blob(m); wr64(c.p + mc + 16, EXEC_STACK_MAX); CHECK(load(c, &img) == 0 && img.stack_size == EXEC_STACK_MAX);
+    CHECK(image_ok(&img, c.n, &why));
+    c = dup_blob(m); wr64(c.p + mc + 16, EXEC_STACK_MAX + 1); CHECK(err(c) == -MACHO_E_STACK);
+    c = dup_blob(m); wr64(c.p + mc + 16, ~0ull); CHECK(err(c) == -MACHO_E_STACK);
+
+    /* Our dyld: MH_DYLINKER, LC_ID_DYLINKER, PIE, no libraries. */
+    struct blob d = dyld_shaped(m);
+    CHECK(load(d, &img) == 0);
+    CHECK(img.flags == IMG_RELOC && img.align == MACHO_PAGE && img.slide == 0 && img.stack_size == 0);
+    CHECK(img.entry == 0x100000000ull + rd64(d.p + mc + 8));
+    CHECK(image_ok(&img, d.n, &why));
+    c = dup_blob(d); wr32(c.p + 24, rd32(c.p + 24) & ~MH_PIE); CHECK(err(c) == -MACHO_E_NOT_PIE);
+    c = dup_blob(d); wr32(c.p + lib, LC_LOAD_DYLIB); CHECK(err(c) == -MACHO_E_DYLD_FILE);     /* loads a library */
+    c = dup_blob(d); wr32(c.p + lib, 0x80000018u); CHECK(err(c) == -MACHO_E_DYLD_FILE);       /* a weak one */
+    c = dup_blob(d); wr32(c.p + dl, 0x7f); CHECK(err(c) == -MACHO_E_DYLD_FILE);               /* doesn't say it's dyld */
+    c = dup_blob(m); wr32(c.p + 12, MH_DYLINKER); wr32(c.p + uuid, LC_ID_DYLINKER); wr32(c.p + lib, 0x7f);
+    CHECK(err(c) == -MACHO_E_DYLD_FILE);          /* says it is dyld but asks for one too */
+    c = dup_blob(d); wr32(c.p + uuid, LC_ID_DYLINKER); CHECK(err(c) == -MACHO_E_CMD_DUP);
+    c = dup_blob(d); wr32(c.p + mc, 0x7f); CHECK(err(c) == -MACHO_E_NO_ENTRY);
+    free(d.p);
+    free(m.p);
+}
+
 static void test_segments(void) {
     struct blob h = slurp("hello.macho");
     struct blob c;
@@ -398,7 +495,18 @@ static void test_segments(void) {
     c = dup_blob(h); wr64(c.p + pz + S_VMSIZE, 0); CHECK(err(c) == 0);              /* no page zero at all */
     c = dup_blob(h); wr64(c.p + data + S_VMADDR, dva + 0x1000); CHECK(err(c) == -MACHO_E_SEG_ALIGN);
     c = dup_blob(h); wr64(c.p + data + S_FILEOFF, rd64(c.p + data + S_FILEOFF) - 0x1000); CHECK(err(c) == -MACHO_E_SEG_ALIGN);
-    c = dup_blob(h); wr64(c.p + data + S_VMSIZE, 0x4001); CHECK(err(c) == -MACHO_E_SEG_ALIGN);
+    /* A size ending inside a page owns the whole page: here it then
+     * overlaps __LINKEDIT; at the end (__LINKEDIT's, as ld64.lld writes it)
+     * it is rounded up. */
+    c = dup_blob(h); wr64(c.p + data + S_VMSIZE, 0x4001); CHECK(err(c) == -MACHO_E_SEG_OVERLAP);
+    {
+        size_t le = find_seg(h.p, "__LINKEDIT");
+        struct exec_image li;
+        c = dup_blob(h); wr64(c.p + le + S_VMSIZE, rd64(c.p + le + S_FILESIZE));
+        CHECK(load(c, &li) == 0 && li.seg[li.nseg - 1].memsz % MACHO_PAGE == 0 && li.seg[li.nseg - 1].memsz >= rd64(c.p + le + S_FILESIZE));
+        c = dup_blob(h); wr64(c.p + le + S_VMSIZE, USER_IMAGE_TOP - rd64(c.p + le + S_VMADDR) - 1);
+        CHECK(err(c) == -MACHO_E_SEG_BIG || err(c) == -MACHO_E_SEG_RANGE);
+    }
     c = dup_blob(h); wr64(c.p + data + S_VMADDR, 0x100000000ull); CHECK(err(c) == -MACHO_E_SEG_OVERLAP);
     c = dup_blob(h); wr64(c.p + data + S_VMADDR, 0x80000000ull); CHECK(err(c) == -MACHO_E_SEG_OVERLAP);  /* in page zero */
     c = dup_blob(h); wr64(c.p + pz + S_VMSIZE, 0x100004000ull); CHECK(err(c) == -MACHO_E_SEG_OVERLAP);
@@ -570,9 +678,10 @@ static uint64_t next(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17
 static void fuzz(long iters) {
     static const char *const names[] = { "hello.macho", "errors.macho", "hello-fat.macho", "hello-fat64.macho",
                                          "hello-signed.macho", "lcmain.macho", "intel-arm64e-fat.macho" };
-    enum { N = sizeof names / sizeof names[0] };
+    enum { NF = sizeof names / sizeof names[0], N = NF + 1 };
     struct blob seed[N];
-    for (int i = 0; i < N; i++) seed[i] = slurp(names[i]);
+    for (int i = 0; i < NF; i++) seed[i] = slurp(names[i]);
+    seed[NF] = dyld_shaped(seed[5]);              /* M2: our dyld's shape */
     static const uint32_t vals[] = { 0, 1, 2, 4, 5, 6, 7, 8, 14, 16, 24, 68, 72, 80, 152, 288, 0x4000, 0x8000,
                                      0x7fffffff, 0x80000000u, 0xffffffffu, 0xfffffff8u, 0x19, 0x5, 0x80000028u,
                                      0x0100000cu, 0x01000007u, 0xcafebabeu, 0xfeedfacfu, 0x1d, 0x32, 0x2c };
@@ -667,6 +776,7 @@ int main(int argc, char **argv) {
     test_probe();
     test_header();
     test_commands();
+    test_dynamic();
     test_segments();
     test_signature();
     test_fat();

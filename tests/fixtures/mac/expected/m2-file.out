@@ -1,0 +1,6 @@
+file: 100 lines, last [line 100 of the test file]
+file: at 7 after seeking, next char [o]
+file: 2501 bytes, a regular file: yes
+file: pread found [appended], offset still 0
+file: read 4 bytes [line]
+file: opening a missing file gives NULL

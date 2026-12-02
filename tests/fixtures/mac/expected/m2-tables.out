@@ -1,0 +1,11 @@
+tables: names[0] = zero
+tables: names[1] = one
+tables: names[2] = two
+tables: names[3] = three
+tables: ops give 42 and 49
+tables: node a
+tables: node b
+tables: node c
+tables: the addend bind is 8 bytes past __stderrp
+tables: [guarded buffer] 14, isalpha 1, isdigit 0, toupper Q
+tables: big frame 6

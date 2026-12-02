@@ -4,8 +4,9 @@
  * is read byte by byte (files are untrusted and unaligned), every sum is
  * checked for overflow, and nothing outside [file, file + len) is read.
  *
- * What it accepts in M1: a static arm64 MH_EXECUTE (LC_UNIXTHREAD, no
- * dyld), thin or as the one arm64 slice of a fat file. The rules and the
+ * What it accepts: a static arm64 MH_EXECUTE (M1: LC_UNIXTHREAD, no
+ * dyld), a dynamic one (M2: LC_MAIN + LC_LOAD_DYLINKER, PIE) and our dyld
+ * (M2: MH_DYLINKER), thin or as the one arm64 slice of a fat file. The rules and the
  * reasons for them are in research/mac-track/RESEARCH.md (recommendation
  * 2). Layouts and numbers are facts of the public Mach-O format, written
  * down in our own words (docs/CLEANROOM.md). Our own code. */
@@ -182,10 +183,22 @@ struct seg {
 struct parse {
     struct seg seg[MACHO_SEG_MAX];
     int nseg;
-    int thread, main, dylinker, needs_dyld, platform, signature, encryption;
-    uint64_t pc;
+    int thread, main, dylinker, id_dylinker, libs, dyld_info, platform, signature, encryption;
+    uint64_t pc;                 /* LC_UNIXTHREAD */
+    uint64_t entryoff, stacksize;   /* LC_MAIN */
     uint32_t sig_off, sig_size;
 };
+
+/* The name in a dylinker command (an lc_str: offset from the command's
+ * start, NUL-terminated inside the command) is exactly s. */
+static int lc_str_is(const uint8_t *c, uint32_t cmdsize, const char *s) {
+    uint32_t off = le32(c + 8);
+    if (off < 12 || off >= cmdsize) return 0;
+    uint32_t i = 0;
+    for (; s[i]; i++)
+        if (off + i >= cmdsize || c[off + i] != (uint8_t)s[i]) return 0;
+    return off + i < cmdsize && c[off + i] == 0;
+}
 
 /* One load command at c (cmdsize bytes, already inside the commands). */
 static int command(struct parse *ps, const uint8_t *c, uint32_t cmd, uint32_t cmdsize) {
@@ -218,16 +231,25 @@ static int command(struct parse *ps, const uint8_t *c, uint32_t cmd, uint32_t cm
     case LC_MAIN:
         if (ps->main++) return -MACHO_E_CMD_DUP;
         if (cmdsize < 24) return -MACHO_E_CMDSIZE;
-        ps->needs_dyld = 1;
+        ps->entryoff = le64(c + 8);
+        ps->stacksize = le64(c + 16);
         return 0;
     case LC_LOAD_DYLINKER:
         if (ps->dylinker++) return -MACHO_E_CMD_DUP;
-        ps->needs_dyld = 1;
+        if (cmdsize < 16) return -MACHO_E_CMDSIZE;
+        /* Only Apple's own path: ours is mapped in its place (never the
+         * file at that path, which C2O doesn't have). */
+        return lc_str_is(c, cmdsize, MACHO_DYLD_NAME) ? 0 : -MACHO_E_DYLD_NAME;
+    case LC_ID_DYLINKER:
+        if (ps->id_dylinker++) return -MACHO_E_CMD_DUP;
+        return cmdsize < 16 ? -MACHO_E_CMDSIZE : 0;
+    case LC_LOAD_DYLIB: case LC_LAZY_LOAD_DYLIB: case LC_LOAD_WEAK_DYLIB: case LC_REEXPORT_DYLIB:
+    case LC_LOAD_UPWARD_DYLIB:
+        ps->libs = 1;
         return 0;
-    case LC_LOAD_DYLIB: case LC_LAZY_LOAD_DYLIB: case LC_DYLD_INFO: case LC_DYLD_ENVIRONMENT:
-    case LC_LOAD_WEAK_DYLIB: case LC_RPATH: case LC_REEXPORT_DYLIB: case LC_DYLD_INFO_ONLY:
-    case LC_LOAD_UPWARD_DYLIB: case LC_DYLD_EXPORTS_TRIE: case LC_DYLD_CHAINED_FIXUPS:
-        ps->needs_dyld = 1;
+    case LC_DYLD_INFO: case LC_DYLD_ENVIRONMENT: case LC_RPATH: case LC_DYLD_INFO_ONLY:
+    case LC_DYLD_EXPORTS_TRIE: case LC_DYLD_CHAINED_FIXUPS:
+        ps->dyld_info = 1;
         return 0;
     case LC_CODE_SIGNATURE:
         if (ps->signature++) return -MACHO_E_CMD_DUP;
@@ -253,8 +275,8 @@ static int command(struct parse *ps, const uint8_t *c, uint32_t cmd, uint32_t cm
         /* Obsolete, or a 32-bit segment in a 64-bit file: refused, not
          * skipped (tools disagree about such files; LC_SEGMENT maps memory). */
         return -MACHO_E_OBSOLETE;
-    case LC_ID_DYLIB: case LC_ID_DYLINKER:
-        return -MACHO_E_FILETYPE;               /* a library or dyld itself */
+    case LC_ID_DYLIB:
+        return -MACHO_E_FILETYPE;               /* a library */
     default:
         /* Unknown: skipped, unless dyld would have to understand it. */
         return cmd & LC_REQ_DYLD ? -MACHO_E_REQ_DYLD : 0;
@@ -273,7 +295,8 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
     if (cpu != CPU_TYPE_ARM64) return -MACHO_E_NO_ARM64;
     if (sub == CPU_SUBTYPE_ARM64E) return -MACHO_E_ARM64E;
     if (sub != CPU_SUBTYPE_ARM64_ALL && sub != CPU_SUBTYPE_ARM64_V8) return -MACHO_E_SUBTYPE;
-    if (le32(f + 12) != MH_EXECUTE) return -MACHO_E_FILETYPE;
+    uint32_t filetype = le32(f + 12);
+    if (filetype != MH_EXECUTE && filetype != MH_DYLINKER) return -MACHO_E_FILETYPE;
     uint32_t ncmds = le32(f + 16), sizeofcmds = le32(f + 20), flags = le32(f + 24);
     uint64_t end = 32 + (uint64_t)sizeofcmds, off = 32;
     if (end > len) return -MACHO_E_CMDS;
@@ -290,14 +313,32 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
     }
     if (off != end) return -MACHO_E_CMDSIZE;
     if (ps.main && ps.thread) return -MACHO_E_ENTRY_BOTH;
-    if (ps.needs_dyld) return -MACHO_E_NEEDS_DYLD;
-    if (!ps.thread) return -MACHO_E_NO_ENTRY;
-    if (flags & MH_PIE) return -MACHO_E_PIE;
+    enum { STATIC, DYNAMIC, DYLD } kind;
+    if (filetype == MH_DYLINKER) {
+        /* Ours: says it is a dyld, loads nothing, rebases itself. */
+        if (!ps.id_dylinker || ps.dylinker || ps.libs) return -MACHO_E_DYLD_FILE;
+        if (!ps.main && !ps.thread) return -MACHO_E_NO_ENTRY;
+        if (!(flags & MH_PIE)) return -MACHO_E_NOT_PIE;
+        kind = DYLD;
+    } else if (ps.id_dylinker) {
+        return -MACHO_E_FILETYPE;               /* a program claiming to be dyld */
+    } else if (ps.dylinker) {
+        if (!ps.main) return -MACHO_E_NO_ENTRY;   /* dyld starts LC_MAIN programs only */
+        if (!(flags & MH_PIE)) return -MACHO_E_NOT_PIE;
+        if (ps.stacksize > EXEC_STACK_MAX) return -MACHO_E_STACK;
+        kind = DYNAMIC;
+    } else {
+        /* Static: nothing would apply fixups, load libraries or start main. */
+        if (ps.libs || ps.dyld_info || ps.main) return -MACHO_E_NEEDS_DYLD;
+        if (!ps.thread) return -MACHO_E_NO_ENTRY;
+        if (flags & MH_PIE) return -MACHO_E_PIE;
+        kind = STATIC;
+    }
 
     /* Segments: each on its own, then against each other. */
     uint64_t total = 0;
     for (int i = 0; i < ps.nseg; i++) {
-        const struct seg *s = &ps.seg[i];
+        struct seg *s = &ps.seg[i];
         uint32_t known = VM_PROT_R | VM_PROT_W | VM_PROT_X;
         if (s->flags & SG_PROTECTED_VERSION_1) return -MACHO_E_PROTECTED;
         if ((s->initprot | s->maxprot) & ~known || s->initprot & ~s->maxprot ||
@@ -305,8 +346,12 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
             return -MACHO_E_SEG_PROT;
         if (s->fileoff > len || s->filesize > len - s->fileoff || s->filesize > s->vmsize) return -MACHO_E_SEG_FILE;
         if (!s->vmsize) continue;                 /* empty: nothing to map or reserve */
-        if (s->vmaddr % MACHO_PAGE || s->vmsize % MACHO_PAGE || s->fileoff % MACHO_PAGE) return -MACHO_E_SEG_ALIGN;
+        if (s->vmaddr % MACHO_PAGE || s->fileoff % MACHO_PAGE) return -MACHO_E_SEG_ALIGN;
+        /* The size may end inside a page (ld64.lld leaves __LINKEDIT's
+         * unrounded; macOS maps the whole page): the segment owns it. */
         if (s->vmaddr > USER_IMAGE_TOP || s->vmsize > USER_IMAGE_TOP - s->vmaddr) return -MACHO_E_SEG_RANGE;
+        s->vmsize = (s->vmsize + MACHO_PAGE - 1) & ~(MACHO_PAGE - 1);
+        if (s->vmsize > USER_IMAGE_TOP - s->vmaddr) return -MACHO_E_SEG_RANGE;
         if (!s->initprot) {
             /* No access: a reservation (__PAGEZERO). Never mapped, so it
              * may start below USER_MIN; it may not carry file bytes. */
@@ -332,6 +377,12 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
     }
     if (!text || text->fileoff || text->filesize < end || !(text->initprot & VM_PROT_R)) return -MACHO_E_TEXT;
 
+    /* LC_MAIN's entry is an offset into __TEXT (which starts the file). */
+    if (ps.main) {
+        if (ps.entryoff >= text->vmsize) return -MACHO_E_ENTRY;
+        ps.pc = text->vmaddr + ps.entryoff;
+    }
+
     /* The entry point: an instruction in an executable segment. */
     int entry_ok = 0;
     for (int i = 0; i < ps.nseg; i++) {
@@ -351,12 +402,18 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
 
     /* The image: segments in load-command order. A no-access segment is a
      * reservation (SEG_RESERVE: nothing ever mapped there); the others keep
-     * maxprot as the most mprotect may grant later. Fixed placement, the
-     * personality's default stack. */
+     * maxprot as the most mprotect may grant later. A static program is
+     * fixed with the personality's default stack; a dynamic program and
+     * dyld move in 16 KiB steps (the program to MACHO_MAIN_SLIDE, dyld
+     * where the personality asks), the program with a Mac-sized stack
+     * (pages appear on first touch). */
     img->entry = ps.pc;
-    img->flags = 0;
-    img->align = img->slide = 0;
-    img->stack_size = img->stack_commit = 0;
+    img->flags = kind == STATIC ? 0 : IMG_RELOC;
+    img->align = kind == STATIC ? 0 : MACHO_PAGE;
+    img->slide = kind == DYNAMIC ? MACHO_MAIN_SLIDE : 0;
+    img->stack_size = kind != DYNAMIC ? 0
+                      : ps.stacksize ? (ps.stacksize + MACHO_PAGE - 1) & ~(MACHO_PAGE - 1) : MACHO_STACK_DEFAULT;
+    img->stack_commit = 0;
     img->nseg = 0;
     for (int i = 0; i < ps.nseg; i++) {
         const struct seg *s = &ps.seg[i];
@@ -407,15 +464,15 @@ static const char *const reasons[MACHO_E_COUNT] = {
     [MACHO_E_INTEL] = "Intel program: needs the x86-64 translator (not yet)",
     [MACHO_E_NO_ARM64] = "no arm64 code in it",
     [MACHO_E_SUBTYPE] = "an arm64 CPU subtype this loader doesn't know",
-    [MACHO_E_FILETYPE] = "not a program (a library, bundle, object file or dyld)",
+    [MACHO_E_FILETYPE] = "not a program (a library, bundle or object file)",
     [MACHO_E_CMDS] = "load commands run past the end of the file",
     [MACHO_E_CMDSIZE] = "a load command has the wrong size",
     [MACHO_E_CMD_DUP] = "a load command allowed once appears twice",
     [MACHO_E_REQ_DYLD] = "an unknown load command dyld must understand",
-    [MACHO_E_NEEDS_DYLD] = "needs dyld (LC_MAIN, libraries or fixups): not yet",
+    [MACHO_E_NEEDS_DYLD] = "libraries, fixups or LC_MAIN but no LC_LOAD_DYLINKER",
     [MACHO_E_ENTRY_BOTH] = "both LC_MAIN and LC_UNIXTHREAD",
     [MACHO_E_THREAD] = "LC_THREAD, or an LC_UNIXTHREAD that isn't arm64 thread state",
-    [MACHO_E_NO_ENTRY] = "no entry point (LC_UNIXTHREAD)",
+    [MACHO_E_NO_ENTRY] = "no entry point (LC_MAIN with dyld, or LC_UNIXTHREAD)",
     [MACHO_E_ENTRY] = "the entry point isn't in executable code",
     [MACHO_E_SEGSIZE] = "a segment command's size doesn't match its sections",
     [MACHO_E_SEG_FILE] = "a segment's file bytes are outside the file or bigger than the segment",
@@ -433,6 +490,10 @@ static const char *const reasons[MACHO_E_COUNT] = {
     [MACHO_E_SIGNATURE] = "the code signature isn't inside __LINKEDIT",
     [MACHO_E_PIE] = "a static PIE: nothing would relocate it",
     [MACHO_E_OBSOLETE] = "an obsolete load command (or a 32-bit segment)",
+    [MACHO_E_DYLD_NAME] = "LC_LOAD_DYLINKER names a dyld other than /usr/lib/dyld",
+    [MACHO_E_NOT_PIE] = "a dynamic program that isn't position-independent (MH_PIE)",
+    [MACHO_E_DYLD_FILE] = "a dyld file that loads libraries or doesn't say it is dyld",
+    [MACHO_E_STACK] = "LC_MAIN asks for a stack over 256 MiB",
 };
 
 const char *macho_strerror(int err) {
