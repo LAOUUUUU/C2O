@@ -268,6 +268,8 @@ int main(int argc, char **argv) {
         uint8_t x[8];
         long r = sys_getentropy(x, 8, C2O_GRND_NONBLOCK);
         T(r == C2O_EAGAIN, "unseeded: EAGAIN", r);
+        r = sys_getentropy((void *)8, 8, C2O_GRND_NONBLOCK);       /* a bad buffer is refused first */
+        T(r == C2O_EFAULT, "unseeded: EFAULT before EAGAIN", r);
         print("c2o: user: k10test: unseeded getentropy says EAGAIN\n");
     } else fail(N, "mode", 0);
     return 0;
