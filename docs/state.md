@@ -530,12 +530,14 @@
   green. Boot: 12 new cases in `tests/boot/cases.d/k9.sh` (uthreads with
   exit/exec/fault/kill and a 20-times exit race, futex, signals, pipes,
   the `k9test` module for the v2 hooks, stress on 1/4/8 CPUs, k9-all on
-  1/8 CPUs, EL2, `-cpu max`); the full suite (113 cases before the hooks
-  case) green; HVF on the M3: 11 boots (k9-all at 4 CPUs x3, 8 CPUs/4 GiB,
+  1/8 CPUs, EL2, `-cpu max`); with dev merged in (G1-G4, G10, CI) all
+  153 boot cases green, test-k7 and test-mac green; HVF on the M3: 11 boots (k9-all at 4 CPUs x3, 8 CPUs/4 GiB,
   1 CPU, EL2; k9-stress x5 at 8 CPUs) with PAN and PAuth (FPAC). Sonnet
   (high) review: 1 critical (two last threads exiting at once left a
   process with no threads) and 6 warnings fixed with regression tests;
-  kill permissions left for when users exist. Mutation checks: see below.
+  a re-check's follow-ups fixed too; kill permissions left for when users
+  exist. Mutation checks: 70 mutants, 65 caught, 5 timing-only survivors
+  (listed in the module page).
   See docs/modules/threads.md, decision 018.
 
 ## In progress

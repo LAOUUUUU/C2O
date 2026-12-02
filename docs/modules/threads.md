@@ -202,6 +202,19 @@ record). `proc_set_tpidrro` now sets the calling thread's value.
   `k9-all` on 1 and 8 CPUs, from EL2 and on `-cpu max` (PAuth). Every
   case checks every page comes back.
 
+- Mutation checks (`tests/boot/k9_mutate.py`, on a scratch copy): 70
+  mutants, 65 caught. 5 survive and only change timing: `start-no-attn`
+  (a new thread killed in the few instructions before it has a kernel
+  thread), `interrupt-no-ipi` (a kill or signal for a thread running at EL0
+  on another CPU waits for its next timer tick, at most 10 ms),
+  `return-check-once` (a second pending signal is taken at the handler's
+  own `sigreturn` anyway), `no-rehome-on-block` (the window between a
+  signal choosing a thread and that thread blocking it) and
+  `last-ignores-kill` (a kill landing inside the last thread's
+  `thread_exit` call).
+- HVF on the M3 (PAN level 3, PAuth with FPAC): `k9-all` at 4 CPUs (x3),
+  8 CPUs with 4 GiB, 1 CPU and EL2; `k9-stress` x5 at 8 CPUs.
+
 ## Limits
 - 64 threads per process (running, or ended and not joined); the system
   is bounded by kernel stack slots (1,024).
