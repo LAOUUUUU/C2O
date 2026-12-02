@@ -552,6 +552,17 @@ static void test_tls(void) {
     CHECK(pe_tls_callback(view, IMG_SIZE, &img, 0x7f0000000000ull, &t, 1, &cb) == PE_OK && cb == 0x1020);
     CHECK(pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_ETLS);          /* wrong base: outside */
     CHECK(pe_tls(view, IMG_SIZE - 1, &img, BASE, &t) == PE_EVIEW);
+    /* Characteristics bits 20-23: the alignment (W2); 15 isn't a value. */
+    CHECK(t.align == 0);
+    len = tls_image(BASE);
+    put32(R(0x2024), 5u << 20);
+    CHECK(load_view(len) == PE_OK && pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_OK && t.align == 16);
+    len = tls_image(BASE);
+    put32(R(0x2024), 14u << 20 | 0x1234);
+    CHECK(load_view(len) == PE_OK && pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_OK && t.align == 8192);
+    len = tls_image(BASE);
+    put32(R(0x2024), 15u << 20);
+    CHECK(load_view(len) == PE_OK && pe_tls(view, IMG_SIZE, &img, BASE, &t) == PE_ETLS);
     /* No callbacks. */
     len = tls_image(BASE);
     put64(R(0x2018), 0);
@@ -1349,7 +1360,55 @@ static void test_walk_cost(void) {
     free(v);
 }
 
+/* W2: the one-field relocation walk and pe_movable, directly. */
+static void test_reloc_iter(void) {
+    struct pe_reloc_iter it;
+    uint32_t rva;
+    uint16_t good[] = { 0xa000, 0x0000, 0xa008, 0x0000 };
+    size_t len = reloc_image(good, 4, 0x2000, 0);
+    CHECK(load_view(len) == PE_OK);
+    const struct pe_dir *d = &img.dir[PE_DIR_BASERELOC];
+    uint8_t t[64];
+    memcpy(t, view + d->rva, d->size);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_OK);
+    CHECK(pe_reloc_next(&it, &rva) == PE_OK && rva == 0x2000);       /* ABSOLUTE entries skipped */
+    CHECK(pe_reloc_next(&it, &rva) == PE_OK && rva == 0x2008);
+    CHECK(pe_reloc_next(&it, &rva) == PE_END && pe_reloc_next(&it, &rva) == PE_END);
+    CHECK(pe_reloc_begin(t, d->size - 4, &img, &it) == PE_ERELOC);   /* not the directory's size */
+    /* A block size that isn't a multiple of 4, or runs past the table. */
+    put32(t + 4, 10);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    put32(t + 4, 6);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    put32(t + 4, d->size + 4);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    put32(t + 4, 16);
+    put16(t + 8, 0x3000);                                           /* an unknown type */
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    put16(t + 8, 0xaffc);                                           /* 0x4ffc: runs off the 0x5000-byte image */
+    put32(t, 0x4000);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == (0x4ffc + 8 > IMG_SIZE ? PE_ERELOC : PE_OK));
+    put32(t, 0x3000);                                               /* into the table itself */
+    put16(t + 8, 0xa000);
+    CHECK(pe_reloc_begin(t, d->size, &img, &it) == PE_ERELOC);
+    /* pe_movable: stripped never; relocations, or DYNAMIC_BASE with none. */
+    struct pe_image m;
+    memset(&m, 0, sizeof m);
+    CHECK(!pe_movable(&m));
+    m.dll_characteristics = PE_DLLCHAR_DYNAMIC_BASE;
+    CHECK(pe_movable(&m));
+    m.characteristics = PE_FILE_RELOCS_STRIPPED;
+    CHECK(!pe_movable(&m));
+    m.characteristics = 0;
+    m.dll_characteristics = 0;
+    m.dir[PE_DIR_BASERELOC].size = 12;
+    CHECK(pe_movable(&m));
+    m.characteristics = PE_FILE_RELOCS_STRIPPED;
+    CHECK(!pe_movable(&m));
+}
+
 int main(void) {
+    test_reloc_iter();
     test_probe();
     test_parse_good();
     test_parse_headers();

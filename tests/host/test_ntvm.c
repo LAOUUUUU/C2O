@@ -624,6 +624,13 @@ int main(void) {
     test_map_real("testdll.dll");
     test_map_real("delaydll.dll");
     test_map_real("hybrid-x.dll");
+    {   /* w2fwd.dll has no relocations at all but says DYNAMIC_BASE: it must be movable */
+        size_t n;
+        uint8_t *f = read_file(WIN_DIR "/w2/w2fwd.dll", &n);
+        struct pe_image im;
+        CHECK(f && pe_parse(f, n, &im) == PE_OK && !im.dir[PE_DIR_BASERELOC].size && pe_movable(&im));
+        free(f);
+    }
     test_map_real("w2/w2fwd.dll");                /* no relocations at all, DYNAMIC_BASE: moves as it is */
     test_map_real("w2/w2tls.dll");
     test_map_real("w2/w2base.dll");
