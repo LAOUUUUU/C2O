@@ -44,6 +44,13 @@ A panic or fatal
 exception ends with a QR code on the serial console holding the whole
 report (message, registers, build, log lines) as a getc2o.com link; the
 data is in the URL fragment ([docs/modules/panic.md](docs/modules/panic.md)).
+The desktop's first steps (G1-G3, on their own branch) put pixels and keys in: with
+`-device ramfb` or `-device virtio-gpu-device` the kernel draws the C2O mark
+on the screen at boot, and virtio keyboards, mice and tablets deliver
+events to one kernel queue ([docs/modules/display.md](docs/modules/display.md)).
+With G4 the shell runs on the screen: a text console in our own font shows
+everything the serial console prints, a virtio keyboard types into it, and
+a panic draws its QR code on the screen.
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
@@ -99,6 +106,14 @@ export PATH=$PATH:/opt/homebrew/opt/llvm/bin
 nice -n 10 make -j3 test-host   # host unit tests
 nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
 nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, about 1.5 minutes)
+nice -n 10 make test-display-boot   # display and input cases alone (also part of test-boot)
+```
+
+To see the boot frame, add a display (QEMU opens a window):
+
+```sh
+qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a76 -m 512M -serial stdio \
+  -device virtio-gpu-device -device virtio-keyboard-device -device virtio-tablet-device -kernel build/c2o.img
 ```
 
 Boot options for the panic QR code (kernel command line): `c2o.panic_qr=0`
@@ -119,7 +134,7 @@ reads a link on the command line.
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
 | `packs/` | sources of the Hub support packs (not in the base image): the Windows pack (PE parser, `nt` module, ntdll) |
-| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit, the Windows Support pack and their tests; `gfx.mk`: the drawing library's tests; `panic.mk`: panic QR tests) |
+| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit, the Windows Support pack and their tests; `display.mk`: display and input tests; `gfx.mk`: the drawing library's tests; `panic.mk`: panic QR tests) |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -153,7 +168,7 @@ draws into memory (nothing is on a screen yet;
 [docs/modules/gfx.md](docs/modules/gfx.md)).
 
 ## Repository map
-- [brand/](brand/README.md): logo directions.
+- [brand/](brand/README.md): the C2O mark (full and small), colours, construction and coordinates, icons.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
 - [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
 - [packs/](packs/README.md): Hub support pack sources (Mac: the `mac` pack, M1; Windows: the PE parser, the `nt` module and our ntdll, W0-W1).
@@ -161,7 +176,7 @@ draws into memory (nothing is on a screen yet;
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
 - [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit), `mac/` (Mac track tools).
-- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, panic QR tests, the Mac track).
+- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, panic QR tests, the Mac track, display and input tests).
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules

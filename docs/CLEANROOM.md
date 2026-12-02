@@ -60,3 +60,21 @@ that way, legally and in fact.
 Every non-trivial file says in its header comment where its knowledge came
 from (for example "written from the PE/COFF spec on learn.microsoft.com").
 Research briefs under `research/` record the sources read.
+
+## Records (sources outside the allowed list, kept in the open)
+- **ramfb config layout (G1, 2026-12-01):** QEMU has no written spec for
+  ramfb's fw_cfg file (address, fourcc, flags, width, height, stride; 28
+  bytes, big-endian). An early research pass read QEMU's `ramfb.c` for this
+  layout (flagged in `research/desktop/EXTERNAL-gpu-display.md`). Only the
+  interface facts were used, the driver was written without that code, and
+  the layout is confirmed by our own screendumps. Everything else in the
+  display and input drivers came from the virtio spec (5.7, 5.8) and QEMU's
+  docs.
+- **virtio-input event codes (G3):** the virtio spec defers key and button
+  codes to the evdev numbering. We use the names and numbers only (an
+  interface, not code), and the ones we use are confirmed by QMP
+  `input-send-event` observation.
+- **Console font (G4):** the 8x16 bitmap font is our own drawing, kept as
+  text in `kernel/drivers/display_font.txt` and turned into
+  `display_font.h` by `tests/boot/display/font_table.py`. It was drawn on
+  the grid by us and not traced or converted from any other font.
