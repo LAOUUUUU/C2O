@@ -59,6 +59,7 @@ test-gfx: $(GFX_TESTS) $(B)/user/gfx/freestanding.ok
 bench-gfx: $(B)/gfx/bench_gfx
 	$(B)/gfx/bench_gfx
 
-gfx-goldens: $(B)/host/test_gfx_canvas
+gfx-goldens: $(B)/host/test_gfx_canvas $(B)/host/test_gfx_glass
 	@mkdir -p $(B)/gfx
 	GFX_WRITE_PPM=$(B)/gfx $(B)/host/test_gfx_canvas
+	GFX_WRITE_PPM=$(B)/gfx $(B)/host/test_gfx_glass

@@ -117,7 +117,7 @@ static void test_reach_rect(void) {
     gfx_irect b = gfx_glass_backdrop_rect(&mid, 1000, 1000);
     CHECK(b.x <= mid.rect.x - r && b.y <= mid.rect.y - r);
     CHECK(b.x + b.w >= mid.rect.x + mid.rect.w + r && b.y + b.h >= mid.rect.y + mid.rect.h + r);
-    CHECK(b.x % 16 == 0 && b.y % 16 == 0);
+    CHECK(b.x % 32 == 0 && b.y % 32 == 0);
     b = gfx_glass_backdrop_rect(&g, SW, SH); /* clipped to the screen */
     CHECK(b.x >= 0 && b.y >= 0 && b.x + b.w <= SW && b.y + b.h <= SH);
 }
@@ -477,8 +477,8 @@ static void test_goldens(void) {
     /* Frozen 2026-12-01 after looking at both (GFX_WRITE_PPM). The material's
      * starting values are to be tuned by eye in the live part of G10; a
      * change here comes with a look at the new picture and a reason. */
-    scene("dark", GFX_FG_LIGHT, bg_picture, 0, 0x3d599c151325aff5ull);
-    scene("light", GFX_FG_DARK, bg_picture, 1, 0xd50050307e1e1386ull);
+    scene("dark", GFX_FG_LIGHT, bg_picture, 0, 0x260ef82738e3e8afull);
+    scene("light", GFX_FG_DARK, bg_picture, 1, 0x004c33eaaeebc6d0ull);
 }
 
 /* Random regions, backdrops and settings: no crash, the floor holds,
@@ -517,6 +517,421 @@ static void test_fuzz(void) {
     free(scr.data); free(d1.data); free(d2.data);
 }
 
+/* ---- the G10 review's findings (each failed before its fix) ---- */
+
+/* An allocator that both counts live blocks and refuses after a budget. */
+static int bc_budget, bc_live;
+static void *bc_alloc(size_t n, void *u) { (void)u; if (bc_budget <= 0) return NULL; bc_budget--; void *p = malloc(n); if (p) bc_live++; return p; }
+static void bc_free(void *p, void *u) { (void)u; if (p) bc_live--; free(p); }
+static const gfx_allocator bc_al = { bc_alloc, bc_free, NULL };
+
+static gfx_image screen_img(int w, int h, fillfn fn, int k) {
+    gfx_image im = t_image(w, h, GFX_RGBA16);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) { uint16_t px[3]; fn(x, y, px, k); put16(&im, x, y, px[0], px[1], px[2]); }
+    return im;
+}
+
+static int render_on(const gfx_glass *g, const gfx_image *scr, gfx_image *dst, gfx_irect br, gfx_glass_cache *cache,
+                     const gfx_irect *changed, gfx_glass_state *st, uint32_t t, const gfx_allocator *al, gfx_glass_out *o) {
+    gfx_image b = cut(scr, br);
+    int e = gfx_glass_render(g, &b, br, scr->width, scr->height, dst, changed, cache, st, t, al, o);
+    free(b.data);
+    return e;
+}
+
+/* 1. hostile settings never reach undefined maths in the helpers */
+static void test_review_validation(void) {
+    gfx_glass g = region(50, 40, 100, 60, GFX_GLASS_LENS, GFX_GLASS_LENSED, GFX_FG_LIGHT);
+    float bad[] = { NAN, INFINITY, -INFINITY, 1e30f, 1e9f, -5.0f, 0.0f, 17.0f };
+    for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        gfx_glass b = g;
+        b.scale = bad[i];
+        CHECK_EQ(gfx_glass_reach(&b), 0);
+        gfx_irect r = gfx_glass_backdrop_rect(&b, 640, 400);
+        CHECK(r.w == 0 && r.h == 0);
+    }
+    gfx_glass v = g; v.variant = (enum gfx_glass_variant)9;
+    CHECK_EQ(gfx_glass_reach(&v), 0);
+    v = g; v.level = (enum gfx_glass_level)9;
+    CHECK(gfx_glass_backdrop_rect(&v, 640, 400).w == 0);
+    v = g; v.strength = NAN;
+    CHECK(gfx_glass_backdrop_rect(&v, 640, 400).w == 0);
+    gfx_irect z = gfx_glass_backdrop_rect(NULL, 640, 400);
+    CHECK(z.w == 0 && z.h == 0);
+    CHECK(gfx_glass_backdrop_rect(&g, 640, 400).w > 0);
+    /* every valid scale up to 16: a finite reach */
+    for (float sc = 0.5f; sc <= 16.0f; sc *= 2) { gfx_glass b = g; b.scale = sc; CHECK(gfx_glass_reach(&b) > 0 && gfx_glass_reach(&b) < 1000); }
+}
+
+/* 2-4. the cache never serves a stale blur */
+static void test_review_cache(void) {
+    enum { W = 300, H = 400 };
+    gfx_image scr = screen_img(W, H, bg_colour, 0), d1 = t_image(W, H, GFX_RGBA16), d2 = t_image(W, H, GFX_RGBA16);
+    gfx_glass fr = region(40, 150, 140, 60, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+    gfx_glass_cache cache;
+    memset(&cache, 0, sizeof cache);
+    gfx_glass_out o;
+    gfx_irect none = { 0, 0, 0, 0 };
+    gfx_irect br = gfx_glass_backdrop_rect(&fr, W, H);
+    /* (2) a solid call in between, while the backdrop changes: the next
+     * frosted call must not reuse the old blur */
+    CHECK_EQ(render_on(&fr, &scr, &d1, br, &cache, NULL, NULL, 0, &t_al, &o), GFX_OK);
+    gfx_glass so = fr; so.level = GFX_GLASS_SOLID;
+    gfx_image white = screen_img(W, H, bg_white, 0);
+    CHECK_EQ(render_on(&so, &white, &d1, gfx_glass_backdrop_rect(&so, W, H), &cache, NULL, NULL, 0, &t_al, &o), GFX_OK);
+    memset(d1.data, 0, (size_t)d1.stride * H);
+    memset(d2.data, 0, (size_t)d2.stride * H);
+    CHECK_EQ(render_on(&fr, &white, &d1, br, &cache, &none, NULL, 0, &t_al, &o), GFX_OK);
+    CHECK_EQ(o.cached, 0);
+    render_on(&fr, &white, &d2, br, NULL, NULL, NULL, 0, &t_al, &o);
+    CHECK(t_hash(&d1) == t_hash(&d2));
+    /* (3) a call that fails while rebuilding: the old blur is dropped */
+    CHECK_EQ(render_on(&fr, &scr, &d1, br, &cache, NULL, NULL, 0, &t_al, &o), GFX_OK); /* cache of scr */
+    for (int budget = 0; budget < 60; budget++) {
+        bc_budget = budget;
+        if (render_on(&fr, &white, &d1, br, &cache, NULL, NULL, 0, &bc_al, &o) == GFX_OK) break;
+        CHECK_EQ(cache.valid, 0);
+        /* a following "nothing changed" call rebuilds */
+        memset(d1.data, 0, (size_t)d1.stride * H);
+        CHECK_EQ(render_on(&fr, &white, &d1, br, &cache, &none, NULL, 0, &t_al, &o), GFX_OK);
+        CHECK_EQ(o.cached, 0);
+        CHECK_EQ(render_on(&fr, &scr, &d1, br, &cache, NULL, NULL, 0, &t_al, &o), GFX_OK); /* back to a cache of scr */
+    }
+    gfx_glass_cache_free(&cache);
+    /* (4) a change skipped for one region is remembered for another that
+     * shares the backdrop rect and reaches it */
+    gfx_glass g1 = region(150, 150, 140, 40, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+    gfx_glass g2 = region(150, 120, 140, 70, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+    gfx_irect b1 = gfx_glass_backdrop_rect(&g1, W, H), b2 = gfx_glass_backdrop_rect(&g2, W, H);
+    CHECK(b1.x == b2.x && b1.y == b2.y && b1.w == b2.w && b1.h == b2.h);
+    int32_t r = gfx_glass_reach(&g1);
+    gfx_irect c = { 10, 0, 20, g1.rect.y - r }; /* outside g1's reach, inside g2's */
+    CHECK(c.h > 0 && c.y + c.h <= g1.rect.y - r && c.y < g2.rect.y + g2.rect.h + r && g2.rect.y - r < c.y + c.h);
+    memset(&cache, 0, sizeof cache);
+    gfx_image scr2 = screen_img(W, H, bg_colour, 0);
+    CHECK_EQ(render_on(&g1, &scr2, &d1, b1, &cache, NULL, NULL, 0, &t_al, &o), GFX_OK);
+    for (int y = c.y; y < c.y + c.h; y++) for (int x = c.x; x < c.x + c.w; x++) put16(&scr2, x, y, 65535, 0, 0);
+    CHECK_EQ(render_on(&g1, &scr2, &d1, b1, &cache, &c, NULL, 0, &t_al, &o), GFX_OK);
+    CHECK_EQ(o.cached, 1); /* fine for g1: the change is out of its reach */
+    memset(d1.data, 0, (size_t)d1.stride * H);
+    memset(d2.data, 0, (size_t)d2.stride * H);
+    CHECK_EQ(render_on(&g2, &scr2, &d1, b2, &cache, &none, NULL, 0, &t_al, &o), GFX_OK);
+    CHECK_EQ(o.cached, 0); /* g2 reaches it: rebuilt */
+    render_on(&g2, &scr2, &d2, b2, NULL, NULL, NULL, 0, &t_al, &o);
+    CHECK(t_hash(&d1) == t_hash(&d2));
+    /* a variant with a longer reach on the same backdrop rect, likewise */
+    gfx_glass_cache_free(&cache);
+    gfx_glass_cache_free(&cache); /* twice is fine */
+    free(scr.data); free(scr2.data); free(white.data); free(d1.data); free(d2.data);
+}
+
+/* 5, 9, 17, 20: tokens outside the set, tint reports, solid without a
+ * backdrop, misaligned images */
+static void test_review_api(void) {
+    gfx_image scr = t_image(SW, SH, GFX_RGBA16), dst = t_image(SW, SH, GFX_RGBA16);
+    fill_screen(&scr, bg_colour, 0);
+    gfx_glass g = region(40, 40, 200, 100, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+    g.tokens = GFX_TOKEN_TEXT;
+    gfx_glass_out o;
+    CHECK_EQ(render(&g, &scr, &dst, NULL, 0, NULL, NULL, &o), GFX_OK);
+    CHECK_EQ(o.tokens, GFX_TOKEN_TEXT);
+    gfx_image m = t_image(2, 2, GFX_A8);
+    memset(m.data, 255, 4);
+    CHECK_EQ(gfx_glass_draw_fg(&dst, &o, GFX_TOKEN_TEXT, &m, 50, 50), GFX_OK);
+    CHECK_EQ(gfx_glass_draw_fg(&dst, &o, GFX_TOKEN_ACCENT, &m, 50, 50), GFX_EINVAL); /* the floor never checked it */
+    g.tokens = 0; /* 0 means text */
+    render(&g, &scr, &dst, NULL, 0, NULL, NULL, &o);
+    CHECK_EQ(o.tokens, GFX_TOKEN_TEXT);
+    /* a region too small for an inside: the tint report is still the tint */
+    gfx_glass tiny = region(100, 100, 5, 5, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+    tiny.radius = 2;
+    render(&tiny, &scr, &dst, NULL, 0, NULL, NULL, &o);
+    CHECK(o.tint_min >= (uint16_t)(0.42 * 65535) && o.tint_max >= o.tint_min);
+    /* solid needs no backdrop */
+    gfx_glass so = g; so.level = GFX_GLASS_SOLID;
+    CHECK_EQ(gfx_glass_render(&so, NULL, (gfx_irect){ 0, 0, 0, 0 }, SW, SH, &dst, NULL, NULL, NULL, 0, &t_al, &o), GFX_OK);
+    CHECK_EQ(o.tint_min, 65535);
+    /* a frame whose pixels aren't 2-byte aligned is refused */
+    gfx_image odd = dst;
+    odd.data = dst.data + 1;
+    odd.width = SW - 1;
+    {
+        gfx_irect br = gfx_glass_backdrop_rect(&g, SW - 1, SH);
+        CHECK_EQ(render_on(&g, &scr, &dst, br, NULL, NULL, NULL, 0, &t_al, &o), GFX_OK); /* aligned: fine */
+        gfx_image bk = cut(&scr, br);
+        CHECK_EQ(gfx_glass_render(&g, &bk, br, SW - 1, SH, &odd, NULL, NULL, NULL, 0, &t_al, &o), GFX_EINVAL);
+        gfx_image obk = bk;
+        obk.data = (uint8_t *)malloc((size_t)bk.stride * (size_t)bk.height + 1) ;
+        memcpy(obk.data + 1, bk.data, (size_t)bk.stride * (size_t)bk.height);
+        gfx_image obk1 = obk;
+        obk1.data = obk.data + 1;
+        CHECK_EQ(gfx_glass_render(&g, &obk1, br, SW - 1, SH, &dst, NULL, NULL, NULL, 0, &t_al, &o), GFX_EINVAL);
+        free(obk.data);
+        free(bk.data);
+    }
+    /* out is defined even on an error */
+    memset(&o, 0x5a, sizeof o);
+    gfx_glass bad = g; bad.radius = NAN;
+    CHECK_EQ(render(&bad, &scr, &dst, NULL, 0, NULL, NULL, &o), GFX_EINVAL);
+    CHECK(o.tint_min == 0 && o.tint_max == 0 && o.cached == 0 && o.tokens == 0);
+    free(scr.data); free(dst.data); free(m.data);
+}
+
+/* 10: a clock that goes backwards restarts the wait; a flip back resets it */
+static void test_review_hysteresis(void) {
+    gfx_image black = t_image(SW, SH, GFX_RGBA16), white = t_image(SW, SH, GFX_RGBA16), dst = t_image(SW, SH, GFX_RGBA16);
+    fill_screen(&black, bg_black, 0);
+    fill_screen(&white, bg_white, 0);
+    gfx_glass g = region(60, 40, 160, 90, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+    gfx_glass_state st = { 0 };
+    gfx_glass_out o;
+    render(&g, &black, &dst, &st, 1000, NULL, NULL, &o);
+    render(&g, &white, &dst, &st, 1000, NULL, NULL, &o); /* the wait starts */
+    render(&g, &white, &dst, &st, 900, NULL, NULL, &o);  /* backwards: restart, no flip */
+    CHECK_EQ(o.fg, GFX_FG_LIGHT);
+    render(&g, &white, &dst, &st, 1100, NULL, NULL, &o);
+    CHECK_EQ(o.fg, GFX_FG_LIGHT);
+    render(&g, &white, &dst, &st, 1150, NULL, NULL, &o);
+    CHECK_EQ(o.fg, GFX_FG_DARK);
+    /* a flip back during the wait resets it */
+    gfx_glass_state s2 = { 0 };
+    render(&g, &black, &dst, &s2, 0, NULL, NULL, &o);
+    render(&g, &white, &dst, &s2, 100, NULL, NULL, &o);
+    render(&g, &black, &dst, &s2, 200, NULL, NULL, &o);
+    render(&g, &white, &dst, &s2, 360, NULL, NULL, &o);  /* 260 ms after the first start, 0 after the reset */
+    CHECK_EQ(o.fg, GFX_FG_LIGHT);
+    /* the 32-bit clock wraps forwards: still counts */
+    gfx_glass_state s3 = { 0 };
+    render(&g, &black, &dst, &s3, 0xFFFFFF00u, NULL, NULL, &o);
+    render(&g, &white, &dst, &s3, 0xFFFFFF00u, NULL, NULL, &o);
+    render(&g, &white, &dst, &s3, 0x00000010u, NULL, NULL, &o); /* 272 ms later */
+    CHECK_EQ(o.fg, GFX_FG_DARK);
+    free(black.data); free(white.data); free(dst.data);
+}
+
+/* 11: a backdrop one block short on any side is refused */
+static void test_review_coverage(void) {
+    gfx_image scr = t_image(SW, SH, GFX_RGBA16), dst = t_image(SW, SH, GFX_RGBA16);
+    fill_screen(&scr, bg_colour, 0);
+    gfx_glass g = region(260, 170, 100, 50, GFX_GLASS_THIN, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+    gfx_irect need = gfx_glass_backdrop_rect(&g, SW, SH);
+    CHECK(need.x >= 32 && need.y >= 32 && need.x + need.w <= SW - 1 && need.y + need.h <= SH - 1);
+    gfx_irect shorts[4] = { { need.x + 32, need.y, need.w - 32, need.h }, { need.x, need.y + 32, need.w, need.h - 32 },
+                            { need.x, need.y, need.w - 1, need.h }, { need.x, need.y, need.w, need.h - 1 } };
+    gfx_glass_out o;
+    for (int i = 0; i < 4; i++) CHECK_EQ(render_on(&g, &scr, &dst, shorts[i], NULL, NULL, NULL, 0, &t_al, &o), GFX_EINVAL);
+    CHECK_EQ(render_on(&g, &scr, &dst, need, NULL, NULL, NULL, 0, &t_al, &o), GFX_OK);
+    free(scr.data); free(dst.data);
+}
+
+/* 12: every allocation refused in turn, with and without a cache: an
+ * error, nothing drawn, nothing leaked */
+static void test_review_alloc(void) {
+    gfx_image scr = t_image(SW, SH, GFX_RGBA16), dst = t_image(SW, SH, GFX_RGBA16);
+    fill_screen(&scr, bg_colour, 0);
+    gfx_glass g = region(100, 80, 160, 90, GFX_GLASS_STANDARD, GFX_GLASS_LENSED, GFX_FG_LIGHT);
+    gfx_irect br = gfx_glass_backdrop_rect(&g, SW, SH);
+    gfx_glass_out o;
+    for (int with_cache = 0; with_cache < 2; with_cache++) {
+        int ok = 0;
+        for (int budget = 0; budget < 200 && !ok; budget++) {
+            gfx_glass_cache cache;
+            memset(&cache, 0, sizeof cache);
+            memset(dst.data, 0x33, (size_t)dst.stride * SH);
+            uint64_t before = t_hash(&dst);
+            bc_live = 0;
+            bc_budget = budget;
+            int e = render_on(&g, &scr, &dst, br, with_cache ? &cache : NULL, NULL, NULL, 0, &bc_al, &o);
+            if (e == GFX_OK) ok = 1;
+            else { CHECK_EQ(e, GFX_ENOMEM); CHECK(t_hash(&dst) == before); }
+            gfx_glass_cache_free(&cache);
+            CHECK_EQ(bc_live, 0);
+        }
+        CHECK(ok);
+    }
+    free(scr.data); free(dst.data);
+}
+
+/* 13-15: reach and the floor at random sizes, positions, alignments and
+ * scales: everything outside the reach replaced (white, black, noise)
+ * changes nothing; the whole-screen backdrop gives the same pixels; the
+ * floor holds */
+static void test_review_random(void) {
+    int bad = 0, floorbad = 0;
+    float scales[] = { 1, 1.5f, 2, 3, 4.5f, 8, 16 };
+    for (int it = 0; it < 36; it++) {
+        int sw = 200 + (int)(t_rand64() % 400), sh = 150 + (int)(t_rand64() % 300);
+        gfx_glass g = region(0, 0, 30 + (int)(t_rand64() % 120), 20 + (int)(t_rand64() % 90), (enum gfx_glass_variant)(t_rand64() % 3),
+                             (enum gfx_glass_level)(1 + t_rand64() % 2), (enum gfx_glass_fg)(t_rand64() & 1));
+        if (g.rect.w > sw) g.rect.w = sw;
+        if (g.rect.h > sh) g.rect.h = sh;
+        switch (t_rand64() % 3) { /* anywhere, or flush right/bottom */
+        case 0: g.rect.x = (int)(t_rand64() % (uint64_t)(sw - g.rect.w + 1)); g.rect.y = (int)(t_rand64() % (uint64_t)(sh - g.rect.h + 1)); break;
+        case 1: g.rect.x = sw - g.rect.w; g.rect.y = (int)(t_rand64() % (uint64_t)(sh - g.rect.h + 1)); break;
+        default: g.rect.x = (int)(t_rand64() % (uint64_t)(sw - g.rect.w + 1)); g.rect.y = sh - g.rect.h; break;
+        }
+        g.scale = scales[t_rand64() % 7];
+        g.radius = (float)t_range(0, 20);
+        g.strength = (float)t_range(0, 0.9);
+        g.tokens = 1 + (uint32_t)(t_rand64() % 7);
+        gfx_image scr = screen_img(sw, sh, bg_noise, (int)(t_rand64() % 9) + 1);
+        gfx_image ref = t_image(sw, sh, GFX_RGBA16), d = t_image(sw, sh, GFX_RGBA16);
+        gfx_irect br = gfx_glass_backdrop_rect(&g, sw, sh);
+        gfx_glass_out o0, o1;
+        if (render_on(&g, &scr, &ref, br, NULL, NULL, NULL, 0, &t_al, &o0) != GFX_OK) { bad++; goto next; }
+        {
+            int needbig = g.rect.w > 2 * g.radius * 2.3f + 8 && g.rect.h > 2 * g.radius * 2.3f + 8;
+            if (needbig && worst_contrast(&g, &ref, &o0) < 1.0) floorbad++;
+        }
+        /* the whole screen as the backdrop */
+        if (render_on(&g, &scr, &d, (gfx_irect){ 0, 0, sw, sh }, NULL, NULL, NULL, 0, &t_al, &o1) != GFX_OK ||
+            t_hash(&d) != t_hash(&ref) || o1.fg != o0.fg) bad++;
+        /* everything outside the reach replaced */
+        int32_t r = gfx_glass_reach(&g);
+        fillfn fills[3] = { bg_white, bg_black, bg_noise };
+        for (int f = 0; f < 3; f++) {
+            gfx_image alt = screen_img(sw, sh, fills[f], 7);
+            for (int y = 0; y < sh; y++)
+                for (int x = 0; x < sw; x++)
+                    if (x >= g.rect.x - r && x < g.rect.x + g.rect.w + r && y >= g.rect.y - r && y < g.rect.y + g.rect.h + r)
+                        memcpy(alt.data + (size_t)y * (size_t)alt.stride + (size_t)x * 8, t_px16(&scr, x, y), 8);
+            memset(d.data, 0, (size_t)d.stride * (size_t)sh);
+            if (render_on(&g, &alt, &d, br, NULL, NULL, NULL, 0, &t_al, &o1) != GFX_OK || t_hash(&d) != t_hash(&ref) || o1.fg != o0.fg) bad++;
+            free(alt.data);
+        }
+    next:
+        free(scr.data); free(ref.data); free(d.data);
+    }
+    CHECK_EQ(bad, 0);
+    CHECK_EQ(floorbad, 0);
+    /* the floor on the lens variant at large scales, strengths and token sets */
+    gfx_image scr = t_image(SW, SH, GFX_RGBA16), dst = t_image(SW, SH, GFX_RGBA16);
+    fill_screen(&scr, bg_checker, 5);
+    for (int si = 3; si < 7; si++)
+        for (uint32_t tk = 1; tk < 8; tk += 3) {
+            gfx_glass g = region(80, 60, 300, 200, GFX_GLASS_LENS, GFX_GLASS_LENSED, (enum gfx_glass_fg)(tk & 1));
+            g.scale = scales[si];
+            g.strength = (float)((tk % 3) * 0.3);
+            g.tokens = tk;
+            gfx_glass_out o;
+            if (render(&g, &scr, &dst, NULL, 0, NULL, NULL, &o) != GFX_OK || worst_contrast(&g, &dst, &o) < 1.0) floorbad++;
+        }
+    CHECK_EQ(floorbad, 0);
+    free(scr.data); free(dst.data);
+}
+
+/* The cache's key, dirty rect and invalidation, case by case. */
+static void test_review_cache2(void) {
+    gfx_glass_out o;
+    gfx_irect none = { 0, 0, 0, 0 };
+    gfx_glass_cache cache;
+    /* (a) the same backdrop rect for two pyramid depths: the key includes it */
+    {
+        enum { W = 256, H = 192 };
+        gfx_image scr = screen_img(W, H, bg_noise, 3), d1 = t_image(W, H, GFX_RGBA16), d2 = t_image(W, H, GFX_RGBA16);
+        gfx_glass st = region(80, 60, 96, 72, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+        gfx_glass th = st; th.variant = GFX_GLASS_THIN;
+        gfx_irect b = gfx_glass_backdrop_rect(&st, W, H), bt = gfx_glass_backdrop_rect(&th, W, H);
+        CHECK(b.x == bt.x && b.y == bt.y && b.w == bt.w && b.h == bt.h);
+        memset(&cache, 0, sizeof cache);
+        CHECK_EQ(render_on(&st, &scr, &d1, b, &cache, NULL, NULL, 0, &t_al, &o), GFX_OK);
+        memset(d1.data, 0, (size_t)d1.stride * H);
+        CHECK_EQ(render_on(&th, &scr, &d1, b, &cache, &none, NULL, 0, &t_al, &o), GFX_OK);
+        CHECK_EQ(o.cached, 0);
+        render_on(&th, &scr, &d2, b, NULL, NULL, NULL, 0, &t_al, &o);
+        CHECK(t_hash(&d1) == t_hash(&d2));
+        gfx_glass_cache_free(&cache);
+        free(scr.data); free(d1.data); free(d2.data);
+    }
+    enum { W = 300, H = 400 };
+    gfx_image scr = screen_img(W, H, bg_colour, 0), white = screen_img(W, H, bg_white, 0);
+    gfx_image d1 = t_image(W, H, GFX_RGBA16), d2 = t_image(W, H, GFX_RGBA16);
+    gfx_glass fr = region(150, 150, 140, 40, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+    gfx_irect br = gfx_glass_backdrop_rect(&fr, W, H);
+    int32_t r = gfx_glass_reach(&fr);
+    /* (b) a rebuild clears what was dirty: a later change out of reach reuses it */
+    {
+        gfx_image s2 = screen_img(W, H, bg_colour, 0);
+        memset(&cache, 0, sizeof cache);
+        CHECK_EQ(render_on(&fr, &s2, &d1, br, &cache, NULL, NULL, 0, &t_al, &o), GFX_OK);
+        gfx_irect in = { 200, 160, 4, 4 };
+        put16(&s2, 201, 161, 65535, 65535, 65535);
+        CHECK_EQ(render_on(&fr, &s2, &d1, br, &cache, &in, NULL, 0, &t_al, &o), GFX_OK);
+        CHECK_EQ(o.cached, 0);
+        gfx_irect out = { 10, 0, 20, fr.rect.y - r };
+        CHECK(out.h > 0);
+        put16(&s2, 12, 2, 65535, 0, 0);
+        CHECK_EQ(render_on(&fr, &s2, &d1, br, &cache, &out, NULL, 0, &t_al, &o), GFX_OK);
+        CHECK_EQ(o.cached, 1);
+        gfx_glass_cache_free(&cache);
+        free(s2.data);
+    }
+    /* (c) storing the new blur fails: no stale key or missing buffer is left
+     * behind for the region the cache held before */
+    {
+        gfx_glass g0 = fr; g0.variant = GFX_GLASS_THIN;
+        gfx_irect b0 = gfx_glass_backdrop_rect(&g0, W, H);
+        CHECK(b0.w != br.w || b0.h != br.h);
+        int stored = 0;
+        for (int budget = 0; budget < 200 && !stored; budget++) {
+            memset(&cache, 0, sizeof cache);
+            CHECK_EQ(render_on(&g0, &scr, &d1, b0, &cache, NULL, NULL, 0, &t_al, &o), GFX_OK);
+            bc_budget = budget;
+            int e = render_on(&fr, &white, &d1, br, &cache, NULL, NULL, 0, &bc_al, &o);
+            stored = e == GFX_OK && cache.valid;
+            memset(d1.data, 0, (size_t)d1.stride * H);
+            memset(d2.data, 0, (size_t)d2.stride * H);
+            CHECK_EQ(render_on(&g0, &scr, &d1, b0, &cache, &none, NULL, 0, &t_al, &o), GFX_OK);
+            render_on(&g0, &scr, &d2, b0, NULL, NULL, NULL, 0, &t_al, &o);
+            CHECK(t_hash(&d1) == t_hash(&d2));
+            gfx_glass_cache_free(&cache);
+        }
+        CHECK(stored);
+    }
+    /* (d) a call refused as invalid drops the cache: the next "nothing
+     * changed" doesn't cover what that call was told */
+    {
+        memset(&cache, 0, sizeof cache);
+        CHECK_EQ(render_on(&fr, &scr, &d1, br, &cache, NULL, NULL, 0, &t_al, &o), GFX_OK);
+        gfx_glass bad = fr; bad.radius = NAN;
+        gfx_irect all = { 0, 0, W, H };
+        CHECK_EQ(render_on(&bad, &white, &d1, br, &cache, &all, NULL, 0, &t_al, &o), GFX_EINVAL);
+        memset(d1.data, 0, (size_t)d1.stride * H);
+        memset(d2.data, 0, (size_t)d2.stride * H);
+        CHECK_EQ(render_on(&fr, &white, &d1, br, &cache, &none, NULL, 0, &t_al, &o), GFX_OK);
+        CHECK_EQ(o.cached, 0);
+        render_on(&fr, &white, &d2, br, NULL, NULL, NULL, 0, &t_al, &o);
+        CHECK(t_hash(&d1) == t_hash(&d2));
+        gfx_glass_cache_free(&cache);
+    }
+    /* (e) strength 1 is solid: no backdrop needed */
+    {
+        gfx_glass s1 = fr; s1.strength = 1.0f;
+        CHECK_EQ(gfx_glass_render(&s1, NULL, none, W, H, &d1, NULL, NULL, NULL, 0, &t_al, &o), GFX_OK);
+    }
+    free(scr.data); free(white.data); free(d1.data); free(d2.data);
+}
+
+/* The rim is round(scale) device pixels: two rows at scale 2, one at 1. */
+static void test_review_rim(void) {
+    gfx_image scr = t_image(SW, SH, GFX_RGBA16), dst = t_image(SW, SH, GFX_RGBA16);
+    fill_screen(&scr, bg_black, 0);
+    for (int sc = 1; sc <= 2; sc++) {
+        gfx_glass g = region(100, 100, 200, 120, GFX_GLASS_STANDARD, GFX_GLASS_FROSTED, GFX_FG_LIGHT);
+        g.radius = 0;
+        g.scale = (float)sc;
+        gfx_glass_out o;
+        memset(dst.data, 0, (size_t)dst.stride * SH);
+        CHECK_EQ(render(&g, &scr, &dst, NULL, 0, NULL, NULL, &o), GFX_OK);
+        uint16_t top = t_px16(&dst, 200, 100)[1], second = t_px16(&dst, 200, 101)[1], inside = t_px16(&dst, 200, 104)[1];
+        CHECK(top > inside);
+        if (sc == 2) CHECK(second > inside);
+        else CHECK_EQ(second, inside);
+    }
+    free(scr.data); free(dst.data);
+}
+
 int main(void) {
     gfx_init();
     test_contrast_maths();
@@ -531,5 +946,14 @@ int main(void) {
     test_foreground();
     test_goldens();
     test_fuzz();
+    test_review_validation();
+    test_review_cache();
+    test_review_cache2();
+    test_review_rim();
+    test_review_api();
+    test_review_hysteresis();
+    test_review_coverage();
+    test_review_alloc();
+    test_review_random();
     CHECK_DONE("test_gfx_glass");
 }

@@ -146,9 +146,11 @@ or a C runtime come with W2-W3.
 `/packs/mac/test/hello` is a static Mach-O program running through the Darwin
 personality ([docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)); ordinary Mac
 programs need dyld (M2 onward). Linux support comes later.
-**Desktop (G6):** c2o-gfx, a CPU drawing library in `user/lib/gfx/` that
+**Desktop (G6, G10):** c2o-gfx, a CPU drawing library in `user/lib/gfx/` that
 draws into memory (nothing is on a screen yet;
-[docs/modules/gfx.md](docs/modules/gfx.md)).
+[docs/modules/gfx.md](docs/modules/gfx.md)), and the algorithms of Twinlight's
+glass material that the window server will use
+([docs/modules/glass.md](docs/modules/glass.md)).
 
 ## Repository map
 - [brand/](brand/README.md): logo directions.

@@ -54,8 +54,18 @@ static int levels_of(const gfx_glass *g) { return LEVELS[g->variant]; }
 static double lens_px(const gfx_glass *g) {
     return g->level == GFX_GLASS_LENSED ? (double)LENS_PX[g->variant] * g->scale : 0.0;
 }
-/* Base-texel window the floor looks at around each texel. */
-static int32_t floor_window(const gfx_glass *g) { return 2 + (int32_t)__builtin_ceil(lens_px(g) / 4.0 + 0.25); }
+/* Base-texel window the floor looks at around each texel: the bilinear
+ * step (2), the lens offset and the dispersion (half a logical pixel). */
+static int32_t floor_window(const gfx_glass *g) { return 2 + (int32_t)__builtin_ceil(lens_px(g) / 4.0 + g->scale / 8.0); }
+
+/* Settings every entry point accepts (the maths below relies on them). */
+static int glass_ok(const gfx_glass *g) {
+    if (!g || (unsigned)g->variant > GFX_GLASS_LENS || (unsigned)g->level > GFX_GLASS_LENSED || (unsigned)g->prefer > GFX_FG_DARK)
+        return 0;
+    if (!gfx_isfinite(g->radius) || !gfx_isfinite(g->smoothing) || !gfx_isfinite(g->strength) || !gfx_isfinite(g->scale))
+        return 0;
+    return g->scale > 0 && g->scale <= 16 && g->tokens <= 7;
+}
 
 static double lum(double r, double g, double b) { return 0.2126 * r + 0.7152 * g + 0.0722 * b; }
 
@@ -73,23 +83,23 @@ static int32_t blur_reach(int levels) {
     int32_t r = 1 + 2;                               /* full -> 1/2 -> 1/4 */
     for (int k = 0; k < levels; k++) r += 4 << k;    /* pyramid down */
     for (int k = levels; k >= 1; k--) r += 4 << k;   /* pyramid up */
-    return r + 4;
+    return r + 5;                                    /* the bilinear step, and the half texel it starts from */
 }
 
 int32_t gfx_glass_reach(const gfx_glass *g) {
-    if (!g || (unsigned)g->variant > GFX_GLASS_LENS || g->level == GFX_GLASS_SOLID) return 0;
-    if (g->strength >= 1.0f) return 0;
+    if (!glass_ok(g) || g->level == GFX_GLASS_SOLID || g->strength >= 1.0f) return 0;
     /* the colour at a pixel: blur + lens; its tint: one bilinear step, the
      * box blur, the max window and the requirement window, all on top of
      * the blur */
     int32_t floor_px = 4 * (1 + 2 * FLOOR_BOX + floor_window(g));
-    double lens = lens_px(g) + 2;
+    double lens = lens_px(g) + 0.5 * g->scale + 2; /* + dispersion */
     return blur_reach(levels_of(g)) + floor_px + (int32_t)__builtin_ceil(lens);
 }
 
 static int32_t align_down(int32_t v) { return v >= 0 ? v / GFX_GLASS_ALIGN * GFX_GLASS_ALIGN : -((-v + GFX_GLASS_ALIGN - 1) / GFX_GLASS_ALIGN) * GFX_GLASS_ALIGN; }
 
 gfx_irect gfx_glass_backdrop_rect(const gfx_glass *g, int32_t sw, int32_t sh) {
+    if (!glass_ok(g) || sw <= 0 || sh <= 0) return (gfx_irect){ 0, 0, 0, 0 };
     int32_t r = gfx_glass_reach(g);
     int64_t x0 = (int64_t)g->rect.x - r, y0 = (int64_t)g->rect.y - r;
     int64_t x1 = (int64_t)g->rect.x + g->rect.w + r, y1 = (int64_t)g->rect.y + g->rect.h + r;
@@ -388,7 +398,6 @@ static void cov_cb(void *ctx, int32_t y, int32_t x, int32_t n, const uint16_t *c
     __builtin_memcpy(c->cov + (size_t)(y - c->y0) * (size_t)c->w + (size_t)(x - c->x0), cov, (size_t)n * 2);
 }
 
-static int ffin(float v) { return gfx_isfinite(v); }
 
 static double sample(const plane *b, double u, double v, int k) {
     if (u < 0) u = 0;
@@ -432,30 +441,52 @@ static double samplef(const float *f, int32_t w, int32_t h, double u, double v) 
     return (a + (c - a) * fx) + ((d + (e - d) * fx) - (a + (c - a) * fx)) * fy;
 }
 
-int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int32_t sw, int32_t sh,
-                     const gfx_image *dst, const gfx_irect *changed, gfx_glass_cache *cache, gfx_glass_state *st,
-                     uint32_t now_ms, const gfx_allocator *al, gfx_glass_out *out) {
-    if (!g || !bd || !dst || !al || !out) return GFX_EINVAL;
-    if ((unsigned)g->variant > GFX_GLASS_LENS || (unsigned)g->level > GFX_GLASS_LENSED || (unsigned)g->prefer > GFX_FG_DARK)
-        return GFX_EINVAL;
-    if (!ffin(g->radius) || !ffin(g->smoothing) || !ffin(g->strength) || !ffin(g->scale) || g->scale <= 0 || g->scale > 16)
-        return GFX_EINVAL;
-    if (g->tokens > 7) return GFX_EINVAL;
-    if (gfx_image_check(dst) || dst->format != GFX_RGBA16 || gfx_image_check(bd) || bd->format != GFX_RGBA16) return GFX_EINVAL;
+/* An RGBA16 image whose pixels can be read as uint16. */
+static int rgba16_ok(const gfx_image *im) {
+    return !gfx_image_check(im) && im->format == GFX_RGBA16 && !(((uintptr_t)im->data | (uintptr_t)im->stride) & 1);
+}
+
+/* The union of a and b (either may be empty), in int64 then clamped to k. */
+static gfx_irect rect_union_in(gfx_irect a, gfx_irect b, gfx_irect k) {
+    int64_t x0, y0, x1, y1;
+    int ea = a.w <= 0 || a.h <= 0, eb = b.w <= 0 || b.h <= 0;
+    if (ea && eb) return (gfx_irect){ 0, 0, 0, 0 };
+    if (ea) a = b;
+    if (eb) b = a;
+    x0 = a.x < b.x ? a.x : b.x;
+    y0 = a.y < b.y ? a.y : b.y;
+    x1 = (int64_t)a.x + a.w > (int64_t)b.x + b.w ? (int64_t)a.x + a.w : (int64_t)b.x + b.w;
+    y1 = (int64_t)a.y + a.h > (int64_t)b.y + b.h ? (int64_t)a.y + a.h : (int64_t)b.y + b.h;
+    if (x0 < k.x) x0 = k.x;
+    if (y0 < k.y) y0 = k.y;
+    if (x1 > (int64_t)k.x + k.w) x1 = (int64_t)k.x + k.w;
+    if (y1 > (int64_t)k.y + k.h) y1 = (int64_t)k.y + k.h;
+    if (x1 <= x0 || y1 <= y0) return (gfx_irect){ 0, 0, 0, 0 };
+    return (gfx_irect){ (int32_t)x0, (int32_t)y0, (int32_t)(x1 - x0), (int32_t)(y1 - y0) };
+}
+
+static int render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int32_t sw, int32_t sh,
+                  const gfx_image *dst, const gfx_irect *changed, gfx_glass_cache *cache, gfx_glass_state *st,
+                  uint32_t now_ms, const gfx_allocator *al, gfx_glass_out *out) {
+    if (!glass_ok(g) || !dst || !al || !out) return GFX_EINVAL;
+    int solid = g->level == GFX_GLASS_SOLID || g->strength >= 1.0f;
+    if (!rgba16_ok(dst) || (!solid && !bd) || (bd && !rgba16_ok(bd))) return GFX_EINVAL;
     if (sw <= 0 || sh <= 0 || sw > dst->width || sh > dst->height) return GFX_EINVAL;
     const gfx_irect R = g->rect;
     if (R.w <= 0 || R.h <= 0 || R.x < 0 || R.y < 0 || (int64_t)R.x + R.w > sw || (int64_t)R.y + R.h > sh) return GFX_EINVAL;
-    /* the backdrop: aligned, the image's size, covering what the reach needs */
-    gfx_irect need = gfx_glass_backdrop_rect(g, sw, sh);
-    if (br.x % GFX_GLASS_ALIGN || br.y % GFX_GLASS_ALIGN || br.w != bd->width || br.h != bd->height) return GFX_EINVAL;
-    if (br.x > need.x || br.y > need.y || (int64_t)br.x + br.w < (int64_t)need.x + need.w ||
-        (int64_t)br.y + br.h < (int64_t)need.y + need.h || br.x < 0 || br.y < 0 ||
-        (int64_t)br.x + br.w > sw || (int64_t)br.y + br.h > sh) return GFX_EINVAL;
+    /* the backdrop: aligned, the image's size, covering what the reach needs
+     * (solid glass needs none) */
+    if (bd) {
+        gfx_irect need = gfx_glass_backdrop_rect(g, sw, sh);
+        if (br.x % GFX_GLASS_ALIGN || br.y % GFX_GLASS_ALIGN || br.w != bd->width || br.h != bd->height) return GFX_EINVAL;
+        if (br.x > need.x || br.y > need.y || (int64_t)br.x + br.w < (int64_t)need.x + need.w ||
+            (int64_t)br.y + br.h < (int64_t)need.y + need.h || br.x < 0 || br.y < 0 ||
+            (int64_t)br.x + br.w > sw || (int64_t)br.y + br.h > sh) return GFX_EINVAL;
+    } else br = (gfx_irect){ 0, 0, 0, 0 };
 
     gfx_init();
     arena a = { al, { 0 }, 0, 0 };
     int levels = levels_of(g);
-    int solid = g->level == GFX_GLASS_SOLID || g->strength >= 1.0f;
     plane base = { 0, (int32_t)half((int32_t)half(br.w)), (int32_t)half((int32_t)half(br.h)) };
     /* the shape's coverage */
     uint16_t *cov = take(&a, (size_t)R.w * (size_t)R.h * 2);
@@ -474,16 +505,20 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
     }
     int32_t win = floor_window(g);
     int cached = 0;
+    if (solid && cache) cache->valid = 0; /* this call's changes never reach it */
     if (!solid) {
         if (cache && cache->valid && changed && cache->levels == levels && cache->key.x == br.x && cache->key.y == br.y &&
             cache->key.w == br.w && cache->key.h == br.h) {
-            /* reusable unless something changed within the reach */
+            /* reusable unless something changed within the reach since it
+             * was built: this call's change and those skipped before */
+            cache->dirty = rect_union_in(cache->dirty, *changed, cache->key);
+            const gfx_irect c = cache->dirty;
             int32_t r = gfx_glass_reach(g);
             int64_t zx0 = (int64_t)R.x - r, zy0 = (int64_t)R.y - r, zx1 = (int64_t)R.x + R.w + r, zy1 = (int64_t)R.y + R.h + r;
-            int hit = changed->w > 0 && changed->h > 0 && changed->x < zx1 && (int64_t)changed->x + changed->w > zx0 &&
-                      changed->y < zy1 && (int64_t)changed->y + changed->h > zy0;
+            int hit = c.w > 0 && c.h > 0 && c.x < zx1 && (int64_t)c.x + c.w > zx0 && c.y < zy1 && (int64_t)c.y + c.h > zy0;
             cached = !hit;
         }
+        if (cache && !cached) cache->valid = 0; /* until the new blur is in it */
         base.p = cached ? cache->base : take(&a, (size_t)base.w * (size_t)base.h * 6);
         size_t sn = (size_t)S.w * (size_t)S.h, tn = (size_t)S.w * (size_t)(S.h + 2 * win);
         alpha = take(&a, sn * sizeof(float));
@@ -518,8 +553,10 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
         if (!cache->base) { cache->al = *al; cache->base = al->alloc(sz, al->user); }
         if (cache->base) {
             __builtin_memcpy(cache->base, base.p, sz);
-            cache->w = base.w; cache->h = base.h; cache->key = br; cache->levels = levels; cache->valid = 1;
-        } else cache->valid = 0;
+            cache->w = base.w; cache->h = base.h; cache->key = br; cache->levels = levels;
+            cache->dirty = (gfx_irect){ 0, 0, 0, 0 };
+            cache->valid = 1;
+        }
     }
 
     /* the foreground, and the tint field for it */
@@ -544,6 +581,7 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
             if (!st->valid) { st->valid = 1; st->fg = want; st->pending = 0; }
             else if (want != st->fg) {
                 if (!st->pending) { st->pending = 1; st->pending_since_ms = now_ms; }
+                else if ((int32_t)(now_ms - st->pending_since_ms) < 0) st->pending_since_ms = now_ms; /* clock went back */
                 else if (now_ms - st->pending_since_ms >= GFX_GLASS_HYSTERESIS_MS) { st->fg = want; st->pending = 0; }
             } else st->pending = 0;
             fg = st->fg;
@@ -560,8 +598,10 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
     out->fg = fg;
     for (int k = 0; k < GFX_TOKEN_COUNT; k++) out->token[k] = tok[k];
     out->cached = cached;
+    out->tokens = g->tokens ? g->tokens : GFX_TOKEN_TEXT;
     out->tint_min = 65535;
     out->tint_max = 0;
+    uint16_t all_min = 65535, all_max = 0; /* over every covered pixel, for tiny regions */
 
     /* per pixel */
     double cx = R.x + R.w * 0.5, cy = R.y + R.h * 0.5, hw = R.w * 0.5, hh = R.h * 0.5;
@@ -599,10 +639,10 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
                     if (l > 0) { nx = ex / l; ny = ey / l; }
                     double t = -d / band;            /* 0 at the rim .. 1 inside */
                     if (t < 0) t = 0;
-                    double m = lens * (1 - t) * (1 - t);
-                    off[0] = m + (m > 0 ? 0.5 * g->scale : 0);
+                    double m = lens * (1 - t) * (1 - t), disp = 0.5 * g->scale * (1 - t);
+                    off[0] = m + disp; /* dispersion fades with the lens: no step at the band's inner edge */
                     off[1] = m;
-                    off[2] = m > 0.5 * g->scale ? m - 0.5 * g->scale : 0;
+                    off[2] = m > disp ? m - disp : 0;
                 }
                 if (off[0] == 0 && off[1] == 0 && off[2] == 0) sample3(&base, u + nx * 0.0 / 4.0, v + ny * 0.0 / 4.0, col);
                 else
@@ -616,6 +656,8 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
             for (int k = 0; k < 3; k++) gl[k] = col[k] + (bc[k] - col[k]) * a;
             uint16_t ta = (uint16_t)(a * 65535.0 + 0.5);
             if (-d >= 3) { if (ta < out->tint_min) out->tint_min = ta; if (ta > out->tint_max) out->tint_max = ta; }
+            if (ta < all_min) all_min = ta;
+            if (ta > all_max) all_max = ta;
             if (-d < rim) {
                 /* the rim: brighter where the edge faces up (the light) */
                 double ey = rrect_sdf(px, py + 0.5, cx, cy, hw, hh, rad) - rrect_sdf(px, py - 0.5, cx, cy, hw, hh, rad);
@@ -633,16 +675,27 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
             p[3] = (uint16_t)(cv + gfx_mul16(p[3], 65535u - cv));
         }
     }
-    if (out->tint_max < out->tint_min) out->tint_min = out->tint_max = solid ? 65535 : 0;
+    if (out->tint_max < out->tint_min) { out->tint_min = all_min; out->tint_max = all_max; }
+    if (out->tint_max < out->tint_min) out->tint_min = out->tint_max = 0; /* nothing covered */
     release(&a);
     return GFX_OK;
+}
+
+int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int32_t sw, int32_t sh,
+                     const gfx_image *dst, const gfx_irect *changed, gfx_glass_cache *cache, gfx_glass_state *st,
+                     uint32_t now_ms, const gfx_allocator *al, gfx_glass_out *out) {
+    if (out) __builtin_memset(out, 0, sizeof *out);
+    int e = render(g, bd, br, sw, sh, dst, changed, cache, st, now_ms, al, out);
+    /* a failed call may have skipped a change the cache needed to see */
+    if (e && cache) cache->valid = 0;
+    return e;
 }
 
 int gfx_glass_draw_fg(const gfx_image *dst, const gfx_glass_out *o, uint32_t token, const gfx_image *mask, int32_t x, int32_t y) {
     if (!dst || !o || !mask || gfx_image_check(dst) || dst->format != GFX_RGBA16 || gfx_image_check(mask) || mask->format != GFX_A8)
         return GFX_EINVAL;
     int k = token == GFX_TOKEN_TEXT ? 0 : token == GFX_TOKEN_TEXT2 ? 1 : token == GFX_TOKEN_ACCENT ? 2 : -1;
-    if (k < 0) return GFX_EINVAL;
+    if (k < 0 || !(o->tokens & token)) return GFX_EINVAL; /* the floor never checked it */
     gfx_color16 c = o->token[k];
     for (int32_t j = 0; j < mask->height; j++) {
         int64_t yy = (int64_t)y + j;

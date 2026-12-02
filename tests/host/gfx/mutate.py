@@ -7,7 +7,9 @@ the live checkout), applies one mutant at a time, rebuilds and runs
 caught. A mutant that does not compile is reported as INVALID: it proves
 nothing.
 
-    nice -n 15 python3 -I tests/host/gfx/mutate.py <scratch-dir> [name-filter]
+    nice -n 15 python3 -I tests/host/gfx/mutate.py <scratch-dir> [filter[,filter...]]
+
+A mutant runs when its name contains any of the filters.
 """
 import os, shutil, subprocess, sys
 
@@ -71,8 +73,8 @@ MUTANTS = [
     ("glass-floor-ratio", L + "gfx_glass.c", "(k == 0 && g->variant == GFX_GLASS_THIN ? 7.0 : 4.5) * 1.02", "(k == 0 && g->variant == GFX_GLASS_THIN ? 7.0 : 4.0) * 1.02"),
     ("glass-floor-channel", L + "gfx_glass.c", "fb->t1[i] = (float)need_tint(f, lum(p[0] / 65535.0, p[1] / 65535.0, p[2] / 65535.0));", "fb->t1[i] = (float)need_tint(f, lum(p[1] / 65535.0, p[1] / 65535.0, p[1] / 65535.0));"),
     ("glass-floor-window", L + "gfx_glass.c", "static int32_t floor_window(const gfx_glass *g) { return 2 +", "static int32_t floor_window(const gfx_glass *g) { return 0 +"),
-    ("glass-no-max-window", L + "gfx_glass.c", "    max_window(fb->t1, alpha, fb->t2, s.w, s.h, FLOOR_BOX);\n    box(alpha, fb->t1, fb->t2, s.w, s.h, FLOOR_BOX);", "    box(fb->t1, alpha, fb->t2, s.w, s.h, FLOOR_BOX);\n    __builtin_memcpy(fb->t1, alpha, (size_t)s.w * (size_t)s.h * sizeof(float));"),
-    ("glass-min-tint", L + "gfx_glass.c", "double a = fb->t1[i] < vmin ? vmin : fb->t1[i];", "double a = fb->t1[i];"),
+    ("glass-no-max-window", L + "gfx_glass.c", "    max_window(fb->t1, alpha, fb->t2, s.w, s.h, FLOOR_BOX);\n    box(alpha, fb->t1, fb->t2, s.w, s.h, FLOOR_BOX);", "    (void)max_window;\n    box(fb->t1, alpha, fb->t2, s.w, s.h, FLOOR_BOX);\n    __builtin_memcpy(fb->t1, alpha, (size_t)s.w * (size_t)s.h * sizeof(float));"),
+    ("glass-min-tint", L + "gfx_glass.c", "double a = fb->t1[i] < vmin ? vmin : fb->t1[i];", "double a = fb->t1[i] + 0 * vmin;"),
     ("glass-light-bound", L + "gfx_glass.c", "if (v > hi) hi = v;\n                    if (v < lo) lo = v;", "if (v > hi) hi = v;\n                    if (v < lo) lo = v;\n                    if (d == 0) hi = v;"),
     ("glass-hysteresis", L + "gfx_glass.c", "now_ms - st->pending_since_ms >= GFX_GLASS_HYSTERESIS_MS", "now_ms - st->pending_since_ms >= 0"),
     ("glass-fg-rule", L + "gfx_glass.c", "int other_better = need_pref > 0.6 && need_other + 0.3 < need_pref;", "int other_better = need_other < need_pref;"),
@@ -80,13 +82,38 @@ MUTANTS = [
     ("glass-reach-blur", L + "gfx_glass.c", "for (int k = levels; k >= 1; k--) r += 4 << k;   /* pyramid up */", "for (int k = levels; k >= 2; k--) r += 4 << k;   /* pyramid up */"),
     ("glass-align", L + "gfx_glass.c", "#define GFX_GLASS_ALIGN 32", "#define GFX_GLASS_ALIGN 16"),
     ("glass-down-kernel", L + "gfx_glass.c", "uint32_t s = r[3 * clampi(2 * x - 1, 0, w - 1) + k] + 3u * r[3 * clampi(2 * x, 0, w - 1) + k] +", "uint32_t s = r[3 * clampi(2 * x - 1, 0, w - 1) + k] + 3u * r[3 * clampi(2 * x - 1, 0, w - 1) + k] +"),
-    ("glass-lift", L + "gfx_glass.c", "double v[3] = { L + 1.4 * (r - L), L + 1.4 * (g - L), L + 1.4 * (b - L) };", "double v[3] = { 1.4 * r, 1.4 * g, 1.4 * b };"),
+    ("glass-lift", L + "gfx_glass.c", "double v[3] = { L + 1.4 * (r - L), L + 1.4 * (g - L), L + 1.4 * (b - L) };", "double v[3] = { 1.4 * r + 0 * L, 1.4 * g, 1.4 * b };"),
     ("glass-lens-direction", L + "gfx_glass.c", "double su = u + nx * off[k] / 4.0, sv = v + ny * off[k] / 4.0;", "double su = u - nx * off[k] / 4.0, sv = v - ny * off[k] / 4.0;"),
-    ("glass-rim-light", L + "gfx_glass.c", "double ra = 0.06 + 0.16 * (up > 0 ? up : 0);", "double ra = 0.06;"),
-    ("glass-cache-reach", L + "gfx_glass.c", "int hit = changed->w > 0 && changed->h > 0 && changed->x < zx1", "int hit = 0 && changed->w > 0 && changed->h > 0 && changed->x < zx1"),
+    ("glass-rim-light", L + "gfx_glass.c", "double ra = 0.06 + 0.16 * (up > 0 ? up : 0);", "double ra = 0.06 + 0 * up;"),
+    ("glass-cache-reach", L + "gfx_glass.c", "int hit = c.w > 0 && c.h > 0 && c.x < zx1", "int hit = 0 && c.w > 0 && c.h > 0 && c.x < zx1"),
     ("glass-solid-strength", L + "gfx_glass.c", "int solid = g->level == GFX_GLASS_SOLID || g->strength >= 1.0f;", "int solid = g->level == GFX_GLASS_SOLID;"),
     ("glass-inner-shortcut", L + "gfx_glass.c", "int32_t edge = (int32_t)__builtin_ceil(band + 2.2 * rad) + rim + 4;", "int32_t edge = rim + 1;"),
     ("glass-fg-mask", L + "gfx_glass.c", "uint32_t cv = m[i] * 257u, ic = 65535u - cv;", "uint32_t cv = m[i] * 256u, ic = 65535u - cv;"),
+    # the G10 review's fixes
+    ("glass-sub-margin", L + "gfx_glass.c", "int32_t m = 2 * FLOOR_BOX + 2;", "int32_t m = FLOOR_BOX;"),
+    ("glass-cache-key-levels", L + "gfx_glass.c", "changed && cache->levels == levels && cache->key.x", "changed && cache->key.x"),
+    ("glass-cache-key-size", L + "gfx_glass.c", "cache->key.w == br.w && cache->key.h == br.h) {", "1) {"),
+    ("glass-cache-dirty", L + "gfx_glass.c", "cache->dirty = rect_union_in(cache->dirty, *changed, cache->key);", "cache->dirty = rect_union_in(*changed, *changed, cache->key);"),
+    ("glass-cache-dirty-reset", L + "gfx_glass.c", "cache->dirty = (gfx_irect){ 0, 0, 0, 0 };\n            cache->valid = 1;", "cache->valid = 1;"),
+    ("glass-solid-invalidates", L + "gfx_glass.c", "if (solid && cache) cache->valid = 0;", "if (0 && solid && cache) cache->valid = 0;"),
+    ("glass-rebuild-invalidates", L + "gfx_glass.c", "if (cache && !cached) cache->valid = 0;", "if (0 && cache && !cached) cache->valid = 0;"),
+    ("glass-error-invalidates", L + "gfx_glass.c", "if (e && cache) cache->valid = 0;", "if (0 && e && cache) cache->valid = 0;"),
+    ("glass-pending-reset", L + "gfx_glass.c", "} else st->pending = 0;\n            fg = st->fg;", "}\n            fg = st->fg;"),
+    ("glass-clock-back", L + "gfx_glass.c", "else if ((int32_t)(now_ms - st->pending_since_ms) < 0) st->pending_since_ms = now_ms;", "else if (0) st->pending_since_ms = now_ms;"),
+    ("glass-dispersion-step", L + "gfx_glass.c", "disp = 0.5 * g->scale * (1 - t);", "disp = m > 0 ? 0.5 * g->scale : 0;"),
+    ("glass-dispersion-off", L + "gfx_glass.c", "off[0] = m + disp;", "off[0] = m;"),
+    ("glass-rim-width", L + "gfx_glass.c", "int32_t rim = (int32_t)(g->scale + 0.5) < 1 ? 1 : (int32_t)(g->scale + 0.5);", "int32_t rim = 1;"),
+    ("glass-window-dispersion", L + "gfx_glass.c", "lens_px(g) / 4.0 + g->scale / 8.0);", "lens_px(g) / 4.0);"),
+    ("glass-reach-dispersion", L + "gfx_glass.c", "double lens = lens_px(g) + 0.5 * g->scale + 2;", "double lens = lens_px(g) + 2;"),
+    ("glass-reach-blur-tail", L + "gfx_glass.c", "return r + 5;", "return r + 4;"),
+    ("glass-choice-tokens", L + "gfx_glass.c", "floor_init(&fp, g, text, g->prefer);", "floor_init(&fp, g, g->tokens, g->prefer);"),
+    ("glass-out-tokens", L + "gfx_glass.c", "out->tokens = g->tokens ? g->tokens : GFX_TOKEN_TEXT;", "out->tokens = g->tokens;"),
+    ("glass-fg-token-set", L + "gfx_glass.c", "if (k < 0 || !(o->tokens & token)) return GFX_EINVAL;", "if (k < 0) return GFX_EINVAL;"),
+    ("glass-tint-fallback", L + "gfx_glass.c", "{ out->tint_min = all_min; out->tint_max = all_max; }", "{ out->tint_min = 0; out->tint_max = 0; }"),
+    ("glass-align-check", L + "gfx_glass.c", "!(((uintptr_t)im->data | (uintptr_t)im->stride) & 1);", "1;"),
+    ("glass-scale-limit", L + "gfx_glass.c", "return g->scale > 0 && g->scale <= 16 && g->tokens <= 7;", "return g->scale > 0 && g->tokens <= 7;"),
+    ("glass-solid-no-backdrop", L + "gfx_glass.c", "(!solid && !bd)", "(!bd)"),
+    ("glass-coverage-right", L + "gfx_glass.c", "(int64_t)br.x + br.w < (int64_t)need.x + need.w ||", "(int64_t)br.x + br.w < (int64_t)need.x + need.w - 1 ||"),
     ("lut-premultiply", L + "gfx_canvas.c", "s->lut[i].r = gfx_mul16((uint32_t)(ch[0] + 0.5), al);", "s->lut[i].r = (uint16_t)(ch[0] + 0.5);"),
 ]
 
@@ -125,7 +152,7 @@ def main():
     if scratch.startswith(ROOT):
         print("refusing: the scratch directory must be outside the checkout")
         return 2
-    only = sys.argv[2] if len(sys.argv) > 2 else ""
+    only = [f for f in sys.argv[2].split(",") if f] if len(sys.argv) > 2 else []
     setup(scratch)
     base = run(scratch, os.path.join(scratch, "baseline.log"))
     if base != "survived":
@@ -133,7 +160,7 @@ def main():
         return 1
     results = {}
     for name, rel, old, new in MUTANTS:
-        if only and only not in name:
+        if only and not any(f in name for f in only):
             continue
         path = os.path.join(scratch, rel)
         text = open(path).read()

@@ -70,7 +70,9 @@ typedef struct gfx_glass_state {
     uint32_t pending_since_ms;
 } gfx_glass_state;
 
-/* Foreground changes wait this long (unless the floor can't otherwise hold). */
+/* A foreground change waits until the other foreground has been the better
+ * one for this long without a break (the tint keeps the floor meanwhile).
+ * A clock that goes backwards restarts the wait. */
 #define GFX_GLASS_HYSTERESIS_MS 250u
 
 /* A cache of the blurred backdrop, owned by the caller (zero it at first,
@@ -80,6 +82,7 @@ typedef struct gfx_glass_cache {
     int32_t w, h;
     gfx_irect key;              /* the device rect it covers */
     int32_t levels;
+    gfx_irect dirty;            /* changes not yet in `base` (skipped as out of reach) */
     int valid;
     gfx_allocator al;
 } gfx_glass_cache;
@@ -88,30 +91,36 @@ typedef struct gfx_glass_out {
     enum gfx_glass_fg fg;                       /* the foreground chosen */
     gfx_color16 token[GFX_TOKEN_COUNT];         /* colours for TEXT, TEXT2, ACCENT */
     uint16_t tint_min, tint_max;                /* tint alphas used (0..65535) */
+    uint32_t tokens;                            /* the tokens the floor holds for */
     int cached;                                 /* the blur came from the cache */
 } gfx_glass_out;
 
-/* How far (device pixels) beyond the region the backdrop must reach. */
+/* How far (device pixels) beyond the region the backdrop must reach; 0
+ * when g is NULL or its settings are invalid. */
 int32_t gfx_glass_reach(const gfx_glass *g);
 
 /* The backdrop rect to recompose for g on a screen_w x screen_h output:
  * the region grown by its reach, aligned outwards to the blur grid, clipped
- * to the screen. gfx_glass_render accepts this rect or any larger aligned
- * one inside the screen. */
+ * to the screen; empty when g is invalid. gfx_glass_render accepts this rect
+ * or any larger aligned one inside the screen. */
 gfx_irect gfx_glass_backdrop_rect(const gfx_glass *g, int32_t screen_w, int32_t screen_h);
 
 /* Render one region onto dst (RGBA16, device coordinates from (0, 0)).
  * backdrop: RGBA16, the layers below the region, covering `brect` (from
  * gfx_glass_backdrop_rect, or a larger aligned rect); changed: the part of
  * the backdrop that differs from the last call with this cache (NULL: all
- * of it; a rect with w or h 0: nothing). cache and state may be NULL. */
+ * of it; a rect with w or h 0: nothing). cache and state may be NULL; the
+ * backdrop may be NULL for GFX_GLASS_SOLID. out is zeroed first, so it is
+ * defined on an error too. */
 int gfx_glass_render(const gfx_glass *g, const gfx_image *backdrop, gfx_irect brect,
                      int32_t screen_w, int32_t screen_h, const gfx_image *dst,
                      const gfx_irect *changed, gfx_glass_cache *cache, gfx_glass_state *state,
                      uint32_t now_ms, const gfx_allocator *al, gfx_glass_out *out);
 
 /* Paint an A8 mask (glyphs, symbols) at device (x, y) onto dst (RGBA16) in
- * the colour gfx_glass_render chose for `token`. */
+ * the colour gfx_glass_render chose for `token`: only a token in o->tokens
+ * (the floor never checked the others). Clipped to dst only, not to the
+ * region's outline: the server keeps masks inside the region. */
 int gfx_glass_draw_fg(const gfx_image *dst, const gfx_glass_out *o, uint32_t token,
                       const gfx_image *mask, int32_t x, int32_t y);
 
