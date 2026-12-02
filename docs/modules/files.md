@@ -15,7 +15,7 @@ See [decision 005](../decisions/005-vfs-ramfs-initfs-tty.md) for the why.
   (panics if taken while holding a spinlock); an unlock only wakes (and
   takes `sched_lock`) when a waiter has counted itself in.
 - **The VFS**: vnodes with an operations table, a mount table, open files
-  with offsets, per-process descriptor tables (32 each; K10: 256).
+  with offsets, per-process descriptor tables (32 each; K10: 256, the slots past 32 made on first need).
 - **ramfs** (the root file system, in RAM; all file data together may use
   at most half of RAM), **devfs** at `/dev`
   (`console`), and the **initfs**: an archive built at compile time and

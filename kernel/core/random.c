@@ -204,6 +204,7 @@ unsigned jitter_credit(const uint64_t *d, unsigned n) {
 #define RESEED_S    300                      /* RNDR again after 5 minutes */
 
 static uint64_t counter(void) { return read_sysreg(cntvct_el0); }
+extern char __text_start[], __rodata_end[];
 
 static int rndr(uint64_t *v) {
     uint64_t x, ok;
@@ -228,18 +229,39 @@ static unsigned add_rndr(int want) {
 }
 
 /* One jitter sample: the counter time of a data-dependent walk over a
- * buffer bigger than the L1 cache. */
+ * buffer bigger than the L1 cache. The walk's length is sized to the
+ * counter once (jitter_size): long enough that one sample spans about 64
+ * ticks, so a coarse counter (24 MHz under Apple's hypervisor) still sees
+ * the variation instead of the same one or two ticks every time. */
 static uint8_t jbuf[16384];
 static uint64_t jstate = 0x853c49e6748fea9bull;
+static unsigned jsteps = 256;
 static uint64_t jitter_sample(void) {
-    uint64_t t0 = counter(), x = jstate;
-    for (int i = 0; i < 256; i++) {
+    /* Reads spread over the kernel's text and read-only data (megabytes,
+     * the initfs included: past the caches, so their timing varies; always
+     * mapped, unlike the stack guards) and writes into a small buffer. */
+    const uint8_t *img = (const uint8_t *)__text_start;
+    uint64_t span = (uint64_t)(__rodata_end - __text_start), t0 = counter(), x = jstate, acc = 0;
+    for (unsigned i = 0; i < jsteps; i++) {
         x = x * 6364136223846793005ull + 1442695040888963407ull;
-        jbuf[(x >> 33) & (sizeof jbuf - 1)] += (uint8_t)(x >> 56);
+        acc += img[(x >> 20) % span];
+        jbuf[(x >> 33) & (sizeof jbuf - 1)] += (uint8_t)(x >> 56) ^ (uint8_t)acc;
     }
     uint64_t t1 = counter();
-    jstate = x ^ t1;
+    jstate = x ^ t1 ^ acc;
     return t1 - t0;
+}
+
+static void jitter_size(void) {
+    static int sized;
+    if (sized) return;
+    sized = 1;
+    for (;;) {
+        uint64_t sum = 0;
+        for (int i = 0; i < 32; i++) sum += jitter_sample();
+        if (sum >= 32 * 64 || jsteps >= (1u << 16)) break;
+        jsteps *= 2;
+    }
 }
 
 /* Batches of 1,024 samples until want bits are credited or budget ticks
@@ -247,6 +269,7 @@ static uint64_t jitter_sample(void) {
 static unsigned jitter_gather(struct sha512 *h, unsigned want, uint64_t budget) {
     static uint64_t d[1024];
     unsigned bits = 0;
+    jitter_size();
     uint64_t start = counter();
     while (bits < want && counter() - start < budget) {
         for (unsigned i = 0; i < 1024; i++) d[i] = jitter_sample();
@@ -370,8 +393,8 @@ void random_report(void) {
     UNLOCK();
     sources_text(sr, s);
     if (jb)
-        kprintf("c2o: random: jitter: %u batches of 1024 samples, %u bits credited, %u batches failed a health test\n",
-                jb, jbits, jf);
+        kprintf("c2o: random: jitter: %u batches of 1024 samples (%u steps each), %u bits credited, %u batches failed a "
+                "health test\n", jb, jsteps, jbits, jf);
     if (sd) kprintf("c2o: random: seeded from%s (%u bits); %s%s\n", s, t,
                     early_seeded ? "pauth keys and placement come from it"
                                  : "placement comes from it; pauth keys were made earlier, from less (weak)",

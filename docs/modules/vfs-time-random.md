@@ -114,6 +114,28 @@ alone).
   whole word; `clock_ticks_to_ns` is exact at any frequency (long
   division); the never-called virtio-rng refill is gone.
 
+## Memory (fitting the 9 MiB `small-ram` machine)
+- A process's working directory is a shared, counted string on the heap
+  (`struct cwd`, `process_cwd_get`/`cwd_put`): a child shares its parent's
+  until one of them changes it; `chdir` swaps the pointer under the fd
+  table's lock, so a sibling thread never reads a half-written path.
+- Descriptor tables keep fds 0-31 inline; the block for 32-255 is made on
+  first need and freed by `fd_close_all`.
+- ramfs keeps a file's first 16 pages in its node: files up to 64 KiB
+  need no tree page.
+- With M2/W2 the initfs is about 2 MiB and lives twice (in the image and
+  unpacked): the `small-ram` case moved from 8 to 9 MiB.
+
+## Jitter on Apple's hypervisor
+HVF gives the guest a 24 MHz counter and the M3 has a 128 KiB L1 cache:
+a walk over a small buffer took the same one or two ticks every time, and
+nearly every batch failed the health tests (seeding only after the 2 s
+late pass, so the PAuth keys were weak). Now the walk reads across the
+kernel's text and read-only data (megabytes, past the caches) and its
+length is sized once so a sample spans about 64 ticks: under HVF the
+early stage seeds in a few batches (some still refused by the health
+tests, as they should be). The boot line names the step count.
+
 ## Traps
 - A 4 KiB buffer on a 16 KiB kernel stack: clang's `-Wframe-larger-than`
   caught `initfs_unpack`; every path now comes from `path_get`.

@@ -15,6 +15,9 @@
   `path_put` hand out one page per path. Pack code keeps its own 256-byte
   buffers (pack paths are bounded by the pack format).
 
+- The working directory is a shared, counted heap string (no 4 KiB array
+  per process slot); fd tables grow from 32 inline slots to 256 on demand.
+
 ### Paths stay lexical; links are spliced in
 - K6's rule stays: a path is made canonical lexically first, `..`
   included (as Win32 path normalisation and Plan 9 do; unlike POSIX's
