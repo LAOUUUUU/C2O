@@ -36,7 +36,8 @@ KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/host/test_pgtable \
               $(B)/host/test_sync $(B)/host/test_runq $(B)/host/test_elf $(B)/host/test_uaccess \
               $(B)/host/test_kmalloc $(B)/host/test_path $(B)/host/test_ldisc $(B)/host/test_initfs \
-              $(B)/host/test_vfs $(B)/host/test_registry $(B)/host/test_uvm
+              $(B)/host/test_vfs $(B)/host/test_registry $(B)/host/test_uvm $(B)/host/test_fold \
+              $(B)/host/test_vfs_k10 $(B)/host/test_rng $(B)/host/test_clock
 include mk/win.mk
 include mk/panic.mk
 include mk/gfx.mk
@@ -51,7 +52,7 @@ UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmo
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
           hub pktest packcalls envtest pie k8main k8interp vmtest bigprog pacuser \
-          thrtest futextest sigtest pipetest k9stress
+          thrtest futextest sigtest pipetest k9stress k10test
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o $(B)/user/lib/thr.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
@@ -236,16 +237,33 @@ $(B)/host/test_kmalloc: tests/host/test_kmalloc.c kernel/mm/kmalloc.c kernel/mm/
 $(B)/host/test_path: tests/host/test_path.c kernel/fs/path.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+# K10: name folding; on macOS the test also checks the table against ICU.
+FOLD_ORACLE := $(if $(filter Darwin,$(shell uname -s)),-licucore,)
+$(B)/host/test_fold: tests/host/test_fold.c kernel/lib/fold.c kernel/lib/fold_table.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) $(FOLD_ORACLE) -o $@
 $(B)/host/test_ldisc: tests/host/test_ldisc.c kernel/core/ldisc.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
 $(B)/host/test_initfs: tests/host/test_initfs.c kernel/fs/initfs.c $(B)/initfs.img
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -DINITFS_IMG='"$(B)/initfs.img"' $(filter %.c,$^) -o $@
-$(B)/host/test_vfs: tests/host/test_vfs.c kernel/fs/vfs.c kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c \
+$(B)/host/test_vfs: tests/host/test_vfs.c kernel/fs/vfs.c kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c kernel/lib/fold.c \
                     kernel/mm/kmalloc.c kernel/mm/pmm.c kernel/mm/uaccess.c kernel/mm/pgtable.c $(B)/initfs.img
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -DINITFS_IMG='"$(B)/initfs.img"' $(filter %.c,$^) -o $@
+# K10: links, rename, metadata, folding mounts, overlays (decision 024).
+$(B)/host/test_vfs_k10: tests/host/test_vfs_k10.c kernel/fs/vfs.c kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c \
+                        kernel/lib/fold.c kernel/mm/kmalloc.c kernel/mm/pmm.c kernel/mm/uaccess.c kernel/mm/pgtable.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
+# K10: the random number generator and the clock's arithmetic.
+$(B)/host/test_rng: tests/host/test_rng.c kernel/core/random.c kernel/lib/crypto/chacha20.c kernel/lib/crypto/sha512.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -lm -o $@
+$(B)/host/test_clock: tests/host/test_clock.c kernel/core/clock.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
 $(B)/host/virt.dtb:
 	@mkdir -p $(dir $@)
 	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic -nic none >/dev/null

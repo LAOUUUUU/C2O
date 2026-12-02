@@ -9,6 +9,10 @@
 #include "personality.h"
 #include "process.h"
 #include "services.h"
+#include "vfs.h"
+#include "registry.h"
+#include "random.h"
+#include "clock.h"
 #include "signal.h"
 #include "thread.h"
 #include "uaccess.h"
@@ -95,6 +99,11 @@ static int s_vm_query(uint64_t va, struct c2o_vminfo *info) {
     return p && info ? vm_query(p, va, info) : C2O_EINVAL;
 }
 
+/* K10 */
+static int s_overlay_add(const struct personality *p, const char *prefix, const char *target) {
+    return p ? vfs_overlay_add_owned(p, registry_owner(), prefix, target) : C2O_EINVAL;
+}
+
 static const struct c2o_services table = {
     .version = C2O_SERVICES_VERSION,
     .size = sizeof(struct c2o_services),
@@ -142,6 +151,11 @@ static const struct c2o_services table = {
     .sig_send = signal_send,
     .frame_restore = signal_frame_restore,
     .frame_capture = signal_frame_capture,
+    .vfs_overlay_add = s_overlay_add,
+    .vfs_mount_ram = vfs_mount_ram,
+    .random_bytes = random_bytes,
+    .clock_monotonic_ns = clock_monotonic_ns,
+    .clock_realtime = clock_realtime,
 };
 
 const struct c2o_services *c2o_services(uint32_t version) {

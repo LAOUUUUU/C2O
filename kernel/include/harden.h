@@ -23,8 +23,8 @@ struct trap_frame;
 extern uint64_t pauth_state[5];
 
 /* Boot CPU, from start.S before kmain, MMU on with the boot tables, no C
- * frame live: derive both keys (SHA-512 of RNDR, the DTB's rng-seed and
- * kaslr-seed, the counters) and fill pauth_state. cpu_harden (start.S)
+ * frame live: take both keys from the random generator's early stage
+ * (K10, random.h) and fill pauth_state. cpu_harden (start.S)
  * then loads the kernel key and sets SCTLR_EL1.EnIA on every CPU. */
 void pauth_make_keys(uint64_t dtb_phys);
 

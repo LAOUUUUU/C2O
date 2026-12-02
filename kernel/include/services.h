@@ -128,6 +128,19 @@ struct c2o_services {
     /* The other way: the calling thread's registers in f, its FP/SIMD
      * state and signal mask into uc (to build an exception context). */
     void (*frame_capture)(const struct trap_frame *f, struct c2o_ucontext *uc);
+
+    /* K10 (still version 1: the table grew again; check size). Path
+     * overlays for a personality's processes (vfs.h's vfs_overlay_add:
+     * prefix and target canonical; dropped with the personality, or the
+     * module that added them); a RAM file system mounted at path (an
+     * existing directory; flags RAMFS_FOLD for a case-insensitive,
+     * case-preserving one); the kernel's random bytes (seeded before any
+     * process runs); time (clock.h). */
+    int (*vfs_overlay_add)(const struct personality *p, const char *prefix, const char *target);
+    int (*vfs_mount_ram)(const char *path, unsigned flags);
+    void (*random_bytes)(void *buf, size_t n);
+    uint64_t (*clock_monotonic_ns)(void);
+    int (*clock_realtime)(int64_t *ns);
 };
 
 /* The table for version, or 0 if this kernel doesn't serve it. */

@@ -4,8 +4,12 @@
  * file descriptor tables.
  *
  * Paths are canonicalised first (path.h), so the walk never sees "." or
- * "..": it starts at the root of the mount with the longest matching path
- * and looks up each remaining component.
+ * "..". K10: the walk goes component by component from "/", entering a
+ * mount wherever the path walked so far is a mount point, replacing a
+ * symbolic link by its target (spliced in lexically, at most
+ * C2O_SYMLOOP_MAX times), and for processes whose personality has an
+ * overlay, looking names up in the overlay first (a read-only union, see
+ * vfs_overlay_add). Decision 024.
  *
  * Locking: one sleeping lock (vfs_lock) covers the mount table, every
  * vnode's reference count, every file system's tree and data, and every
@@ -36,13 +40,27 @@ struct vnode;
 
 #define VOPS_UNLOCKED_IO 1       /* read/write are called without vfs_lock */
 
+/* What a new node starts with (K10). */
+struct vnode_new {
+    int type;                    /* C2O_T_FILE, C2O_T_DIR or C2O_T_LINK */
+    uint32_t mode, uid, gid;
+    const char *target;          /* C2O_T_LINK: the link's target, target_len bytes */
+    size_t target_len;
+};
+
 struct vnode_ops {
     unsigned flags;
     /* Directories. lookup and create return the vnode with a reference
-     * the caller owns. */
+     * the caller owns. A file system that folds names (C2O_FS_FOLD) does
+     * the folding itself in lookup, create, remove and rename. */
     int (*lookup)(struct vnode *dir, const char *name, size_t len, struct vnode **out);
-    int (*create)(struct vnode *dir, const char *name, size_t len, int type, struct vnode **out);
+    int (*create)(struct vnode *dir, const char *name, size_t len, const struct vnode_new *n, struct vnode **out);
     int (*remove)(struct vnode *dir, const char *name, size_t len);
+    /* K10: move old (in odir) to new (in ndir), both directories of this
+     * file system; flags C2O_RENAME_*. POSIX's replace rules; a directory
+     * may not move under itself (C2O_EINVAL). */
+    int (*rename)(struct vnode *odir, const char *oname, size_t olen, struct vnode *ndir, const char *nname,
+                  size_t nlen, unsigned flags);
     /* 1 and the entry at index, or 0 past the last. */
     int (*readdir)(struct vnode *dir, uint64_t index, struct c2o_dirent *out);
     /* Files and devices: bytes moved, or a negative error. */
@@ -50,6 +68,13 @@ struct vnode_ops {
     long (*write)(struct vnode *v, uint64_t off, const struct iobuf *io, size_t n);
     int (*truncate)(struct vnode *v, uint64_t size);
     void (*stat)(struct vnode *v, struct c2o_stat *st);
+    /* K10, all optional: everything about it (the VFS fills dev; without
+     * statx the VFS builds one from stat), changes to it, a link's target
+     * (its length; at most cap bytes copied), the file system's figures. */
+    void (*statx)(struct vnode *v, struct c2o_statx *st);
+    int (*setattr)(struct vnode *v, const struct c2o_setattr *a);
+    long (*readlink)(struct vnode *v, char *buf, size_t cap);
+    void (*statfs)(struct vnode *v, struct c2o_statfs *st);
     /* The last reference is gone. */
     void (*release)(struct vnode *v);
 };
@@ -64,7 +89,7 @@ struct vnode {
 void vnode_get(struct vnode *v);
 void vnode_put(struct vnode *v);
 
-#define VFS_MOUNTS 8
+#define VFS_MOUNTS 16
 
 /* Attach a file system's root at path ("/" first; later ones on an
  * existing directory). The mount table keeps the reference passed in. */
@@ -73,13 +98,18 @@ int vfs_mount(const char *path, struct vnode *root);
 /* An open file. */
 struct file {
     uint32_t refs;               /* under vfs_lock */
-    unsigned flags;              /* C2O_O_READ/WRITE/APPEND */
+    unsigned flags;              /* C2O_O_READ/WRITE/APPEND, FILE_* */
     uint64_t off;
     struct vnode *v;
+    struct vnode *under;         /* K10: a merged directory's real half (readdir), or 0 */
+    uint32_t dev;                /* K10: the mount it came from (statx) */
 };
+#define FILE_OVERLAY 0x100       /* K10: it came from an overlay: read-only, metadata too */
 
 /* Paths are (path, len) pairs resolved against cwd (canonical). */
 int vfs_open(const char *cwd, const char *path, size_t len, unsigned flags, struct file **out);
+/* K10: with the new file's mode (0: 0644) and C2O_O_NOFOLLOW. */
+int vfs_open_mode(const char *cwd, const char *path, size_t len, unsigned flags, uint32_t mode, struct file **out);
 void vfs_close(struct file *f);                  /* drops one reference */
 struct file *vfs_dup(struct file *f);            /* one more reference */
 long vfs_read(struct file *f, const struct iobuf *io, size_t n);
@@ -92,6 +122,17 @@ int vfs_readdir(struct file *f, struct c2o_dirent *ent);
 int vfs_stat(const char *cwd, const char *path, size_t len, struct c2o_stat *st);
 int vfs_mkdir(const char *cwd, const char *path, size_t len);
 int vfs_unlink(const char *cwd, const char *path, size_t len);
+/* K10. flags: C2O_AT_NOFOLLOW (statx, setattr); C2O_RENAME_* (rename). */
+int vfs_statx(const char *cwd, const char *path, size_t len, unsigned flags, struct c2o_statx *st);
+int vfs_fstatx(struct file *f, struct c2o_statx *st);
+int vfs_setattr(const char *cwd, const char *path, size_t len, unsigned flags, const struct c2o_setattr *a);
+int vfs_fsetattr(struct file *f, const struct c2o_setattr *a);
+int vfs_rename(const char *cwd, const char *old, size_t olen, const char *new_, size_t nlen, unsigned flags);
+int vfs_symlink(const char *cwd, const char *target, size_t tlen, const char *path, size_t len);
+/* The target's length; at most cap bytes of it copied to buf (no NUL). */
+long vfs_readlink(const char *cwd, const char *path, size_t len, char *buf, size_t cap);
+int vfs_statfs(const char *cwd, const char *path, size_t len, struct c2o_statfs *st);
+int vfs_ftruncate(struct file *f, uint64_t size);
 /* Resolve path to a directory and write its canonical form to
  * out[C2O_PATH_MAX] (for chdir). */
 int vfs_resolve_dir(const char *cwd, const char *path, size_t len, char *out);
@@ -127,8 +168,16 @@ int fd_dup2(struct fdtable *t, long fd, long newfd);
 int fd_copy(struct fdtable *dst, struct fdtable *src, const int32_t *map, long n);
 
 /* RAM file system (ramfs.c): a new, empty one, its root with one
- * reference for the caller. 0 if out of memory. */
+ * reference for the caller. 0 if out of memory. K10: ramfs_new_flags
+ * with RAMFS_FOLD makes a case-insensitive, case-preserving one. */
 struct vnode *ramfs_new(void);
+#define RAMFS_FOLD 1
+struct vnode *ramfs_new_flags(unsigned flags);
+#define RAMFS_FILE_MAX (1ull << 39)   /* bytes per file (512 GiB, sparse) */
+/* K10: a new RAM file system mounted at path: 0 or an error (nothing kept). */
+int vfs_mount_ram(const char *path, unsigned flags);
+/* An instance that was never mounted and holds nothing: freed. */
+void ramfs_free_empty(struct vnode *root);
 /* Pages of file data the ramfs instances hold (for reports and tests). */
 uint64_t ramfs_data_pages(void);
 
@@ -142,6 +191,27 @@ int vfs_lock_held(void);
 /* K9: a new open file on v (taking the caller's reference to v), for
  * objects that aren't in a directory (pipes): 0 or C2O_ENOMEM. */
 int vfs_file_new(struct vnode *v, unsigned flags, struct file **out);
+
+/* K10: path overlays (decision 024). A personality (key: its struct
+ * personality, or any pointer that names one view) gets "prefix" (a
+ * canonical path other than "/", 8 per key, 16 in all) backed by the
+ * directory "target" (canonical, not under an overlay itself). For its
+ * processes, names under prefix are looked up in target first (target's
+ * entry wins; two directories merge, target's entries listed first);
+ * changing anything that comes from target is C2O_EROFS; new names go to
+ * the real tree. 0, C2O_EINVAL, C2O_EEXIST (prefix taken for that key) or
+ * C2O_ENOMEM (full). vfs_overlay_drop removes a key's entries. */
+int vfs_overlay_add(const void *key, const char *prefix, const char *target);
+void vfs_overlay_drop(const void *key);
+/* The same, recording the module that added it (the service table passes
+ * the module whose init runs); the module loader drops a module's entries
+ * when it goes (init failed, or unloaded). */
+int vfs_overlay_add_owned(const void *key, const void *owner, const char *prefix, const char *target);
+void vfs_overlay_drop_owner(const void *owner);
+/* The calling thread's view: its process's personality, or 0 (kernel
+ * threads, and processes of personalities without overlays). Provided by
+ * the kernel (process.c) or a test. */
+const void *vfs_view(void);
 
 /* Kernel boot: ramfs at /, the embedded initfs, devfs at /dev. */
 void vfs_init(void);

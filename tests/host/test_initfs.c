@@ -142,16 +142,16 @@ int main(void) {
     CHECK(one_name("..") == -1);
     CHECK(one_name("a/../b") == -1);
     CHECK(one_name("a/./b") == -1);
-    char nm[300];
+    static char nm[C2O_PATH_MAX + 8];
     memset(nm, 'n', sizeof nm);
     nm[C2O_NAME_MAX] = 0;
     CHECK(one_name(nm) == 1);
     nm[C2O_NAME_MAX] = 'n'; nm[C2O_NAME_MAX + 1] = 0;
     CHECK(one_name(nm) == -1);
     nm[C2O_NAME_MAX + 1] = 'n';
-    for (int i = 10; i < 299; i += 11) nm[i] = '/';
-    nm[255] = 0; CHECK(one_name(nm) == 1);
-    nm[255] = 'n'; nm[256] = 0; CHECK(one_name(nm) == -1);
+    for (int i = 10; i < (int)sizeof nm - 1; i += 11) nm[i] = '/';
+    nm[C2O_PATH_MAX - 1] = 0; CHECK(one_name(nm) == 1);       /* K10: whole names under 4 KiB */
+    nm[C2O_PATH_MAX - 1] = 'n'; nm[C2O_PATH_MAX] = 0; CHECK(one_name(nm) == -1);
     header(1); put32(1); put32(3); put64(0); memcpy(buf + blen, "a\0b", 3); blen += 3; pad();
     CHECK(walk(buf, blen) == -1);                  /* NUL inside */
 

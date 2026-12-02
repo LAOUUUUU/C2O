@@ -15,6 +15,7 @@
 #include "panic.h"
 #include "process.h"
 #include "sysreg.h"
+#include "random.h"
 #include "timer.h"
 #include "pmm.h"
 #include "tty.h"
@@ -179,6 +180,13 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, k9_tests[i], m + 1);
         if (contains(args, len, want)) ktest_k9(k9_tests[i]);
     }
+    static const char *const k10_tests[] = { "k10-fs", "k10-time", "k10-random", "k10-place", "k10-unseeded", "k10-all" };
+    for (unsigned i = 0; i < sizeof k10_tests / sizeof k10_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(k10_tests[i]);
+        memcpy(want + n, k10_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_k10(k10_tests[i]);
+    }
     return 1;
 }
 
@@ -267,6 +275,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     vfs_init();
     display_init(&boot_fdt);   /* G1-G2: virtio-gpu or ramfb, the boot frame */
     input_init(&boot_fdt);     /* G3: virtio-input keyboards, mice, tablets */
+    random_start_devices();    /* K10: virtio-rng, jitter if still unseeded, the boot line */
 
     if (!run_test_hooks(&boot_fdt)) run_init();
 

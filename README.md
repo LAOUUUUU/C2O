@@ -42,7 +42,14 @@ threads running), waits on user addresses (futex-style, with timeouts),
 signals with handlers and masks, a program's own faults delivered to a
 handler or to its personality (for SEH and stack overflows), kill from
 outside, pipes, `dup2` and children's descriptors by map (calls 28-41,
-[docs/modules/threads.md](docs/modules/threads.md)). The kernel is
+[docs/modules/threads.md](docs/modules/threads.md)). K10 (on its own
+branch) brings names up to 255 bytes and paths up to 4 KiB, 256 open files,
+symbolic links, `rename`, owners, modes and file times, `statfs`,
+case-insensitive mounts (one fixed rule: Unicode 17.0 upper case per
+UTF-16 unit), path overlays a personality's programs see first (read-only),
+the wall clock from the RTC, nanosecond clocks and a kernel random number
+generator with `getentropy` (calls 48-58,
+[docs/modules/vfs-time-random.md](docs/modules/vfs-time-random.md)). The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where
 the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).

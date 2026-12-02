@@ -32,10 +32,16 @@ static struct packrec *find(const char *name) {
     return 0;
 }
 
-/* Join a, "/", b into out[C2O_PATH_MAX]; 0, or C2O_ENAMETOOLONG. */
+/* K10: paths here are "/packs/<name>/<file>" (pack names up to 31 bytes,
+ * file paths up to 127), so they keep a short buffer of their own; 4 KiB
+ * paths (C2O_PATH_MAX) would not fit on a kernel stack several times. */
+#define PACK_FS_PATH 256
+_Static_assert(PACK_FS_PATH > 8 + C2PACK_NAME_MAX + C2PACK_PATH_MAX, "room for /packs/<name>/<path>");
+
+/* Join a, "/", b into out[PACK_FS_PATH]; 0, or C2O_ENAMETOOLONG. */
 static int join(char *out, const char *a, const char *b) {
     size_t la = strlen(a), lb = strlen(b);
-    if (la + 1 + lb >= C2O_PATH_MAX) return C2O_ENAMETOOLONG;
+    if (la + 1 + lb >= PACK_FS_PATH) return C2O_ENAMETOOLONG;
     memcpy(out, a, la);
     out[la] = '/';
     memcpy(out + la + 1, b, lb + 1);
@@ -44,7 +50,7 @@ static int join(char *out, const char *a, const char *b) {
 
 /* Every directory on the way to path's last component. */
 static int make_parents(const char *path) {
-    char p[C2O_PATH_MAX];
+    char p[PACK_FS_PATH];
     size_t n = strlen(path);
     memcpy(p, path, n + 1);
     for (size_t i = 1; i < n; i++) {
@@ -78,7 +84,7 @@ static int write_file(const char *path, const uint8_t *data, uint64_t size) {
  * walk down to a directory with no subdirectories, empty it, remove it,
  * start again from the top. One path buffer, so kernel stack stays small. */
 static int remove_tree(const char *dir) {
-    char path[C2O_PATH_MAX];
+    char path[PACK_FS_PATH];
     size_t base = strlen(dir);
     memcpy(path, dir, base + 1);
     for (;;) {
@@ -94,7 +100,7 @@ static int remove_tree(const char *dir) {
         }
         vfs_close(f);
         if (found) {
-            char next[C2O_PATH_MAX];
+            char next[PACK_FS_PATH];
             r = join(next, path, e.name);
             if (r) return r;
             if (isdir) {
@@ -156,7 +162,7 @@ int pack_install(const char *cwd, const char *path) {
         if (!rec) r = C2O_ENOSPC;
     }
 
-    char dir[C2O_PATH_MAX] = "";
+    char dir[PACK_FS_PATH] = "";
     int created = 0;
     if (!r) r = pack_dir(dir, p.name);
     if (!r) {
@@ -170,7 +176,7 @@ int pack_install(const char *cwd, const char *path) {
         struct c2pack_file f;
         c2pack_file(&p, i, &f);
         if (f.kind == C2PACK_MODULE) continue;
-        char fp[C2O_PATH_MAX];
+        char fp[PACK_FS_PATH];
         r = join(fp, dir, f.path);
         if (!r) r = write_file(fp, f.data, f.size);
     }
@@ -225,7 +231,7 @@ int pack_remove(const char *name) {
         if (r) kprintf("c2o: pack: %s: its module is in use\n", name);
         else rec->mod = 0;
     }
-    char dir[C2O_PATH_MAX];
+    char dir[PACK_FS_PATH];
     if (!r) {
         /* The module is gone: the pack counts as removed even if some of
          * its files can't be (a reinstall clears the tree first). */

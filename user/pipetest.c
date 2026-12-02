@@ -47,7 +47,7 @@ static void basics(void) {
     if ((r = sys_read(fds[0], buf, sizeof buf)) != 2) fail(N, "read from the copy", r);
     if ((r = sys_dup2(9, -1)) < 0) fail(N, "dup2 lowest", r);
     sys_close(r);
-    if (sys_dup2(31, 4) != C2O_EBADF || sys_dup2(9, 32) != C2O_EBADF || sys_dup2(9, -2) != C2O_EBADF)
+    if (sys_dup2(31, 4) != C2O_EBADF || sys_dup2(9, C2O_FD_MAX) != C2O_EBADF || sys_dup2(9, -2) != C2O_EBADF)
         fail(N, "dup2 errors", 0);
     if (sys_dup2(9, 9) != 9) fail(N, "dup2 onto itself", 0);
     sys_close(9);

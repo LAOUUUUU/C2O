@@ -23,6 +23,7 @@ enum {
     LOCK_RANK_PMM = 40,         /* page allocator */
     LOCK_RANK_SCHED = 50,       /* run queue, sleep queue, thread states */
     LOCK_RANK_GIC = 60,         /* distributor/redistributor read-modify-writes */
+    LOCK_RANK_RANDOM = 65,      /* K10: the random pool and generator; inside virtio 45, holds only the console */
     LOCK_RANK_CONSOLE_IN = 70,  /* the console's line discipline (tty.c) */
     LOCK_RANK_CONSOLE_OUT = 250 /* kprintf: may print while holding anything */
 };

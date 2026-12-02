@@ -105,6 +105,35 @@ static inline long sys_tkill(long tid, long sig) { return c2o_syscall(SYS_TKILL,
 static inline long sys_sigaltstack(uint64_t base, uint64_t size) { return c2o_syscall(SYS_SIGALTSTACK, (long)base, (long)size, 0); }
 static inline long sys_pipe(int32_t fds[2]) { return c2o_syscall(SYS_PIPE, (long)fds, 0, 0); }
 static inline long sys_dup2(long fd, long newfd) { return c2o_syscall(SYS_DUP2, fd, newfd, 0); }
+/* K10 */
+static inline long sys_open_mode(const char *path, size_t len, long flags, long mode) {
+    return c2o_syscall4(SYS_OPEN, (long)path, (long)len, flags, mode);
+}
+static inline long sys_statx(const char *path, size_t len, long flags, struct c2o_statx *st) {
+    return c2o_syscall4(SYS_STATX, (long)path, (long)len, flags, (long)st);
+}
+static inline long sys_fstatx(long fd, struct c2o_statx *st) { return c2o_syscall(SYS_FSTATX, fd, (long)st, 0); }
+static inline long sys_setattr(const char *path, size_t len, long flags, const struct c2o_setattr *a) {
+    return c2o_syscall4(SYS_SETATTR, (long)path, (long)len, flags, (long)a);
+}
+static inline long sys_fsetattr(long fd, const struct c2o_setattr *a) { return c2o_syscall(SYS_FSETATTR, fd, (long)a, 0); }
+static inline long sys_rename(const char *a, size_t al, const char *b, size_t bl, long flags) {
+    return c2o_syscall6(SYS_RENAME, (long)a, (long)al, (long)b, (long)bl, flags, 0);
+}
+static inline long sys_symlink(const char *target, size_t tl, const char *path, size_t pl) {
+    return c2o_syscall4(SYS_SYMLINK, (long)target, (long)tl, (long)path, (long)pl);
+}
+static inline long sys_readlink(const char *path, size_t len, char *buf, size_t cap) {
+    return c2o_syscall4(SYS_READLINK, (long)path, (long)len, (long)buf, (long)cap);
+}
+static inline long sys_statfs(const char *path, size_t len, struct c2o_statfs *st) {
+    return c2o_syscall(SYS_STATFS, (long)path, (long)len, (long)st);
+}
+static inline long sys_ftruncate(long fd, uint64_t size) { return c2o_syscall(SYS_FTRUNCATE, fd, (long)size, 0); }
+static inline long sys_clock_ns(long clock) { return c2o_syscall(SYS_CLOCK_NS, clock, 0, 0); }
+static inline long sys_getentropy(void *buf, size_t len, long flags) {
+    return c2o_syscall(SYS_GETENTROPY, (long)buf, (long)len, flags);
+}
 
 /* thr.S: new threads start here with x0 = fn, x1 = arg and end with
  * thread_exit(fn(arg)); handlers return to c2o_sigrestorer, which calls

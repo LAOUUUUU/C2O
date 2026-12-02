@@ -69,6 +69,13 @@ struct process *process_current(void) {
     return t ? t->proc : 0;
 }
 
+/* K10: the VFS's view of the caller: its process's personality (a key for
+ * path overlays), 0 in a kernel thread. */
+const void *vfs_view(void) {
+    struct process *p = process_current();
+    return p ? (const void *)p->pers : 0;
+}
+
 int process_count(void) {
     int n = 0;
     uint64_t f = spin_lock_irqsave(&proc_lock);

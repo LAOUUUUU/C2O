@@ -27,6 +27,7 @@
 #ifndef C2O_UVM_H
 #define C2O_UVM_H
 #include <stdint.h>
+#include "c2o_abi.h"
 #include "pgtable.h"
 
 #define UVM_ANON     1
@@ -63,7 +64,14 @@ struct uvm {
     uint16_t asid;               /* 0 until live: then unmaps invalidate the TLBs */
     uint64_t pages;              /* pages mapped through this space */
     uint64_t guard_hits;         /* one-shot guard pages touched */
+    uint64_t top;                /* K10: kernel-picked places start below this (random per
+                                    space; 0 = USER_IMAGE_TOP) */
 };
+/* K10: where a kernel-picked range is searched from (below top), and how
+ * far down a random top may lie: 2^16 steps of 64 KiB (4 GiB). */
+#define UVM_TOP_STEPS 0x10000ull
+#define UVM_TOP_STEP  0x10000ull
+static inline uint64_t uvm_top(const struct uvm *vm) { return vm->top ? vm->top : USER_IMAGE_TOP; }
 
 /* Files for UVM_FILE regions (kernel: the VFS; host tests: a fake). read
  * returns bytes read (0 at the end) or a negative error. */

@@ -36,6 +36,11 @@ void kmutex_lock(struct kmutex *m) {
 void kmutex_unlock(struct kmutex *m) { CHECK(m->locked); m->locked = 0; lock_depth--; }
 int kmutex_held(const struct kmutex *m) { return m->locked; }
 
+/* K10: the view (no overlays here) and the time. */
+const void *vfs_view(void) { return 0; }
+static int64_t fake_now = 1000000000ll * 1700000000ll;
+int64_t clock_file_ns(void) { return fake_now; }
+
 /* ---- a tiny device file system: one directory with "zero" ---- */
 static int dev_reads;
 static long dev_read(struct vnode *v, uint64_t off, const struct iobuf *io, size_t n) {
@@ -112,7 +117,7 @@ static void rm_rf(const char *p) {
     struct file *f;
     if (open_("/", p, C2O_O_READ, &f)) return;
     struct c2o_dirent e;
-    char names[64][C2O_NAME_MAX + 1];
+    char (*names)[C2O_NAME_MAX + 1] = malloc(64 * sizeof *names);   /* recursive: not static */
     int types[64], n = 0;
     while (n < 64 && vfs_readdir(f, &e) == 1) { strcpy(names[n], e.name); types[n++] = (int)e.type; }
     vfs_close(f);
@@ -120,9 +125,10 @@ static void rm_rf(const char *p) {
         char sub[C2O_PATH_MAX];
         snprintf(sub, sizeof sub, "%s/%s", strcmp(p, "/") ? p : "", names[i]);
         if (types[i] == C2O_T_DIR) rm_rf(sub);
-        else CHECK(vfs_unlink("/", S(sub)) == 0);
+        else { int ur = vfs_unlink("/", S(sub)); if (ur) fprintf(stderr, "  rm %s: %d\n", sub, ur); CHECK(ur == 0); }
     }
-    if (strcmp(p, "/")) CHECK(vfs_unlink("/", S(p)) == 0);
+    free(names);
+    if (strcmp(p, "/")) { int ur = vfs_unlink("/", S(p)); if (ur) fprintf(stderr, "  rmdir %s: %d\n", p, ur); CHECK(ur == 0); }
 }
 
 /* ---- the model for the fuzzer: 39 paths, a/b/c up to depth 3 ---- */
@@ -397,7 +403,7 @@ int main(void) {
     for (int i = 0; i < 4; i++) CHECK(vfs_readdir(f, &e) == 1 && !strcmp(e.name, order[i]));
     vfs_close(f);
     /* names */
-    char longname[100];
+    char longname[C2O_NAME_MAX + 8];
     memset(longname, 'n', sizeof longname);
     longname[C2O_NAME_MAX + 1] = 0;
     CHECK(put_file(longname, "x") == C2O_ENAMETOOLONG);
@@ -445,9 +451,15 @@ int main(void) {
     CHECK(vfs_read_file("/", S("d"), 1000, &whole, &wsize) == C2O_EISDIR);
     CHECK(vfs_read_file("/", S("dev/zero"), 1000, &whole, &wsize) == C2O_EINVAL);
     CHECK(vfs_read_file("/", S("nope"), 1000, &whole, &wsize) == C2O_ENOENT);
-    CHECK(vfs_seek(f, (64 << 20) - 2, C2O_SEEK_SET) == (64 << 20) - 2);
+    /* K10: sparse up to 512 GiB; a few bytes at the end cost a few pages */
+    uint64_t pages0 = ramfs_data_pages();
+    CHECK(vfs_seek(f, (int64_t)RAMFS_FILE_MAX - 2, C2O_SEEK_SET) == (long)(RAMFS_FILE_MAX - 2));
     CHECK(wr(f, "abcd", 4) == 2);                               /* up to the cap */
     CHECK(wr(f, "abcd", 4) == C2O_ENOSPC);
+    CHECK(ramfs_data_pages() - pages0 <= 5);                    /* one data page, two new top levels, two nodes */
+    CHECK(vfs_seek(f, (int64_t)RAMFS_FILE_MAX - 2, C2O_SEEK_SET) == (long)(RAMFS_FILE_MAX - 2));
+    CHECK(rd(f, b, 10) == 2 && !memcmp(b, "ab", 2));
+    CHECK(vfs_fstat(f, &st) == 0 && st.size == RAMFS_FILE_MAX);
     vfs_close(f);
     CHECK(vfs_unlink("/", S("big")) == 0);
 
@@ -572,8 +584,9 @@ int main(void) {
     CHECK(count_dir("/") == 1);
     CHECK(ramfs_data_pages() == 0);
 
-    /* Only the root directory node and the mount stay. */
-    CHECK(free0 - pmm_free_pages() <= 1);
+    /* Only the root directory node, its file system's record and the
+     * mount paths stay: two heap pages (two size classes). */
+    CHECK(free0 - pmm_free_pages() <= 2);
     free(arena);
     CHECK_DONE("vfs");
 }

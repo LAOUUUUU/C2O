@@ -34,7 +34,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [pack.h](pack.h) | K7: `pack_install`, `pack_remove`, `pack_list` (files under `/packs/<name>/`, anti-rollback, dependencies) and the keyring `pack_keys`. |
 | [panic.h](panic.h) | `panic_fault`, `panic_qr_init`, `panic_qr_mark`, `panic_qr_emit`, the test hook `console_test_panic_locked`, and `struct panic_screen` with `panic_screen_set` (the hook a display driver can use to show the code). |
 | [panic_payload.h](panic_payload.h) | The panic report as data: `panic_payload_build` (record, zlib, digits, log fitting, symbol), `panic_payload_url`, `panic_qr_render` (text), `panic_digits`. |
-| [path.h](path.h) | `path_resolve` (cwd + path → canonical absolute path) and `path_split`. |
+| [path.h](path.h) | `path_resolve` (cwd + path → canonical absolute path), `path_split`, K10 `path_get`/`path_put` (page-sized path buffers). |
 | [percpu.h](percpu.h) | `struct cpu` (lock ranks, current and idle thread, id, MPIDR, GIC redistributor, timer deadline, counters), `this_cpu()` through `TPIDR_EL1`, `MAX_CPUS` (8), stack slot constants. |
 | [personality.h](personality.h) | `struct personality` (name, gate immediate, call-number register, dispatch; K8: `struct pers_ops` hooks `exec_setup`, `build_stack`, `thread_start`/`thread_exit`, `exit`, `PERS_RET_*`, `PERS_TPIDRRO_CPU`, `PERS_EXIT_*`), the registry, `native_personality`, `test_personality`. |
 | [pgtable.h](pgtable.h) | Page-table API (`pt_map`, `pt_unmap`, `pt_translate`, `pt_free`) and `PT_R/W/X/DEVICE/BLOCKS/U` flags (`PT_U`: an EL0 page, ASID-tagged, never kernel-executable). Part b: `PT_UNONE`, `pt_prealloc`, `pt_next_page`. |
@@ -66,3 +66,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [display.h](display.h) | G1-G2: the display API (`display_get`, `display_surface_get`, `display_lock`, `display_flush`, `display_set_mode`, cursor, panic takeover), `struct display_dev`/`display_ops` for drivers, drawing (`display_c2o_mark`, the test pattern, the boot frame), the carve-out, `display_bootarg`; G4: the text console (`struct display_console`, `con_*`, `display_panic_screen`, `struct display_client`, `display_console_start`). |
 | [virtio.h](virtio.h) | G2: split virtqueues (`virtq_*`) and the MMIO transport (`virtio_probe/find/begin/queue_setup/ready/add/get_used/kick/abandon`, config access, the panic restart); `LOCK_RANK_VIRTIO` 45. |
 | [input.h](input.h) | G3: `struct input_event`, types and codes, lock-key LEDs, device kinds, the event ring, `input_register/report/read`; G4: modifiers and `input_key_char` (the US keymap). |
+| [fold.h](fold.h) | K10: WTF-8 checks and the frozen fold rule for case-insensitive file systems (`fold_unit`, `fold_name`, `fold_equal`, `FOLD_OUT_MAX`). |
+| [clock.h](clock.h) | K10: `clock_monotonic_ns`, `clock_realtime` (ENOENT without an RTC), `clock_file_ns`, `clock_set_wall`, `clock_ticks_to_ns`. |
+| [random.h](random.h) | K10: the random number generator: `random_early`, `random_add`, `random_bytes`, `random_u64`, `random_below`, `random_wait_seeded`, sources `RNG_*`, the jitter estimate and health tests. |
+| [chacha20.h](chacha20.h) | K10: `chacha20_block` (RFC 8439). |

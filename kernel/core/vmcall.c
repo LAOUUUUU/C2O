@@ -200,7 +200,10 @@ static long map_in(struct process *p, uint64_t addr, uint64_t size, unsigned pro
             if (uvm_unmap(&p->vm, at, size)) return C2O_EINVAL;   /* a guard range: never */
         }
     } else if (!at || at % PAGE || !uvm_is_free(&p->vm, at, at + size, USER_MIN, USER_IMAGE_TOP)) {
-        if (uvm_find_free(&p->vm, size, VM_ALIGN, USER_MIN, USER_IMAGE_TOP, &at)) return C2O_ENOMEM;
+        /* K10: below the space's random top first, then anywhere */
+        if (uvm_find_free(&p->vm, size, VM_ALIGN, USER_MIN, uvm_top(&p->vm), &at) &&
+            uvm_find_free(&p->vm, size, VM_ALIGN, USER_MIN, USER_IMAGE_TOP, &at))
+            return C2O_ENOMEM;
     }
     int r;
     if (flags & C2O_MAP_RESERVE) r = uvm_reserve(&p->vm, at, size, UVM_RESERVED);

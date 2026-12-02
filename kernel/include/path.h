@@ -21,4 +21,9 @@ int path_resolve(const char *cwd, const char *path, size_t len, char *out);
  * parent[C2O_PATH_MAX]) and its last component (a pointer into abs).
  * Returns the last component's length, or C2O_EINVAL for "/". */
 int path_split(const char *abs, char *parent, const char **name);
+/* K10: a buffer of C2O_PATH_MAX bytes (one page) for a path, so 4 KiB
+ * paths never sit on a 16 KiB kernel stack. 0 when out of memory;
+ * path_put(0) does nothing. */
+char *path_get(void);
+void path_put(char *p);
 #endif

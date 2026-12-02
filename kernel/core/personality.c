@@ -7,6 +7,7 @@
 
 #ifdef C2O_KERNEL
 #include "kernel.h"
+#include "vfs.h"
 #endif
 
 static struct {
@@ -102,6 +103,9 @@ int personality_unregister(const struct personality *p) {
             break;
         }
     registry_unlock();
+#ifdef C2O_KERNEL
+    if (!r) vfs_overlay_drop(p);        /* K10: its path overlays (after the spinlock: a sleeping lock) */
+#endif
     return r;
 }
 

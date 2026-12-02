@@ -6,8 +6,22 @@
 
 #ifdef C2O_KERNEL
 #include "kernel.h"
+#include "pmm.h"
+#include "vm.h"
+
+_Static_assert(C2O_PATH_MAX == 4096, "a path buffer is one page");
+char *path_get(void) {
+    uint64_t pa = pmm_alloc(0);
+    return pa ? (char *)pmm_va(pa) : 0;
+}
+void path_put(char *p) {
+    if (p && pmm_free(virt_to_phys((uint64_t)(uintptr_t)p), 0)) panic("path_put: %p wasn't a path buffer", (void *)p);
+}
 #else
+#include <stdlib.h>
 #include <string.h>
+char *path_get(void) { return malloc(C2O_PATH_MAX); }
+void path_put(char *p) { free(p); }
 #endif
 
 int path_resolve(const char *cwd, const char *path, size_t len, char *out) {

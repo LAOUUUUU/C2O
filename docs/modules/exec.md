@@ -94,6 +94,8 @@ status. `C2O_STATUS_BADSYS` (-130): unknown call in a personality.
 - Part b lifted both limits: files are read into a 512 MiB view window (up
   to 256 MiB) and pages are committed on first touch; see
   [user-vm.md](user-vm.md).
-- Placement is deterministic (no CSPRNG yet).
+- Placement: K10 gives every address space a random top (2^16 steps of
+  64 KiB under the image area's top); moved images, unhinted `exec_map`s and
+  `mmap`s go below it first ([vfs-time-random.md](vfs-time-random.md)).
 - K9: `thread_start`/`thread_exit` run for every thread; exec with
   threads first ends the others ([threads.md](threads.md)).

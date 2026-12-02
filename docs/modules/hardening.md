@@ -63,9 +63,13 @@ reasons: [decision 008](../decisions/008-pan-pauth-ranges.md); research:
   EL1 instruction abort at a non-canonical address (no FPAC: the failed
   `AUTIASP` poisoned the pointer and the `RET` jumped to it) gets the same
   explanation, "seen at the jump (no FPAC)".
-- Boot line: `c2o: harden: pauth on (level N[, fpac]), kernel key from
-  rndr dtb-seed counter; EL0 has its own key`, or "counter only (weak
-  until K10's CSPRNG)", or "no pointer authentication on this cpu".
+- Boot line: `c2o: harden: pauth on (level N[, fpac]), keys from the
+  random generator; EL0 has its own key` ("before it was seeded (weak)"
+  when no source gave 256 bits that early), or "no pointer authentication
+  on this cpu". K10: the keys come from the random generator's early stage
+  (`random_early`: the DTB seed, RNDR, the counters, timer jitter when the
+  others gave less than 256 bits); `c2o: random: ...` says which sources
+  ([vfs-time-random.md](vfs-time-random.md), decision 024).
 
 ## `fdt_reg` and `ranges` (`kernel/core/fdt.c`)
 - `fdt_reg` reads `reg` with the parent bus's cells, then walks up: each

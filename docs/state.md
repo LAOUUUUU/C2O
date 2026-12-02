@@ -540,6 +540,31 @@
   (listed in the module page).
   See docs/modules/threads.md, decision 018.
 
+- **K10** (2026-12-01, branch `claude/kernel-k10`, not merged): the
+  file-system basics, time and randomness both compatibility tracks and the
+  desktop need (KP6, KP10's clock, K-e's VFS part, K-g, sysplan P1-P3).
+  Limits: 255-byte names, 4 KiB paths (page-sized path buffers, never on
+  the 16 KiB kernel stacks), 256 fds. The walk goes component by component:
+  mounts at any step, symbolic links spliced in lexically (40 at most,
+  `..` stays lexical), per-personality path overlays (a read-only union:
+  the Mac track's Darwin root overlay; `vfs_overlay_add` in the service
+  table, dropped with the personality or its module). Links, rename
+  (POSIX replace rules, NOREPLACE, EXDEV, never under itself), owners,
+  modes, attribute flags and four ns times (stored, not yet checked: U1),
+  `ftruncate`, `statfs`, sparse ramfs files to 512 GiB (radix tree).
+  Case-insensitive, case-preserving ramfs instances with one frozen fold
+  rule: WTF-8 names, the Unicode 17.0 simple uppercase mapping per UTF-16
+  unit (1,198 pairs from ICU by `tools/fold_table.py`), no normalisation.
+  PL031 wall clock + ns clocks. A kernel CSPRNG: ChaCha20 fast-key-erasure
+  over a SHA-512 pool, seeded from the DTB's `rng-seed`, RNDR, virtio-rng
+  and (last resort) timer jitter with SP 800-90B health tests;
+  `getentropy` blocks until seeded. The PAuth keys come from its early
+  stage (jitter when nothing better is there: no counter-only keys without
+  the boot saying so) and every address space gets a random top for
+  kernel-picked places. Calls 48-58, errors -28 to -30, `C2O_T_LINK`.
+  @NUMBERS@
+  See docs/modules/vfs-time-random.md, decision 024.
+
 ## In progress
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
@@ -564,6 +589,16 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- K10: no permission checks (owners and modes stored only, until U1); no
+  settable clock (needs privileges) and no EL0 counter reads (KP9: an arch
+  Request); the wall clock is whole seconds at boot; virtio-rng is asked
+  once at boot (no periodic refill yet; RNDR reseeds every 5 minutes);
+  no seed file (needs the disk); interrupt timings aren't mixed in;
+  Windows names of 255 UTF-16 units can exceed 255 bytes; NFC/NFD names
+  differ (unlike APFS); a working directory follows its path string, not
+  the directory; mount points and overlay prefixes match their exact
+  spelling (also on folding mounts); per-process EL0 PAuth keys and stack
+  randomisation still to come; mounts can't be undone.
 - M1: static Mach-O only (dyld, the Darwin start-up stack and TPIDRRO_EL0
   come in M2 on K8's hooks); the Mac boot cases can't check that every
   page comes back (installed pack files stay in the RAM file system); the
@@ -585,8 +620,8 @@
 - K8 part b: file mappings are private copies (no shared mappings, no page
   cache); the view window means a big exec briefly holds the whole file in
   RAM. (K9 added the address-space lock and guard-hit reports.)
-- K8 part a: placement is deterministic (no CSPRNG); packs from before
-  API 2 must be rebuilt.
+- K8 part a: packs from before API 2 must be rebuilt. (K10 made
+  placement random.)
 - G10 host part: the per-pixel composite is double precision and scalar
   (about five times the plan's glass budget for a sidebar); the floor is
   recomputed for the whole region every frame (no per-tile reuse); the

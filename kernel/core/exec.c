@@ -12,6 +12,7 @@
 #include "kmalloc.h"
 #include "personality.h"
 #include "process.h"
+#include "random.h"
 #include "uthread.h"
 #include "uvm.h"
 #include "vfs.h"
@@ -77,8 +78,11 @@ static int choose_slide(const struct uvm *vm, const struct exec_image *img, size
     /* A free range for the span from its aligned-down start: the slide
      * between the two aligned starts is then a multiple of align. Only at
      * or above the linked address: slides are never negative. */
-    uint64_t lo_al = lo & ~(align - 1), base;
-    if (uvm_find_free(vm, hi - lo_al, align, lo_al > USER_MIN ? lo_al : USER_MIN, USER_IMAGE_TOP, &base))
+    uint64_t lo_al = lo & ~(align - 1), base, from = lo_al > USER_MIN ? lo_al : USER_MIN;
+    /* K10: below the space's random top first (placement randomness),
+     * then anywhere. */
+    if (uvm_find_free(vm, hi - lo_al, align, from, uvm_top(vm), &base) &&
+        uvm_find_free(vm, hi - lo_al, align, from, USER_IMAGE_TOP, &base))
         return C2O_ENOMEM;
     *slide = base - lo_al;
     return usable(vm, img, len, *slide, need_entry) ? 0 : C2O_ENOEXEC;
@@ -173,6 +177,7 @@ int exec_map(struct exec_ctx *x, uint64_t *va, uint64_t size, unsigned prot, uns
     if ((prot & ~(unsigned)(SEG_R | SEG_W | SEG_X)) || ((prot & SEG_W) && (prot & SEG_X))) return C2O_EINVAL;
     uint64_t at = *va;
     if (!(how & EXEC_MAP_FIXED) && (!at || at % PAGE || !uvm_is_free(&b->vm, at, at + size, USER_MIN, USER_IMAGE_TOP)) &&
+        uvm_find_free(&b->vm, size, EXEC_ALIGN_DEFAULT, USER_MIN, uvm_top(&b->vm), &at) &&   /* K10: random top first */
         uvm_find_free(&b->vm, size, EXEC_ALIGN_DEFAULT, USER_MIN, USER_IMAGE_TOP, &at))
         return C2O_ENOMEM;
     if (at % PAGE || !uvm_is_free(&b->vm, at, at + size, USER_MIN, USER_TOP)) return C2O_EINVAL;
@@ -337,6 +342,7 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
     }
     x->img = b->img;
     if (!r && uvm_init(&b->vm, KERNEL_VBASE)) r = C2O_ENOMEM;
+    if (!r) b->vm.top = USER_IMAGE_TOP - random_below(UVM_TOP_STEPS) * UVM_TOP_STEP;   /* K10 */
     b->magic = XBUILD_MAGIC;
     stage(b, XB_FIXUP);
     if (!r) r = place(b, b->file, b->len, req->path, b->img, fmt, b->img->slide, 1, &x->slide);

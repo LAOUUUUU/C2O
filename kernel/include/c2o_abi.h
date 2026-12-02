@@ -59,7 +59,20 @@
 #define SYS_SIGALTSTACK   39  /* sigaltstack(base, size): 0 (size 0: none) */
 #define SYS_PIPE          40  /* pipe(int32_t fds[2]): 0; fds[0] reads, fds[1] writes */
 #define SYS_DUP2          41  /* dup2(fd, newfd or -1): newfd (closed first if open), or the lowest free fd */
-#define SYS_COUNT     42
+/* 42-43 free; 44-47 K11a (shared memory). */
+/* K10: file metadata, links, rename, free space, time, randomness. */
+#define SYS_STATX       48  /* statx(path, path_len, flags, struct c2o_statx *): 0 (flags C2O_AT_NOFOLLOW) */
+#define SYS_FSTATX      49  /* fstatx(fd, struct c2o_statx *): 0 */
+#define SYS_SETATTR     50  /* setattr(path, path_len, flags, const struct c2o_setattr *): 0 */
+#define SYS_FSETATTR    51  /* fsetattr(fd, const struct c2o_setattr *): 0 */
+#define SYS_RENAME      52  /* rename(old, old_len, new, new_len, flags): 0 (flags C2O_RENAME_*) */
+#define SYS_SYMLINK     53  /* symlink(target, target_len, path, path_len): 0 */
+#define SYS_READLINK    54  /* readlink(path, path_len, buf, buf_len): the target's length (at most buf_len bytes copied, no NUL) */
+#define SYS_STATFS      55  /* statfs(path, path_len, struct c2o_statfs *): 0 */
+#define SYS_FTRUNCATE   56  /* ftruncate(fd, size): 0 */
+#define SYS_CLOCK_NS    57  /* clock_ns(clock): nanoseconds (C2O_CLOCK_*) */
+#define SYS_GETENTROPY  58  /* getentropy(buf, len, flags): 0; len at most C2O_ENTROPY_MAX */
+#define SYS_COUNT     59   /* K10 has 48-63; 59-63 kept for it */
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -236,15 +249,18 @@ struct c2o_sigframe {
 #define C2O_O_EXCL    0x08   /* with CREATE: fail if it is there */
 #define C2O_O_TRUNC   0x10   /* with WRITE: cut a file to 0 bytes */
 #define C2O_O_APPEND  0x20   /* every write goes to the end */
+#define C2O_O_NOFOLLOW 0x40  /* K10: the last component may not be a symbolic link (C2O_ELOOP) */
+/* K10: open's fourth argument (x3) is the new file's mode with CREATE:
+ * 0 means 0644. mkdir makes directories 0755. */
 
 /* seek whence */
 #define C2O_SEEK_SET  0
 #define C2O_SEEK_CUR  1
 #define C2O_SEEK_END  2
 
-#define C2O_PATH_MAX  256    /* bytes with the NUL */
-#define C2O_NAME_MAX  63     /* bytes in one path component */
-#define C2O_FD_MAX    32     /* open files per process */
+#define C2O_PATH_MAX  4096   /* bytes with the NUL (K10; 256 before) */
+#define C2O_NAME_MAX  255    /* bytes in one path component (K10; 63 before) */
+#define C2O_FD_MAX    256    /* open files per process (K10; 32 before) */
 #define C2O_IO_MAX    65536  /* bytes per read or write call; callers loop */
 
 /* File types */
@@ -252,6 +268,20 @@ struct c2o_sigframe {
 #define C2O_T_DIR  2
 #define C2O_T_DEV  3
 #define C2O_T_PIPE 4         /* K9 */
+#define C2O_T_LINK 5         /* K10: a symbolic link */
+
+/* K10: limits and flags of the metadata calls. */
+#define C2O_SYMLOOP_MAX 40   /* symbolic links one lookup may follow */
+#define C2O_AT_NOFOLLOW 1    /* statx, setattr: act on a symbolic link itself */
+#define C2O_RENAME_NOREPLACE 1   /* rename: C2O_EEXIST if the new name exists */
+/* Clocks for clock_ns. REALTIME is ns since 1970-01-01 UTC, C2O_ENOENT
+ * when the machine has no wall clock; MONOTONIC is ns since boot. */
+#define C2O_CLOCK_MONOTONIC 0
+#define C2O_CLOCK_REALTIME  1
+/* getentropy: blocks until the kernel's generator is first seeded, unless
+ * NONBLOCK (then C2O_EAGAIN); a signal ends the wait with C2O_EINTR. */
+#define C2O_ENTROPY_MAX     256
+#define C2O_GRND_NONBLOCK   1
 
 #ifndef __ASSEMBLER__
 struct c2o_stat {
@@ -273,11 +303,67 @@ struct c2o_packinfo {
     uint32_t ndeps;
 };
 
+/* K10: everything about a file. Times are ns since 1970-01-01 UTC.
+ * Owners and modes are stored and reported; nothing checks them until
+ * users exist (sysplan U1). */
+struct c2o_statx {
+    uint32_t type;            /* C2O_T_* */
+    uint32_t mode;            /* permission bits, 07777 */
+    uint32_t uid, gid;
+    uint32_t nlink;           /* 0 once unlinked (still open) */
+    uint32_t flags;           /* C2O_ATTR_* */
+    uint64_t size;            /* bytes; a link: its target's length */
+    uint64_t alloc;           /* bytes of storage it holds */
+    uint64_t ino;             /* unique within its file system */
+    uint64_t dev;             /* which mounted file system */
+    int64_t atime_ns, mtime_ns, ctime_ns, btime_ns;   /* access, modify, change, birth */
+    uint64_t spare[4];
+};
+/* C2O attribute flags (Windows' and the Mac's file flags map onto them). */
+#define C2O_ATTR_READONLY 0x01
+#define C2O_ATTR_HIDDEN   0x02
+#define C2O_ATTR_SYSTEM   0x04
+#define C2O_ATTR_ARCHIVE  0x08
+#define C2O_ATTR_MASK     0x0f
+
+/* K10: setattr changes what mask names. */
+struct c2o_setattr {
+    uint32_t mask;            /* C2O_SET_* */
+    uint32_t mode, uid, gid, flags;
+    uint32_t pad;
+    int64_t atime_ns, mtime_ns, btime_ns;
+};
+#define C2O_SET_MODE      0x01
+#define C2O_SET_UID       0x02
+#define C2O_SET_GID       0x04
+#define C2O_SET_FLAGS     0x08
+#define C2O_SET_ATIME     0x10
+#define C2O_SET_MTIME     0x20
+#define C2O_SET_BTIME     0x40
+#define C2O_SET_ATIME_NOW 0x80    /* the time now, not atime_ns */
+#define C2O_SET_MTIME_NOW 0x100
+#define C2O_SET_ALL       0x1ff
+
+/* K10: a mounted file system. */
+struct c2o_statfs {
+    uint64_t total_bytes, free_bytes, avail_bytes;
+    uint64_t files;           /* files and directories in it */
+    uint32_t block_size, name_max;
+    uint32_t flags;           /* C2O_FS_* */
+    uint32_t kind;            /* C2O_FSK_* */
+    uint64_t dev;             /* as in c2o_statx */
+    uint64_t spare[2];
+};
+#define C2O_FS_FOLD    1      /* case-insensitive, case-preserving names (decision 024) */
+#define C2O_FS_RDONLY  2
+#define C2O_FSK_RAM    1
+#define C2O_FSK_DEV    2
+
 struct c2o_dirent {
     uint32_t type;
     uint32_t name_len;
     uint64_t size;
-    char name[C2O_NAME_MAX + 1];   /* NUL-terminated */
+    char name[C2O_NAME_MAX + 1];   /* NUL-terminated (K10: up to 255 bytes) */
 };
 #endif
 
@@ -309,6 +395,9 @@ struct c2o_dirent {
 #define C2O_ESRCH   (-25) /* no such process or thread */
 #define C2O_EPIPE   (-26) /* a write to a pipe nobody reads */
 #define C2O_EDEADLK (-27) /* a thread joining itself */
+#define C2O_ELOOP   (-28) /* K10: more than C2O_SYMLOOP_MAX symbolic links, or NOFOLLOW met one */
+#define C2O_EXDEV   (-29) /* K10: rename across file systems */
+#define C2O_EILSEQ  (-30) /* K10: a name that isn't WTF-8 on a case-insensitive file system */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */

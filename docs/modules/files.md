@@ -15,7 +15,7 @@ See [decision 005](../decisions/005-vfs-ramfs-initfs-tty.md) for the why.
   (panics if taken while holding a spinlock); an unlock only wakes (and
   takes `sched_lock`) when a waiter has counted itself in.
 - **The VFS**: vnodes with an operations table, a mount table, open files
-  with offsets, per-process descriptor tables (32 each).
+  with offsets, per-process descriptor tables (32 each; K10: 256).
 - **ramfs** (the root file system, in RAM; all file data together may use
   at most half of RAM), **devfs** at `/dev`
   (`console`), and the **initfs**: an archive built at compile time and
@@ -63,6 +63,8 @@ Everything lives in RAM: changes are gone at power-off.
 ## Native system calls added in K6 (`svc #0xC2`, number in x8)
 Paths are (pointer, length): no NUL needed, none allowed, under 256 bytes,
 components up to 63 bytes; relative paths start at the working directory.
+(K10: under 4,096 bytes, components up to 255; symbolic links and the K10
+calls are in [vfs-time-random.md](vfs-time-random.md).)
 | # | Call | Result |
 |---|---|---|
 | 1 | `write(fd, buf, len)` | now any open file; up to 64 KiB per call |

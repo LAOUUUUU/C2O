@@ -15,3 +15,4 @@ Research briefs written before each phase of the [roadmap](../docs/roadmap.md), 
 | [k9-threads-signals](k9-threads-signals/RESEARCH.md) | K9: threads in a process, futex waits, user exception delivery, signals, kill from outside, pipes; facts from official docs in `EXTERNAL.md` |
 | [k8-personality-services](k8-personality-services/RESEARCH.md) | K8 part a: exec and personality hooks for the Mac and Windows packs, service table, static PIE, user address space; ARM details in `EXTERNAL-arm.md` |
 | [panic-qr](panic-qr/RESEARCH.md) | Panic QR code (2026-12-01): QR facts, a compact URL format, compression, what fits, safety in the panic path |
+| [k10-vfs-time-entropy](k10-vfs-time-entropy/RESEARCH.md) | K10: VFS limits, lexical paths with links spliced in, the fold rule, overlays, metadata, the PL031 clock, the CSPRNG and its sources; web facts in `EXTERNAL-fold.md` and `EXTERNAL-entropy.md` |
