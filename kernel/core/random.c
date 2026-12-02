@@ -90,6 +90,25 @@ static void reseed(void) {
     wipe(&h, sizeof h);
 }
 
+/* Count credit from source; with a whole seed's worth pending, reseed
+ * (never with less: an attacker who knew the state could guess a small
+ * addition). Locked. 1 if this is what made the generator seeded. */
+static void stamp_reseed(void);
+static int credit_locked(unsigned credit, unsigned source) {
+    if (credit) {
+        pending += credit;
+        srcs |= source;
+    }
+    if (pending < RNG_SEED_BITS) return 0;
+    reseed();
+    total += pending;
+    pending = 0;
+    stamp_reseed();
+    if (seeded) return 0;
+    __atomic_store_n(&seeded, 1, __ATOMIC_RELEASE);
+    return 1;
+}
+
 /* ---- health tests and the estimate (pure) ---- */
 
 /* log2(x) for x >= 1, in 1/1024 bits, rounded down. */
@@ -261,6 +280,10 @@ static unsigned mix_dtb(uint64_t dtb_phys) {
         sha512_update(&pool, v, len);
         int nonzero = 0;
         for (uint32_t k = 0; k < len; k++) nonzero |= v[k];
+        /* Used: wipe it, so nothing that reads the tree later (or a
+         * memory dump) learns it. The tree is ours and writable here. */
+        volatile uint8_t *w = (volatile uint8_t *)(uintptr_t)v;
+        for (uint32_t k = 0; k < len; k++) w[k] = 0;
         /* Only rng-seed is credited (kaslr-seed comes from the same
          * place); an all-zero seed isn't one. */
         if (i == 0 && nonzero) bits += len >= 64 ? 512 : len * 8;
@@ -269,7 +292,9 @@ static unsigned mix_dtb(uint64_t dtb_phys) {
     const char *args = fdt_prop(&f, chosen, "bootargs", &alen);
     static const char off[] = "c2o.jitter=off";
     for (uint32_t i = 0; args && i + sizeof off - 1 <= alen; i++)
-        if (!memcmp(args + i, off, sizeof off - 1) && (i == 0 || args[i - 1] == ' ')) jitter_off = 1;
+        if (!memcmp(args + i, off, sizeof off - 1) && (i == 0 || args[i - 1] == ' ') &&
+            (i + sizeof off - 1 == alen || args[i + sizeof off - 1] == ' ' || args[i + sizeof off - 1] == 0))
+            jitter_off = 1;
     return bits;
 }
 
@@ -307,8 +332,11 @@ void random_early(uint64_t dtb_phys, uint8_t keys[32]) {
     sha512_update(&h, d, sizeof d);
     sha512_final(&h, o);
     memcpy(keys, o, 32);
-    total = bits;
+    /* A whole seed's worth makes it seeded now; less is carried forward
+     * and counts toward the first reseed. */
     seeded = early_seeded = bits >= RNG_SEED_BITS;
+    total = seeded ? bits : 0;
+    pending = seeded ? 0 : bits;
     last_reseed = counter();
     wipe(d, sizeof d);
     wipe(o, sizeof o);
@@ -337,16 +365,17 @@ static void sources_text(unsigned s, char *out) {
 void random_report(void) {
     char s[64];
     LOCK();
-    unsigned sr = srcs, t = total, jb = jit_batches, jbits = jit_bits, jf = jit_failed;
+    unsigned sr = srcs, t = total + pending, jb = jit_batches, jbits = jit_bits, jf = jit_failed;
     int sd = seeded;
     UNLOCK();
     sources_text(sr, s);
     if (jb)
         kprintf("c2o: random: jitter: %u batches of 1024 samples, %u bits credited, %u batches failed a health test\n",
                 jb, jbits, jf);
-    if (sd) kprintf("c2o: random: seeded from%s (%u bits); %s\n", s, t,
+    if (sd) kprintf("c2o: random: seeded from%s (%u bits); %s%s\n", s, t,
                     early_seeded ? "pauth keys and placement come from it"
-                                 : "placement comes from it; pauth keys were made earlier, from less (weak)");
+                                 : "placement comes from it; pauth keys were made earlier, from less (weak)",
+                    sr == RNG_JITTER ? " (timer jitter only: weak if this machine's timing is deterministic)" : "");
     else kprintf("c2o: random: not seeded yet (%u bits from%s): getentropy waits%s\n", t, s,
                  early_counter_only ? "; pauth keys from the counters only (weak)" : "; pauth keys weak");
 }
@@ -354,47 +383,45 @@ void random_report(void) {
 unsigned random_sources(void) { return srcs; }
 int random_seeded(void) { return __atomic_load_n(&seeded, __ATOMIC_ACQUIRE); }
 
-void random_add(const void *data, size_t n, unsigned credit, unsigned source) {
-    int woke = 0;
-    LOCK();
-    sha512_update(&pool, data, n);
-    if (credit) {
-        pending += credit;
-        srcs |= source;
-    }
-    if (pending >= RNG_SEED_BITS) {                 /* reseed only with a whole seed's worth */
-        reseed();
-        total += pending;
-        pending = 0;
-        last_reseed = counter();
-        if (!seeded) {
-            __atomic_store_n(&seeded, 1, __ATOMIC_RELEASE);
-            woke = 1;
-        }
-    }
-    UNLOCK();
-    if (woke) {
-        waitq_wake_all(&seeded_wq);                 /* outside our lock: it takes the scheduler's */
-        kprintf("c2o: random: now seeded (%u bits)\n", total);
-    }
+static void stamp_reseed(void) { last_reseed = counter(); }
+
+/* The generator just became seeded: wake getentropy's waiters (outside our
+ * lock: waking takes the scheduler's) and say so. */
+static void seeded_now(void) {
+    waitq_wake_all(&seeded_wq);
+    kprintf("c2o: random: now seeded (%u bits)\n", total);
 }
 
+void random_add(const void *data, size_t n, unsigned credit, unsigned source) {
+    LOCK();
+    sha512_update(&pool, data, n);
+    int woke = credit_locked(credit, source);
+    UNLOCK();
+    if (woke) seeded_now();
+}
+
+/* Output in pieces of 256 bytes (one key change each), so the lock (with
+ * interrupts off) is never held for long, whatever n a module asks for.
+ * Every 5 minutes with RNDR, fresh RNDR values go into the pool first. */
 void random_bytes(void *buf, size_t n) {
     static int warned;
-    int warn = 0;
-    LOCK();
-    if (have_rndr && counter() - last_reseed > RESEED_S * read_sysreg(cntfrq_el0)) {
-        pending += add_rndr(4);
-        if (pending >= RNG_SEED_BITS) {
-            reseed();
-            total += pending;
-            pending = 0;
+    uint8_t *o = buf;
+    int warn = 0, woke = 0;
+    uint64_t hz = read_sysreg(cntfrq_el0);
+    do {
+        size_t k = n < 256 ? n : 256;
+        LOCK();
+        if (have_rndr && hz && counter() - last_reseed > RESEED_S * hz) {
+            woke |= credit_locked(add_rndr(4), RNG_RNDR);
+            last_reseed = counter();
         }
-        last_reseed = counter();
-    }
-    if (!seeded && !warned) warn = warned = 1;
-    rng_generate(drbg_key, buf, n);
-    UNLOCK();
+        if (!seeded && !warned) warn = warned = 1;
+        rng_generate(drbg_key, o, k);
+        UNLOCK();
+        o += k;
+        n -= k;
+    } while (n);
+    if (woke) seeded_now();
     if (warn) kprintf("c2o: random: used before it was seeded\n");
 }
 
@@ -448,20 +475,23 @@ void random_start_devices(void) {
     random_report();
 }
 
-#else /* host tests: the generator over a test-set key */
+#else /* host tests: the same crediting, no hardware sources */
+
+static void stamp_reseed(void) {}
 
 void random_add(const void *data, size_t n, unsigned credit, unsigned source) {
     sha512_update(&pool, data, n);
-    pending += credit;
-    if (credit) srcs |= source;
-    if (pending >= RNG_SEED_BITS) {
-        reseed();
-        total += pending;
-        pending = 0;
-        seeded = 1;
-    }
+    credit_locked(credit, source);
 }
-void random_bytes(void *buf, size_t n) { rng_generate(drbg_key, buf, n); }
+void random_bytes(void *buf, size_t n) {
+    uint8_t *o = buf;
+    do {
+        size_t k = n < 256 ? n : 256;
+        rng_generate(drbg_key, o, k);
+        o += k;
+        n -= k;
+    } while (n);
+}
 int random_seeded(void) { return seeded; }
 unsigned random_sources(void) { return srcs; }
 #endif

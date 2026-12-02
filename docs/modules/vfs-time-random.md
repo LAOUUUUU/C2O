@@ -100,6 +100,20 @@ alone).
   `k10-virtio-rng`, `k10-virtio-rng-only`, `k10-unseeded`: each entropy
   source alone, and none.
 
+## Review findings fixed
+- A write that stored nothing (bad buffer, quota full) no longer grows the
+  file when it was aimed past the end.
+- The 5-minute RNDR reseed in `random_bytes` now marks the generator seeded
+  and wakes `getentropy`'s waiters (one crediting path, `credit_locked`,
+  for every source); credit from the early stage short of 256 bits is
+  carried forward.
+- ramfs charges its heap use to the quota; `kmalloc_footprint(n)` gives
+  the real size of an allocation (a 4,095-byte link target takes 8 KiB).
+- Trailing slashes follow POSIX; `random_bytes` works in 256-byte pieces;
+  the credited DTB seed is wiped after use; `c2o.jitter=off` must be a
+  whole word; `clock_ticks_to_ns` is exact at any frequency (long
+  division); the never-called virtio-rng refill is gone.
+
 ## Traps
 - A 4 KiB buffer on a 16 KiB kernel stack: clang's `-Wframe-larger-than`
   caught `initfs_unpack`; every path now comes from `path_get`.

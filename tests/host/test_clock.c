@@ -22,9 +22,9 @@ int main(void) {
     /* 20 years at 62.5 MHz: past 2^64 ns if multiplied in 64 bits */
     uint64_t t = 62500000ull * 86400 * 365 * 20;
     CHECK(clock_ticks_to_ns(t, 62500000) == 86400ull * 365 * 20 * 1000000000ull);
-    static const uint64_t freqs[] = { 24000000, 62500000, 1000000000, 19200000, 1 };
+    static const uint64_t freqs[] = { 24000000, 62500000, 1000000000, 19200000, 1, 50000000000ull, UINT64_MAX };
     for (int i = 0; i < 200000; i++) {
-        uint64_t f = freqs[i % 5], x = next() >> (next() % 64);
+        uint64_t f = freqs[i % 7], x = next() >> (next() % 64);
         unsigned __int128 want = (unsigned __int128)x * 1000000000u / f;
         uint64_t w = want > UINT64_MAX ? UINT64_MAX : (uint64_t)want;
         CHECK(clock_ticks_to_ns(x, f) == w);

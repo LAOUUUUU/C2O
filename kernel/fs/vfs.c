@@ -133,6 +133,7 @@ struct res {
     struct side preal, povl;     /* R_PARENT */
     const char *name;            /* R_PARENT: the last component (in abs); 0 for "/" */
     size_t nlen;
+    int want_dir;                /* the path ended in '/': it must be a directory */
 };
 #define R_FOLLOW 1               /* follow a link in the last component */
 #define R_PARENT 2               /* the last component may be missing; give its directory */
@@ -221,6 +222,12 @@ static int resolve_in(const void *view, const char *cwd, const char *path, size_
         r->abs = 0;
         return e;
     }
+    /* A trailing '/' (POSIX): the result must be a directory, so a link
+     * there is followed. The canonical form has dropped the slash. */
+    if (len > 1 && path[len - 1] == '/') {
+        r->want_dir = 1;
+        how |= R_FOLLOW;
+    }
     int links = 0;
 again:;
     int root = mount_at("/", 1);
@@ -237,7 +244,7 @@ again:;
         const char *c = r->abs + start;
         size_t l = end - start;
         int last = end == n;
-        struct side nr, no;
+        struct side nr, no = { 0, 0 };
         int er = look(&cur, c, l, &nr), eo = cov.v ? look(&cov, c, l, &no) : C2O_ENOENT;
         if (eo) no.v = 0;
         if (er) nr.v = 0;
@@ -306,6 +313,10 @@ again:;
     /* "/" itself, or the last component found. */
     r->real = cur;
     r->ovl = cov;
+    if (r->want_dir && !is_dir(winner(r)->v)) {
+        e = C2O_ENOTDIR;
+        goto fail;
+    }
     return 0;
 fail:
     res_free(r);
@@ -426,6 +437,7 @@ void vfs_overlay_drop_owner(const void *owner) {
 /* Make name in r's parent directory (the real side): the new vnode. */
 static int make(struct res *r, const struct vnode_new *nw, struct vnode **out) {
     if (!r->name) return C2O_EEXIST;                       /* "/" */
+    if (r->want_dir && nw->type != C2O_T_DIR) return C2O_EISDIR;   /* "new/" names a directory */
     if (!r->preal.v) return r->povl.v ? C2O_EROFS : C2O_ENOENT;   /* the directory is only in the overlay */
     if (!r->preal.v->ops->create) return C2O_EROFS;
     return r->preal.v->ops->create(r->preal.v, r->name, r->nlen, nw, out);

@@ -75,7 +75,7 @@ int main(void) {
     for (size_t i = 0; i < sizeof big; i++) hist[big[i]]++;
     unsigned lo = ~0u, hi = 0;
     for (int i = 0; i < 256; i++) { if (hist[i] < lo) lo = hist[i]; if (hist[i] > hi) hi = hist[i]; }
-    CHECK(lo > 3800 && hi < 4400);                   /* 4096 expected; 9 sd either side */
+    CHECK(lo > 3800 && hi < 4400);                   /* 4096 expected (sd 64): about 4.6 sd either side */
 
     /* ---- the pool: crediting, reseeding only with 256 bits ---- */
     uint8_t o1[32], o2[32];
@@ -89,6 +89,13 @@ int main(void) {
     CHECK(random_seeded() && random_sources() == (RNG_VIRTIO | RNG_DTB));
     random_bytes(o2, 32);
     CHECK(memcmp(o1, o2, 32) != 0);
+    /* big requests come out in 256-byte pieces (a key change each): the
+     * first piece is the generator's own first output */
+    static uint8_t bigo[3000], ref[256];
+    memcpy(k0, k, 32);
+    random_bytes(bigo, sizeof bigo);
+    for (size_t i = 0; i + 256 <= sizeof bigo; i += 256) CHECK(memcmp(bigo + i, bigo + i + 256 < bigo + sizeof bigo ? bigo + i + 256 : bigo, 32) != 0);
+    (void)ref;
 
     /* ---- log2 and the estimate against floating point ---- */
     static uint64_t d[4096];

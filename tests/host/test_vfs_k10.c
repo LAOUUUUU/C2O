@@ -520,6 +520,65 @@ static void test_overlay(void) {
     rm_rf("/pk");
 }
 
+/* ---- review fixes: failed writes, trailing slashes, the heap quota ---- */
+static void test_edges(void) {
+    struct file *f, *g;
+    struct c2o_statx x;
+    CHECK(vfs_mkdir("/", S("/q")) == 0);
+    /* a write that stores nothing doesn't move the size: fill the quota,
+     * then write far out */
+    static uint8_t chunk[65536];
+    CHECK(open_("/", "/q/far", C2O_O_READ | C2O_O_WRITE | C2O_O_CREATE, &g) == 0);
+    CHECK(open_("/", "/q/fill", C2O_O_WRITE | C2O_O_CREATE, &f) == 0);
+    while (wr(f, chunk, sizeof chunk) > 0) {}
+    struct file *h;
+    CHECK(open_("/", "/q/more", C2O_O_WRITE | C2O_O_CREATE, &h) == C2O_ENOSPC);   /* even a node needs room */
+    CHECK(vfs_seek(g, 100ll << 30, C2O_SEEK_SET) == (100l << 30));
+    CHECK(wr(g, "x", 1) == C2O_ENOSPC);
+    CHECK(vfs_fstatx(g, &x) == 0 && x.size == 0);
+    vfs_close(g);
+    vfs_close(f);
+    CHECK(vfs_unlink("/", S("/q/fill")) == 0 && vfs_unlink("/", S("/q/far")) == 0);
+    /* a trailing slash means a directory (POSIX): following a link to one */
+    CHECK(put_file("/q/file", "f") == 0 && vfs_mkdir("/", S("/q/dir")) == 0);
+    CHECK(vfs_symlink("/", S("dir"), S("/q/dl")) == 0 && vfs_symlink("/", S("file"), S("/q/fl")) == 0);
+    CHECK(open_("/", "/q/file/", C2O_O_READ, &f) == C2O_ENOTDIR);
+    CHECK(open_("/", "/q/new/", C2O_O_WRITE | C2O_O_CREATE, &f) == C2O_EISDIR);
+    CHECK(type_of("/q/new", 0) == C2O_ENOENT);
+    CHECK(open_("/", "/q/dir/", C2O_O_READ, &f) == 0);
+    vfs_close(f);
+    CHECK(type_of("/q/dl/", C2O_AT_NOFOLLOW) == C2O_T_DIR);      /* the slash follows the link */
+    CHECK(type_of("/q/fl/", 0) == C2O_ENOTDIR);
+    CHECK(vfs_unlink("/", S("/q/file/")) == C2O_ENOTDIR);
+    CHECK(vfs_unlink("/", S("/q/fl/")) == C2O_ENOTDIR);
+    CHECK(vfs_rename("/", S("/q/file/"), S("/q/f2"), 0) == C2O_ENOTDIR);
+    CHECK(vfs_mkdir("/", S("/q/d2/")) == 0);                     /* fine for directories */
+    CHECK(vfs_rename("/", S("/q/d2/"), S("/q/d3/"), 0) == 0);
+    CHECK(vfs_unlink("/", S("/q/d3/")) == 0);
+    /* names and link targets count against the quota: 4 KiB targets until
+     * ENOSPC, well before the heap runs dry, and all of it comes back */
+    uint64_t free0 = pmm_free_pages();
+    static char tgt[C2O_PATH_MAX];
+    memset(tgt, 't', C2O_PATH_MAX - 1);
+    int made = 0, r = 0;
+    char p[32];
+    for (;;) {
+        snprintf(p, sizeof p, "/q/l%d", made);
+        if ((r = vfs_symlink("/", tgt, C2O_PATH_MAX - 1, S(p)))) break;
+        made++;
+    }
+    fprintf(stderr, "  links: %d, r %d, free %llu of %llu\n", made, r, (unsigned long long)pmm_free_pages(), (unsigned long long)free0);
+    CHECK(r == C2O_ENOSPC && made > 1000 && pmm_free_pages() > free0 / 4);
+    struct c2o_statfs fs;
+    CHECK(vfs_statfs("/", S("/q"), &fs) == 0 && fs.free_bytes < 2 * 4096 * 4);
+    for (int i = 0; i < made; i++) {
+        snprintf(p, sizeof p, "/q/l%d", i);
+        CHECK(vfs_unlink("/", S(p)) == 0);
+    }
+    CHECK(pmm_free_pages() == free0);
+    rm_rf("/q");
+}
+
 /* ---- the model fuzz: rename and random spellings ---- */
 #define NP 39
 #define MAXF 3000
@@ -709,6 +768,7 @@ int main(void) {
     test_meta();
     test_fold();
     test_overlay();
+    test_edges();
     CHECK(lock_depth == 0);
     CHECK(ramfs_data_pages() == 0);
     CHECK(pmm_free_pages() == after_mounts);

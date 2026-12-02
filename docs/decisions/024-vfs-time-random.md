@@ -118,6 +118,25 @@
   backtracking resistance without a separate state update; SHA-512 was
   already in the kernel.
 
+## Review decisions (Sonnet review, 2026-12-01)
+- **Jitter alone may seed the generator.** On a machine with no DTB seed,
+  no RNDR and no virtio-rng the alternative is a `getentropy` that never
+  returns. The estimate assumes the timing is not reproducible; under a
+  deterministic emulator (icount, record/replay) it is, and the keys
+  repeat. The boot line says "timer jitter only: weak if this machine's
+  timing is deterministic" in that case.
+- **An overlay is read-only only through its prefix.** Its target (a
+  pack's files under `/packs/`) can still be changed by its real path,
+  like any file, until users and permissions exist (sysplan U1); then the
+  pack tree belongs to the system.
+- **ramfs counts its heap use** (nodes, names, folded keys, link targets,
+  at their real allocation sizes) in the same half-of-RAM quota as file
+  data, so empty files and long links can't fill the kernel heap.
+- One lookup holds `vfs_lock` for its whole walk (at most 40 link
+  restarts of up to 2,048 components, directories searched linearly):
+  K6's one-lock design, bounded but not cheap; finer locking or hashed
+  directories when something shows contention.
+
 ## Consequences
 - `a/link/..` is `a`, not the target's parent; a process's working
   directory follows renames of its path, not of the directory.
@@ -126,3 +145,9 @@
   are refused for now (open item for the Windows track).
 - The wall clock is as good as the RTC (whole seconds at boot).
 - Per-process EL0 PAuth keys and stack-top randomisation are left for later.
+- Placement has 16 bits of 64 KiB steps; images aligned to 2 MiB or more
+  get about 11, and `mmap`s are packed below the random top (their
+  relative layout is predictable).
+- A trailing `/` means "a directory" (POSIX): `open("f/")` on a file is
+  `ENOTDIR`, creating `"new/"` as a file is `EISDIR`, a link there is
+  followed.

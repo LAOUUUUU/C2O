@@ -75,8 +75,3 @@ extern "C" int virtio_rng_start_all(void) {
 }
 
 extern "C" uint32_t virtio_rng_bytes(void) { return __atomic_load_n(&bytes_in, __ATOMIC_RELAXED); }
-
-// Ask every device for another buffer (after the first answer).
-extern "C" void virtio_rng_refill(void) {
-    for (int i = 0; i < nrng; i++) ask(&rngs[i]);
-}

@@ -188,7 +188,8 @@ static void spell(int id, char *cwd, char *out) {
     switch (next() % 5) {
     case 0: strcpy(out, p); break;                                   /* /a/b */
     case 1: strcpy(out, p + 1); break;                               /* a/b from / */
-    case 2: snprintf(out, 64, "/.//%s/", p + 1); break;              /* /.//a/b/ */
+    case 2: snprintf(out, 64, "/.//%s/.", p + 1); break;             /* /.//a/b/. (K10: a bare trailing
+                                                                        slash means "a directory") */
     case 3: snprintf(out, 64, "../x/..%s", p); break;                /* ../x/../a/b */
     default:                                                         /* from the parent */
         if (mparent[id] >= 0) { strcpy(cwd, mpath[mparent[id]]); strcpy(out, p + strlen(cwd) + 1); }

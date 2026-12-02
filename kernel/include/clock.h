@@ -17,7 +17,8 @@ int64_t clock_file_ns(void);
 /* A real-time clock driver reports the seconds since 1970 it read and the
  * counter value at that moment (once, at boot). */
 void clock_set_wall(uint64_t unix_seconds, uint64_t counter);
-/* counter ticks -> ns at freq Hz, without overflow (128-bit). */
+/* counter ticks -> ns at freq Hz, exact (rounded down), saturating at
+ * UINT64_MAX; no 128-bit division (the kernel has no compiler runtime). */
 uint64_t clock_ticks_to_ns(uint64_t ticks, uint64_t freq);
 
 #ifdef __cplusplus

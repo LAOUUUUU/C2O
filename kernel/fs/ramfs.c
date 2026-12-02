@@ -61,15 +61,28 @@ enum { TA, TM, TC, TB };
 
 static const struct vnode_ops ramfs_ops;
 static uint64_t next_ino = 1, data_pages, meta_pages;
+/* Heap bytes ramfs holds (nodes, names, keys, link targets): they count
+ * against the same quota, so empty files and long links can't fill the
+ * kernel heap. */
+static uint64_t heap_bytes;
 
 uint64_t ramfs_data_pages(void) { return data_pages + meta_pages; }
+
+static uint64_t used_pages(void) { return data_pages + meta_pages + (heap_bytes + PAGE - 1) / PAGE; }
+/* Room for more heap bytes under the quota? Then count them. */
+static int heap_take(uint64_t n) {
+    if (used_pages() + (n + PAGE - 1) / PAGE > quota_pages()) return 0;
+    heap_bytes += n;
+    return 1;
+}
+static void heap_give(uint64_t n) { heap_bytes -= n; }
 
 static struct rnode *R(struct vnode *v) { return (struct rnode *)v; }
 static int folds(const struct rnode *n) { return n->fs->flags & RAMFS_FOLD; }
 static uint64_t *pg_va(uint64_t pa) { return (uint64_t *)pmm_va(pa); }
 
 static uint64_t new_page(uint64_t *counter) {
-    if (data_pages + meta_pages >= quota_pages()) return 0;
+    if (used_pages() >= quota_pages()) return 0;
     uint64_t pa = pmm_alloc(0);
     if (!pa) return 0;
     memset(pmm_va(pa), 0, PAGE);
@@ -146,8 +159,18 @@ static void touch(struct rnode *n, unsigned which) {   /* bit i: time i */
 }
 #define T_CHANGED ((1u << TM) | (1u << TC))
 
+/* The heap bytes a node's name (and separate key) take. */
+static uint64_t name_bytes(const struct rnode *n) {
+    return n->name ? kmalloc_footprint(n->nlen + 1u) + (n->key != n->name ? kmalloc_footprint(n->klen + 1u) : 0) : 0;
+}
+/* What a node and its link target take from the heap. */
+static uint64_t node_bytes(size_t target_len) {
+    return kmalloc_footprint(sizeof(struct rnode)) + (target_len ? kmalloc_footprint(target_len) : 0);
+}
+
 static void free_node(struct rnode *n) {
     free_data(n, 0);
+    heap_give(node_bytes(n->target ? (n->size ? n->size : 1) : 0) + name_bytes(n));
     if (n->key != n->name) kfree(n->key);
     kfree(n->name);
     kfree(n->target);
@@ -178,13 +201,19 @@ static struct rnode *find(struct rnode *dir, const char *key, size_t klen, struc
 /* A name and its key in new heap blocks: 0 or C2O_ENOSPC. */
 static int name_copy(const struct rnode *dir, const char *name, size_t len, const char *key, size_t klen, char **nm,
                      char **ky) {
+    uint64_t cost = kmalloc_footprint(len + 1) + (folds(dir) ? kmalloc_footprint(klen + 1) : 0);
+    *nm = 0;
+    if (!heap_take(cost)) return C2O_ENOSPC;
     *nm = kmalloc(len + 1);
     *ky = *nm;
     if (*nm && folds(dir) && !(*ky = kmalloc(klen + 1))) {
         kfree(*nm);
         *nm = 0;
     }
-    if (!*nm) return C2O_ENOSPC;
+    if (!*nm) {
+        heap_give(cost);
+        return C2O_ENOSPC;
+    }
     memcpy(*nm, name, len);
     (*nm)[len] = 0;
     if (*ky != *nm) {
@@ -195,6 +224,7 @@ static int name_copy(const struct rnode *dir, const char *name, size_t len, cons
 }
 
 static void name_set(struct rnode *n, char *nm, size_t len, char *ky, size_t klen) {
+    heap_give(name_bytes(n));                      /* the new name was taken by name_copy */
     if (n->key != n->name) kfree(n->key);
     kfree(n->name);
     n->name = nm;
@@ -225,15 +255,24 @@ static int r_create(struct vnode *dir, const char *name, size_t len, const struc
     if (kl < 0) return kl;
     struct rnode **link;
     if (find(d, key, (size_t)kl, &link)) return C2O_EEXIST;
+    uint64_t extra = node_bytes(nw->type == C2O_T_LINK ? (nw->target_len ? nw->target_len : 1) : 0);
+    if (!heap_take(extra)) return C2O_ENOSPC;
     struct rnode *n = kmalloc(sizeof *n);
-    if (!n) return C2O_ENOSPC;
+    if (!n) {
+        heap_give(extra);
+        return C2O_ENOSPC;
+    }
     if (name_copy(d, name, len, key, (size_t)kl, &n->name, &n->key)) {
+        heap_give(extra);
         kfree(n);
         return C2O_ENOSPC;
     }
+    n->nlen = (uint16_t)len;
+    n->klen = (uint16_t)kl;
     if (nw->type == C2O_T_LINK) {
         if (!(n->target = kmalloc(nw->target_len ? nw->target_len : 1))) {
             name_set(n, 0, 0, 0, 0);
+            heap_give(extra);
             kfree(n);
             return C2O_ENOSPC;
         }
@@ -389,7 +428,7 @@ static long r_write(struct vnode *v, uint64_t off, const struct iobuf *io, size_
         if ((err = io_in(io, done, (uint8_t *)pmm_va(*s) + within, chunk))) break;
         done += chunk;
     }
-    if (off + done > f->size) f->size = off + done;
+    if (done && off + done > f->size) f->size = off + done;   /* a write that stored nothing changes nothing */
     if (done) touch(f, T_CHANGED);
     return done ? (long)done : err;
 }
@@ -456,7 +495,7 @@ static long r_readlink(struct vnode *v, char *buf, size_t cap) {
 }
 
 static void r_statfs(struct vnode *v, struct c2o_statfs *st) {
-    uint64_t q = quota_pages(), used = data_pages + meta_pages;
+    uint64_t q = quota_pages(), used = used_pages();
     st->total_bytes = q * PAGE;
     st->free_bytes = st->avail_bytes = (used < q ? q - used : 0) * PAGE;
     st->files = R(v)->fs->nodes;
@@ -486,6 +525,7 @@ struct vnode *ramfs_new_flags(unsigned flags) {
     }
     fs->flags = flags & RAMFS_FOLD;
     fs->nodes = 1;
+    heap_bytes += node_bytes(0);
     root->v.ops = &ramfs_ops;
     root->v.type = C2O_T_DIR;
     root->v.refs = 1;
@@ -502,6 +542,7 @@ struct vnode *ramfs_new(void) { return ramfs_new_flags(0); }
 void ramfs_free_empty(struct vnode *root) {
     struct rnode *r = R(root);
     if (!r || r->child || r->v.refs != 1) panic("ramfs_free_empty: %p isn't an empty, unused root", (void *)root);
+    heap_give(node_bytes(0));
     kfree(r->fs);
     kfree(r);
 }

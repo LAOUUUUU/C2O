@@ -18,6 +18,6 @@ C++ drivers and their registry. A driver is a class deriving from `Driver` (`dri
 | [virtio_gpu.h](virtio_gpu.h), [virtio_gpu_proto.cpp](virtio_gpu_proto.cpp), [virtio_gpu.cpp](virtio_gpu.cpp) | G2: virtio-gpu 2D requests and response parsers (pure); the driver (resources, scanout, batched flush, cursor queue, display events, watchdog, panic redraw) and its boot tests. |
 | [input_core.cpp](input_core.cpp), [input.cpp](input.cpp), [virtio_input.cpp](virtio_input.cpp) | G3: event translation, device kinds, lock keys, the event ring, the US keymap and modifiers (pure); the kernel input queue, keyboards typing into the console terminal, the `input-log` test; the virtio-input driver. `kmain` calls `input_init`, which starts the console last. |
 | [pl031.cpp](pl031.cpp) | K10: the PL031 real-time clock: checks the part number and that it runs, reads the seconds once and hands them to `clock.c` (the wall clock). |
-| [virtio_rng.cpp](virtio_rng.cpp) | K10: the virtio entropy device (id 4): 64-byte requests whose answers go into the random pool, credited in full (`virtio_rng_start_all`, `virtio_rng_bytes`, `virtio_rng_refill`). |
+| [virtio_rng.cpp](virtio_rng.cpp) | K10: the virtio entropy device (id 4): 64-byte requests whose answers go into the random pool, credited in full (`virtio_rng_start_all`, `virtio_rng_bytes`; asked once at boot). |
 
 Depends on `kernel/include` (`driver.h`, `fdt.h`, `irq.h`, `mmio.h`, `vm.h`, `percpu.h`) and the console in `kernel/core`.
