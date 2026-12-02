@@ -35,6 +35,7 @@ APPEND="c2o.test=k10-random" CPU=cortex-a76
 run_case k10-jitter "virt,gic-version=3,dtb-randomness=off" 4 \
   "c2o: random: jitter: " \
   "c2o: random: seeded from jitter" \
+  "pauth keys and placement come from it (timer jitter only" \
   "c2o: test: k10-random: all pages back"
 # ...virtio-rng beside RNDR (neoverse-v1), then alone (cortex-a76: seeded
 # only after the PAuth step; that CPU has no PAuth to be weak)...

@@ -711,7 +711,7 @@
   only). Jitter under HVF (24 MHz counter, big L1) first failed its health
   tests; the walk now reads across the kernel image and is sized to the
   counter. `small-ram` moved from 8 to 9 MiB (the 2 MiB initfs lives
-  twice; G5 made the same change). @MUTATION@
+  twice; G5 made the same change). **Mutation checks** (`tests/boot/k10_mutate.py`, 84 mutants, on a scratch copy): 78 caught (77 by their tests, `rfs-rename-parent` by timeout in a parent loop; 11 of them only after the tests the first run asked for), 4 equivalent (`fold-bmp-only`: the table holds only BMP keys; `walk-notdir`: the next lookup returns ENOTDIR anyway; `clock-sat`: the long division already gives all ones when the quotient needs over 64 bits, checked at 1, 3, 7, 1000 Hz and 24 MHz; `sys-open-mode`: `vfs_open_mode` refuses mode bits above 07777 itself), 2 not observable (`random-chunks`: only the lock hold time changes; `early-carry`: the carried early credit needs a DTB `rng-seed` of 8-31 bytes, and QEMU always replaces it with its own 32 or 64).
   See docs/modules/vfs-time-random.md, decision 024.
 
 ## In progress

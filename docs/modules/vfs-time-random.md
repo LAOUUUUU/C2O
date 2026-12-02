@@ -99,6 +99,7 @@ alone).
   `k10test fs/time/random` and 8 placements; `k10-rndr`, `k10-jitter`,
   `k10-virtio-rng`, `k10-virtio-rng-only`, `k10-unseeded`: each entropy
   source alone, and none.
+- Mutation checks (`tests/boot/k10_mutate.py`, 84 mutants): 78 caught (one, `rfs-rename-parent`, by timeout), 4 equivalent (`fold-bmp-only`, `walk-notdir`, `clock-sat`, `sys-open-mode`: each returns the same answer by another route, see docs/state.md), 2 not observable (`random-chunks`: lock hold time only; `early-carry`: needs a 8-31 byte DTB seed, which QEMU always overwrites). The first run left 17 survivors; 11 got tests (limits, fold length, exclusive create, truncation, quota, mode masks, an overlay file hiding a directory (it also holds nothing of it), EXDEV, the getentropy buffer check, and `k10-jitter` now requires that early jitter made the PAuth keys).
 
 ## Review findings fixed
 - A write that stored nothing (bad buffer, quota full) no longer grows the

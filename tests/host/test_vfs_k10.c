@@ -485,6 +485,8 @@ static void test_overlay(void) {
     CHECK_STR(get_file("/usr", "lib/sub/r"), "r");
     CHECK_STR(get_file("/", "/usr/lib/realdir"), "a file hides the real directory");
     CHECK_STR(get_file("/", "/usr/lib/realdir/under"), "error -9");   /* hidden for deeper paths too: ENOTDIR */
+    CHECK(open_("/", "/usr/lib/realdir", C2O_O_READ, &f) == 0 && f->v->type == C2O_T_FILE && !f->under);   /* it holds nothing of the directory it hides */
+    vfs_close(f);
     CHECK_STR(get_file("/", "/System/core"), "core");               /* only in the overlay */
     CHECK_STR(list("/usr/lib"), "pack.dylib both.txt sub realdir alias real.txt");
     CHECK_STR(list("/usr/lib/sub"), "p r");
