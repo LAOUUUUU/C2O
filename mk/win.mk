@@ -166,7 +166,7 @@ $(WIN_B)/w1/bad-%.exe: $(WIN_B)/w1/w1-hello.exe tools/win/damage_pe.py
 # cycle) can be linked in any order. Bases: the diamond at its own bases;
 # w2base at the programs' base and the rest at lld-link's default
 # (0x180000000, ntdll's), so loading them moves them.
-W2_DLLS  := w2a w2b w2c w2d w2e w2fwd w2-apihost w2tls w2tls2 w2fail w2cyc1 w2cyc2 w2base
+W2_DLLS  := w2a w2b w2c w2d w2e w2fwd w2-apihost w2tls w2tls2 w2fail w2cyc1 w2cyc2 w2base w2nest
 W2_DLLF  := $(W2_DLLS:%=$(WIN_B)/w2/%.dll) $(WIN_B)/w2/sub/w2sub.dll $(WIN_B)/w2/w2bad.dll
 W2_PROGS := w2-load w2-fwd w2-apiset w2-delay w2-delaymiss w2-base w2-dyn w2-vm \
             w2-missdll w2-misssym w2-missord w2-initfail w2-baddll w2-apimiss

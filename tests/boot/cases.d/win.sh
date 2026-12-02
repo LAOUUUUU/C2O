@@ -158,12 +158,16 @@ run_case win-dyn "virt,gic-version=3" 4 \
   "win: dll w2tls2 attach dynamic" \
   "win: dll w2sub attach dynamic" \
   "win: dll w2cyc1 attach dynamic" \
+  "win: tls-callback w2tls attach dynamic" \
+  "win: dll w2nest attach dynamic" \
   "win: dyn ok" \
   "win: vm ok" \
   "$WIN_PAGES"
 win_order win-dyn "win: dll w2d attach dynamic" "win: dll w2b attach dynamic" "win: dyn unload b once" \
   "win: dyn unload b twice" "win: dll w2b detach free" "win: dll w2d detach free" "win: dll w2fail attach dynamic" \
   "win: dll w2fail detach free" "win: dyn ok"
+win_order win-dyn "win: tls-callback w2tls attach dynamic" "win: dll w2tls attach dynamic" "win: dll w2nest attach dynamic" \
+  "win: dyn ok"
 # Unloading once must not detach (the count was two).
 if [ -f "$OUT/win-dyn.log" ] && sed -n '/dyn unload b once/,/dyn unload b twice/p' "$OUT/win-dyn.log" | grep -q "detach"; then
   echo "FAIL win-dyn: detached while still loaded"; fails=$((fails + 1))

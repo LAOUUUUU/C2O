@@ -166,6 +166,7 @@ static void lfree(void *p) {
 /* ---- module records ---- */
 
 struct list { struct list *next, *prev; };
+struct op;
 
 /* LDR_DATA_TABLE_ENTRY, the part programs read [community offsets, x64]. */
 struct ldr_entry {
@@ -212,7 +213,8 @@ struct ldr_mod {
     char path[LDR_NAME_MAX];           /* C2O path it was mapped from */
     uint16_t wpath[LDR_NAME_MAX];      /* FullDllName/BaseDllName text */
     uint32_t refs;                     /* explicit loads + modules that depend on it */
-    int state, pinned, is_exe, is_new, initialized;
+    int state, pinned, is_exe, initialized;
+    struct op *new_in;                 /* the operation that mapped it, until that one ends */
     uint32_t mark;
     uint32_t entry_rva;
     int tls_index;                     /* -1: none */
@@ -391,6 +393,8 @@ struct op {
     int is_static;                     /* process start: DllMain gets lpReserved != NULL */
     struct ldr_mod **inited;           /* initialised by this operation, in order */
     uint32_t ninited;
+    uint32_t mark;                     /* this operation's walk mark */
+    struct op *outer;                  /* the operation a DllMain's own load interrupted */
 };
 static struct op *cur_op;
 
@@ -405,7 +409,7 @@ static int op_track(struct op *op, struct ldr_mod *m) {
         op->cap = cap;
     }
     op->news[op->n++] = m;
-    m->is_new = 1;
+    m->new_in = op;
     return 0;
 }
 
@@ -574,20 +578,23 @@ typedef int (*dll_entry)(void *module, unsigned long reason, void *reserved);
 
 static void run_callbacks(struct ldr_mod *m, unsigned long reason, void *reserved) {
     if (!m->tls_callbacks_rva) return;
-    static struct pe_image pe;
-    if (pe_parse_view(m->v.view, PE_PAGE, &pe) != PE_OK) return;
+    /* Its own copy: a callback may load a DLL, whose callbacks run here too. */
+    struct pe_image *pe = lalloc(sizeof *pe);
     struct pe_tls t;
-    if (pe_tls(m->v.view, pe.size_of_image, &pe, m->e.dll_base, &t) != PE_OK) return;
-    uint32_t cb;
-    for (unsigned i = 0; pe_tls_callback(m->v.view, pe.size_of_image, &pe, m->e.dll_base, &t, i, &cb) == PE_OK; i++)
-        ((tls_callback)(void *)(uintptr_t)(m->e.dll_base + cb))((void *)(uintptr_t)m->e.dll_base, reason, reserved);
+    if (pe && pe_parse_view(m->v.view, PE_PAGE, pe) == PE_OK &&
+        pe_tls(m->v.view, pe->size_of_image, pe, m->e.dll_base, &t) == PE_OK) {
+        uint32_t cb;
+        for (unsigned i = 0; pe_tls_callback(m->v.view, pe->size_of_image, pe, m->e.dll_base, &t, i, &cb) == PE_OK; i++)
+            ((tls_callback)(void *)(uintptr_t)(m->e.dll_base + cb))((void *)(uintptr_t)m->e.dll_base, reason, reserved);
+    }
+    lfree(pe);
 }
 
 /* DLL_PROCESS_ATTACH, dependencies first (a cycle is cut where the walk
  * meets it again). */
 static uint32_t init_tree(struct op *op, struct ldr_mod *m) {
-    if (m->mark == op_mark) return LDR_SUCCESS;
-    m->mark = op_mark;
+    if (m->mark == op->mark) return LDR_SUCCESS;
+    m->mark = op->mark;
     for (uint32_t i = 0; i < m->ndeps; i++) {
         uint32_t st = init_tree(op, m->deps[i]);
         if (st) return st;
@@ -632,17 +639,17 @@ static void unmap(struct ldr_mod *m) {
  * DllMain ran, in reverse), the edges into them dropped, unmapped. */
 static void rollback(struct op *op) {
     for (uint32_t i = op->ninited; i-- > 0;)
-        if (op->inited[i]->is_new) detach(op->inited[i], 0);
+        if (op->inited[i]->new_in == op) detach(op->inited[i], 0);
     struct ldr_mod *m;
     FOR_EACH_MOD(m) {
-        if (m->is_new) {                      /* its edges to older modules go with it */
+        if (m->new_in == op) {                /* its edges to older modules go with it */
             for (uint32_t i = 0; i < m->ndeps; i++)
-                if (!m->deps[i]->is_new) m->deps[i]->refs--;
+                if (m->deps[i]->new_in != op) m->deps[i]->refs--;
             continue;
         }
         uint32_t k = 0;                       /* older modules lose their edges to new ones */
         for (uint32_t i = 0; i < m->ndeps; i++)
-            if (!m->deps[i]->is_new) m->deps[k++] = m->deps[i];
+            if (m->deps[i]->new_in != op) m->deps[k++] = m->deps[i];
         m->ndeps = k;
     }
     for (uint32_t i = op->n; i-- > 0;) unmap(op->news[i]);
@@ -658,7 +665,7 @@ static uint32_t finish(struct op *op, struct ldr_mod *root) {
         op->inited = lalloc(sizeof *op->inited * op->n);
         if (!op->inited) return LDR_NO_MEMORY;
     }
-    op_mark++;
+    op->mark = ++op_mark;
     uint32_t st = root ? init_tree(op, root) : LDR_SUCCESS;
     for (uint32_t i = 0; !st && i < op->n; i++) st = init_tree(op, op->news[i]);
     return st;
@@ -667,10 +674,18 @@ static uint32_t finish(struct op *op, struct ldr_mod *root) {
 static void end_op(struct op *op, uint32_t st) {
     if (st) rollback(op);
     for (uint32_t i = 0; i < op->n; i++)
-        if (!st) op->news[i]->is_new = 0;
+        if (!st) op->news[i]->new_in = 0;
     lfree(op->news);
     lfree(op->inited);
-    cur_op = 0;
+    cur_op = op->outer;
+}
+
+/* Operations nest when a DllMain loads a DLL itself (Windows allows it,
+ * with the lock held): the inner one has its own lists and mark. */
+static void begin_op(struct op *op) {
+    op->outer = cur_op;
+    cur_op = op;
+    what.text[0] = 0;
 }
 
 /* ---- the program's start and end ---- */
@@ -744,8 +759,8 @@ static void start(struct nt_peb *peb) {
     uint64_t esize = pe.size_of_image;
     if (pe_parse_view((const void *)(uintptr_t)nb, PE_PAGE, &pe) != PE_OK) die(NT_STATUS_INVALID_PARAMETER);
     struct op op = { .is_static = 1 };
-    cur_op = &op;
     lock();
+    begin_op(&op);
     char npath[LDR_NAME_MAX];
     join(npath, sizeof npath, system_dir, slen(system_dir), "ntdll.dll");
     /* The program first, then ntdll (the lists' order on Windows too). */
@@ -791,8 +806,7 @@ static uint32_t name_from(const struct nt_unicode_string *u, char *out, size_t c
 
 static uint32_t load(const char *name, uint32_t flags, const char *dirs, struct ldr_mod **out) {
     struct op op = { .flags = flags, .dirs = dirs };
-    cur_op = &op;
-    what.text[0] = 0;
+    begin_op(&op);
     uint32_t st;
     struct ldr_mod *m = load_named(0, name, &st);
     if (m) st = finish(&op, m);
@@ -867,8 +881,7 @@ long LdrGetDllHandle(const uint16_t *path, uint32_t *characteristics, const stru
 
 static uint32_t get_proc(struct ldr_mod *m, const char *name, uint32_t ordinal, uint64_t *va) {
     struct op op = { 0 };
-    cur_op = &op;
-    what.text[0] = 0;
+    begin_op(&op);
     uint32_t st = ldr_resolve(&ops, m, name, 0, ordinal, va, &what);
     /* A forwarder may have mapped DLLs: bind and attach them. */
     if (!st && op.n) st = finish(&op, 0);

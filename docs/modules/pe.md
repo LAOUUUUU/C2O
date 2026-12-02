@@ -33,10 +33,13 @@ Two views of an image:
 | `pe_probe(head, len)` | 1 for `MZ` and a plausible `e_lfanew` (64..64 KiB, 4-aligned) in the first 64 bytes. The `PE\0\0` header may lie beyond the 256-byte binfmt probe window, so everything else is `pe_parse`'s job. |
 | `pe_parse(file, len, img)` | Reads and checks the headers and section table into `struct pe_image` (below). |
 | `pe_map(file, len, img, view, view_len)` | Lays the file out as an image view; re-checks the image struct and every copy against `len` and `view_len` first, so nothing is written on an error. |
+| `pe_parse_head(head, head_len, file_len, img)` | W2. `pe_parse` with only the file's first `head_len` bytes in hand: the headers must lie inside them; section data and certificates are checked against `file_len`. The kernel maps DLLs from the first page this way, without reading the file whole. |
 | `pe_relocate(view, len, img, new_base)` | Adds `new_base - image_base` to every DIR64 field. Checks the whole table first (a relocation may not target the table itself): on an error the view is unchanged. |
+| `pe_reloc_begin(table, len, img, it)`, `pe_reloc_next(it, &rva)` | W2. The same rules on a copy of the relocation table alone: `begin` checks it whole, `next` gives each DIR64 field's RVA. For callers that patch an image they can't hold whole (the kernel's exec fixup and map-image call). |
+| `pe_movable(img)` | W2. 1 if the image may go elsewhere than its `ImageBase`: not `RELOCS_STRIPPED`, and base relocations or `DYNAMIC_BASE`. |
 | `pe_import_dll` / `pe_delay_dll` / `pe_import_sym` | Walk import and delay-load descriptors and their symbols by index (0, 1, ... until `PE_END`): DLL name, lookup table, IAT slot, by name (with hint) or by ordinal. |
 | `pe_exports`, `pe_export_by_ordinal`, `pe_export_by_name`, `pe_export_name` | The export table: by ordinal, by name (the hint first, then a binary search of the sorted name table), and in name order; forwarders (`DLL.name`, `DLL.#n`) come back as strings. |
-| `pe_tls`, `pe_tls_callback` | The TLS directory (its VAs turned into RVAs for the base the image sits at) and its NULL-terminated callback list. |
+| `pe_tls`, `pe_tls_callback` | The TLS directory (its VAs turned into RVAs for the base the image sits at, and since W2 the alignment its Characteristics state, 15 refused) and its NULL-terminated callback list. |
 | `pe_pdata_count`, `pe_pdata_entry`, `pe_pdata_find` | ARM64 `.pdata`: the 8-byte entries decoded (packed, `.xdata`, fragment, link record) and the function containing an address (a link record resolves to its parent). |
 
 Every output struct is all zero unless the call returned `PE_OK`. Walkers
@@ -102,8 +105,8 @@ Everything the mapper and loader rely on, so they don't re-check it:
 
 | File | What it is |
 |---|---|
-| `c2o-crt0.lib` | `crt0.c` (`_tls_used`, the `.tls` and `.CRT$XL*` brackets, `_tls_index`, `mainCRTStartup` → `main` → `NtTerminateProcess`), `chkstk.S`, `delayhelper.c` (a placeholder `__delayLoadHelper2` that traps; the real one comes with the W2 loader). |
-| `ntdll.lib` | Import library from `tools/win/def/ntdll.def` (no ntdll yet: that is W1). |
+| `c2o-crt0.lib` | `crt0.c` (`mainCRTStartup` → `main` → ntdll's `RtlExitUserProcess`), `tls.c` (`_tls_used`, the `.tls` and `.CRT$XL*` brackets, `_tls_index`: pulled in by programs and DLLs with TLS; split out in W2 so DLLs needn't take `mainCRTStartup`), `chkstk.S`, `delayhelper.c` (`__delayLoadHelper2`, which since W2 calls our ntdll's `C2oLdrResolveDelayImport`). |
+| `ntdll.lib` | Import library from `tools/win/def/ntdll.def` (W0's programs; W1/W2 programs link our ntdll's own import library). |
 | `hello.exe` | Imports by name and ordinal, a delay-loaded DLL, a TLS variable and callback, relocated pointers, a 20 KB frame (`__chkstk`), `.pdata`. |
 | `hello-align.exe`, `hello-stub.exe` | The same program with Microsoft-style alignment (4 KiB in the file, 64 KiB in memory) and with a 512-byte DOS stub (the PE header past the 256-byte probe window). |
 | `testdll.dll` | Named, ordinal-only (`@7 NONAME`), data and forwarder (`td_exit = ntdll.NtTerminateProcess`) exports, an entry point, a relocation. |

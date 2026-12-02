@@ -95,6 +95,10 @@ int main(void) {
     uint64_t c1 = 0;
     st = w2_load("w2cyc1", 0, &c1);                      check(st == 0, "cycle", st);
     check(call(c1, "x_calls_y", 0) == 3, "x_calls_y", 0);
+    /* Loads inside a load: a TLS callback and a DllMain that load DLLs. */
+    uint64_t nst = 0;
+    st = w2_load("w2nest", 0, &nst);                     check(st == 0, "nested load", st);
+    check(call(nst, "nest_ok", 0) == 1, "nest_ok", 0);
     w2_say(fails ? "win: dyn FAIL" : "win: dyn ok", 0, 0);
     return fails;
 }
