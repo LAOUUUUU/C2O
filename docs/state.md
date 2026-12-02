@@ -693,6 +693,13 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- **The initfs is held twice** (found by G5, 2026-12-01): embedded in the
+  kernel image and unpacked into ramfs, so every KiB in `/bin` costs about
+  2 KiB of RAM. At 8 MiB the kernel (3,648 KiB with G5) leaves 3 MiB free
+  and the unpack failed with ENOSPC once G5 added `/bin/paint` (58 KiB,
+  already gc-sectioned) and `/bin/g5test` (21 KiB); the `small-ram` boot
+  case now runs at 9 MiB. Fix: free the embedded archive's pages after
+  unpacking, or let ramfs point at the archive's data copy-on-write.
 - Mac (M2): dyld maps `/usr/lib/<name>` only (no `@rpath`, frameworks,
   re-exports, `dlopen`, TLV, opcode tables: M3); the program's slide is
   fixed and dyld's cycles through 16 places, and `getentropy` needs RNDR
