@@ -81,15 +81,36 @@ long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, i
      * nothing is taken from the file (or the console, or a pipe) that
      * can't be handed over; a write needs every byte. */
     if (to_user && !(len = writable_prefix(p, buf, len))) return C2O_EFAULT;
-    void *k = kmalloc(len);
+    /* Devices and pipes may block for as long as they like: their buffer
+     * is one 4 KiB piece (a read returns at most that, a write goes out
+     * piece by piece; 4 KiB keeps pipe writes of that size whole), so a
+     * blocked thread pins little memory. */
+    uint64_t piece = (fl->v->ops->flags & VOPS_UNLOCKED_IO) ? C2O_PIPE_ATOMIC : len;
+    if (to_user && len > piece) len = piece;
+    void *k = kmalloc(len < piece ? len : piece);
     if (!k) return C2O_ENOMEM;
     struct iobuf io = IOBUF_KERNEL(k);
     long r;
     if (to_user) {
         r = vfs_read(fl, &io, len);
-        if (r > 0 && copy_to_user(&p->vm.pt, buf, k, (uint64_t)r)) r = C2O_EFAULT;   /* unmapped meanwhile */
+        /* Another thread unmapped the buffer meanwhile: the bytes are lost
+         * (a race in the program, as on other systems). */
+        if (r > 0 && copy_to_user(&p->vm.pt, buf, k, (uint64_t)r)) r = C2O_EFAULT;
     } else {
-        r = copy_from_user(&p->vm.pt, k, buf, len) ? C2O_EFAULT : vfs_write(fl, &io, len);
+        uint64_t done = 0;
+        r = 0;
+        while (done < len) {
+            uint64_t n = len - done < piece ? len - done : piece;
+            if (copy_from_user(&p->vm.pt, k, buf + done, n)) {
+                r = C2O_EFAULT;
+                break;
+            }
+            r = vfs_write(fl, &io, n);
+            if (r <= 0) break;
+            done += (uint64_t)r;
+            if ((uint64_t)r < n) break;
+        }
+        if (done) r = (long)done;
     }
     kfree(k);
     return r;

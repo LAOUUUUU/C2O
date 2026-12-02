@@ -78,7 +78,7 @@ static void unlink_locked(struct uthread *u) {
 
 static int live_others_locked(const struct uthread *me) {
     int n = 0;
-    for (struct uthread *u = me->p->threads; u; u = u->next) n += u != me && u->state == UT_LIVE;
+    for (struct uthread *u = me->p->threads; u; u = u->next) n += u != me && u->state == UT_LIVE && !u->dying;
     return n;
 }
 
@@ -182,11 +182,19 @@ void uthread_die(void) {
     struct process *p = ut->p;
     irq_enable_local();
     /* The last live thread of a process nobody is ending ends the process
-     * (a thread_exit or a terminate of the last one). */
+     * (a thread_exit or a terminate of the last one). Deciding that and
+     * counting itself out happen under one lock, so of two threads ending
+     * at once exactly one is the last. A kill from outside keeps its
+     * status. Signals it can't take any more go to another thread. */
     uint64_t f = spin_lock_irqsave(&proc_lock);
     int last = !p->single && !live_others_locked(ut);
+    int kill = p->kill_req, status = p->kill_status;
+    uint32_t kill_value = p->kill_value;
     if (last) ut->killed = 0;        /* it ends the process now, as its only thread */
+    else ut->dying = 1;
+    if (!last) signal_rehome_locked(p);
     spin_unlock_irqrestore(&proc_lock, f);
+    if (last && kill) process_exit_status(status, kill_value);
     if (last) process_exit_value(ut->exit_value);
     if (p->pers->ops && p->pers->ops->thread_exit) p->pers->ops->thread_exit(p);
     if (ut->clear_tid) {

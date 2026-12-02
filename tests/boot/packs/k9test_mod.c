@@ -104,6 +104,7 @@ static void dispatch(struct trap_frame *f) {
     case 203: S->svc_result(f, (long)(uintptr_t)S->thread_data()); return;
     case 204: S->svc_result(f, guard_hits); return;
     case 205: bad_pc = 1; S->svc_result(f, 0); return;
+    case 207: S->svc_result(f, S->thread_terminate((int)f->x[0], (uint32_t)f->x[1])); return;
     case 206:
         S->frame_capture(f, &uc);
         S->svc_result(f, S->copy_to_user(f->x[0], &uc, sizeof uc) ? C2O_EFAULT : 0);

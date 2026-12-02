@@ -34,9 +34,23 @@ static void unlock(uint64_t f) { spin_unlock_irqrestore(&proc_lock, f); }
 
 /* ---- sending (proc_lock held) ---- */
 
-/* Wake a live thread that doesn't block bit so it looks at its signals. */
+/* Wake a live thread so it looks at its signals. */
 static void nudge(struct uthread *u) {
-    if (u->state == UT_LIVE && u->t) thread_interrupt(u->t);
+    if (u->state == UT_LIVE && !u->dying && u->t) thread_interrupt(u->t);
+}
+
+/* A live, not ending thread of p that doesn't block bit, or 0. */
+static struct uthread *taker(struct process *p, uint64_t bit) {
+    for (struct uthread *u = p->threads; u; u = u->next)
+        if (u->state == UT_LIVE && !u->dying && !(u->sigmask & bit)) return u;
+    return 0;
+}
+
+void signal_rehome_locked(struct process *p) {
+    for (uint64_t pend = p->sigpending; pend; pend &= pend - 1) {
+        struct uthread *u = taker(p, pend & -pend);
+        if (u) nudge(u);
+    }
 }
 
 static int send_locked(struct process *p, struct uthread *target, int sig, int sender) {
@@ -56,11 +70,8 @@ static int send_locked(struct process *p, struct uthread *target, int sig, int s
     }
     p->sigpending |= bit;
     p->sigpid[sig] = sender;
-    for (struct uthread *u = p->threads; u; u = u->next)
-        if (u->state == UT_LIVE && !(u->sigmask & bit)) {
-            nudge(u);
-            break;
-        }
+    struct uthread *u = taker(p, bit);
+    if (u) nudge(u);
     return 0;
 }
 
@@ -134,6 +145,7 @@ int signal_mask(int how, uint64_t set, uint64_t *old) {
     before = ut->sigmask;
     int r = sig_mask_apply(&ut->sigmask, how, set);
     int more = deliverable(ut->p, ut);
+    if (!r && (ut->sigmask & ~before)) signal_rehome_locked(ut->p);   /* blocked now: someone else may take it */
     unlock(f);
     if (r) return C2O_EINVAL;
     if (old) *old = before;
@@ -141,9 +153,10 @@ int signal_mask(int how, uint64_t set, uint64_t *old) {
     return 0;
 }
 
-int signal_altstack(uint64_t base, uint64_t size) {
+int signal_altstack(uint64_t base, uint64_t size, uint64_t sp) {
     struct uthread *ut = uthread_current();
     if (!ut) return C2O_EINVAL;
+    if (ut->alt_size && sp > ut->alt_base && sp <= ut->alt_base + ut->alt_size) return C2O_EBUSY;
     if (size && (size < ALTSTACK_MIN || base < USER_MIN || base >= USER_TOP || size > USER_TOP - base))
         return C2O_EINVAL;
     uint64_t f;

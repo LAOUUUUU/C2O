@@ -13,7 +13,8 @@ struct trap_frame;
 /* Native calls (and services). Results as in c2o_abi.h. */
 int signal_action(int sig, const struct c2o_sigaction *act, struct c2o_sigaction *old);
 int signal_mask(int how, uint64_t set, uint64_t *old);
-int signal_altstack(uint64_t base, uint64_t size);
+/* sp: the caller's; C2O_EBUSY while it runs on the current alternate stack. */
+int signal_altstack(uint64_t base, uint64_t size, uint64_t sp);
 /* Send sig to process pid (tid 0) or thread tid (pid 0) from the calling
  * process (or the kernel). sig 0 only checks the target exists. */
 int signal_send(int pid, int tid, int sig);
@@ -26,6 +27,9 @@ void signal_frame_capture(const struct trap_frame *f, struct c2o_ucontext *uc);
 
 /* A signal for the calling thread itself (SIGPIPE). */
 void signal_self(int sig, int code);
+/* proc_lock held: wake a thread that can take each signal pending for the
+ * whole process (after a thread blocked it or is ending). */
+void signal_rehome_locked(struct process *p);
 /* SIGCHLD to parent for child pid; proc_lock held. */
 void signal_child_locked(struct process *parent, int pid);
 /* exec: caught signals back to the default, no alternate stack. */

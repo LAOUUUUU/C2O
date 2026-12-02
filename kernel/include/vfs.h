@@ -114,6 +114,9 @@ int fd_install(struct fdtable *t, struct file *f);   /* the lowest free fd (take
 int fd_install2(struct fdtable *t, struct file *a, struct file *b, int fds[2]);
 struct file *fd_get(struct fdtable *t, long fd);      /* a new reference (vfs_close it), or 0 if not open */
 int fd_close(struct fdtable *t, long fd);             /* 0 or C2O_EBADF */
+/* Close fd only if it still holds f (another thread may have reused the
+ * number): 0 or C2O_EBADF. */
+int fd_close_file(struct fdtable *t, long fd, const struct file *f);
 void fd_close_all(struct fdtable *t);
 /* newfd becomes a copy of fd (closed first if open; nothing if the same);
  * newfd -1: the lowest free one. The fd, C2O_EBADF or C2O_EMFILE. */

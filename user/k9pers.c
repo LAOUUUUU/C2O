@@ -66,6 +66,11 @@ static int thread_fn(void *arg) {
     return 0;
 }
 
+static int spin_fn(void *arg) {
+    (void)arg;
+    for (;;) {}
+}
+
 int main(int argc, char **argv) {
     const char *m = argc > 1 ? argv[1] : "";
     k9call(201, (long)(uintptr_t)handler, 0);
@@ -101,6 +106,16 @@ int main(int argc, char **argv) {
         uint32_t v = 99;
         if (t <= 0 || sys_thread_join(t, &v, 0) != t) return 9;
         return (int)v;
+    }
+    if (is(m, "terminate")) {   /* thread_terminate: a spinning thread ends with the value given */
+        long sr = sys_mmap(0, 65536, RW, C2O_MAP_ANON, -1, 0);
+        long t = thread_start(spin_fn, 0, (void *)sr, 65536, 0, 0, 0);
+        uint32_t v = 0;
+        sys_sleep_ms(10);
+        if (t <= 0 || k9call(207, t, 0x5555) != 0 || sys_thread_join(t, &v, 0) != t || v != 0x5555) return 13;
+        if (k9call(207, t, 1) != C2O_ESRCH) return 14;
+        k9call(207, sys_gettid(), 0x66);   /* the last thread: the process ends with its value */
+        for (;;) sys_yield();
     }
     if (is(m, "guard")) {
         long g = sys_mmap(0, 4096, RW, C2O_MAP_ANON | C2O_MAP_GUARD, -1, 0);

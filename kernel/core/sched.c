@@ -237,8 +237,10 @@ int sched_block(struct waitq *q, uint32_t seq, uint64_t deadline, int intr) {
             r = SCHED_TIMEOUT;
         } else {
             cur->state = T_BLOCKED;
-            cur->wq_next = q->head;
-            q->head = cur;
+            cur->wq_next = 0;                  /* at the tail: first come, first woken */
+            struct thread **tail = &q->head;
+            while (*tail) tail = &(*tail)->wq_next;
+            *tail = cur;
             cur->wq_on = q;
             cur->intr = (uint8_t)(intr != 0);
             cur->woke = SCHED_WOKEN;
@@ -263,6 +265,7 @@ int thread_sleep_intr(uint64_t ms) {
     uint64_t until = counter_now() + ms * counter_freq() / 1000;
     uint64_t f = spin_lock_irqsave(&sched_lock);
     struct thread *cur = this_cpu()->current;
+    if (cur == this_cpu()->idle) panic("the idle thread may not sleep");
     int r = SCHED_INTR;
     if (!cur->attn) {
         cur->state = T_SLEEPING;

@@ -515,6 +515,11 @@ int main(void) {
     CHECK(fd_install2(&t, a, b2, two) == C2O_EMFILE && t.fd[6] == 0 && two[0] == -9);
     fd_close(&t, 5);
     CHECK(fd_install2(&t, a, b2, two) == 0 && two[0] == 5 && two[1] == 6 && t.fd[5] == a && t.fd[6] == b2);
+    /* fd_close_file closes fd only while it still holds that file */
+    vfs_dup(b2);
+    CHECK(fd_close_file(&t, 5, b2) == C2O_EBADF && t.fd[5] == a);
+    CHECK(fd_close_file(&t, 6, b2) == 0 && t.fd[6] == 0);
+    CHECK(fd_install(&t, b2) == 6);
     /* the pair took over the references passed in; keep one each past the close below */
     vfs_dup(a);
     vfs_dup(b2);

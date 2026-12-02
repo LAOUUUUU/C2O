@@ -429,7 +429,7 @@ static long sys_tkill(struct process *p, struct trap_frame *f) {
 
 static long sys_sigaltstack(struct process *p, struct trap_frame *f) {
     (void)p;
-    return signal_altstack(f->x[0], f->x[1]);
+    return signal_altstack(f->x[0], f->x[1], f->sp_el0);
 }
 
 static long sys_pipe(struct process *p, struct trap_frame *f) {
@@ -447,8 +447,8 @@ static long sys_pipe(struct process *p, struct trap_frame *f) {
     out[0] = fds[0];
     out[1] = fds[1];
     if (copy_to_user(&p->vm.pt, f->x[0], out, sizeof out)) {
-        fd_close(&p->fds, fds[0]);
-        fd_close(&p->fds, fds[1]);
+        fd_close_file(&p->fds, fds[0], rd);   /* only if no other thread reused the numbers */
+        fd_close_file(&p->fds, fds[1], wr);
         return C2O_EFAULT;
     }
     return 0;

@@ -34,6 +34,7 @@ struct uthread {
     uint8_t joined;             /* someone took its value (or is waiting to) */
     uint8_t reaped;             /* its kernel thread is joined */
     uint8_t killed;             /* it must end (another thread ends or execs the process) */
+    uint8_t dying;              /* it has decided to end (no longer counts as live; set with the "last?" check) */
     uint8_t exec_done;          /* the frame was replaced (exec, sigreturn): write no result */
     uint8_t building;           /* an exec build it asked for runs (services refuse proc_exit) */
     uint8_t counted_out;        /* no longer counts against C2O_THREAD_MAX (joined, or dead and detached) */

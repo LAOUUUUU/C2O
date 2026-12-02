@@ -78,6 +78,7 @@ static void leave77(int sig, struct c2o_siginfo *si, struct c2o_ucontext *uc) {
     (void)sig; (void)si; (void)uc;
     uint64_t sp;
     __asm__ volatile("mov %0, sp" : "=r"(sp));
+    if (sys_sigaltstack(0, 0) != C2O_EBUSY) sys_exit(79);           /* can't be changed while on it */
     sys_exit(last_addr <= sp && sp < last_addr + STK ? 77 : 78);   /* on the alternate stack? */
 }
 
@@ -152,6 +153,15 @@ static void basics(void) {
     print("c2o: user: sigtest: handlers, masks, ignore, KILL rules ok\n");
 }
 
+static volatile long flag_set;
+static uint8_t flag_stack[16384] __attribute__((aligned(16)));
+static int flagger(void *arg) {
+    (void)arg;
+    sys_sleep_ms(20);
+    __atomic_store_n(&flag_set, 1, __ATOMIC_RELEASE);
+    return 0;
+}
+
 static void registers(void) {
     long me = sys_getpid();
     /* FP/SIMD and the flags come back after a handler that changed them */
@@ -159,9 +169,15 @@ static void registers(void) {
     if (d20_kill(me, C2O_SIGUSR1, 0x123456789abcdef0ull) != 0x123456789abcdef0ull) fail(N, "d20 after a handler", 0);
     if ((nzcv_kill(me, C2O_SIGUSR1) >> 28) != 0xf) fail(N, "NZCV after a handler", 0);
     if ((last_pstate >> 28) != 0xf) fail(N, "pstate in the context", (long)last_pstate);
-    /* a forged pstate keeps only N Z C V: the next signal's context shows it */
+    /* a forged pstate keeps only N Z C V: the next signal's context shows it,
+     * and interrupts stay on at EL0 (on 1 CPU only the timer lets the
+     * flagger run while we spin without system calls) */
     on(C2O_SIGUSR2, forge, 0, 0);
+    flag_set = 0;
+    long fl = thread_start(flagger, 0, flag_stack, sizeof flag_stack, 0, 0, 0);
     sys_kill(me, C2O_SIGUSR2);
+    while (!__atomic_load_n(&flag_set, __ATOMIC_ACQUIRE)) {}
+    sys_thread_join(fl, 0, 0);
     sys_kill(me, C2O_SIGUSR1);
     if (last_pstate & ~0xf0000000ull) fail(N, "pstate after a forged one", (long)last_pstate);
     /* sigreturn refuses broken contexts and the caller carries on */

@@ -6,6 +6,8 @@
  *   thrtest exec       exec with 4 other threads running                          (status 33)
  *   thrtest exec-side  a side thread execs while the main thread sleeps           (status 33)
  *   thrtest after      what exec runs: one thread, tid = pid                       (status 33)
+ *   thrtest exit-race  9 threads (the main one too) call thread_exit at once: the
+ *                      process must still end, with the value 7               (status 7)
  *   thrtest block      every thread blocks for good (futex, sleep, pipe read, console read, join); the
  *                      test kills it from outside                                  (status SIGKILL) */
 #include "c2o.h"
@@ -166,6 +168,13 @@ static int side_exec(void *arg) {
     fail(N, "exec from a side thread", r);
 }
 
+static volatile uint32_t go;
+static int racer_exit(void *arg) {
+    (void)arg;
+    while (!__atomic_load_n(&go, __ATOMIC_ACQUIRE)) {}
+    sys_thread_exit(7);
+}
+
 static int blocker(void *arg) {
     long kind = (long)arg;
     static volatile uint32_t never;
@@ -215,6 +224,12 @@ int main(int argc, char **argv) {
         uint32_t v;
         if (t <= 0 || sys_thread_join(t, &v, 0) != t || v != 9) fail(N, "threads after exec", t);
         return 33;
+    }
+    if (is(mode, "exit-race")) {
+        for (long i = 0; i < 8; i++) thread_start(racer_exit, 0, st + i * STK, STK, 0, 0, 0);
+        sys_sleep_ms(5);
+        __atomic_store_n(&go, 1, __ATOMIC_RELEASE);
+        sys_thread_exit(7);
     }
     if (is(mode, "block")) {
         for (long i = 0; i < 5; i++) thread_start(blocker, (void *)i, st + i * STK, STK, 0, 0, 0);

@@ -61,6 +61,7 @@ static void test_threads(void) {
     run("thrtest", "fault", C2O_STATUS_FAULT);
     run("thrtest", "exec", 33);
     run("thrtest", "exec-side", 33);
+    for (int i = 0; i < 20; i++) run("thrtest", "exit-race", 7);   /* the last threads end together */
     kprintf("c2o: test: exit, fault and exec with threads running\n");
     /* every thread blocked for good: a kill from outside still ends it */
     int pid = start("thrtest", "block");
@@ -116,6 +117,7 @@ static void test_hooks(void) {
     run("k9pers", "capture", 0);
     run("k9pers", "threads", 0);
     run("k9pers", "guard", 0);
+    run("k9pers", "terminate", 0x66);
     kprintf("c2o: test: k9test: its own signal frame, frame_capture, per-thread data in x18, guard hits\n");
     if (kmodule_unload(m)) panic("k9 test: unload k9test");
     kfree(obj);

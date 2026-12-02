@@ -36,6 +36,7 @@ static void basics(void) {
     if ((r = sys_write(fds[1], "hello", 5)) != 5) fail(N, "write", r);
     struct c2o_stat st;
     if (sys_fstat(fds[0], &st) || st.type != C2O_T_PIPE || st.size != 5) fail(N, "fstat", (long)st.size);
+    if (st.ino >= 0xffff000000000000ull) fail(N, "a kernel address as the inode number", 0);
     if (sys_seek(fds[0], 0, C2O_SEEK_SET) != C2O_EINVAL) fail(N, "seek a pipe", 0);
     if (sys_read(fds[1], buf, 1) != C2O_EBADF || sys_write(fds[0], "x", 1) != C2O_EBADF) fail(N, "wrong ends", 0);
     if ((r = sys_read(fds[0], buf, sizeof buf)) != 5 || memcmp(buf, "hello", 5)) fail(N, "read", r);
@@ -67,7 +68,9 @@ static void basics(void) {
     (void)t0;
     if ((r = sys_write(fds[1], big, C2O_PIPE_SIZE)) != C2O_PIPE_SIZE) fail(N, "fill", r);
     if (sys_fstat(fds[1], &st) || st.size != C2O_PIPE_SIZE) fail(N, "full", (long)st.size);
-    if ((r = sys_read(fds[0], big, sizeof big)) != C2O_PIPE_SIZE) fail(N, "drain", r);
+    for (long got = 0; got < C2O_PIPE_SIZE; got += r)
+        if ((r = sys_read(fds[0], big, sizeof big)) <= 0 || r > 4096) fail(N, "drain in pieces of at most 4 KiB", r);
+    if (sys_fstat(fds[0], &st) || st.size != 0) fail(N, "drained", (long)st.size);
     sys_close(fds[0]);
     sys_close(fds[1]);
     print("c2o: user: pipetest: read, write, end of data, EPIPE, dup2 ok\n");

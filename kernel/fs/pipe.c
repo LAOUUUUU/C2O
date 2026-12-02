@@ -28,6 +28,7 @@ struct pipe {
     volatile int readers, writers;   /* the read end and the write end are open */
     int ends;                        /* vnodes not yet released (atomic) */
     struct waitq rq, wq;             /* data came / room came (or an end closed) */
+    uint64_t id;                     /* its inode number in fstat */
     struct vnode rend, wend;
 };
 
@@ -119,7 +120,7 @@ static void pipe_stat(struct vnode *v, struct c2o_stat *st) {
     st->type = C2O_T_PIPE;
     st->nlink = 0;
     st->size = pipebuf_used(&pp->b);   /* a snapshot */
-    st->ino = (uint64_t)(uintptr_t)pp;
+    st->ino = pp->id;                  /* never a kernel address */
 }
 
 /* An end's last file reference went (the VFS lock is held). */
@@ -157,6 +158,8 @@ int pipe_create(struct file **rd, struct file **wr) {
     pipebuf_init(&pp->b, data, C2O_PIPE_SIZE);
     pp->readers = pp->writers = 1;
     pp->ends = 2;
+    static uint64_t next_id = 1;
+    pp->id = __atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED);
     pp->rend = (struct vnode){ &rend_ops, 1, C2O_T_PIPE };
     pp->wend = (struct vnode){ &wend_ops, 1, C2O_T_PIPE };
     struct file *r = 0, *w = 0;

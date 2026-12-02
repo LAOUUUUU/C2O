@@ -27,6 +27,7 @@ Builds on [processes.md](processes.md), [exec.md](exec.md) and
 | `kernel/core/ktest_k9.c` | boot tests (`c2o.test=uthreads`, `futex`, `signals`, `pipes`, `k9-stress`, `k9-all`) |
 | `user/lib/thr.S`, `user/lib/c2o.h` | `c2o_thread_entry`, `c2o_sigrestorer`, `thread_start`, `set_handler`, wrappers |
 | `user/{thrtest,futextest,sigtest,pipetest,k9stress}.c`, `user/sig_asm.S` | the test programs |
+| `tests/boot/packs/k9test_mod.c`, `user/k9pers.c`, `user/k9pers_asm.S`, `user/lib/note_k9.S` | a test personality (`k9test`, `svc #0x7B`, dev builds) with version 2 hooks, and its program |
 
 ## Native calls (`svc #0xC2`, number in x8)
 | # | Call | Result |
@@ -152,8 +153,9 @@ nothing is taken that can't be handed over; a write needs every byte.
 `thread_create(req, data)`, `thread_exit`, `thread_id`, `thread_data`,
 `thread_terminate(tid, value)`, `proc_terminate(pid, value)` (status
 value & 0xff), `futex_wait`, `futex_wake`, `sig_action`, `sig_mask`,
-`sig_send`, `frame_restore(f, uc)`. `proc_set_tpidrro` now sets the
-calling thread's value.
+`sig_send`, `frame_restore(f, uc)`, `frame_capture(f, uc)` (the calling
+thread's registers, FP/SIMD and mask into a context, for an exception
+record). `proc_set_tpidrro` now sets the calling thread's value.
 
 ## Tests
 - Host: `test_sigstate` (600,000 checks: masks, picking, defaults, action
@@ -179,8 +181,15 @@ calling thread's value.
   map, map errors), `k9-stress` on 1, 4 and 8 CPUs (24 children with 9
   racing threads each: mmap/munmap, futex ping-pong, pipes, signals, thread
   churn, reads into memory another thread unmaps; a third of them killed at
-  random moments), `k9-all` on 1 and 8 CPUs, from EL2 and on `-cpu max`
-  (PAuth). Every case checks every page comes back.
+  random moments), `k9-hooks` (the `k9test` module, through the service
+  table only: a BRK and a data abort go to the program's handler with a
+  record and a captured context, the module's forged SPSR (EL1h, DAIF, SS,
+  PAN) is cleaned, `frame_restore` resumes after the fault; a refused UDF
+  and a kernel pc from the hook are killed; its own signal frame and
+  restorer; `frame_capture`; a bad `frame_restore` refused; per-thread
+  data reaching x18 through `thread_start`; guard hits counted),
+  `k9-all` on 1 and 8 CPUs, from EL2 and on `-cpu max` (PAuth). Every
+  case checks every page comes back.
 
 ## Limits
 - 64 threads per process (running, or ended and not joined); the system

@@ -301,9 +301,12 @@ long process_execx(struct trap_frame *f, const struct spawn_req *req0) {
     /* K9: only one thread may live through an exec. If another thread is
      * already ending or exec'ing the process, this one ends instead. */
     if (uthread_single(0)) {
+        /* Another thread is ending or exec'ing the process: this one was
+         * told to end (attn is set), which it does on its way out, after
+         * the caller has freed what it holds. */
         exec_build_end(b, 0);
         kfree(b);
-        uthread_die();
+        return C2O_EINTR;
     }
     struct uthread *me = uthread_current();
     /* Every other thread is off every CPU: their records go, and this

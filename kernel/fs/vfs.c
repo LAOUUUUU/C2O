@@ -505,6 +505,18 @@ int fd_close(struct fdtable *t, long fd) {
     return 0;
 }
 
+int fd_close_file(struct fdtable *t, long fd, const struct file *f) {
+    if (!fd_ok(fd)) return C2O_EBADF;
+    FD_LOCK(t);
+    struct file *g = t->fd[fd];
+    int ours = g && g == f;
+    if (ours) t->fd[fd] = 0;
+    FD_UNLOCK(t);
+    if (!ours) return C2O_EBADF;
+    vfs_close(g);
+    return 0;
+}
+
 void fd_close_all(struct fdtable *t) {
     for (int i = 0; i < C2O_FD_MAX; i++) fd_close(t, i);
 }
