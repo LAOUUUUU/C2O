@@ -135,4 +135,8 @@ Module page: [nt.md](../modules/nt.md).
   about compatibility, not a security boundary; every NT call checks its
   arguments as if called directly.
 - New threads (W4) must get `DLL_THREAD_ATTACH` and their own TLS blocks
-  for every slot.
+  for every slot, and the module's per-process allocation list needs a lock
+  of its own once a process has threads (K9 locked the kernel's address
+  space, not this list; the memory calls' two-pass commit and their
+  write-backs assume one thread). K9's interface for W4 is in the
+  coordinator's shared note `k9-interface.md`.
