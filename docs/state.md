@@ -1,10 +1,12 @@
 # State
 
-**Updated:** 2026-12-01 (K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx on claude/gui-gfx, merged with dev)
+**Updated:** 2026-12-01 (K9 on branch claude/quirky-perlman-479fa3, not merged; K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx merged into dev 9a14684; G1-G3 done on branch claude/gui-drivers, dev merged in; G10 glass host part on claude/gui-material-g10, dev merged in, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
   rules, lessons from the old MacxOS code.
+
+- **CI and leak checks** (2026-12-01, branch `claude/ci-security-8c678e`, not merged, not pushed, nothing switched on at GitHub): workflows for leaks (gitleaks + `tools/ci/check-private.sh`, full history), build (host, K7 and boot suites on ARM64 runners), website (no deploy), CodeQL, Scorecard; Dependabot; `SECURITY.md`; local pre-commit/commit-msg hooks; settings proposal in `research/ci-security/SETTINGS.md`. Checked locally: the checker over all published history (clean) and 67 planted-leak cases, gitleaks 8.30.1 and actionlint 1.7.12 clean, website typecheck and tests. Not run: the workflows themselves (first run may need fixes: see docs/modules/ci.md). See decision 013.
 
 ## Parked
 - Phase 1 (parked by Lao 2026-11-30, "logo later"): Lao picked direction 1, Twin hex, from brand/logo-directions.png. Still to do: final mark (white C inside the dark overlap of the two hexagons; draw the overlap as its own path, not a multiply blend, so SVG exports match), wordmark lockup, 16 px check, exported sizes.
@@ -435,7 +437,7 @@
   cases under HVF too. Mutation checks: 69, 68 caught, 1 equivalent (a fat slice placed on
   its own table can only fail the header check first). See
   docs/modules/mac-darwin.md, decision 012.
-- **G6** (2026-12-01, branch `claude/gui-gfx`, not merged): the first
+- **G6** (2026-12-01, merged into dev 9a14684): the first
   desktop milestone ([plan](../research/desktop/RESEARCH.md)). c2o-gfx,
   `user/lib/gfx/`: a freestanding, deterministic C library for 2D drawing
   (only `memset`/`memcpy` from outside, caller's allocator). Paths (lines,
@@ -456,6 +458,114 @@
   buffer is 7.4 ms, over the plan's 2 ms compose budget, because of the
   scalar 8-bit decode/encode (next: NEON loads/stores, then threads).
   See docs/modules/gfx.md, decision 016.
+- **G10 host part** (2026-12-01, branch `claude/gui-material-g10`, not
+  merged): Twinlight's glass material in c2o-gfx (`gfx_glass.{h,c}`): a
+  blur pyramid aligned to 32 device px, lift, a contrast floor per
+  1/4-resolution texel (every used token at 4.5:1, body text on thin
+  glass 7:1, against adversarial backdrops), the foreground chosen per
+  region with 250 ms hysteresis and painted by the server from A8 masks,
+  the edge lens with dispersion, the rim, a reach/backdrop rect so
+  damage-only redraws equal full ones, and a blur cache that is never
+  stale. `test_gfx_glass`: about 500 checks under ASan/UBSan (the floor
+  over 13 backdrops x variants x levels x themes, hysteresis, reach on
+  random screens at scales 1-16, cache, errors, every allocation refused,
+  two goldens, a 300-region fuzz). Sonnet (high) review: undefined maths
+  on bad settings, three stale-cache paths, unchecked tokens and smaller
+  items fixed, each with a test that failed first. Mutation checks: 43
+  glass mutants, 41 caught, 2 equivalent (inside the reach's room). The
+  reach is about 1.5 times the measured support. Speed (M3, one core,
+  load 5.9): a 300x900 lensed sidebar 7.2 ms, five times the plan's
+  budget. See docs/modules/glass.md, decision 021.
+- **G1-G3** (2026-12-01, branch `claude/gui-drivers`, not merged): the
+  first pixels and keys of the desktop plan. G1: QEMU fw_cfg over MMIO with
+  DMA, ramfb, a physically contiguous frame carved from runs of 4 MiB buddy
+  blocks at boot, the kernel display API (`display.h`: mode, frame, flush of
+  damaged rectangles, mode changes, cursor, display lock, lock-free panic
+  takeover), the boot frame with the brand's C2O mark (polygons generated
+  from `brand/c2o-mark-geometry.json`, branch `claude/brand-c2o-mark`), the
+  test pattern, `c2o.display=WxH|off`. G2: a virtio core for legacy
+  (QEMU's default on `virt`) and modern MMIO with split queues that check
+  everything a device writes; virtio-gpu 2D (display info, resources,
+  backing, scanout, batched transfer + flush, cursor queue, display events
+  followed by a worker thread, a 3 s watchdog on every wait, panic redraw by
+  re-initialising the device); ramfb stays the fallback. G3: virtio-input
+  keyboards, mice and tablets into one kernel event format and queue, lock
+  keys with LEDs. Host: `test_display`, `test_fwcfg`, `test_virtq`,
+  `test_virtio_gpu`, `test_input` (fuzzed under ASan/UBSan). Boot: 30 cases
+  in `tests/boot/cases.d/display.sh` (screendumps by golden hash at three
+  sizes, EL1/EL2, both transports, damage, hot resize through QEMU's VNC
+  server with a concurrent drawer, panic takeover, cursor, QMP input scripts
+  against exact event logs), green under TCG and HVF on the M3; with them
+  `make test-boot` runs 96 cases (132 after merging dev 9a14684, all green,
+  the 30 display cases also under HVF with PAN and PAuth on). Sonnet (high) review: one critical (a lost
+  edge-triggered interrupt: the handler now loops until the status is 0) and
+  ten warnings fixed (watchdog timeouts, frame lifetime under the display
+  lock, clipping under the lock, publish-then-free on resize, clean fallback
+  on a failed start, bounded runtime carving, virtio-input registered last,
+  queue size checks, release/acquire on completions). Found by observation:
+  QEMU's virtio-input status queue reports bytes read as a read-only
+  buffer's used length (accepted, reported as 0). See
+  docs/modules/display.md and decision 015.
+- **G4** (2026-12-01, branch `claude/gui-console`, not merged): the text
+  console on the display. Our own 8x16 font; a console core (grid, wrap,
+  scrolling, cursor, escape sequences skipped) drawing straight into the
+  frame; `console.c` feeds it the same bytes as the UART through a second
+  sink (by Request), never while panicking; a flush thread; the console is
+  the display's client (stops drawing before a mode change, redraws after);
+  virtio keyboards type into the console terminal with a US keymap; the
+  panic QR code on screen through `panic_screen_set` (caption + code with a
+  quiet zone, lock-free, `display_panic_present`). Host: `test_console`
+  (incremental drawing equal to a fresh redraw over 3,000 random streams,
+  every QR module read back), keymap tests in `test_input`. Boot: 9 new
+  cases (39 display cases): the screen equal to a replay of the serial
+  output after `ls /bin` typed on the virtio keyboard (virtio-gpu, ramfb,
+  modern at EL2), every printable character typed through QEMU's keys, a
+  resize while the shell runs, panic screens whose QR code CoreImage reads
+  back as the printed URL (console on, ramfb, modern, console lock held).
+  Sonnet (high) review: no critical; fixed the sink set before the "console
+  on" line (no byte on serial only), lazy scrolls/resizes repainted row by
+  row by the flush thread (no whole-frame drawing with interrupts off), the
+  thread before the screen is taken, a missing QR decoder failing the case,
+  the cursor below descenders, control bytes inside escape sequences.
+  Mutation checks: 18 G4 mutants, all caught. HVF: the G4 cases green on
+  the M3. See docs/modules/display.md and decision 022.
+
+- **K9** (2026-12-01, on branch `claude/quirky-perlman-479fa3`, not
+  merged): threads in a process, futex waits, user exceptions, signals,
+  kill from outside, pipes. A user thread is a kernel thread plus a `struct
+  uthread` (FP/SIMD, TPIDR_EL0, TPIDRRO_EL0, mask, pending signals,
+  alternate stack, personality data); ids from the pid counter; 64 per
+  process; a `reaper` kernel thread joins dead threads before they are
+  counted out. Exit, exec and kills first make the caller the only thread
+  (`uthread_single`); exec builds first; the last thread's value ends the
+  process. The scheduler got interruptible and timed blocks
+  (`sched_block`, `thread_interrupt`, an `attn` flag checked on every way
+  back to EL0); `sleep_ms`, `wait`, joins, futex waits, console and pipe
+  I/O return `EINTR`. Futex waits on 64 eventcount buckets (sizes 1-8,
+  ns timeouts). Native signals 1-63 with handlers, masks, a program's
+  restorer, the alternate stack, `sigreturn`; faults raise SEGV/BUS/ILL/
+  TRAP/FPE when caught, else the K5 report; guard page hits told to
+  programs that catch SEGV. `pers_ops` version 2 (`fault`, `signal`; v1
+  still taken) and services (threads, futex, signals, `frame_restore`,
+  `frame_capture`); every frame back to EL0 keeps only NZCV and needs a
+  user pc. Pipes (two vnodes over a 64 KiB ring), `dup2`, `spawnx` fd maps,
+  locked fd tables with referenced `fd_get`, one `vm_lock` per process
+  around every VM change, fault and user copy (user I/O through a kernel
+  buffer). Calls 28-41, errors -22 to -27, `C2O_STATUS_SIGNAL(sig)`.
+  Host: `test_sigstate` (600,000 checks), `test_pipebuf` (1,000,000),
+  `test_vfs` (fd tables), `test_elf` (ops v1/v2); 30 host test programs
+  green. Boot: 12 new cases in `tests/boot/cases.d/k9.sh` (uthreads with
+  exit/exec/fault/kill and a 20-times exit race, futex, signals, pipes,
+  the `k9test` module for the v2 hooks, stress on 1/4/8 CPUs, k9-all on
+  1/8 CPUs, EL2, `-cpu max`); with dev merged in (G1-G4, G10, CI) all
+  153 boot cases green, test-k7 and test-mac green; HVF on the M3: 11 boots (k9-all at 4 CPUs x3, 8 CPUs/4 GiB,
+  1 CPU, EL2; k9-stress x5 at 8 CPUs) with PAN and PAuth (FPAC). Sonnet
+  (high) review: 1 critical (two last threads exiting at once left a
+  process with no threads) and 6 warnings fixed with regression tests;
+  a re-check's follow-ups fixed too; kill permissions left for when users
+  exist. Mutation checks: 70 mutants, 65 caught, 5 timing-only survivors
+  (listed in the module page).
+  See docs/modules/threads.md, decision 018.
 
 ## In progress
 - dev also holds the website session's commits, which Lao hasn't cleared for
@@ -468,6 +578,8 @@
 - W2 (Windows track): DLL loading in ntdll (imports, delay-loads,
   exports, `LdrLoadDll`); moves import binding out of the kernel once K8
   part b gives ntdll `vm_protect`.
+- W1 (Windows track): an ARM64 console `.exe` runs through our ntdll; needs
+  the exec/personality hooks from K8 part a (requested in STATUS.md).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -489,13 +601,29 @@
   `test_qr` still runs the golden symbols); the website's `/panic` decoder
   page is not built yet (the website session builds it from
   docs/modules/panic.md).
-- K8 part b: one thread per process, so no lock per address space (K9);
-  file mappings are private copies (no shared mappings, no page cache);
-  guard hits aren't reported to programs until K9; the view window means a
-  big exec briefly holds the whole file in RAM.
-- K8 part a: placement is deterministic (no CSPRNG); one thread per
-  process, so `thread_start`/`thread_exit` run once; packs from before
+- K9: no permission checks on kill (no users); signals not queued, no
+  stop/continue, process groups or console Ctrl-C; interrupted calls
+  don't restart; no close-on-exec; futexes private to a process (shared
+  ones with K11a); user I/O copies through a kernel buffer; 64 KiB per
+  pipe; the kernel stack-slot tables grow with the most threads ever live.
+  The old K8 mutation harness (`k8_mutate.py`) has 3 anchors K9 removed
+  (`ops-version`, `vfs-io-no-prefault`, `ua-file-in-vfs`): they now report
+  BADMUT; `k9_mutate.py` covers those spots.
+- K8 part b: file mappings are private copies (no shared mappings, no page
+  cache); the view window means a big exec briefly holds the whole file in
+  RAM. (K9 added the address-space lock and guard-hit reports.)
+- K8 part a: placement is deterministic (no CSPRNG); packs from before
   API 2 must be rebuilt.
+- G10 host part: the per-pixel composite is double precision and scalar
+  (about five times the plan's glass budget for a sidebar); the floor is
+  recomputed for the whole region every frame (no per-tile reuse); the
+  reach is a safe bound about 1.5 times the measured support (so a
+  larger backdrop than needed is recomposed, and a mutation shaving a reach
+  term can't be caught); the
+  blur is sized in device pixels (half as wide in logical pixels at scale
+  2); no drop shadow, no pointer-following rim; starting values not yet
+  tuned by eye on a real screen; not linked into any program until the
+  window server (G9).
 - G6: no dashes, hairlines or mipmapped downscaling; bilinear sampling and
   the non-src-over blend modes are scalar (no NEON); one thread; coverage is
   exact only for outlines that don't overlap themselves inside one pixel;
@@ -520,6 +648,15 @@
   committed at exec (part b); placement is deterministic (no CSPRNG); one
   thread per process, so `thread_start`/`thread_exit` run once; packs from
   before API 2 must be rebuilt.
+- G4: no colours on the console (escape sequences skipped), no scrollback,
+  one keyboard layout (US), arrow keys type nothing; under a flood of output
+  the screen catches up a few ticks later.
+- G1-G3: one primary display and one scanout; no EDID; the frame is
+  physically contiguous (a resize past it can fail on fragmented memory);
+  `display_flush` sleeps (the G4 console flushes from its own thread); the cursor
+  move waits for its answer; one kernel input queue for all devices (G5
+  splits it); virtio-mmio only (UTM needs virtio-pci and USB HID, G-utm);
+  the input scripts wait a fixed 0.3 s after sending events.
 - K7: modules import kernel functions only (no module-to-module exports,
   no kernel data); veneers have no BTI landing pad (BTI is off
   kernel-wide); module pages keep a RW alias in the linear map (W^X per
@@ -538,8 +675,10 @@
   typing are reaped at the next command); exec reads the whole program into
   one heap block (4 MiB max); the initfs archive stays in the kernel image;
   one global VFS lock; a failed copy after a console line is taken would
-  lose it (safe while processes have one thread).
-- K5: one thread per process; no fork/signals/kill-from-outside. (PAN is
+  lose it (safe while processes have one thread). (K9 adds `dup2`, pipes,
+  signals and interruptible console reads; a console read now asks only
+  for what the user buffer can take.)
+- K5: no fork (K9 adds threads, signals and kill from outside). (PAN is
   on since the hardening work; the registries got their lock in K7.) An ELF
   without a C2O note is refused.
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.

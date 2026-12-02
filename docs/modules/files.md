@@ -103,9 +103,15 @@ prompt. Non-zero exits and kills are reported.
   written and readers are woken after it is released.
 - `proc_lock` (rank 20) is held while waking a parent's wait queue
   (`sched_lock` is rank 50), so the parent can't be freed meanwhile.
-- A process's descriptor table is touched only by its own thread (and its
-  spawner, before it runs). Exit closes its files with IRQs on, before it
-  becomes a zombie, so a parent that waits sees everything written.
+- A process's descriptor table has its own lock (K9: every thread of the
+  process uses it; order: the table's lock, then `vfs_lock`), and `fd_get`
+  hands out a reference of the caller's own. Exit closes its files with
+  IRQs on, before it becomes a zombie, so a parent that waits sees
+  everything written.
+- K9: no user memory is touched while `vfs_lock` is held: `read`/`write`
+  go through a kernel buffer ([threads.md](threads.md)); console reads are
+  interruptible (`C2O_EINTR`). A read from the console or a pipe returns
+  at most 4 KiB (callers loop, as for any short read).
 
 ## Tests
 - Host: `test_kmalloc` (sizes 1 byte to the largest block, 200,000 random

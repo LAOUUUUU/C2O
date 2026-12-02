@@ -14,8 +14,10 @@
 #include "vm.h"
 
 static void (*console_putc)(char c);
+static void (*console_screen)(char c);   /* G4: the text console on the display */
 
 void console_set(void (*putc)(char c)) { console_putc = putc; }
+void console_set_screen(void (*putc)(char c)) { console_screen = putc; }
 int console_ready(void) { return console_putc != 0; }
 
 /* Input goes to tty.c (console_input). */
@@ -29,6 +31,13 @@ static void early_putc(char c) { mmio_write32(DEVICE_VBASE + C2O_EARLY_UART, (ui
 
 static void sink(void *ctx, char c) {
     (void)ctx;
+    /* The screen gets the same bytes as the UART, never during a panic
+     * (the panic screen takes over; its lock may be held by a stopped CPU). */
+    void (*screen)(char) = console_screen;
+    if (screen && panicking < 0) {
+        if (c == '\n') screen('\r');
+        screen(c);
+    }
     void (*out)(char) = console_putc;
 #ifdef C2O_EARLY_UART
     if (!out) out = early_putc;   /* panics before the console still show */

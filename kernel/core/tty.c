@@ -6,10 +6,9 @@
  * wakeup (thread.h).
  *
  * A read takes the line out of the line discipline, then copies it to the
- * reader: if that copy failed the line would be lost, so the user buffer
- * is checked first (with one thread per process nothing can unmap it in
- * between; multi-threaded processes will need a peek-then-commit). A
- * blocked reader can't be interrupted yet (no signals). */
+ * reader (K9: always a kernel buffer; the system call layer asks only for
+ * as many bytes as the user buffer can take). A blocked reader is woken by
+ * a signal or a kill (C2O_EINTR, K9). */
 #include "c2o_abi.h"
 #include "kernel.h"
 #include "ldisc.h"
@@ -45,7 +44,7 @@ long tty_read(const struct iobuf *io, size_t n) {
             if (r && io_out(io, 0, buf, (size_t)r)) return C2O_EFAULT;
             return r;
         }
-        waitq_wait(&readers, seq);
+        if (waitq_wait_intr(&readers, seq) == SCHED_INTR) return C2O_EINTR;
     }
 }
 

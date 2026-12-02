@@ -12,6 +12,8 @@
 - [modules/smp.md](modules/smp.md): threads, scheduler, spinlocks, SMP, exception stacks (K4)
 - [modules/processes.md](modules/processes.md): user processes, system calls, personalities, ELF/binfmt (K5)
 - [modules/files.md](modules/files.md): heap, wait queues, VFS, ramfs, devfs, initfs, console terminal, shell (K6)
+- [modules/ci.md](modules/ci.md): GitHub CI, leak checks, the local hooks (CI task)
+- [decisions/013](decisions/013-ci-and-leak-checks.md): leak checks over full history, hardened workflows, no deploy job
 - [modules/pe.md](modules/pe.md): the PE32+ parser and the ARM64 Windows test kit (W0)
 - [modules/nt.md](modules/nt.md): the NT personality and our ntdll: ARM64 console `.exe` files run (W1) and load DLLs (W2)
 - [modules/panic.md](modules/panic.md): the panic QR code: report in a URL, the URL format, boot options, safety in the panic path
@@ -28,10 +30,17 @@
 - [decisions/020](decisions/020-dlls-and-the-ntdll-loader.md): DLLs: the kernel maps images, our ntdll links them (W2)
 - [decisions/009](decisions/009-personality-services-v2.md): personality services v2, module API 2, exec hooks, SPSR rule
 - [decisions/010](decisions/010-user-vm.md): user VM: lazy regions, private file mappings, one-shot guard pages, TLBI by ASID, exec through a view window
+- [modules/threads.md](modules/threads.md): threads in a process, futex waits, signals and user exceptions, kill from outside, pipes, `dup2`, children's descriptors (K9)
+- [decisions/018](decisions/018-threads-signals-pipes.md): user threads reaped before counted out, one-thread rule for exit/exec/kill, interruptible blocks, futex buckets, signals with a program's restorer, `fault`/`signal` hooks, sanitised frames, pipes as two vnodes, one lock per address space
 - [modules/hardening.md](modules/hardening.md): PAN, kernel pointer authentication, `ranges` in `fdt_reg`
 - [decisions/008](decisions/008-pan-pauth-ranges.md): PAN, PAuth keys (EL0's own key), `ranges`
 - [modules/gfx.md](modules/gfx.md): c2o-gfx, the CPU drawing library: formats, paths, rasteriser, strokes, canvas, tests (G6)
 - [decisions/016](decisions/016-gfx-cpu-drawing-library.md): one deterministic CPU drawing library in 16-bit linear light
+- [modules/glass.md](modules/glass.md): Twinlight's glass material for the window server: pipeline, guarantees, tests (G10 host part)
+- [decisions/021](decisions/021-glass-material.md): the glass material: aligned pyramid, per-texel contrast floor, server-coloured foreground
+- [modules/display.md](modules/display.md): display API, ramfb, virtio core, virtio-gpu 2D, virtio-input, boot frame (G1-G3)
+- [decisions/015](decisions/015-display-input-virtio.md): one kernel display, a contiguous frame, one virtio core, one input event
+- [decisions/022](decisions/022-text-console.md): the text console: our own font, a second console sink, the keyboard in the kernel, the panic QR on screen
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP
 - [decisions/002](decisions/002-kernel-address-space.md): kernel address space, MMU bring-up

@@ -1,0 +1,12 @@
+# G3 relative pointer script (keyboard + mouse).
+[1]
+[{"type":"rel","data":{"axis":"x","value":10}},{"type":"rel","data":{"axis":"y","value":-5}}]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"rel","data":{"axis":"x","value":-300}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[{"type":"btn","data":{"down":true,"button":"right"}}]
+[{"type":"btn","data":{"down":false,"button":"right"}}]
+[{"type":"btn","data":{"down":true,"button":"wheel-up"}}]
+[{"type":"btn","data":{"down":false,"button":"wheel-up"}}]
+[{"type":"btn","data":{"down":true,"button":"wheel-down"}}]
+[{"type":"btn","data":{"down":false,"button":"wheel-down"}}]

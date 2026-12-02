@@ -6,7 +6,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "c2o_abi.h"
+#include "kmutex.h"
 #include "pgtable.h"
+#include "spinlock.h"
 #include "thread.h"
 #include "uvm.h"
 #include "vfs.h"
@@ -27,12 +29,13 @@ struct fpstate {
 } __attribute__((aligned(16)));
 
 struct process {
-    struct fpstate fp;         /* fpsimd.S: q0-q31 at 0, fpcr 512, fpsr 520 */
     int pid;
     volatile int state;        /* enum proc_state, under proc_lock */
     struct process *parent;    /* 0: the kernel */
     int waited;                /* someone is waiting for it */
     int spawned;               /* its spawner has finished with it: it may be waited for */
+    /* K9: the thread wait joins: the first one until the process ends,
+     * then the one that ended it (every other is reaped by then). */
     struct thread *thread;
     struct uvm vm;             /* TTBR0 tables and regions (vm.pt: the tables) */
     uint16_t asid;
@@ -44,20 +47,36 @@ struct process {
     /* K8: the personality's data for this program (exec_setup made it;
      * its exit hook gets it back exactly once). */
     void *pers_data;
-    int exec_done;             /* an exec just set the frame: leave x0 alone */
     uint32_t exit_value;       /* the 32-bit value it ended with */
     int exit_status;           /* and its status (value & 0xff, or a kill status) */
     int exiting;               /* its end has begun: the exit hooks ran or are running */
-    int building;              /* an exec build it asked for is running (services refuse proc_exit) */
-    int in_vfs_io;             /* K8b: inside vfs_read/vfs_write with its pages: no file faults (vfs_lock) */
     uint64_t start_pc, start_sp, start_reg[31];   /* the first EL0 registers */
-    uint64_t tpidr, tpidrro;
     uint64_t stack_lo;         /* the lowest address of its stack (fault reports) */
     struct waitq child_wq;     /* woken when one of its children ends */
-    struct fdtable fds;        /* its own thread's (and its spawner's, before it runs) */
+    struct fdtable fds;        /* every thread's (locked) */
     char cwd[C2O_PATH_MAX];    /* canonical (path.h) */
     char name[PROC_NAME_MAX];  /* the program file's name */
+    /* K9: threads (uthread.h), under proc_lock */
+    struct uthread *threads;   /* every record not yet freed */
+    int nthreads;              /* kernel threads not yet reaped */
+    int nrecords;              /* records in the list (C2O_THREAD_MAX) */
+    struct uthread *single;    /* the thread ending or exec'ing it: the others end */
+    int ending;                /* its exit has begun (single stays set) */
+    int kill_req;              /* killed from outside: the first thread to see it ends it */
+    int kill_status;
+    uint32_t kill_value;
+    struct waitq thread_wq;    /* a thread ended or was reaped */
+    struct kmutex vm_lock;     /* its address space (uvm) and every copy to or from it */
+    /* K9: signals (signal.c), under proc_lock */
+    uint64_t sigpending;       /* sent to the process: any thread not blocking one takes it */
+    int32_t sigpid[C2O_NSIG];  /* who sent each */
+    struct c2o_sigaction sigact[C2O_NSIG];
 };
+
+/* K9: slots, pids, thread lists, kills and signals (rank LOCK_RANK_PROC). */
+extern struct spinlock proc_lock;
+extern struct process procs[PROC_MAX];   /* the slots, under proc_lock */
+int proc_new_id_locked(void);           /* the next pid or thread id */
 
 /* Register the built-in formats and personalities. */
 void process_init(void);
@@ -70,6 +89,9 @@ void process_init(void);
 int process_spawn(const char *path, const char *args, size_t args_len, struct process *parent);
 /* K8: the same with an environment and a start-up block (exec.h). */
 int process_spawnx(const struct spawn_req *req, struct process *parent);
+/* K9: and with the child's descriptors from the parent's by map
+ * (fd_copy; map 0: fd 0-2 as before). */
+int process_spawnx_fds(const struct spawn_req *req, struct process *parent, const int32_t *map, long nmap);
 /* Replace the calling process's program (from its system call, frame f).
  * On success the frame enters the new program and the result is the argc
  * its x0 must hold; on failure (negative) the old program carries on. */
@@ -95,7 +117,9 @@ void process_set_init(int pid);
 __attribute__((noreturn)) void process_exit(int code);
 /* K8: end with a 32-bit exit value; the status is value & 0xff. */
 __attribute__((noreturn)) void process_exit_value(uint32_t value);
-/* K8: TPIDRRO_EL0 for the current process (and this CPU, now). */
+/* K9: end with both a status and a 32-bit value (kills from outside). */
+__attribute__((noreturn)) void process_exit_status(int status, uint32_t value);
+/* K8: TPIDRRO_EL0 for the calling thread (K9: per thread), and this CPU now. */
 void process_set_tpidrro(uint64_t value);
 
 /* K8 part b (vmcall.c): the process's memory. Results as the native calls
@@ -107,10 +131,12 @@ int vm_munmap(struct process *p, uint64_t addr, uint64_t len);
 int vm_mprotect(struct process *p, uint64_t addr, uint64_t len, unsigned prot);
 int vm_query(struct process *p, uint64_t va, struct c2o_vminfo *out);
 /* A fault from EL0 the address space can serve (demand page, file page,
- * guard page): 1 if served. */
-int vm_user_fault(struct process *p, struct trap_frame *f);
-/* vfs_read/vfs_write on user memory: its absent pages are brought in
- * first, since a file page's fault needs the VFS lock those calls hold. */
+ * guard page): 1 if served; *guard tells whether a guard page was used
+ * up (2: and the guard moved down: a stack growing). */
+int vm_user_fault(struct process *p, struct trap_frame *f, int *guard);
+/* vfs_read/vfs_write on user memory, through a kernel buffer: no user
+ * memory is touched while the VFS lock is held (K9: the address space's
+ * lock is taken outside the VFS's, never inside). */
 long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, int to_user);
 /* Kill the current process for a fault taken in it (report already printed). */
 __attribute__((noreturn)) void process_kill(int status);

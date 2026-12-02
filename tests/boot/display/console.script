@@ -1,0 +1,13 @@
+# G4: typed on the virtio keyboard (QMP send-key, US layout). "type TEXT"
+# sends one key (with Shift where needed) per character; \r is Enter.
+[ls]
+type ls /bin\r
+[exit]
+type exit\r
+[all]
+type !"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~
+send-key ctrl u
+send-key caps_lock
+type caps
+send-key caps_lock
+send-key ctrl u

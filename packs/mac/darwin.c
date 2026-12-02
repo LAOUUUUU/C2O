@@ -64,7 +64,7 @@ static int load(const void *file, size_t len, struct exec_image *img) {
 static const struct binfmt macho_format = { "mach-o", macho_probe, load, 0 };
 /* No exec hooks yet (M2 brings dyld, the Darwin stack and TPIDRRO_EL0):
  * the native stack layout and first registers. */
-static const struct pers_ops darwin_ops = { PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, map_error, 0, 0, 0, 0, 0 };
+static const struct pers_ops darwin_ops = { PERS_OPS_VERSION, 0, PERS_RET_CARRY, 0, map_error, 0, 0, 0, 0, 0, 0, 0 };
 static const struct personality darwin = { "darwin", DARWIN_SVC_IMM, DARWIN_NR_REG, dispatch, &darwin_ops };
 
 static int mac_init(void) {
