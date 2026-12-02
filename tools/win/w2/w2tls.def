@@ -1,0 +1,3 @@
+LIBRARY w2tls.dll
+EXPORTS
+    t_get

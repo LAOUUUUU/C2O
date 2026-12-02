@@ -48,7 +48,11 @@ def main():
         # Base 0, below the lowest user address, so the image must move (and relocate).
         struct.pack_into("<Q", b, opt + 24, 0)
     elif kind == "noreloc":
+        # The relocation directory emptied and DYNAMIC_BASE cleared: an image
+        # that says it can't move, linked where it can't stay.
         struct.pack_into("<II", b, opt + 112 + 8 * 5, 0, 0)
+        dllchar = struct.unpack_from("<H", b, opt + 70)[0]
+        struct.pack_into("<H", b, opt + 70, dllchar & ~0x40)
     elif kind in ("dll", "sym"):
         # The names are plain ASCII in .rdata: change one, same length.
         old, new = (b"ntdll.dll\0", b"ntxyz.dll\0") if kind == "dll" else (b"NtWriteFile\0", b"NtWriteFilx\0")

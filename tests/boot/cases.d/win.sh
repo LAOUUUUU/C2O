@@ -1,9 +1,12 @@
-# Windows track boot cases (W1): the Windows Support pack installed with
-# hub, then our ARM64 test programs run from the shell. Sourced by
+# Windows track boot cases (W1, W2): the Windows Support pack installed
+# with hub, then our ARM64 test programs (and, since W2, their DLLs) run
+# from the shell. Sourced by
 # tests/boot/run.sh (run_case, INPUT, APPEND as there). The pack and the
 # programs are in the initial file system: /share/packs/windows-support.c2pack
-# and /share/win/w1/. Our own code.
+# /share/win/w1/ and /share/win/w2/ (DLLs beside their programs, one in
+# w2/sub/). Our own code.
 W1=/share/win/w1
+W2=/share/win/w2
 # run.sh removes its log folder before sourcing cases.d: make our own and
 # remove it at the end.
 OUT=$(mktemp -d)
@@ -37,7 +40,7 @@ run_case win-run "virt,gic-version=3" 4 \
   "win: exit with 0xC0000005" \
   "sh: $W1/w1-exit.exe: exited with 5" \
   "win: tls ok" \
-  "sh: $W1/w1-tlsbig.exe: exited with 23" \
+  "win: tlsbig ok" \
   "win: x18 ok" \
   "win: stack ok" \
   "hub: removed windows-support" \
@@ -75,8 +78,10 @@ run_case win-gate "virt,gic-version=3" 4 \
   "win: hello from an ARM64 .exe" \
   "$WIN_PAGES"
 
-# Damaged images are refused; before the pack is installed (and after it is
-# removed) no .exe is a program at all.
+# Damaged images are refused by the kernel; a program importing what isn't
+# there is ended by ntdll (since W2, which binds imports) before main;
+# before the pack is installed (and after it is removed) no .exe is a
+# program at all.
 INPUT=$(printf '%s\r' "sleep 4500" "$W1/w1-hello.exe" "hub install /share/packs/windows-support.c2pack" \
   "$W1/bad-trunc.exe" "$W1/bad-wx.exe" "$W1/bad-x64.exe" "$W1/bad-reloc.exe" "$W1/bad-dll.exe" "$W1/bad-sym.exe" "$W1/bad-noreloc.exe" "$W1/w1-hello.exe" \
   "hub remove windows-support" "$W1/w1-hello.exe" "exit")
@@ -86,13 +91,113 @@ run_case win-bad "virt,gic-version=3" 4 \
   "sh: $W1/bad-wx.exe: not a program C2O can run" \
   "sh: $W1/bad-x64.exe: not a program C2O can run" \
   "sh: $W1/bad-reloc.exe: not a program C2O can run" \
-  "c2o: nt: $W1/bad-dll.exe: imports from a DLL W1 can't load: ntxyz.dll" \
-  "sh: $W1/bad-dll.exe: not a program C2O can run" \
-  "c2o: nt: $W1/bad-sym.exe: imports what ntdll doesn't export: NtWriteFilx" \
-  "sh: $W1/bad-sym.exe: not a program C2O can run" \
+  "ntdll: $W1/bad-dll.exe: ntxyz.dll: DLL not found (0xC0000135)" \
+  "sh: $W1/bad-dll.exe: exited with 53" \
+  "ntdll: $W1/bad-sym.exe: ntdll.dll!NtWriteFilx: no such entry point (0xC0000139)" \
+  "sh: $W1/bad-sym.exe: exited with 57" \
   "sh: $W1/bad-noreloc.exe: not a program C2O can run" \
   "win: hello from an ARM64 .exe" \
   "hub: removed windows-support" \
   "$WIN_PAGES"
+# ---- W2: DLLs ----
+# Lines must appear in this order in a case's log (DllMain order).
+win_order() {  # case, lines...
+  c="$1"; shift
+  [ -f "$OUT/$c.log" ] || return 0
+  prev=0
+  for l in "$@"; do
+    n=$(grep -nF -- "$l" "$OUT/$c.log" | head -1 | cut -d: -f1)
+    if [ -z "$n" ] || [ "$n" -le "$prev" ]; then
+      echo "FAIL $c: \"$l\" out of order"; fails=$((fails + 1)); return
+    fi
+    prev=$n
+  done
+}
+# Start-up DLLs: a diamond attached dependencies first, static TLS in a
+# DLL, forwarders (name, ordinal, two hops, to an API set), an API set
+# import, a DLL moved off the program's base, delay-loading.
+win_input "$W2/w2-load.exe" "$W2/w2-fwd.exe" "$W2/w2-apiset.exe" "$W2/w2-base.exe" "$W2/w2-delay.exe"
+run_case win-dll "virt,gic-version=3" 4 \
+  "win: dll w2d attach static" \
+  "win: tls-callback w2tls attach static" \
+  "win: load a=38 ord=5 counter=40 tls=77,78 etls=11" \
+  "win: modules w2-load.exe ntdll.dll" \
+  "win: load ok" \
+  "win: dll w2d detach exit" \
+  "win: fwd ok" \
+  "win: dll w2e attach static" \
+  "win: apiset ok" \
+  "win: dll w2-apihost attach static" \
+  "win: base ok, dll moved" \
+  "win: delay before (not loaded)" \
+  "win: dll w2d attach dynamic" \
+  "win: delay ok" \
+  "hub: removed windows-support" \
+  "$WIN_PAGES"
+win_order win-dll "win: dll w2d attach static" "win: dll w2b attach static" "win: dll w2c attach static" \
+  "win: dll w2a attach static" "win: tls-callback w2tls attach static" "win: dll w2tls attach static" \
+  "win: load ok" "win: dll w2tls detach exit" "win: tls-callback w2tls detach static" "win: dll w2a detach exit" \
+  "win: dll w2c detach exit" "win: dll w2b detach exit" "win: dll w2d detach exit" "win: fwd ok"
+win_order win-dll "win: delay before (not loaded)" "win: dll w2d attach dynamic" "win: delay ok"
+win_input "$W2/w2-load.exe" "$W2/w2-delay.exe"
+run_case win-dll-1cpu "virt,gic-version=3" 1 \
+  "win: load ok" \
+  "win: delay ok" \
+  "$WIN_PAGES"
+
+# Loading at run time, and VirtualAlloc-style memory.
+win_input "$W2/w2-dyn.exe" "$W2/w2-vm.exe"
+run_case win-dyn "virt,gic-version=3" 4 \
+  "win: dyn load b" \
+  "win: dll w2d attach dynamic" \
+  "win: dll w2b attach dynamic" \
+  "win: dyn unload b twice" \
+  "win: dll w2b detach free" \
+  "win: dll w2fail attach dynamic" \
+  "win: dll w2fail detach free" \
+  "win: dll w2tls2 attach dynamic" \
+  "win: dll w2sub attach dynamic" \
+  "win: dll w2cyc1 attach dynamic" \
+  "win: dyn ok" \
+  "win: vm ok" \
+  "$WIN_PAGES"
+win_order win-dyn "win: dll w2d attach dynamic" "win: dll w2b attach dynamic" "win: dyn unload b once" \
+  "win: dyn unload b twice" "win: dll w2b detach free" "win: dll w2d detach free" "win: dll w2fail attach dynamic" \
+  "win: dll w2fail detach free" "win: dyn ok"
+# Unloading once must not detach (the count was two).
+if [ -f "$OUT/win-dyn.log" ] && sed -n '/dyn unload b once/,/dyn unload b twice/p' "$OUT/win-dyn.log" | grep -q "detach"; then
+  echo "FAIL win-dyn: detached while still loaded"; fails=$((fails + 1))
+fi
+
+# Imports that can't be satisfied: ntdll names what is missing and ends
+# the program with Windows' status (the shell sees its low byte) before
+# main; a delay-load failing only at its first call.
+win_input "$W2/w2-missdll.exe" "$W2/w2-misssym.exe" "$W2/w2-missord.exe" "$W2/w2-initfail.exe" "$W2/w2-baddll.exe" \
+  "$W2/w2-apimiss.exe" "$W2/w2-delaymiss.exe" "$W1/w1-hello.exe"
+run_case win-dll-bad "virt,gic-version=3" 4 \
+  "ntdll: $W2/w2-missdll.exe: w2missing.dll: DLL not found (0xC0000135)" \
+  "sh: $W2/w2-missdll.exe: exited with 53" \
+  "ntdll: $W2/w2-misssym.exe: w2d.dll!d_nope: no such entry point (0xC0000139)" \
+  "sh: $W2/w2-misssym.exe: exited with 57" \
+  "ntdll: $W2/w2-missord.exe: w2d.dll!#99: no such ordinal (0xC0000138)" \
+  "sh: $W2/w2-missord.exe: exited with 56" \
+  "win: dll w2fail attach static" \
+  "ntdll: $W2/w2-initfail.exe: w2fail.dll: its DllMain failed (0xC0000142)" \
+  "sh: $W2/w2-initfail.exe: exited with 66" \
+  "ntdll: $W2/w2-baddll.exe: w2bad.dll: not a valid ARM64 DLL (0xC000007B)" \
+  "sh: $W2/w2-baddll.exe: exited with 123" \
+  "ntdll: $W2/w2-apimiss.exe: ext-c2o-nothere-l1-1-0.dll: DLL not found (0xC0000135)" \
+  "sh: $W2/w2-apimiss.exe: exited with 53" \
+  "win: delaymiss before" \
+  "ntdll: $W2/w2-delaymiss.exe: w2missing.dll: DLL not found (0xC0000135)" \
+  "sh: $W2/w2-delaymiss.exe: exited with 53" \
+  "win: hello from an ARM64 .exe" \
+  "$WIN_PAGES"
+for l in "win: imports FAIL" "win: delaymiss FAIL"; do
+  if [ -f "$OUT/win-dll-bad.log" ] && grep -qF "$l" "$OUT/win-dll-bad.log"; then
+    echo "FAIL win-dll-bad: $l"; fails=$((fails + 1))
+  fi
+done
+
 INPUT="$EXIT"
 rm -rf "$OUT"

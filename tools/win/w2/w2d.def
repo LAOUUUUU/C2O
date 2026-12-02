@@ -1,0 +1,5 @@
+LIBRARY w2d.dll
+EXPORTS
+    d_value
+    d_ord @5 NONAME
+    d_counter DATA

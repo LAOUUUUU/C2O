@@ -1,0 +1,4 @@
+LIBRARY w2cyc1.dll
+EXPORTS
+    x_value
+    x_calls_y

@@ -1,6 +1,7 @@
 /* What the NT personality does to a program and our ntdll before they run
- * (W1): bind the program's ntdll imports, find the loader entry, build the
- * PEB, TEB and process parameters (the kernel chooses where images go).
+ * (W1): find the loader entry, build the PEB, TEB and process parameters
+ * (the kernel chooses where images go). Since W2 ntdll binds every import
+ * itself (packs/windows/ntdll/ldr_core.c).
  * Pure, like pe.c (image views in and out, no allocation), so the kernel
  * module and the host tests share it. Our own code; see
  * docs/decisions/014-nt-personality-w1.md. */
@@ -12,24 +13,8 @@
 enum {
     NT_OK = 0,
     NT_E2BIG = -1,       /* the path or command line is too long for a UNICODE_STRING */
-    NT_EDLL = -2,        /* an import from a DLL other than ntdll (W1) */
-    NT_ESYM = -3,        /* an import ntdll doesn't export (or forwards) */
-    NT_EPE = -4,         /* a table the parser refused */
     NT_ENOENTRY = -5,    /* ntdll has no C2oLdrStart */
-    NT_EMANY = -6,       /* more than NT_MAX_IMPORTS import slots */
 };
-
-/* Binding is bounded: descriptors only as far as the import directory's
- * size says, and at most this many slots in all (each is an export lookup
- * in the kernel, so a hostile table can't make exec spin). */
-#define NT_MAX_IMPORTS 65536
-
-/* Fill the program's import slots: every import must name ntdll.dll (any
- * case) and resolve to a symbol ntdll exports itself. On an error *what
- * points at the DLL or symbol name (or is NULL for an ordinal). Slots
- * already written stay written: the caller discards the image. */
-int nt_bind_imports(uint8_t *exe_view, const struct pe_image *exe, const uint8_t *nt_view,
-                    const struct pe_image *nt, uint64_t nt_base, const char **what);
 
 /* ntdll's exported C2oLdrStart, as an address at nt_base. */
 int nt_entry(const uint8_t *nt_view, const struct pe_image *nt, uint64_t nt_base, uint64_t *va);

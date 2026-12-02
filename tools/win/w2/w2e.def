@@ -1,0 +1,3 @@
+LIBRARY w2e.dll
+EXPORTS
+    e_chain = w2d.d_value

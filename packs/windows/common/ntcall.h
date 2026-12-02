@@ -11,14 +11,21 @@
 #define C2O_NTCALL_H
 
 #define NT_SVC_GATE 0x4E
-#define NT_ABI_VERSION 1
+#define NT_ABI_VERSION 2   /* 2: W2 (memory calls, image mapping) */
 
 /* Call numbers (#defines: ntdll's assembly stubs include this file). */
 #define NTC_ABI_VERSION 0        /* () -> NT_ABI_VERSION */
 #define NTC_TERMINATE_PROCESS 1  /* (handle, status): never returns for the current process */
 #define NTC_WRITE_FILE 2         /* (handle, event, apc, apc_ctx, iosb, buffer, length, offset, key) */
 #define NTC_CLOSE 3              /* (handle) */
-#define NTC_COUNT 4
+/* W2 */
+#define NTC_MAP_IMAGE 4          /* (path, path_len, *base, *size): a DLL mapped, relocated, protected (private) */
+#define NTC_UNMAP_VIEW 5         /* (process, base): NtUnmapViewOfSection for an image the call above mapped */
+#define NTC_ALLOCATE_VM 6        /* NtAllocateVirtualMemory(process, *base, zero_bits, *size, type, protect) */
+#define NTC_FREE_VM 7            /* NtFreeVirtualMemory(process, *base, *size, type) */
+#define NTC_PROTECT_VM 8         /* NtProtectVirtualMemory(process, *base, *size, new, *old) */
+#define NTC_QUERY_VM 9           /* NtQueryVirtualMemory(process, base, class, buffer, length, *returned) */
+#define NTC_COUNT 10
 
 /* NTSTATUS ([MS-ERREF] 2.3.1). */
 #define NT_STATUS_SUCCESS               0x00000000u

@@ -33,7 +33,7 @@ WIN_REFUSED  := $(WIN_B)/hybrid-ec.dll
 # pe.c must build with no library calls for both of its homes.
 PE_FREESTANDING := $(WIN_B)/pe-kernel.ok $(WIN_B)/pe-windows.ok $(WIN_B)/ntimage-kernel.ok
 
-HOST_TESTS += $(B)/host/test_pe $(B)/host/test_ntimage
+HOST_TESTS += $(B)/host/test_pe $(B)/host/test_ntimage $(B)/host/test_ntvm $(B)/host/test_ldr
 NT_DIR   := packs/windows/nt
 
 .PHONY: win-kit
@@ -49,7 +49,7 @@ $(WIN_B)/%.o: tools/win/progs/%.c mk/win.mk
 	@mkdir -p $(dir $@)
 	$(WINCC) $(WINFLAGS) -c $< -o $@
 
-$(WIN_B)/c2o-crt0.lib: $(WIN_B)/crt0.o $(WIN_B)/chkstk.o $(WIN_B)/delayhelper.o
+$(WIN_B)/c2o-crt0.lib: $(WIN_B)/crt0.o $(WIN_B)/tls.o $(WIN_B)/chkstk.o $(WIN_B)/delayhelper.o
 	$(LLVM_LIB) /nologo /machine:arm64 /out:$@ $^
 $(WIN_B)/ntdll.lib: tools/win/def/ntdll.def
 	@mkdir -p $(dir $@)
@@ -92,8 +92,11 @@ $(WIN_B)/hybrid-x.dll: $(WIN_B)/hybrid.o $(WIN_B)/ec/hybrid.o $(WIN_B)/ec/ec_stu
 	$(WINLINK) /machine:arm64x /dll /entry:DllMainCRTStartup /out:$@ $^ > $@.log 2>&1 || { cat $@.log; exit 1; }
 
 # ---- W1: our ntdll v0 and the programs that run through it ----
-NTDLL_OBJS := $(WIN_B)/ntdll/ldr.o $(WIN_B)/ntdll/syscalls.o $(WIN_B)/ntdll/pe.o $(WIN_B)/chkstk.o
-NTFLAGS := $(WINFLAGS) -I$(PE_DIR)
+NTDLL_OBJS := $(WIN_B)/ntdll/ldr.o $(WIN_B)/ntdll/ldr_core.o $(WIN_B)/ntdll/mem.o $(WIN_B)/ntdll/syscalls.o $(WIN_B)/ntdll/pe.o \
+              $(WIN_B)/chkstk.o
+# No outline atomics: the loader lock's compare-and-swap must not become a
+# call into a runtime library we don't have.
+NTFLAGS := $(WINFLAGS) -mno-outline-atomics -I$(PE_DIR)
 $(WIN_B)/ntdll/%.o: packs/windows/ntdll/%.c mk/win.mk
 	@mkdir -p $(dir $@)
 	$(WINCC) $(NTFLAGS) -c $< -o $@
@@ -150,14 +153,87 @@ win-w1: $(WIN_B)/ntdll.dll $(W1_EXES) $(W1_BAD)
 # move): each must be refused with ENOEXEC.
 $(WIN_B)/w1/bad-noreloc.exe: $(WIN_B)/w1/w1-reloc-zero.exe tools/win/damage_pe.py
 	python3 tools/win/damage_pe.py $< $@ noreloc
+# w1-hello has no relocations at all (no TLS directory, no pointers), so the
+# unknown-relocation copy starts from w1-tls.
+$(WIN_B)/w1/bad-reloc.exe: $(WIN_B)/w1/w1-tls.exe tools/win/damage_pe.py
+	python3 tools/win/damage_pe.py $< $@ reloc
 $(WIN_B)/w1/bad-%.exe: $(WIN_B)/w1/w1-hello.exe tools/win/damage_pe.py
 	python3 tools/win/damage_pe.py $< $@ $*
+
+# ---- W2: DLLs and programs that load them (tools/win/w2) ----
+# Every DLL has a .def file; import libraries come from the .def files
+# (llvm-dlltool), not from the links, so DLLs that import each other (a
+# cycle) can be linked in any order. Bases: the diamond at its own bases;
+# w2base at the programs' base and the rest at lld-link's default
+# (0x180000000, ntdll's), so loading them moves them.
+W2_DLLS  := w2a w2b w2c w2d w2e w2fwd w2-apihost w2tls w2tls2 w2fail w2cyc1 w2cyc2 w2base
+W2_DLLF  := $(W2_DLLS:%=$(WIN_B)/w2/%.dll) $(WIN_B)/w2/sub/w2sub.dll $(WIN_B)/w2/w2bad.dll
+W2_PROGS := w2-load w2-fwd w2-apiset w2-delay w2-delaymiss w2-base w2-dyn w2-vm \
+            w2-missdll w2-misssym w2-missord w2-initfail w2-baddll w2-apimiss
+W2_EXES  := $(W2_PROGS:%=$(WIN_B)/w2/%.exe)
+W2FLAGS  := $(NTFLAGS) -Itools/win/w2
+W2_RT    := $(WIN_B)/c2o-crt0.lib $(WIN_B)/ntdll-v0.lib
+W2_HDR   := tools/win/w2/w2lib.h $(PE_DIR)/nt_layout.h
+$(WIN_B)/w2/%.o: tools/win/w2/%.c $(W2_HDR) mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(W2FLAGS) -c $< -o $@
+$(WIN_B)/w2/%.lib: tools/win/w2/%.def
+	@mkdir -p $(dir $@)
+	$(LLVM_DLLTOOL) -m arm64 -d $< -l $@
+W2_DLLLINK = $(WINLINK) /machine:arm64 /dll /entry:DllMainCRTStartup /def:tools/win/w2/$*.def /out:$@
+$(WIN_B)/w2/%.dll: $(WIN_B)/w2/%.o tools/win/w2/%.def $(W2_RT)
+	$(W2_DLLLINK) $(W2_BASE_$*) $(filter %.o %.lib,$^)
+$(WIN_B)/w2/sub/w2sub.dll: $(WIN_B)/w2/w2sub.o tools/win/w2/w2sub.def $(W2_RT)
+	@mkdir -p $(dir $@)
+	$(WINLINK) /machine:arm64 /dll /entry:DllMainCRTStartup /def:tools/win/w2/w2sub.def /out:$@ $(filter %.o %.lib,$^)
+W2_BASE_w2a := /base:0x200000000
+W2_BASE_w2b := /base:0x210000000
+W2_BASE_w2c := /base:0x220000000
+W2_BASE_w2d := /base:0x230000000
+W2_BASE_w2base := /base:0x140000000
+$(WIN_B)/w2/w2a.dll: $(WIN_B)/w2/w2b.lib $(WIN_B)/w2/w2c.lib
+$(WIN_B)/w2/w2b.dll $(WIN_B)/w2/w2c.dll: $(WIN_B)/w2/w2d.lib
+$(WIN_B)/w2/w2cyc1.dll: $(WIN_B)/w2/w2cyc2.lib
+$(WIN_B)/w2/w2cyc2.dll: $(WIN_B)/w2/w2cyc1.lib
+# A damaged DLL (a section both writable and executable): refused.
+$(WIN_B)/w2/w2bad.dll: $(WIN_B)/w2/w2d.dll tools/win/damage_pe.py
+	python3 tools/win/damage_pe.py $< $@ wx
+# Programs: c2o-crt0 + our ntdll + what each imports.
+$(WIN_B)/w2/%.exe: $(WIN_B)/w2/%.o $(W2_RT)
+	$(W1LINK) $(W2_LINK_$*) /out:$@ $(filter %.o %.lib,$^)
+$(WIN_B)/w2/w2-load.exe: $(WIN_B)/w2/w2a.lib $(WIN_B)/w2/w2d.lib $(WIN_B)/w2/w2tls.lib
+$(WIN_B)/w2/w2-fwd.exe: $(WIN_B)/w2/w2fwd.lib
+$(WIN_B)/w2/w2-apiset.exe: $(WIN_B)/w2/apiset.lib
+$(WIN_B)/w2/w2-delay.exe: $(WIN_B)/w2/w2d.lib
+$(WIN_B)/w2/w2-delaymiss.exe: $(WIN_B)/w2/w2missing.lib
+$(WIN_B)/w2/w2-base.exe: $(WIN_B)/w2/w2base.lib
+W2_LINK_w2-delay := /delayload:w2d.dll
+W2_LINK_w2-delaymiss := /delayload:w2missing.dll
+# One source, six programs whose imports can't all be satisfied.
+W2_IMPORT_w2-missdll := m_value
+W2_IMPORT_w2-misssym := d_nope
+W2_IMPORT_w2-missord := d_ghost
+W2_IMPORT_w2-initfail := fail_value
+W2_IMPORT_w2-baddll := d_value
+W2_IMPORT_w2-apimiss := h_value
+$(foreach p,w2-missdll w2-misssym w2-missord w2-initfail w2-baddll w2-apimiss,$(WIN_B)/w2/$(p).o): \
+  $(WIN_B)/w2/%.o: tools/win/w2/w2-imports.c $(W2_HDR) mk/win.mk
+	@mkdir -p $(dir $@)
+	$(WINCC) $(W2FLAGS) -DIMPORT=$(W2_IMPORT_$*) -c $< -o $@
+$(WIN_B)/w2/w2-missdll.exe: $(WIN_B)/w2/w2missing.lib
+$(WIN_B)/w2/w2-misssym.exe $(WIN_B)/w2/w2-missord.exe: $(WIN_B)/w2/w2d-extra.lib
+$(WIN_B)/w2/w2-initfail.exe: $(WIN_B)/w2/w2fail.lib
+$(WIN_B)/w2/w2-baddll.exe: $(WIN_B)/w2/w2bad.lib
+$(WIN_B)/w2/w2-apimiss.exe: $(WIN_B)/w2/apimiss.lib
+
+.PHONY: win-w2
+win-w2: $(W2_DLLF) $(W2_EXES)
 
 # ---- W1: the Windows Support pack (the nt module + ntdll.dll) ----
 # Needs the K8 personality services (kernel/include/services.h, module API
 # 2); until they are in the tree, only the user-space parts above build.
 ifneq ($(wildcard kernel/include/services.h),)
-NT_MOD_SRC := $(NT_DIR)/nt_module.c $(NT_DIR)/nt_image.c $(PE_DIR)/pe.c
+NT_MOD_SRC := $(NT_DIR)/nt_module.c $(NT_DIR)/nt_image.c $(NT_DIR)/nt_vm.c $(PE_DIR)/pe.c
 NT_MOD_OBJ := $(NT_MOD_SRC:%.c=$(WIN_B)/mod/%.o)
 $(WIN_B)/mod/%.o: %.c mk/win.mk Makefile
 	@mkdir -p $(dir $@)
@@ -180,9 +256,12 @@ win-w1: $(WIN_B)/windows-support.c2pack
 # pack is signed with the dev key, and /share/packs comes from K7's
 # arguments): the pack in /share/packs, the programs in /share/win/w1.
 ifeq ($(C2O_DEV_KEYS),1)
-$(B)/initfs.img: $(WIN_B)/windows-support.c2pack $(W1_EXES) $(W1_BAD)
+$(B)/initfs.img: $(WIN_B)/windows-support.c2pack $(W1_EXES) $(W1_BAD) $(W2_DLLF) $(W2_EXES)
 INITFS_EXTRA_ARGS += file:share/packs/windows-support.c2pack=$(WIN_B)/windows-support.c2pack \
-  dir:share/win dir:share/win/w1 $(foreach f,$(W1_EXES) $(W1_BAD),file:share/win/w1/$(notdir $(f))=$(f))
+  dir:share/win dir:share/win/w1 $(foreach f,$(W1_EXES) $(W1_BAD),file:share/win/w1/$(notdir $(f))=$(f)) \
+  dir:share/win/w2 dir:share/win/w2/sub \
+  $(foreach f,$(filter-out %/w2sub.dll,$(W2_DLLF)) $(W2_EXES),file:share/win/w2/$(notdir $(f))=$(f)) \
+  file:share/win/w2/sub/w2sub.dll=$(WIN_B)/w2/sub/w2sub.dll
 endif
 endif
 
@@ -219,4 +298,17 @@ $(B)/host/test_ntimage: $(PE_FREESTANDING) tests/host/test_ntimage.c $(NT_DIR)/n
 	$(HOSTCC) $(HOSTFLAGS) -I$(PE_DIR) -I$(NT_DIR) -DWIN_DIR='"$(WIN_B)"' tests/host/test_ntimage.c \
 	  $(NT_DIR)/nt_image.c $(PE_DIR)/pe.c -o $@
 
--include $(wildcard $(WIN_B)/*.d $(WIN_B)/ec/*.d $(WIN_B)/ntdll/*.d $(WIN_B)/w1/*.d $(WIN_B)/mod/*/*/*/*.d)
+LDR_DIR := packs/windows/ntdll
+$(B)/host/test_ldr: $(PE_FREESTANDING) tests/host/test_ldr.c $(LDR_DIR)/ldr_core.c $(LDR_DIR)/ldr_core.h $(PE_DIR)/pe.c \
+                    $(WIN_B)/ntdll.dll $(W2_DLLF) $(W2_EXES)
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) -I$(PE_DIR) -I$(LDR_DIR) -DWIN_DIR='"$(WIN_B)"' tests/host/test_ldr.c \
+	  $(LDR_DIR)/ldr_core.c $(PE_DIR)/pe.c -o $@
+
+$(B)/host/test_ntvm: $(PE_FREESTANDING) tests/host/test_ntvm.c $(NT_DIR)/nt_vm.c $(NT_DIR)/nt_vm.h $(PE_DIR)/pe.c \
+                     $(WIN_FIXTURES) $(W2_DLLF)
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) -I$(PE_DIR) -I$(NT_DIR) -DWIN_DIR='"$(WIN_B)"' tests/host/test_ntvm.c \
+	  $(NT_DIR)/nt_vm.c $(PE_DIR)/pe.c -o $@
+
+-include $(wildcard $(WIN_B)/*.d $(WIN_B)/ec/*.d $(WIN_B)/ntdll/*.d $(WIN_B)/w1/*.d $(WIN_B)/w2/*.d $(WIN_B)/mod/*/*/*/*.d)

@@ -827,6 +827,42 @@ static void check_rules(const struct pe_image *im, size_t len) {
     CHECK(ok);
 }
 
+/* Relocate a view the way the kernel's map-image call does: a copy of the
+ * table, then one field at a time. Must agree with pe_relocate. */
+static int iter_relocate(uint8_t *v, size_t n, const struct pe_image *im, uint64_t to) {
+    const struct pe_dir *d = &im->dir[PE_DIR_BASERELOC];
+    if ((uint64_t)d->rva + d->size > n) return PE_ERELOC;
+    uint8_t *t = malloc(d->size ? d->size : 1);
+    memcpy(t, v + d->rva, d->size);
+    struct pe_reloc_iter it;
+    int r = pe_reloc_begin(t, d->size, im, &it);
+    uint32_t rva;
+    if (!r) while (pe_reloc_next(&it, &rva) == PE_OK) {
+        CHECK((uint64_t)rva + 8 <= n);
+        put64(v + rva, get64(v + rva) + (to - im->image_base));
+    }
+    free(t);
+    return r;
+}
+
+/* pe_parse_head on the first head bytes agrees with pe_parse on the file
+ * whenever the headers fit in them, and never reads past them. */
+static void check_head(const uint8_t *f, size_t n) {
+    struct pe_image *a = malloc(sizeof *a), *b = malloc(sizeof *b);
+    int ra = pe_parse(f, n, a);
+    size_t head = n < 0x1000 ? n : 0x1000;
+    if (rand() % 2) head = n ? (size_t)rand() % n : 0;
+    uint8_t *h = malloc(head ? head : 1);
+    memcpy(h, f, head);
+    int rb = pe_parse_head(h, head, n, b);
+    if (ra == PE_OK && a->size_of_headers <= head) CHECK(rb == PE_OK && !memcmp(a, b, sizeof *a));
+    if (rb == PE_OK) CHECK(ra == PE_OK && !memcmp(a, b, sizeof *a));
+    CHECK(pe_parse_head(h, head, head ? head - 1 : 0, b) == (head ? PE_EVIEW : PE_ESHORT) || head == 0);
+    free(h);
+    free(a);
+    free(b);
+}
+
 /* Run every walker over a mapped view; results must stay inside it. */
 static void walk_all(const struct pe_image *im, uint8_t *v) {
     size_t n = im->size_of_image;
@@ -868,6 +904,18 @@ static void walk_all(const struct pe_image *im, uint8_t *v) {
     uint8_t *copy = malloc(n);
     memcpy(copy, v, n);
     uint64_t to = im->image_base + ((uint64_t)(rnd() % 0x10000) << 16) - 0x80000000ull;
+    {   /* the one-field-at-a-time walk: the same bytes, the same verdict */
+        uint8_t *w = malloc(n);
+        memcpy(w, v, n);
+        int ri = iter_relocate(w, n, im, to);
+        uint8_t *x = malloc(n);
+        memcpy(x, v, n);
+        int rr = pe_relocate(x, n, im, to);
+        CHECK((ri == PE_OK) == (rr == PE_OK || (rr == PE_ERELOC && ((to & 0xffff) || (im->characteristics & PE_FILE_RELOCS_STRIPPED)))));
+        if (ri == PE_OK && rr == PE_OK) CHECK(!memcmp(w, x, n));
+        free(w);
+        free(x);
+    }
     if (pe_relocate(v, n, im, to) == PE_OK) {
         CHECK(pe_relocate(v, n, im, im->image_base) == PE_OK);   /* checks only: the base didn't change */
         struct pe_image moved = *im;
@@ -899,6 +947,7 @@ static void fuzz_one(const uint8_t *src, size_t len) {
     }
     struct pe_image *im = malloc(sizeof *im);
     pe_probe(f, n);
+    check_head(f, n);
     if (pe_parse(f, n, im) == PE_OK) {
         accepted++;
         check_rules(im, n);
@@ -951,7 +1000,7 @@ static void fuzz_structs(int rounds) {
         pe_export_by_ordinal(vc, V, &ex, R32(), &e);
         pe_export_name(vc, V, &ex, rnd() % 64, &e);
         pe_export_by_name(vc, V, &ex, "td_add", (uint16_t)rnd(), &e);
-        struct pe_tls t = { R32(), R32(), R32(), R32(), R32() };
+        struct pe_tls t = { R32(), R32(), R32(), R32(), R32(), 0 };
         uint32_t cb;
         pe_tls_callback(vc, V, &im, im.image_base, &t, rnd() % 4096, &cb);
         struct pe_function fn;
