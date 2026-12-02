@@ -158,12 +158,12 @@ static void up(const plane *in, plane *out, uint16_t *tmp) {
 
 typedef struct {
     const gfx_allocator *al;
-    void *blocks[16];
+    void *blocks[32];
     int n, failed;
 } arena;
 
 static void *take(arena *a, size_t n) {
-    if (a->failed || a->n >= 16) { a->failed = 1; return 0; }
+    if (a->failed || a->n >= 32) { a->failed = 1; return 0; }
     void *p = a->al->alloc(n ? n : 1, a->al->user);
     if (!p) { a->failed = 1; return 0; }
     a->blocks[a->n++] = p;
@@ -221,25 +221,41 @@ static void token_colours(enum gfx_glass_fg fg, gfx_color16 *t, gfx_color16 *bas
     *base = gfx_color_from_argb(BASE_ARGB[fg]);
 }
 
-/* Least tint alpha (0..1) so every used token keeps its ratio over a
- * backdrop whose luminance is at most (light fg) / at least (dark fg) lb. */
-static double need_tint(const gfx_glass *g, enum gfx_glass_fg fg, double lb) {
+/* What the floor needs for one foreground and a set of tokens, worked out
+ * once per call (not per texel). */
+typedef struct {
+    enum gfx_glass_fg fg;
+    int n;
+    double lt[GFX_TOKEN_COUNT], ratio[GFX_TOKEN_COUNT], lbase;
+} floorc;
+
+static void floor_init(floorc *f, const gfx_glass *g, uint32_t tokens, enum gfx_glass_fg fg) {
     gfx_color16 tok[GFX_TOKEN_COUNT], base;
     token_colours(fg, tok, &base);
-    double lbase = lum(base.r / 65535.0, base.g / 65535.0, base.b / 65535.0);
-    uint32_t tokens = g->tokens ? g->tokens : GFX_TOKEN_TEXT;
-    double need = 0;
+    f->fg = fg;
+    f->lbase = lum(base.r / 65535.0, base.g / 65535.0, base.b / 65535.0);
+    f->n = 0;
+    if (!tokens) tokens = GFX_TOKEN_TEXT;
     for (int k = 0; k < GFX_TOKEN_COUNT; k++) {
         if (!(tokens & (1u << k))) continue;
-        double ratio = (k == 0 && g->variant == GFX_GLASS_THIN ? 7.0 : 4.5) * 1.02;
-        double lt = lum(tok[k].r / 65535.0, tok[k].g / 65535.0, tok[k].b / 65535.0);
-        double a;
-        if (fg == GFX_FG_LIGHT) {
+        f->lt[f->n] = lum(tok[k].r / 65535.0, tok[k].g / 65535.0, tok[k].b / 65535.0);
+        f->ratio[f->n] = (k == 0 && g->variant == GFX_GLASS_THIN ? 7.0 : 4.5) * 1.02;
+        f->n++;
+    }
+}
+
+/* Least tint alpha (0..1) so every token keeps its ratio over a backdrop
+ * whose luminance is at most (light fg) / at least (dark fg) lb. */
+static double need_tint(const floorc *f, double lb) {
+    double need = 0;
+    for (int k = 0; k < f->n; k++) {
+        double lt = f->lt[k], ratio = f->ratio[k], a;
+        if (f->fg == GFX_FG_LIGHT) {
             double lmax = (lt + 0.05) / ratio - 0.05;
-            a = lb <= lmax ? 0 : (lb - lmax) / (lb - lbase);
+            a = lb <= lmax ? 0 : (lb - lmax) / (lb - f->lbase);
         } else {
             double lmin = ratio * (lt + 0.05) - 0.05;
-            a = lb >= lmin ? 0 : (lmin - lb) / (lbase - lb);
+            a = lb >= lmin ? 0 : (lmin - lb) / (f->lbase - lb);
         }
         if (a > need) need = a;
     }
@@ -279,43 +295,79 @@ static void box(const float *in, float *out, float *tmp, int32_t w, int32_t h, i
         }
 }
 
-/* The tint field for foreground fg over the base plane: requirement from
- * the window's per-channel bound, max-filtered (wider by the box radius),
- * box-blurred, raised to the variant's minimum. Returns the region's mean
- * requirement before the minimum (to compare the foregrounds). */
-static double tint_field(const gfx_glass *g, enum gfx_glass_fg fg, const plane *base, float *alpha, float *t1, float *t2,
-                         int32_t ox, int32_t oy, int32_t rw, int32_t rh) {
-    int32_t w = base->w, h = base->h, win = floor_window(g);
-    /* per-texel requirement from the per-channel bound over the window */
-    for (int32_t y = 0; y < h; y++)
-        for (int32_t x = 0; x < w; x++) {
-            double best[3];
-            for (int k = 0; k < 3; k++) best[k] = fg == GFX_FG_LIGHT ? 0 : 65535;
-            for (int32_t dy = -win; dy <= win; dy++)
-                for (int32_t dx = -win; dx <= win; dx++) {
-                    const uint16_t *p = base->p + ((size_t)clampi(y + dy, 0, h - 1) * (size_t)w + (size_t)clampi(x + dx, 0, w - 1)) * 3;
-                    for (int k = 0; k < 3; k++) {
-                        if (fg == GFX_FG_LIGHT ? p[k] > best[k] : p[k] < best[k]) best[k] = p[k];
-                    }
+/* The floor works on a sub-rectangle of the base plane: the texels the
+ * region's pixels sample, grown by the reach of the max window and the box
+ * blur (so the field there is exactly what the whole plane would give). */
+typedef struct { int32_t x, y, w, h; } subr;
+
+/* Per-channel max and min over a (2r+1)^2 window around each texel of s
+ * (reading the whole base plane, edges clamped), separable. */
+static void extremes(const plane *b, subr s, int32_t r, uint16_t *emax, uint16_t *emin, uint16_t *tmax, uint16_t *tmin) {
+    int32_t w = b->w, h = b->h;
+    int32_t ty0 = clampi(s.y - r, 0, h - 1), ty1 = clampi(s.y + s.h - 1 + r, 0, h - 1), th = ty1 - ty0 + 1;
+    for (int32_t y = ty0; y <= ty1; y++)
+        for (int32_t i = 0; i < s.w; i++)
+            for (int k = 0; k < 3; k++) {
+                uint16_t hi = 0, lo = 65535;
+                for (int32_t d = -r; d <= r; d++) {
+                    uint16_t v = b->p[((size_t)y * (size_t)w + (size_t)clampi(s.x + i + d, 0, w - 1)) * 3 + (size_t)k];
+                    if (v > hi) hi = v;
+                    if (v < lo) lo = v;
                 }
-            t1[(size_t)y * (size_t)w + (size_t)x] = (float)need_tint(g, fg, lum(best[0] / 65535.0, best[1] / 65535.0, best[2] / 65535.0));
-        }
-    /* the region's mean requirement, over the texels its pixels sample
-     * (what the choice of foreground goes by; the field itself keeps the
-     * floor everywhere) */
+                tmax[((size_t)(y - ty0) * (size_t)s.w + (size_t)i) * 3 + (size_t)k] = hi;
+                tmin[((size_t)(y - ty0) * (size_t)s.w + (size_t)i) * 3 + (size_t)k] = lo;
+            }
+    for (int32_t j = 0; j < s.h; j++)
+        for (int32_t i = 0; i < s.w; i++)
+            for (int k = 0; k < 3; k++) {
+                uint16_t hi = 0, lo = 65535;
+                for (int32_t d = -r; d <= r; d++) {
+                    int32_t yy = clampi(s.y + j + d, 0, h - 1) - ty0;
+                    if (yy < 0) yy = 0;
+                    if (yy >= th) yy = th - 1;
+                    size_t at = ((size_t)yy * (size_t)s.w + (size_t)i) * 3 + (size_t)k;
+                    if (tmax[at] > hi) hi = tmax[at];
+                    if (tmin[at] < lo) lo = tmin[at];
+                }
+                emax[((size_t)j * (size_t)s.w + (size_t)i) * 3 + (size_t)k] = hi;
+                emin[((size_t)j * (size_t)s.w + (size_t)i) * 3 + (size_t)k] = lo;
+            }
+}
+
+typedef struct {
+    float *t1, *t2;          /* float planes, sub-rectangle size */
+    uint16_t *emax, *emin;   /* RGB planes, sub-rectangle size */
+    uint16_t *tmax, *tmin;   /* RGB scratch, sub-rectangle width x (height + window) */
+} floorbuf;
+
+/* Each texel's requirement (into fb->t1) from the per-channel bound;
+ * returns the mean over the texels the region samples (ox, oy, rw, rh in
+ * sub-rectangle coordinates). */
+static double requirement(const floorc *f, subr s, floorbuf *fb, int32_t ox, int32_t oy, int32_t rw, int32_t rh) {
+    const uint16_t *e = f->fg == GFX_FG_LIGHT ? fb->emax : fb->emin;
+    for (size_t i = 0; i < (size_t)s.w * (size_t)s.h; i++) {
+        const uint16_t *p = e + 3 * i;
+        fb->t1[i] = (float)need_tint(f, lum(p[0] / 65535.0, p[1] / 65535.0, p[2] / 65535.0));
+    }
+    /* the region's mean requirement (what the choice of foreground goes by;
+     * the field itself keeps the floor everywhere) */
     double sum = 0;
     for (int32_t y = oy; y < oy + rh; y++)
-        for (int32_t x = ox; x < ox + rw; x++) sum += t1[(size_t)clampi(y, 0, h - 1) * (size_t)w + (size_t)clampi(x, 0, w - 1)];
-    double mean = sum / ((double)rw * rh);
-    max_window(t1, alpha, t2, w, h, FLOOR_BOX);
-    box(alpha, t1, t2, w, h, FLOOR_BOX);
+        for (int32_t x = ox; x < ox + rw; x++) sum += fb->t1[(size_t)clampi(y, 0, s.h - 1) * (size_t)s.w + (size_t)clampi(x, 0, s.w - 1)];
+    return sum / ((double)rw * rh);
+}
+
+/* The tint field from the requirement in fb->t1: max-filtered (wider by
+ * the box radius), box-blurred, raised to the variant's minimum. */
+static void finish_field(const gfx_glass *g, subr s, floorbuf *fb, float *alpha) {
+    max_window(fb->t1, alpha, fb->t2, s.w, s.h, FLOOR_BOX);
+    box(alpha, fb->t1, fb->t2, s.w, s.h, FLOOR_BOX);
     double vmin = g->level == GFX_GLASS_SOLID || g->strength >= 1.0f ? 1.0
                   : MIN_TINT[g->variant] + (g->strength > 0 ? g->strength : 0) * (1.0 - MIN_TINT[g->variant]);
-    for (size_t i = 0; i < (size_t)w * (size_t)h; i++) {
-        double a = t1[i] < vmin ? vmin : t1[i];
+    for (size_t i = 0; i < (size_t)s.w * (size_t)s.h; i++) {
+        double a = fb->t1[i] < vmin ? vmin : fb->t1[i];
         alpha[i] = (float)(a > 1 ? 1 : a);
     }
-    return mean;
 }
 
 /* ---- per-pixel geometry: distance to the outline, its normal ---- */
@@ -349,6 +401,22 @@ static double sample(const plane *b, double u, double v, int k) {
     double a = p[((size_t)y0 * (size_t)b->w + (size_t)x0) * 3 + (size_t)k], c = p[((size_t)y0 * (size_t)b->w + (size_t)x1) * 3 + (size_t)k];
     double d = p[((size_t)y1 * (size_t)b->w + (size_t)x0) * 3 + (size_t)k], e = p[((size_t)y1 * (size_t)b->w + (size_t)x1) * 3 + (size_t)k];
     return (a + (c - a) * fx) + ((d + (e - d) * fx) - (a + (c - a) * fx)) * fy;
+}
+
+/* All three channels at one position: the same arithmetic as sample(). */
+static void sample3(const plane *b, double u, double v, double *out) {
+    if (u < 0) u = 0;
+    if (v < 0) v = 0;
+    if (u > b->w - 1) u = b->w - 1;
+    if (v > b->h - 1) v = b->h - 1;
+    int32_t x0 = (int32_t)u, y0 = (int32_t)v, x1 = x0 + 1 < b->w ? x0 + 1 : x0, y1 = y0 + 1 < b->h ? y0 + 1 : y0;
+    double fx = u - x0, fy = v - y0;
+    const uint16_t *p00 = b->p + ((size_t)y0 * (size_t)b->w + (size_t)x0) * 3, *p01 = b->p + ((size_t)y0 * (size_t)b->w + (size_t)x1) * 3;
+    const uint16_t *p10 = b->p + ((size_t)y1 * (size_t)b->w + (size_t)x0) * 3, *p11 = b->p + ((size_t)y1 * (size_t)b->w + (size_t)x1) * 3;
+    for (int k = 0; k < 3; k++) {
+        double a = p00[k], c = p01[k], d = p10[k], e = p11[k];
+        out[k] = (a + (c - a) * fx) + ((d + (e - d) * fx) - (a + (c - a) * fx)) * fy;
+    }
 }
 
 static double samplef(const float *f, int32_t w, int32_t h, double u, double v) {
@@ -393,7 +461,18 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
     uint16_t *cov = take(&a, (size_t)R.w * (size_t)R.h * 2);
     int64_t *acc = take(&a, ((size_t)R.w + 2) * GFX_BAND * sizeof(int64_t));
     uint16_t *covrow = take(&a, (size_t)R.w * 2);
-    float *alpha = 0, *t1 = 0, *t2 = 0;
+    float *alpha = 0;
+    floorbuf fb = { 0, 0, 0, 0, 0, 0 };
+    /* the base texels the region samples, and the floor's sub-rectangle */
+    int32_t ox = (R.x - br.x) / 4 - 1, oy = (R.y - br.y) / 4 - 1, rw = R.w / 4 + 3, rh = R.h / 4 + 3;
+    subr S;
+    {
+        int32_t m = 2 * FLOOR_BOX + 2;
+        int32_t x0 = clampi(ox - m, 0, base.w - 1), y0 = clampi(oy - m, 0, base.h - 1);
+        int32_t x1 = clampi(ox + rw + m, 0, base.w - 1), y1 = clampi(oy + rh + m, 0, base.h - 1);
+        S = (subr){ x0, y0, x1 - x0 + 1, y1 - y0 + 1 };
+    }
+    int32_t win = floor_window(g);
     int cached = 0;
     if (!solid) {
         if (cache && cache->valid && changed && cache->levels == levels && cache->key.x == br.x && cache->key.y == br.y &&
@@ -406,9 +485,14 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
             cached = !hit;
         }
         base.p = cached ? cache->base : take(&a, (size_t)base.w * (size_t)base.h * 6);
-        alpha = take(&a, (size_t)base.w * (size_t)base.h * sizeof(float));
-        t1 = take(&a, (size_t)base.w * (size_t)base.h * sizeof(float));
-        t2 = take(&a, (size_t)base.w * (size_t)base.h * sizeof(float));
+        size_t sn = (size_t)S.w * (size_t)S.h, tn = (size_t)S.w * (size_t)(S.h + 2 * win);
+        alpha = take(&a, sn * sizeof(float));
+        fb.t1 = take(&a, sn * sizeof(float));
+        fb.t2 = take(&a, sn * sizeof(float));
+        fb.emax = take(&a, sn * 6);
+        fb.emin = take(&a, sn * 6);
+        fb.tmax = take(&a, tn * 6);
+        fb.tmin = take(&a, tn * 6);
     }
     gfx_path path;
     gfx_path_init(&path, al);
@@ -440,15 +524,18 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
 
     /* the foreground, and the tint field for it */
     enum gfx_glass_fg fg = g->prefer;
-    int32_t ox = (R.x - br.x) / 4 - 1, oy = (R.y - br.y) / 4 - 1, rw = R.w / 4 + 3, rh = R.h / 4 + 3;
     if (!solid) {
+        extremes(&base, S, win, fb.emax, fb.emin, fb.tmax, fb.tmin);
+        int32_t sox = ox - S.x, soy = oy - S.y;
         /* the choice goes by the text tokens only: accent text barely passes
          * even on the solid base, so it needs a near-solid tint either way
          * (the field below still keeps its floor) */
-        gfx_glass gt = *g;
-        gt.tokens = (g->tokens & (GFX_TOKEN_TEXT | GFX_TOKEN_TEXT2)) ? (g->tokens & (GFX_TOKEN_TEXT | GFX_TOKEN_TEXT2)) : GFX_TOKEN_TEXT;
-        double need_pref = tint_field(&gt, g->prefer, &base, alpha, t1, t2, ox, oy, rw, rh);
-        double need_other = tint_field(&gt, (enum gfx_glass_fg)!g->prefer, &base, alpha, t1, t2, ox, oy, rw, rh);
+        uint32_t text = (g->tokens & (GFX_TOKEN_TEXT | GFX_TOKEN_TEXT2)) ? (g->tokens & (GFX_TOKEN_TEXT | GFX_TOKEN_TEXT2)) : GFX_TOKEN_TEXT;
+        floorc fp, fo;
+        floor_init(&fp, g, text, g->prefer);
+        floor_init(&fo, g, text, (enum gfx_glass_fg)!g->prefer);
+        double need_pref = requirement(&fp, S, &fb, sox, soy, rw, rh);
+        double need_other = requirement(&fo, S, &fb, sox, soy, rw, rh);
         /* the theme's foreground stays unless, on average over the region,
          * it would need a heavy tint (> 0.6) and the other clearly less */
         int other_better = need_pref > 0.6 && need_other + 0.3 < need_pref;
@@ -461,7 +548,10 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
             } else st->pending = 0;
             fg = st->fg;
         } else fg = want;
-        tint_field(g, fg, &base, alpha, t1, t2, ox, oy, rw, rh);
+        floorc ff;
+        floor_init(&ff, g, g->tokens, fg);
+        requirement(&ff, S, &fb, sox, soy, rw, rh);
+        finish_field(g, S, &fb, alpha);
     } else if (st) {
         st->valid = 1; st->fg = g->prefer; st->pending = 0;
     }
@@ -481,20 +571,25 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
     double band = rad * 0.5 > 3.0 * g->scale ? rad * 0.5 : 3.0 * g->scale;
     double lens = lens_px(g);
     int32_t rim = (int32_t)(g->scale + 0.5) < 1 ? 1 : (int32_t)(g->scale + 0.5);
+    /* pixels this far from every side are more than band, rim and 3 px inside
+     * the outline (its corners reach at most 2.2 radii along an edge) */
+    int32_t edge = (int32_t)__builtin_ceil(band + 2.2 * rad) + rim + 4;
     for (int32_t y = R.y; y < R.y + R.h; y++) {
         uint16_t *drow = (uint16_t *)(dst->data + (size_t)y * (size_t)dst->stride);
         for (int32_t x = R.x; x < R.x + R.w; x++) {
             uint32_t cv = cov[(size_t)(y - R.y) * (size_t)R.w + (size_t)(x - R.x)];
             if (!cv) continue;
             double px = x + 0.5, py = y + 0.5;
-            double d = rrect_sdf(px, py, cx, cy, hw, hh, rad); /* < 0 inside */
+            /* well inside: no lens, no rim, so no need for the distance */
+            int inner = x - R.x >= edge && R.x + R.w - 1 - x >= edge && y - R.y >= edge && R.y + R.h - 1 - y >= edge;
+            double d = inner ? -edge : rrect_sdf(px, py, cx, cy, hw, hh, rad); /* < 0 inside */
             double col[3], a;
             if (solid) {
                 a = 1.0;
                 col[0] = col[1] = col[2] = 0;
             } else {
                 double u = (px - br.x) / 4.0 - 0.5, v = (py - br.y) / 4.0 - 0.5;
-                a = samplef(alpha, base.w, base.h, u, v);
+                a = samplef(alpha, S.w, S.h, u - S.x, v - S.y);
                 double off[3] = { 0, 0, 0 }, nx = 0, ny = 0;
                 if (lens > 0 && -d < band) {
                     /* along the outline's normal, strongest at the rim */
@@ -509,11 +604,13 @@ int gfx_glass_render(const gfx_glass *g, const gfx_image *bd, gfx_irect br, int3
                     off[1] = m;
                     off[2] = m > 0.5 * g->scale ? m - 0.5 * g->scale : 0;
                 }
-                for (int k = 0; k < 3; k++) {
-                    /* sample from outwards: the edge pulls the outside in */
-                    double su = u + nx * off[k] / 4.0, sv = v + ny * off[k] / 4.0;
-                    col[k] = sample(&base, su, sv, k);
-                }
+                if (off[0] == 0 && off[1] == 0 && off[2] == 0) sample3(&base, u + nx * 0.0 / 4.0, v + ny * 0.0 / 4.0, col);
+                else
+                    for (int k = 0; k < 3; k++) {
+                        /* sample from outwards: the edge pulls the outside in */
+                        double su = u + nx * off[k] / 4.0, sv = v + ny * off[k] / 4.0;
+                        col[k] = sample(&base, su, sv, k);
+                    }
             }
             double bc[3] = { bcol.r, bcol.g, bcol.b }, gl[3];
             for (int k = 0; k < 3; k++) gl[k] = col[k] + (bc[k] - col[k]) * a;
