@@ -42,7 +42,12 @@ threads running), waits on user addresses (futex-style, with timeouts),
 signals with handlers and masks, a program's own faults delivered to a
 handler or to its personality (for SEH and stack overflows), kill from
 outside, pipes, `dup2` and children's descriptors by map (calls 28-41,
-[docs/modules/threads.md](docs/modules/threads.md)). The kernel is
+[docs/modules/threads.md](docs/modules/threads.md)). K11a (on its own
+branch) adds shared memory between processes: `shm_create` gives an fd on a
+new object, `mmap` with `C2O_MAP_SHARED` maps it in every process that
+holds such an fd (passed to children by the fd map), `shm_restrict` gives
+a read-only fd, and `vm_stats` counts each process's memory (calls 44-46,
+[docs/modules/shm.md](docs/modules/shm.md)). The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where
 the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).
@@ -169,7 +174,8 @@ module adds a personality (`/packs/pktest/bin/pktest` runs through it);
 see [docs/modules/modules-packs.md](docs/modules/modules-packs.md). The K8
 exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md)
 and the user address space in [docs/modules/user-vm.md](docs/modules/user-vm.md);
-threads, signals and pipes in [docs/modules/threads.md](docs/modules/threads.md).
+threads, signals and pipes in [docs/modules/threads.md](docs/modules/threads.md);
+shared-memory objects in [docs/modules/shm.md](docs/modules/shm.md).
 Windows, Mac and Linux support come as Hub packs (see the
 [roadmap](docs/roadmap.md)). Both foreign tracks run their first programs.
 **Windows (W1):** in a dev-key build, `hub install /share/packs/windows-support.c2pack`

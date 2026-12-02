@@ -30,6 +30,8 @@
 - [decisions/009](decisions/009-personality-services-v2.md): personality services v2, module API 2, exec hooks, SPSR rule
 - [decisions/010](decisions/010-user-vm.md): user VM: lazy regions, private file mappings, one-shot guard pages, TLBI by ASID, exec through a view window
 - [modules/threads.md](modules/threads.md): threads in a process, futex waits, signals and user exceptions, kill from outside, pipes, `dup2`, children's descriptors (K9)
+- [modules/shm.md](modules/shm.md): shared-memory objects, read-only fds, shared mappings, `vm_stats` (K11a)
+- [decisions/023](decisions/023-shared-memory-objects.md): shared memory: fixed-size objects with eager pages, fds as handles, never executable
 - [decisions/018](decisions/018-threads-signals-pipes.md): user threads reaped before counted out, one-thread rule for exit/exec/kill, interruptible blocks, futex buckets, signals with a program's restorer, `fault`/`signal` hooks, sanitised frames, pipes as two vnodes, one lock per address space
 - [modules/hardening.md](modules/hardening.md): PAN, kernel pointer authentication, `ranges` in `fdt_reg`
 - [decisions/008](decisions/008-pan-pauth-ranges.md): PAN, PAuth keys (EL0's own key), `ranges`

@@ -105,6 +105,10 @@ static inline long sys_tkill(long tid, long sig) { return c2o_syscall(SYS_TKILL,
 static inline long sys_sigaltstack(uint64_t base, uint64_t size) { return c2o_syscall(SYS_SIGALTSTACK, (long)base, (long)size, 0); }
 static inline long sys_pipe(int32_t fds[2]) { return c2o_syscall(SYS_PIPE, (long)fds, 0, 0); }
 static inline long sys_dup2(long fd, long newfd) { return c2o_syscall(SYS_DUP2, fd, newfd, 0); }
+/* K11a: shared-memory objects. */
+static inline long sys_shm_create(uint64_t size, long flags) { return c2o_syscall(SYS_SHM_CREATE, (long)size, flags, 0); }
+static inline long sys_shm_restrict(long fd) { return c2o_syscall(SYS_SHM_RESTRICT, fd, 0, 0); }
+static inline long sys_vm_stats(long pid, struct c2o_vmstats *st) { return c2o_syscall(SYS_VM_STATS, pid, (long)st, 0); }
 
 /* thr.S: new threads start here with x0 = fn, x1 = arg and end with
  * thread_exit(fn(arg)); handlers return to c2o_sigrestorer, which calls

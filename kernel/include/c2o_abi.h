@@ -59,7 +59,11 @@
 #define SYS_SIGALTSTACK   39  /* sigaltstack(base, size): 0 (size 0: none) */
 #define SYS_PIPE          40  /* pipe(int32_t fds[2]): 0; fds[0] reads, fds[1] writes */
 #define SYS_DUP2          41  /* dup2(fd, newfd or -1): newfd (closed first if open), or the lowest free fd */
-#define SYS_COUNT     42
+/* 42-43: free. K11a: shared-memory objects (decision 023); 47 stays K11a's spare, K10 starts at 48. */
+#define SYS_SHM_CREATE    44  /* shm_create(size, flags 0): an fd open for reading and writing on a new object */
+#define SYS_SHM_RESTRICT  45  /* shm_restrict(fd): a new fd on the same object, open for reading only */
+#define SYS_VM_STATS      46  /* vm_stats(pid or 0, struct c2o_vmstats *): 0 */
+#define SYS_COUNT     47
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -110,6 +114,9 @@ struct c2o_spawnx_fds {
 #define C2O_MAP_NOREPLACE 0x04   /* exactly at addr, or C2O_EEXIST if anything is there */
 #define C2O_MAP_RESERVE   0x08   /* address space only (reserve); FIXED over memory: give it back (decommit) */
 #define C2O_MAP_GUARD     0x10   /* the pages start as one-shot guard pages (first touch clears each) */
+#define C2O_MAP_SHARED    0x20   /* K11a: fd is a shared-memory object: map its pages from off (page-aligned,
+                                  * [off, off+len) inside the object); prot R or R|W (W needs an fd open for
+                                  * writing), never X; not with ANON, RESERVE or GUARD */
 /* Without ANON: a private copy of fd's bytes from off (page-aligned; fd
  * open for reading, a regular file); past the file's end: zeros. Writes
  * stay in the process. */
@@ -120,12 +127,27 @@ struct c2o_spawnx_fds {
 #define C2O_VM_RESERVED 2
 #define C2O_VM_GUARD    3   /* never mappable */
 #define C2O_VM_FILE     4
+#define C2O_VM_SHM      5   /* K11a: pages of a shared-memory object */
 #ifndef __ASSEMBLER__
 struct c2o_vminfo {
     uint64_t start, end;      /* the whole region (or gap) holding the address */
     uint32_t kind;            /* C2O_VM_* */
     uint32_t prot, maxprot;   /* C2O_PROT_* */
     uint32_t guard;           /* one-shot guard pages */
+};
+#endif
+
+#ifndef __ASSEMBLER__
+/* K11a: vm_stats. Counts are pages unless named bytes. */
+struct c2o_vmstats {
+    uint64_t private_pages;   /* its own pages present (anonymous, file copies, stacks, code) */
+    uint64_t shared_pages;    /* pages of shared objects present in its tables */
+    uint64_t shared_bytes;    /* bytes of shared-object regions mapped (present or not) */
+    uint64_t regions;         /* regions in its address space */
+    uint64_t owned_objects;   /* live shared objects charged to it (its own and ones it passed on) */
+    uint64_t owned_bytes;
+    uint64_t all_objects;     /* the machine: live shared objects */
+    uint64_t all_pages;       /* and the pages they hold */
 };
 #endif
 
@@ -252,6 +274,12 @@ struct c2o_sigframe {
 #define C2O_T_DIR  2
 #define C2O_T_DEV  3
 #define C2O_T_PIPE 4         /* K9 */
+#define C2O_T_SHM  5         /* K11a: a shared-memory object (size = its bytes, ino = its id) */
+
+/* K11a: shared-memory limits (decision 023). */
+#define C2O_SHM_SIZE_MAX     (256ull << 20)   /* one object */
+#define C2O_SHM_PROC_OBJECTS 256              /* live objects charged to one process */
+#define C2O_SHM_PROC_BYTES   (512ull << 20)   /* bytes charged to one process */
 
 #ifndef __ASSEMBLER__
 struct c2o_stat {

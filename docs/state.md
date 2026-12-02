@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K9 on branch claude/quirky-perlman-479fa3, not merged; K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx merged into dev 9a14684; G1-G3 done on branch claude/gui-drivers, dev merged in; G10 glass host part on claude/gui-material-g10, dev merged in, not merged)
+**Updated:** 2026-12-01 (K11a on branch claude/kernel-k11a, not merged; K9 on branch claude/quirky-perlman-479fa3, not merged; K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx merged into dev 9a14684; G1-G3 done on branch claude/gui-drivers, dev merged in; G10 glass host part on claude/gui-material-g10, dev merged in, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -538,6 +538,39 @@
   a re-check's follow-ups fixed too; kill permissions left for when users
   exist. Mutation checks: 70 mutants, 65 caught, 5 timing-only survivors
   (listed in the module page).
+
+- **K11a** (2026-12-01, on branch `claude/kernel-k11a`, not merged):
+  shared-memory objects (decision 023, docs/modules/shm.md). An object is
+  a fixed number of pages allocated and zeroed at create (`kernel/mm/shm.c`:
+  atomic references, a 1,024-slot table, per-creator limits 256 objects /
+  512 MiB, half the RAM for all processes, 64 slots kept for the kernel,
+  driver-owned contiguous objects with a release callback). Reached
+  through fds (`kernel/core/shmcall.c`: a vnode per file; the last close is
+  put by the `shm-free` thread, never under the VFS lock; `shm_flush` for
+  exact counts); `shm_restrict` gives read-only fds; passed through
+  spawnx's fd map. `mmap(..., C2O_MAP_SHARED, fd, off)` makes `UVM_SHM`
+  regions in `uvm.c`: pages from the object on first touch, never X
+  (`maxprot`), R only from a read-only fd, never freed on unmap/protect/
+  exec/exit (one TLB sync per region before the put; destroy takes them
+  out of the tables before `pt_free`), pieces of one object join again.
+  `vm_stats` (own and shared pages, shared bytes, objects charged, machine
+  totals). Calls 44-46 (47 spare), lock rank 42, services `shm_create`,
+  `shm_restrict`, `vm_stats`. Host: `test_shm` (17,553 checks), `test_uvm`
+  grew to 304,824 (two spaces sharing objects, merges, a random model over
+  two objects). Boot: `cases.d/k11a.sh` (`k11a-shm` and `-1cpu`, `k11a-stress` on 1, 4
+  and 8 CPUs with one process killed mid-run, `k11a-all-el2`); the whole
+  suite (158 cases) green; HVF on the M3: `k11a-all` 30 of 30 boots on 1,
+  4 and 8 CPUs, again on 1/4/8 after the review fixes. Sonnet (high)
+  review: no lifetime or W^X bug; fixed: the last put under the VFS lock
+  (now the `shm-free` thread), no machine-wide cap and a table processes
+  could fill (half-RAM cap, 64 kernel slots), shared pieces never merging,
+  a TLB sync per page; seven test gaps closed (exec with live mappings,
+  FIXED over shared pages, partial unmaps, EMFILE, another pid's stats, a
+  pipe handshake, racing creates). Mutation checks (`tests/boot/k11a_mutate.py`): 49
+  mutants, 47 caught, 2 equivalent (the redundant X refusal in
+  `uvm_map_shm`, which `maxprot` already covers; a non-shm file in a shared
+  map, which the range check already refuses); the first run's survivors
+  led to a `maxprot`-with-X host check and the `k11a-shm-1cpu` case.
   See docs/modules/threads.md, decision 018.
 
 ## In progress
@@ -574,6 +607,10 @@
   `test_qr` still runs the golden symbols); the website's `/panic` decoder
   page is not built yet (the website session builds it from
   docs/modules/panic.md).
+- K11a: no copy-on-write mappings of an object, no resizing, no names in
+  the kernel; no shared futexes (K9's waits are private to a process);
+  `vm_stats` open to any pid until users exist; the page array is one
+  `kmalloc` (a 256 MiB object needs a 1 MiB contiguous block).
 - K9: no permission checks on kill (no users); signals not queued, no
   stop/continue, process groups or console Ctrl-C; interrupted calls
   don't restart; no close-on-exec; futexes private to a process (shared
