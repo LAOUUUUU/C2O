@@ -335,8 +335,9 @@
   ntdll, the command line in a boot case). Mutation checks on a scratch
   copy: 42 mutants, 32 caught, 8 equivalent, 2 not observable from user
   space yet (the full exit value, a small kmalloc leak; also TPIDRRO's
-  CPU number). Verified on the Mac: every host test program, test-k7,
-  72 boot cases; HVF on the M3: the six W1 cases in 6 setups (EL1 4 CPUs
+  CPU number). Verified on the Mac, merged with dev 079df37 (hardening:
+  the module is built with pac-ret; panic QR): every host test program,
+  test-k7, 88 boot cases; HVF on the M3: the six W1 cases in 6 setups (EL1 4 CPUs
   x3, 8 CPUs with 4 GiB, 1 CPU, EL2), 36 boots. The W1 programs live in
   the dev initfs under `/share/win/w1`. See docs/modules/nt.md, decision
   014 (011 went to the panic QR code).
