@@ -163,7 +163,7 @@ draws into memory (nothing is on a screen yet;
 [docs/modules/gfx.md](docs/modules/gfx.md)).
 
 ## Repository map
-- [brand/](brand/README.md): logo directions.
+- [brand/](brand/README.md): the C2O mark (full and small), colours, construction and coordinates, icons.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
 - [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
 - [packs/](packs/README.md): Hub support pack sources (Mac: the `mac` pack, M1; Windows: the PE parser, the `nt` module and our ntdll, W0-W1).
