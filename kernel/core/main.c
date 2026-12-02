@@ -156,7 +156,7 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, pack_tests[i], m + 1);
         if (contains(args, len, want)) ktest_pack(pack_tests[i]);
     }
-    static const char *const exec_tests[] = { "user-env", "user-pie", "k8-hooks", "k8-all" };
+    static const char *const exec_tests[] = { "user-env", "user-pie", "k8-hooks", "user-vm", "k8-all" };
     for (unsigned i = 0; i < sizeof exec_tests / sizeof exec_tests[0]; i++) {
         char want[40] = "c2o.test=";
         size_t n = strlen(want), m = strlen(exec_tests[i]);

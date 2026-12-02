@@ -10,13 +10,20 @@
 
 #define PAGE 0x1000ull
 
+int (*uaccess_fault)(const struct pgtable *pt, uint64_t va, int write);
+
+static int usable(const struct pgtable *pt, uint64_t page, int write) {
+    uint64_t pa, fl;
+    return !pt_translate(pt, page, &pa, &fl) && (fl & PT_U) && (!write || (fl & PT_W));
+}
+
 int uaccess_check(const struct pgtable *pt, uint64_t addr, uint64_t len, int write) {
     if (!len) return 0;
     if (addr >= USER_TOP || len > USER_TOP - addr) return -1;   /* low half only, no wrap */
-    for (uint64_t page = addr & ~(PAGE - 1); page < addr + len; page += PAGE) {
-        uint64_t pa, fl;
-        if (pt_translate(pt, page, &pa, &fl) || !(fl & PT_U) || (write && !(fl & PT_W))) return -1;
-    }
+    for (uint64_t page = addr & ~(PAGE - 1); page < addr + len; page += PAGE)
+        if (!usable(pt, page, write) &&
+            (!uaccess_fault || uaccess_fault(pt, page, write) || !usable(pt, page, write)))
+            return -1;
     return 0;
 }
 

@@ -24,6 +24,7 @@
 #include <stdint.h>
 #include "binfmt.h"
 #include "exec.h"
+#include "c2o_abi.h"
 #include "personality.h"
 
 #define C2O_SERVICES_VERSION 1
@@ -86,6 +87,17 @@ struct c2o_services {
     /* threads and CPUs */
     void (*thread_yield)(void);
     int (*cpu_id)(void);
+
+    /* K8 part b (still version 1: the table grew; check size): the calling
+     * process's memory, as the native mmap/munmap/mprotect (c2o_abi.h:
+     * C2O_PROT_*, C2O_MAP_*; kernel-picked addresses are 64 KiB aligned).
+     * Windows-style reserve = C2O_MAP_RESERVE, commit = C2O_MAP_FIXED over
+     * a reservation, decommit = C2O_MAP_FIXED | C2O_MAP_RESERVE, guard
+     * pages = C2O_MAP_GUARD; vm_query describes the region (or gap) at va. */
+    long (*vm_map)(uint64_t addr, uint64_t len, unsigned prot, unsigned flags, long fd, uint64_t off);
+    int (*vm_unmap)(uint64_t addr, uint64_t len);
+    int (*vm_protect)(uint64_t addr, uint64_t len, unsigned prot);
+    int (*vm_query)(uint64_t va, struct c2o_vminfo *info);
 };
 
 /* The table for version, or 0 if this kernel doesn't serve it. */

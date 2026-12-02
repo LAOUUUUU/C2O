@@ -191,6 +191,77 @@ void vm_module_free(uint64_t va, uint64_t size) {
 
 uint64_t vm_module_pages(void) { return module_pages; }
 
+/* ---- the file view window (K8 part b) ---- */
+#define VIEW_PAGES (VIEW_WINDOW / PAGE_SIZE)
+static uint8_t view_used[VIEW_PAGES / 8];   /* one bit per window page */
+static uint64_t view_pages;
+
+static int view_bit(uint64_t i) { return view_used[i / 8] >> (i % 8) & 1; }
+static void view_set(uint64_t i, int on) {
+    if (on) view_used[i / 8] |= (uint8_t)(1u << (i % 8));
+    else view_used[i / 8] &= (uint8_t)~(1u << (i % 8));
+}
+
+/* Unmap [va, va+size) of the view window, free its pages, clear its bits. */
+static void view_release(uint64_t va, uint64_t size) {
+    for (uint64_t a = va; a < va + size; a += PAGE_SIZE) {
+        uint64_t f = spin_lock_irqsave(&vm_lock), pa, fl;
+        int had = pt_translate(&kpt, a, &pa, &fl) == 0;
+        if (had) {
+            pt_unmap(&kpt, a, PAGE_SIZE);
+            tlb_drop(a, PAGE_SIZE);
+            view_pages--;
+        }
+        view_set((a - VIEW_VBASE) / PAGE_SIZE, 0);
+        spin_unlock_irqrestore(&vm_lock, f);
+        if (had) pmm_free(pa, 0);
+    }
+}
+
+uint64_t vm_view_alloc(uint64_t size) {
+    if (!ready || !size || size % PAGE_SIZE || size > VIEW_WINDOW) return 0;
+    uint64_t want = size / PAGE_SIZE, run = 0, start = 0;
+    uint64_t f = spin_lock_irqsave(&vm_lock);
+    for (uint64_t i = 0; i < VIEW_PAGES && run < want; i++) {   /* first fit, a byte of used pages at a time */
+        if (i % 8 == 0 && view_used[i / 8] == 0xff && i + 8 <= VIEW_PAGES) { run = 0; i += 7; continue; }
+        if (view_bit(i)) { run = 0; continue; }
+        if (!run) start = i;
+        run++;
+    }
+    if (run < want) {
+        spin_unlock_irqrestore(&vm_lock, f);
+        return 0;
+    }
+    for (uint64_t i = 0; i < want; i++) view_set(start + i, 1);
+    spin_unlock_irqrestore(&vm_lock, f);
+    /* Pages one at a time: a big file doesn't hold the lock (or mask
+     * interrupts) for long. */
+    uint64_t va = VIEW_VBASE + start * PAGE_SIZE;
+    for (uint64_t i = 0; i < want; i++) {
+        uint64_t pa = pmm_alloc(0);
+        if (pa) memset((void *)(uintptr_t)phys_to_virt(pa), 0, PAGE_SIZE);
+        f = spin_lock_irqsave(&vm_lock);
+        int bad = !pa || pt_map(&kpt, va + i * PAGE_SIZE, pa, PAGE_SIZE, PT_R | PT_W);
+        if (!bad) view_pages++;
+        spin_unlock_irqrestore(&vm_lock, f);
+        if (bad) {
+            if (pa) pmm_free(pa, 0);
+            view_release(va, size);
+            return 0;
+        }
+    }
+    sync_tables();
+    return va;
+}
+
+void vm_view_free(uint64_t va, uint64_t size) {
+    if (va < VIEW_VBASE || va % PAGE_SIZE || size % PAGE_SIZE || size > VIEW_WINDOW || va - VIEW_VBASE > VIEW_WINDOW - size)
+        panic("vm_view_free: bad range %lx+%lx", (unsigned long)va, (unsigned long)size);
+    view_release(va, size);
+}
+
+uint64_t vm_view_pages(void) { return view_pages; }
+
 static int map_kernel(uint64_t from, uint64_t to, unsigned flags) {
     if (to <= from) return 0;
     return pt_map(&kpt, from, virt_to_phys(from), to - from, flags);
@@ -241,6 +312,9 @@ int vm_init(void) {
             at = stop;
         }
     }
+
+    /* The file view window's tables, once (K8 part b). */
+    if (pt_prealloc(&kpt, VIEW_VBASE, VIEW_WINDOW)) return -1;
 
     /* Devices mapped during boot. */
     for (int i = 0; i < niomaps; i++)

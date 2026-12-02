@@ -17,6 +17,7 @@ INPUT=""
 EXIT=$(printf 'exit\r')
 MEM=512M
 EXPECT_FAULT=0
+DTB=""   # K8: a device tree file instead of QEMU's own (cases.d/k8-memory.sh)
 run_case() {  # name, machine options, smp, expected lines...
   name="$1"; machine="$2"; smp="$3"; shift 3
   # ONLY=regex runs just the matching cases (mutation checks).
@@ -28,7 +29,7 @@ run_case() {  # name, machine options, smp, expected lines...
   # it arrives before the UART is set up.
   { [ -n "$INPUT" ] && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; printf '%s' "$INPUT" 2>/dev/null || break; done; } | \
   timeout $limit qemu-system-aarch64 -machine "$machine" -cpu "$CPU" -smp "$smp" -m "$MEM" \
-    -nographic -monitor none -serial stdio -nic none -kernel "$IMG" ${APPEND:+-append "$APPEND"} >"$log" 2>&1
+    -nographic -monitor none -serial stdio -nic none -kernel "$IMG" ${APPEND:+-append "$APPEND"} ${DTB:+-dtb "$DTB"} >"$log" 2>&1
   status=$?
   ok=1
   if [ $EXPECT_FAULT = 0 ] && [ $status -ne 0 ]; then echo "FAIL $name: qemu exit $status (124 = timed out, no power-off)"; ok=0; fi
@@ -474,7 +475,24 @@ run_case k8-hooks "virt,gic-version=3" 4 \
   "why 0 data ok count 1" \
   "start address 0x000000007e000000 isn't executable" \
   "c2o: test: k8-hooks ok" \
+  "c2o: user: k8main: reserve, commit, guard page growth, query, decommit through the services" \
   "c2o: test: k8-hooks: all pages back"
+# K8 part b: the user VM (mmap/munmap/mprotect, pages on first touch, guard
+# pages, private file mappings, RW <-> RX with the I-cache sync, bad accesses
+# killed, 1 GiB mapped lazily in 512 MiB, a 6 MiB program over the old
+# 4 MiB exec limit).
+APPEND="c2o.test=user-vm"
+run_case user-vm "virt,gic-version=3" 4 \
+  "c2o: user: vmtest: anonymous memory, holes, fixed and hinted maps ok" \
+  "c2o: user: vmtest: RW <-> RX 64 times, never W+X" \
+  "c2o: user: vmtest: reserve, commit, decommit, guard pages, no access" \
+  "c2o: user: vmtest: private file mappings, read() into fresh pages" \
+  "c2o: user: vmtest: bad accesses killed, 1 GiB mapped lazily" \
+  "c2o: user: bigprog: started from a file over 6 MiB" \
+  "c2o: test: user-vm: all pages back"
+run_case user-vm-1cpu "virt,gic-version=3" 1 \
+  "c2o: user: vmtest ok" \
+  "c2o: test: user-vm: all pages back"
 APPEND="c2o.test=k8-all"
 run_case k8-all-1cpu "virt,gic-version=3" 1 \
   "c2o: test: k8-all ok"
