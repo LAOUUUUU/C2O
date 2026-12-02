@@ -34,7 +34,7 @@ mac_case() {
 
 mac_case mac-hello "virt,gic-version=3" 4 "$MAC_BIN/hello\rhub list\r" \
   "Hello from a Mach-O program" \
-  "mac 0.1 (serial 1, 15 files, kernel module loaded)"
+  "mac 0.2 (serial 2, 33 files, kernel module loaded)"
 
 mac_case mac-errors "virt,gic-version=3" 4 "$MAC_BIN/errors\r" \
   "mac-errors: write works" \
@@ -77,11 +77,9 @@ mac_case mac-fat "virt,gic-version=3" 4 \
   "c2o: darwin: Mach-O refused: arm64e program: needs pointer authentication (not yet)" \
   "sh: $MAC_BIN/intel-arm64e-fat: not a program C2O can run"
 
-mac_case mac-refused "virt,gic-version=3" 4 "$MAC_BIN/lcmain\r$MAC_BIN/intel\r$MAC_BIN/hello-arm64e\r" \
-  "c2o: darwin: Mach-O refused: needs dyld (LC_MAIN, libraries or fixups): not yet" \
+mac_case mac-refused "virt,gic-version=3" 4 "$MAC_BIN/intel\r$MAC_BIN/hello-arm64e\r" \
   "c2o: darwin: Mach-O refused: Intel program: needs the x86-64 translator (not yet)" \
   "c2o: darwin: Mach-O refused: arm64e program: needs pointer authentication (not yet)" \
-  "sh: $MAC_BIN/lcmain: not a program C2O can run" \
   "sh: $MAC_BIN/intel: not a program C2O can run" \
   "sh: $MAC_BIN/hello-arm64e: not a program C2O can run"
 
@@ -92,6 +90,79 @@ mac_case mac-unload-refused "virt,gic-version=3" 4 "$MAC_BIN/macbusy\rhub list\r
   "c2o: darwin: unregistered (0, 0)" \
   "macbusy: removed once the Mach-O process was reaped" \
   "hub: no packs installed"
+
+# ---- M2: ordinary programs through our dyld and libSystem ----
+MAC_EXP=tests/fixtures/mac/expected
+# mac_oracle NAME [COMMAND]: the fixture prints exactly what it printed on
+# macOS (every line of expected/m2-NAME.out) and exits the same way.
+mac_oracle() {
+  n="$1"; cmd="${2:-$MAC_BIN/m2-$n}"
+  st=$(cat "$MAC_EXP/m2-$n.status")
+  set --
+  while IFS= read -r line || [ -n "$line" ]; do [ -n "$line" ] && set -- "$@" "$line"; done < "$MAC_EXP/m2-$n.out"
+  case "$cmd" in
+  *macrun*) set -- "$@" "macrun: status $st" ;;
+  *) if [ "$st" != 0 ]; then set -- "$@" "exited with $st"; fi ;;
+  esac
+  NOT="dyld: missing|dyld: .*(not yet|can't|bad|malformed)"
+  [ "$st" = 0 ] && NOT="$NOT|sh: [^ ]*m2-$n: (exited|killed)"
+  mac_case "mac-m2-$n" "virt,gic-version=3" 4 "$cmd\r" "$@"
+}
+mac_oracle hello
+mac_oracle printf
+mac_oracle malloc
+mac_oracle file
+mac_oracle tables
+mac_oracle raw
+mac_oracle badptr
+mac_oracle args "$MAC_BIN/macrun M2_A=one M2_B=two-words OTHER=x $MAC_BIN/m2-args x yz"
+
+# M1's LC_MAIN fixture, refused in M1, runs now.
+mac_case mac-m2-lcmain "virt,gic-version=3" 4 "$MAC_BIN/lcmain\r" "Hello from an LC_MAIN program"
+
+# Linked with clang + ld64.lld against our own libSystem.tbd: no Apple SDK.
+mac_case mac-m2-tbd "virt,gic-version=3" 4 "$MAC_BIN/m2-tbdhello one\r" \
+  "tbdhello: linked against our own libSystem.tbd (36 bytes), argc 2, one" \
+  "sh: $MAC_BIN/m2-tbdhello: exited with 3"
+
+# dyld lands at a new place for each program (16 places, 16 MiB apart) and
+# rebases itself; the program at the fixed M2 slide (64 MiB).
+SHOW="$MAC_BIN/macrun C2O_DYLD_SHOW=1 $MAC_BIN/m2-hello\r"
+mac_case mac-m2-slides "virt,gic-version=3" 4 "$SHOW$SHOW$SHOW$SHOW" \
+  "dyld: dyld at 0x600000000000 (slide 0x5fff00000000)" \
+  "dyld: dyld at 0x600001000000 (slide 0x5fff01000000)" \
+  "dyld: dyld at 0x600002000000 (slide 0x5fff02000000)" \
+  "dyld: dyld at 0x600003000000 (slide 0x5fff03000000)" \
+  "dyld: /packs/mac/test/m2-hello at 0x104000000 (slide 0x4000000)" \
+  "dyld: /usr/lib/libSystem.B.dylib at 0x" \
+  "Hello from an ordinary Mac program"
+CPU=max
+mac_case mac-m2-slides-max "virt,gic-version=3,virtualization=on" 2 "$SHOW$SHOW" \
+  "dyld: dyld at 0x600001000000 (slide 0x5fff01000000)" \
+  "Hello from an ordinary Mac program"
+CPU=cortex-a76
+
+# Refusals: each says what is missing and stops with status 127 (dyld) or
+# is refused by the kernel.
+mac_case mac-m2-refusals "virt,gic-version=3" 4 \
+  "$MAC_BIN/m2-needlib\r$MAC_BIN/m2-missdata\r$MAC_BIN/m2-old\r/packs/mac/usr/lib/dyld\r" \
+  "dyld: library not loaded: /usr/lib/libz.1.dylib (needed by /packs/mac/test/m2-needlib; C2O's Mac pack doesn't have it)" \
+  "sh: $MAC_BIN/m2-needlib: exited with 127" \
+  "dyld: /packs/mac/test/m2-missdata needs data _optarg, which C2O's Mac libraries don't have yet" \
+  "sh: $MAC_BIN/m2-missdata: exited with 127" \
+  "dyld: /packs/mac/test/m2-old uses the classic dyld opcode tables (built for macOS 11): not yet (M3)" \
+  "sh: $MAC_BIN/m2-old: exited with 127" \
+  "c2o: darwin: /packs/mac/usr/lib/dyld is dyld, not a program" \
+  "sh: /packs/mac/usr/lib/dyld: not a program C2O can run"
+
+# A missing function: listed at start, the program runs until it calls it.
+# A missing weak import is NULL.
+mac_case mac-m2-missing "virt,gic-version=3" 4 "$MAC_BIN/m2-missfn\r$MAC_BIN/m2-weak\r" \
+  "dyld: missing function _getppid (needed by /packs/mac/test/m2-missfn; calling it stops the program)" \
+  "missfn: before the missing call" \
+  "dyld: /packs/mac/test/m2-missfn called _getppid, which C2O's Mac libraries don't have yet" \
+  "sh: $MAC_BIN/m2-missfn: exited with 127" \
+  "weak: getppid is missing (NULL)"
 
 # Back to run.sh's defaults for whatever comes next.
 APPEND=""

@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K9 on branch claude/quirky-perlman-479fa3, not merged; K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx merged into dev 9a14684; G1-G3 done on branch claude/gui-drivers, dev merged in; G10 glass host part on claude/gui-material-g10, dev merged in, not merged)
+**Updated:** 2026-12-01 (K11a on branch claude/kernel-k11a, not merged; K9 on branch claude/quirky-perlman-479fa3, not merged; K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx merged into dev 9a14684; G1-G3 done on branch claude/gui-drivers, dev merged in; G10 glass host part on claude/gui-material-g10, dev merged in, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -383,6 +383,39 @@
   the dev initfs under `/share/win/w1`. See docs/modules/nt.md, decision
   014 (011 went to the panic QR code).
 
+- **W2** (2026-12-01, branch `claude/win-w2`, not merged): DLLs and our
+  ntdll loader (decision 020, docs/modules/nt.md). Kernel (`nt` module,
+  no kernel/ files touched): a private map-image call (first page parsed in
+  kernel memory with `pe_parse_head`; reserve at the DLL's base or a
+  64 KiB-aligned free place; commit; sections read straight from the file;
+  relocations one field at a time from a kernel copy of the table; final
+  protections through `protect`, never W+X; nothing left on an error),
+  `NtAllocate/Free/Protect/QueryVirtualMemory` with Windows' rules and a
+  per-process allocation list, `NtUnmapViewOfSection`; exec's fixup also
+  relocates per field now (W1's 4 MiB image copy gone) and writes the real
+  `ImageBase`; one movability rule (`pe_movable`: relocations or
+  `DYNAMIC_BASE`). ntdll: binds every import itself (moved out of the
+  kernel), forwarders, API sets (our own table and rule), delay-loads, TLS
+  for every module (W1's 16 KiB limit gone), `DllMain` in dependency order
+  under a loader lock, load operations rolled back whole on failure,
+  `PEB_LDR_DATA`, `LdrLoadDll`/`LdrGetProcedureAddress`/`LdrUnloadDll`/
+  `LdrGetDllHandle`/search folders, `RtlExitUserProcess` (detach at exit).
+  Test kit: crt0's TLS directory split out (`tls.c`) so DLLs can have TLS,
+  a real delay-load helper, 15 W2 DLLs and 14 programs in `tools/win/w2`.
+  Tests: host `test_ntvm` (page model of the VM services, random
+  operations against a Windows model, real DLLs mapped vs `pe_map` +
+  `pe_relocate`, 6,000 damaged DLLs), `test_ldr` (binding the real W2
+  programs, refusals, hostile tables, 30,000 damaged import/export tables
+  under ASan), `test_pe` additions; boot cases `win-dll`, `win-dll-1cpu`,
+  `win-dyn`, `win-dll-bad` with `DllMain` order checks (plus `w2nest`:
+  loads nested in a TLS callback and a `DllMain`). Sonnet (high) review:
+  9 findings fixed and re-checked (`STATUS_INVALID_PARAMETER_n` off by
+  one, nested load operations, unloading an imported DLL, protect across
+  allocations, ...). Mutation checks (`tests/boot/w2_mutate.py`, scratch
+  copy): 92 mutants, 89 caught, 3 equivalent (defensive double checks:
+  `map-gran`, `mod-out-check`, `ldr-nest-outer`). Open: W3 brings
+  kernel32/kernelbase, `C:` and Windows paths; W4 threads
+  (`DLL_THREAD_ATTACH`, TLS per thread, a real lock wait).
 - **M1, Mac track** (2026-12-01, branch `claude/mac-m1`, on K8 part a): the
   `mac` support pack. Its kernel module (module API 2, K8's service table)
   registers the Mach-O format and the Darwin personality (`svc #0x80`, x16)
@@ -410,6 +443,30 @@
   cases under HVF too. Mutation checks: 69, 68 caught, 1 equivalent (a fat slice placed on
   its own table can only fail the header check first). See
   docs/modules/mac-darwin.md, decision 012.
+- **M2, Mac track** (2026-12-01, branch `claude/mac-m2`, dev d8387d4 (K9)
+  merged in): ordinary Mac programs run. The `mac` pack (0.2) maps an Xcode-built
+  `LC_MAIN` program at a fixed 64 MiB slide and **our own dyld** in place of
+  `/usr/lib/dyld` (one of 16 places, a new one per program), with XNU's
+  start-up stack and `apple[]`. dyld v0 (`packs/mac/dyld/`) rebases itself,
+  maps `/usr/lib/<name>` from the pack with mmap, applies chained fixups
+  (formats 2 and 6) through export tries, binds missing functions to named
+  stubs and refuses missing data. **libSystem v0** (`packs/mac/libsystem/`,
+  clean-room, freestanding clang + ld64.lld, Apple's install name and
+  symbols, 202 exports, our own `libSystem.tbd`): strings and fortify,
+  ctype, printf with exact floats, stdio, malloc, stdlib, start-up. New
+  Darwin calls: read, open, close, lseek, pread, mmap/munmap/mprotect,
+  fstat64, sysctlbyname, issetugid, getentropy (RNDR only until K10), the
+  TSD platform call, Mach traps -3/-89. Tests: ~16M host checks (test_dyld
+  against llvm-objdump at five slides + fuzz; test_ls_* against the host
+  libc; the parser and call layer with the M2 rules), 14 new boot cases
+  (eight **differential**: Xcode-built fixtures print exactly what they
+  printed on macOS 27.2), 167/167 boot cases and 39/39 display cases
+  (`make test-display-boot`) on the tree merged with K9, Mac cases 7x under
+  HVF. The module's tables are designated initializers (K9 grew pers_ops). Reviews:
+  Sonnet (high) on the loader and module, Opus on the Sonnet-written
+  libSystem parts; all warnings fixed. Mutation checks: 164, 159 caught, 5
+  documented (3 equivalent, 1 not reachable with our files, 1 is the check
+  itself). See docs/modules/mac-dyld.md, mac-darwin.md, decision 019.
 - **G6** (2026-12-01, merged into dev 9a14684): the first
   desktop milestone ([plan](../research/desktop/RESEARCH.md)). c2o-gfx,
   `user/lib/gfx/`: a freestanding, deterministic C library for 2D drawing
@@ -538,6 +595,39 @@
   a re-check's follow-ups fixed too; kill permissions left for when users
   exist. Mutation checks: 70 mutants, 65 caught, 5 timing-only survivors
   (listed in the module page).
+
+- **K11a** (2026-12-01, on branch `claude/kernel-k11a`, not merged):
+  shared-memory objects (decision 023, docs/modules/shm.md). An object is
+  a fixed number of pages allocated and zeroed at create (`kernel/mm/shm.c`:
+  atomic references, a 1,024-slot table, per-creator limits 256 objects /
+  512 MiB, half the RAM for all processes, 64 slots kept for the kernel,
+  driver-owned contiguous objects with a release callback). Reached
+  through fds (`kernel/core/shmcall.c`: a vnode per file; the last close is
+  put by the `shm-free` thread, never under the VFS lock; `shm_flush` for
+  exact counts); `shm_restrict` gives read-only fds; passed through
+  spawnx's fd map. `mmap(..., C2O_MAP_SHARED, fd, off)` makes `UVM_SHM`
+  regions in `uvm.c`: pages from the object on first touch, never X
+  (`maxprot`), R only from a read-only fd, never freed on unmap/protect/
+  exec/exit (one TLB sync per region before the put; destroy takes them
+  out of the tables before `pt_free`), pieces of one object join again.
+  `vm_stats` (own and shared pages, shared bytes, objects charged, machine
+  totals). Calls 44-46 (47 spare), lock rank 42, services `shm_create`,
+  `shm_restrict`, `vm_stats`. Host: `test_shm` (17,553 checks), `test_uvm`
+  grew to 304,824 (two spaces sharing objects, merges, a random model over
+  two objects). Boot: `cases.d/k11a.sh` (`k11a-shm` and `-1cpu`, `k11a-stress` on 1, 4
+  and 8 CPUs with one process killed mid-run, `k11a-all-el2`); the whole
+  suite (158 cases) green; HVF on the M3: `k11a-all` 30 of 30 boots on 1,
+  4 and 8 CPUs, again on 1/4/8 after the review fixes. Sonnet (high)
+  review: no lifetime or W^X bug; fixed: the last put under the VFS lock
+  (now the `shm-free` thread), no machine-wide cap and a table processes
+  could fill (half-RAM cap, 64 kernel slots), shared pieces never merging,
+  a TLB sync per page; seven test gaps closed (exec with live mappings,
+  FIXED over shared pages, partial unmaps, EMFILE, another pid's stats, a
+  pipe handshake, racing creates). Mutation checks (`tests/boot/k11a_mutate.py`): 49
+  mutants, 47 caught, 2 equivalent (the redundant X refusal in
+  `uvm_map_shm`, which `maxprot` already covers; a non-shm file in a shared
+  map, which the range check already refuses); the first run's survivors
+  led to a `maxprot`-with-X host check and the `k11a-shm-1cpu` case.
   See docs/modules/threads.md, decision 018.
 
 - **K10** (2026-12-01, branch `claude/kernel-k10`, not merged): the
@@ -561,7 +651,7 @@
   `getentropy` blocks until seeded. The PAuth keys come from its early
   stage (jitter when nothing better is there: no counter-only keys without
   the boot saying so) and every address space gets a random top for
-  kernel-picked places. Calls 48-58, errors -28 to -30, `C2O_T_LINK`.
+  kernel-picked places. Calls 48-58, errors -28 to -30, `C2O_T_LINK` 6 (5 is K11a's shared memory).
   @NUMBERS@
   See docs/modules/vfs-time-random.md, decision 024.
 
@@ -589,6 +679,14 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- Mac (M2): dyld maps `/usr/lib/<name>` only (no `@rpath`, frameworks,
+  re-exports, `dlopen`, TLV, opcode tables: M3); the program's slide is
+  fixed and dyld's cycles through 16 places, and `getentropy` needs RNDR
+  (EIO otherwise), until K10's CSPRNG; `pread` is seek-read-seek (needs a native positioned
+  read before K9's threads share fds); no Darwin path overlay (K10);
+  stdout is always line-buffered (no `isatty` yet); the Mac boot cases
+  can't check that every page comes back (installed pack files stay in the
+  RAM file system); the shell prints a BADSYS kill as `exited with -130`.
 - K10: no permission checks (owners and modes stored only, until U1); no
   settable clock (needs privileges) and no EL0 counter reads (KP9: an arch
   Request); the wall clock is whole seconds at boot; virtio-rng is asked
@@ -609,6 +707,10 @@
   `test_qr` still runs the golden symbols); the website's `/panic` decoder
   page is not built yet (the website session builds it from
   docs/modules/panic.md).
+- K11a: no copy-on-write mappings of an object, no resizing, no names in
+  the kernel; no shared futexes (K9's waits are private to a process);
+  `vm_stats` open to any pid until users exist; the page array is one
+  `kmalloc` (a 256 MiB object needs a 1 MiB contiguous block).
 - K9: no permission checks on kill (no users); signals not queued, no
   stop/continue, process groups or console Ctrl-C; interrupted calls
   don't restart; no close-on-exec; futexes private to a process (shared

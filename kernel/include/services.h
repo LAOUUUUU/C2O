@@ -129,6 +129,15 @@ struct c2o_services {
      * state and signal mask into uc (to build an exception context). */
     void (*frame_capture)(const struct trap_frame *f, struct c2o_ucontext *uc);
 
+    /* K11a (still version 1: the table grew again; check size). Shared
+     * memory for the calling process, as the native calls: shm_create
+     * gives an fd (read and write) on a new object, shm_restrict a
+     * read-only fd on the same object; map with vm_map(..., C2O_MAP_SHARED,
+     * fd, off) (NT views, Mach memory entries, POSIX shm). vm_stats fills
+     * a kernel buffer (pid 0: the caller). */
+    long (*shm_create)(uint64_t size, uint64_t flags);
+    long (*shm_restrict)(long fd);
+    int (*vm_stats)(long pid, struct c2o_vmstats *out);
     /* K10 (still version 1: the table grew again; check size). Path
      * overlays for a personality's processes (vfs.h's vfs_overlay_add:
      * prefix and target canonical; dropped with the personality, or the

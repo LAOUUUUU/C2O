@@ -12,6 +12,10 @@
  *   UVM_RESERVED  nothing mapped; a later map may take the range
  *   UVM_GUARD     nothing mapped, and nothing may ever be (null guard,
  *                 Mach-O __PAGEZERO, the gap under a stack)
+ *   UVM_SHM       K11a: pages of a shared-memory object (shm.h), from the
+ *                 object offset foff; the pages are the object's, so
+ *                 unmapping one never frees it. Never executable (maxprot
+ *                 has no X), never guard pages, never merged.
  * A committed region (ANON or FILE) may carry UVM_F_GUARDPG: the first touch
  * of each of its pages clears that page's guard and counts a guard hit
  * (Windows PAGE_GUARD); if a one-page guard sits right on top of a reserved
@@ -22,8 +26,10 @@
  * page that becomes executable is cleaned to the point of unification and
  * the instruction caches invalidated first.
  *
- * Locking: the space belongs to one process; its own thread (and before it
- * runs, its builder; after it ends, its reaper) is the only user. */
+ * Locking: the space belongs to one process; its threads use it under
+ * p->vm_lock (K9), its builder before it runs and its reaper after it
+ * ends. Shared objects' page arrays never change, so faults on UVM_SHM
+ * regions take no other lock. */
 #ifndef C2O_UVM_H
 #define C2O_UVM_H
 #include <stdint.h>
@@ -34,6 +40,7 @@
 #define UVM_RESERVED 2
 #define UVM_GUARD    3
 #define UVM_FILE     4
+#define UVM_SHM      5           /* K11a */
 
 #define UVM_F_GUARDPG 1          /* region flag: one-shot guard pages */
 
@@ -52,8 +59,8 @@ struct uvm_region {
     uint8_t maxprot;             /* the most protect may grant */
     uint8_t flags;               /* UVM_F_* */
     uint32_t pad;
-    void *file;                  /* UVM_FILE: a reference (uvm_file_ops) */
-    uint64_t foff;               /* the file offset of start */
+    void *file;                  /* UVM_FILE: a reference (uvm_file_ops); UVM_SHM: a struct shm reference */
+    uint64_t foff;               /* the file (or object) offset of start */
     uint64_t fend;               /* file bytes stop at this address; zeros after it */
 };
 
@@ -62,7 +69,9 @@ struct uvm {
     struct uvm_region *r;        /* sorted by start, never overlapping */
     int n, cap;
     uint16_t asid;               /* 0 until live: then unmaps invalidate the TLBs */
-    uint64_t pages;              /* pages mapped through this space */
+    uint64_t pages;              /* its own pages mapped through this space */
+    uint64_t shm_pages;          /* K11a: shared-object pages present in its tables */
+    uint64_t shm_bytes;          /* K11a: bytes of UVM_SHM regions */
     uint64_t guard_hits;         /* one-shot guard pages touched */
     uint64_t top;                /* K10: kernel-picked places start below this (random per
                                     space; 0 = USER_IMAGE_TOP) */
@@ -108,6 +117,12 @@ int uvm_map_anon(struct uvm *vm, uint64_t va, uint64_t size, unsigned prot, unsi
  * of the region reads as zeros). Takes its own file reference. */
 int uvm_map_file(struct uvm *vm, uint64_t va, uint64_t size, unsigned prot, unsigned maxprot, void *file,
                  uint64_t foff, uint64_t fsize);
+/* K11a: a UVM_SHM region showing the object's pages from off (page-aligned,
+ * [off, off+size) inside the object). prot R or R|W, never X; maxprot 0
+ * means R|W, and X is never in it. Takes its own object reference. 0 or -1
+ * (as uvm_map_anon, or a bad offset/size). */
+struct shm;
+int uvm_map_shm(struct uvm *vm, uint64_t va, uint64_t size, unsigned prot, unsigned maxprot, struct shm *o, uint64_t off);
 /* A UVM_RESERVED or UVM_GUARD region (nothing mapped). 0 or -1. */
 int uvm_reserve(struct uvm *vm, uint64_t va, uint64_t size, int kind);
 
@@ -115,12 +130,12 @@ int uvm_reserve(struct uvm *vm, uint64_t va, uint64_t size, int kind);
  * file references. -1 (nothing changed) if the range is bad or touches a
  * UVM_GUARD region. Parts with no region are fine. */
 int uvm_unmap(struct uvm *vm, uint64_t va, uint64_t size);
-/* Change the protection of [va, va+size): every byte must lie in ANON or
- * FILE regions whose maxprot allows prot; never W+X. -1 and nothing changed
+/* Change the protection of [va, va+size): every byte must lie in ANON,
+ * FILE or SHM regions whose maxprot allows prot; never W+X. -1 and nothing changed
  * otherwise. Becoming executable cleans the pages and invalidates the
  * instruction caches first. */
 int uvm_protect(struct uvm *vm, uint64_t va, uint64_t size, unsigned prot);
-/* Turn one-shot guard pages on in [va, va+size) (committed regions only). */
+/* Turn one-shot guard pages on in [va, va+size) (ANON and FILE regions only). */
 int uvm_guard(struct uvm *vm, uint64_t va, uint64_t size);
 
 /* A translation fault at va for access (UVM_*): map the page if its region

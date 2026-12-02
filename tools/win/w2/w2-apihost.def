@@ -1,0 +1,3 @@
+LIBRARY w2-apihost.dll
+EXPORTS
+    h_value

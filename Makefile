@@ -43,6 +43,7 @@ include mk/panic.mk
 include mk/gfx.mk
 include mk/k9.mk
 include mk/display.mk
+include mk/k11a.mk
 
 # User programs: freestanding static ELF64, our own sources. They go into
 # /bin of the initial file system (build/initfs.img, embedded in the kernel
@@ -52,7 +53,7 @@ UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmo
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
           hub pktest packcalls envtest pie k8main k8interp vmtest bigprog pacuser \
-          thrtest futextest sigtest pipetest k9stress k10test
+          thrtest futextest sigtest pipetest k9stress shmtest k10test
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o $(B)/user/lib/thr.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
@@ -228,7 +229,7 @@ $(B)/host/test_registry: tests/host/test_registry.c kernel/core/binfmt.c kernel/
 $(B)/host/test_uaccess: tests/host/test_uaccess.c kernel/mm/uaccess.c kernel/mm/pgtable.c kernel/mm/pmm.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
-$(B)/host/test_uvm: tests/host/test_uvm.c kernel/mm/uvm.c kernel/mm/pgtable.c kernel/mm/pmm.c kernel/mm/kmalloc.c
+$(B)/host/test_uvm: tests/host/test_uvm.c kernel/mm/uvm.c kernel/mm/shm.c kernel/mm/pgtable.c kernel/mm/pmm.c kernel/mm/kmalloc.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
 $(B)/host/test_kmalloc: tests/host/test_kmalloc.c kernel/mm/kmalloc.c kernel/mm/pmm.c

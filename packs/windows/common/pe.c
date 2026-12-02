@@ -36,16 +36,20 @@ static uint8_t prot_of(uint32_t flags) {
 
 static int pow2(uint32_t v) { return v && !(v & (v - 1)); }
 
-/* mapped: the buffer is an image view (section data at its RVA), not a file. */
-static int parse(const void *file, size_t len, struct pe_image *img, int mapped) {
+/* mapped: the buffer is an image view (section data at its RVA), not a file.
+ * avail: the bytes of file in hand (headers are read only from these);
+ * len: the whole file's length (section data and certificates are checked
+ * against it). pe_parse and pe_parse_view have both equal. */
+static int parse(const void *file, size_t avail, size_t len, struct pe_image *img, int mapped) {
     const uint8_t *f = file;
     zero(img, sizeof *img);
-    if (!f || len < DOS_HEADER) return PE_ESHORT;
+    if (avail > len) return PE_EVIEW;
+    if (!f || avail < DOS_HEADER) return PE_ESHORT;
     if (f[0] != 'M' || f[1] != 'Z') return PE_EMAGIC;
     uint32_t pe = rd32(f + 0x3c);
     if (!lfanew_ok(pe)) return PE_EMAGIC;
     /* Signature, COFF header and the fixed part of the optional header. */
-    if ((uint64_t)pe + 4 + COFF_SIZE + OPT_FIXED > len) return PE_ESHORT;
+    if ((uint64_t)pe + 4 + COFF_SIZE + OPT_FIXED > avail) return PE_ESHORT;
     if (f[pe] != 'P' || f[pe + 1] != 'E' || f[pe + 2] || f[pe + 3]) return PE_EMAGIC;
     const uint8_t *coff = f + pe + 4, *opt = coff + COFF_SIZE;
     img->machine = rd16(coff);
@@ -59,7 +63,7 @@ static int parse(const void *file, size_t len, struct pe_image *img, int mapped)
     if (ndirs > PE_DIR_COUNT || opt_size < OPT_FIXED + 8 * ndirs) return PE_EHEADER;
     if (nsec == 0 || nsec > PE_MAX_SECTIONS) return PE_ESECTION;
     uint64_t table = (uint64_t)pe + 4 + COFF_SIZE + opt_size, table_end = table + (uint64_t)SECTION_SIZE * nsec;
-    if (table_end > len) return PE_ESHORT;
+    if (table_end > avail) return PE_ESHORT;
 
     img->entry_rva = rd32(opt + 16);
     img->image_base = rd64(opt + 24);
@@ -82,7 +86,7 @@ static int parse(const void *file, size_t len, struct pe_image *img, int mapped)
     if (!size || size > PE_IMAGE_MAX || (size & (sa - 1))) return PE_EHEADER;
     if (img->image_base + size < img->image_base) return PE_EHEADER;
     uint32_t hdr = img->size_of_headers;
-    if (hdr < table_end || (hdr & (fa - 1)) || hdr > len) return PE_EHEADER;
+    if (hdr < table_end || (hdr & (fa - 1)) || hdr > avail) return PE_EHEADER;
     /* A commit larger than its reserve is clamped to it (not refused). */
     if (img->stack_commit > img->stack_reserve) img->stack_commit = img->stack_reserve;
     if (img->heap_commit > img->heap_reserve) img->heap_commit = img->heap_reserve;
@@ -150,15 +154,26 @@ static int parse(const void *file, size_t len, struct pe_image *img, int mapped)
 
 /* Public entry points: img is all zero unless the image was accepted. */
 int pe_parse(const void *file, size_t len, struct pe_image *img) {
-    int r = parse(file, len, img, 0);
+    int r = parse(file, len, len, img, 0);
+    if (r) zero(img, sizeof *img);
+    return r;
+}
+
+int pe_parse_head(const void *head, size_t head_len, uint64_t file_len, struct pe_image *img) {
+    int r = file_len > (size_t)-1 ? PE_EHEADER : parse(head, head_len, (size_t)file_len, img, 0);
     if (r) zero(img, sizeof *img);
     return r;
 }
 
 int pe_parse_view(const void *view, size_t view_len, struct pe_image *img) {
-    int r = parse(view, view_len, img, 1);
+    int r = parse(view, view_len, view_len, img, 1);
     if (r) zero(img, sizeof *img);
     return r;
+}
+
+int pe_movable(const struct pe_image *img) {
+    if (img->characteristics & PE_FILE_RELOCS_STRIPPED) return 0;
+    return img->dir[PE_DIR_BASERELOC].size || (img->dll_characteristics & PE_DLLCHAR_DYNAMIC_BASE);
 }
 
 static void copy(uint8_t *d, const uint8_t *s, size_t n) { while (n--) *d++ = *s++; }
@@ -226,6 +241,55 @@ int pe_relocate(void *view, size_t view_len, const struct pe_image *img, uint64_
      * whose relocations were stripped can't move at all. */
     if ((new_base & 0xffff) || (img->characteristics & PE_FILE_RELOCS_STRIPPED)) return PE_ERELOC;
     return walk_relocs(v, view_len, img, 1, new_base - img->image_base);
+}
+
+/* The relocation table on its own (a copy of the directory's bytes), for
+ * callers that patch an image they can't hold whole: the same rules as
+ * walk_relocs, with the table's own RVA and the image size from img. */
+int pe_reloc_begin(const void *table, size_t len, const struct pe_image *img, struct pe_reloc_iter *it) {
+    zero(it, sizeof *it);
+    const struct pe_dir *d = &img->dir[PE_DIR_BASERELOC];
+    if (len != d->size || (uint64_t)d->rva + d->size > img->size_of_image) return PE_ERELOC;
+    const uint8_t *t = table;
+    uint64_t at = 0;
+    while (at < len) {
+        if (len - at < 8) return PE_ERELOC;
+        uint32_t page = rd32(t + at), bsize = rd32(t + at + 4);
+        if (bsize < 8 || (bsize & 3) || bsize > len - at) return PE_ERELOC;
+        for (uint64_t e = at + 8; e < at + bsize; e += 2) {
+            uint16_t ent = rd16(t + e);
+            unsigned type = ent >> 12;
+            uint64_t target = (uint64_t)page + (ent & 0xfff);
+            if (type == REL_ABSOLUTE) continue;
+            if (type != REL_DIR64 || target + 8 > img->size_of_image) return PE_ERELOC;
+            if (target + 8 > d->rva && target < (uint64_t)d->rva + d->size) return PE_ERELOC;
+        }
+        at += bsize;
+    }
+    it->table = t;
+    it->len = (uint32_t)len;
+    it->at = 8;
+    it->block = 0;
+    return PE_OK;
+}
+
+int pe_reloc_next(struct pe_reloc_iter *it, uint32_t *rva) {
+    /* begin checked every block and entry: only the walk is left. */
+    while (it->table && it->block < it->len) {
+        uint32_t bsize = rd32(it->table + it->block + 4);
+        if (it->at >= bsize) {
+            it->block += bsize;
+            it->at = 8;
+            continue;
+        }
+        uint16_t ent = rd16(it->table + it->block + it->at);
+        it->at += 2;
+        if (ent >> 12 == REL_DIR64) {
+            *rva = rd32(it->table + it->block) + (ent & 0xfff);
+            return PE_OK;
+        }
+    }
+    return PE_END;
 }
 
 /* A non-empty NUL-terminated name at rva, shorter than PE_NAME_MAX, inside the view. */
@@ -493,7 +557,13 @@ static int tls(const uint8_t *v, size_t view_len, const struct pe_image *img, ui
     if (d->size < TLS_DIR || (uint64_t)d->rva + TLS_DIR > view_len) return PE_ETLS;
     const uint8_t *t = v + d->rva;
     uint64_t start = rd64(t), end = rd64(t + 8), index = rd64(t + 16), callbacks = rd64(t + 24);
-    uint32_t zero_fill = rd32(t + 32);
+    uint32_t zero_fill = rd32(t + 32), ch = rd32(t + 36);
+    /* Characteristics bits 20-23: the block's alignment, coded like the
+     * section flags' IMAGE_SCN_ALIGN_* (1 = 1 byte ... 14 = 8 KiB); 15 is
+     * not a value. */
+    unsigned an = (ch >> 20) & 0xf;
+    if (an == 0xf) return PE_ETLS;
+    out->align = an ? 1u << (an - 1) : 0;
     /* The template [start, end) lies in the image (start = end = 0: no
      * template, only callbacks); the whole per-thread block (template plus
      * zero fill) stays under our image cap. */

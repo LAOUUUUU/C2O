@@ -180,6 +180,13 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, k9_tests[i], m + 1);
         if (contains(args, len, want)) ktest_k9(k9_tests[i]);
     }
+    static const char *const k11a_tests[] = { "shm-objects", "shm-stress", "k11a-all" };
+    for (unsigned i = 0; i < sizeof k11a_tests / sizeof k11a_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(k11a_tests[i]);
+        memcpy(want + n, k11a_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_k11a(k11a_tests[i]);
+    }
     static const char *const k10_tests[] = { "k10-fs", "k10-time", "k10-random", "k10-place", "k10-unseeded", "k10-all" };
     for (unsigned i = 0; i < sizeof k10_tests / sizeof k10_tests[0]; i++) {
         char want[40] = "c2o.test=";

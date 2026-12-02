@@ -1,0 +1,5 @@
+LIBRARY w2d.dll
+EXPORTS
+    d_value
+    d_nope
+    d_ghost @99 NONAME

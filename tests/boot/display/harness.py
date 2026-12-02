@@ -182,6 +182,11 @@ def check_panic_screen(a, stream, path, out, tag, problems, log):
         return
     png = os.path.join(out, tag + ".png")
     ppm_to_png(path, png)
+    if not os.path.exists(a.screen_qr) and sys.platform != "darwin":
+        # CoreImage exists only on macOS: elsewhere (the Linux CI runners) the
+        # printed URL is still checked above, the on-screen decode is skipped.
+        log.append("[harness] panic screen %s: QR decode skipped (no CoreImage on %s)" % (tag, sys.platform))
+        return
     if not os.path.exists(a.screen_qr):
         problems.append("panic %s: %s is missing (make it; CoreImage, macOS only): the screen's code "
                         "was not read" % (tag, a.screen_qr))

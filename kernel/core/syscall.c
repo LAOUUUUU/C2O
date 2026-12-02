@@ -25,6 +25,7 @@
 #include "personality.h"
 #include "pipe.h"
 #include "process.h"
+#include "shm.h"
 #include "random.h"
 #include "signal.h"
 #include "sysreg.h"
@@ -507,6 +508,10 @@ static long sys_pipe(struct process *p, struct trap_frame *f) {
 
 static long sys_dup2(struct process *p, struct trap_frame *f) { return fd_dup2(&p->fds, (long)f->x[0], (long)f->x[1]); }
 
+/* ---- K11a: shared-memory objects (shmcall.c) ---- */
+static long sys_shm_create(struct process *p, struct trap_frame *f) { return shm_call_create(p, f->x[0], f->x[1]); }
+static long sys_shm_restrict(struct process *p, struct trap_frame *f) { return shm_call_restrict(p, (long)f->x[0]); }
+static long sys_vm_stats(struct process *p, struct trap_frame *f) { return vm_stats_call(p, (long)f->x[0], f->x[1]); }
 /* ---- K10: metadata, links, rename, free space, time, randomness ---- */
 static long sys_statx(struct process *p, struct trap_frame *f) {
     struct c2o_statx st;
@@ -653,6 +658,8 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_SIGRETURN] = sys_sigreturn,         [SYS_KILL] = sys_kill,
     [SYS_TKILL] = sys_tkill,                 [SYS_SIGALTSTACK] = sys_sigaltstack,
     [SYS_PIPE] = sys_pipe,                   [SYS_DUP2] = sys_dup2,
+    [SYS_SHM_CREATE] = sys_shm_create,       [SYS_SHM_RESTRICT] = sys_shm_restrict,
+    [SYS_VM_STATS] = sys_vm_stats,
     [SYS_STATX] = sys_statx,                 [SYS_FSTATX] = sys_fstatx,
     [SYS_SETATTR] = sys_setattr,             [SYS_FSETATTR] = sys_fsetattr,
     [SYS_RENAME] = sys_rename,               [SYS_SYMLINK] = sys_symlink,

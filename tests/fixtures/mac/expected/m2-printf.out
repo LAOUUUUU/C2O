@@ -1,0 +1,11 @@
+printf: [-42] [7] [3000000000] [beef] [BEEF] [10] [Z] [str] [%]
+printf: [   42] [42   ] [00042] [+42] [ 42] [007] [0xff] [010]
+printf: [-1099511627776] [-9223372036854775808] [18446744073709551615] [123456] [-3] [44] [77]
+printf: [     right] [left      ] [cu] [     9] [9     ] [abc]
+printf: [3.141593] [2.67] [    -1.500] [0.1       ] [1.234568e+05] [1.230000E-04] [0.0001] [1E+20]
+printf: [0] [2] [0.2] [100000] [1e+06] [1.00000] [0x1p+0]
+printf: [inf] [-0.000000] [0.000000e+00] [0.10000000000000001] [0.10000000000000000555]
+printf: snprintf returned 14 and kept [truncat] (7 bytes)
+printf: a literal format may count (34 bytes)
+printf: done
+printf: that line was 13 bytes

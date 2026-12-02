@@ -1,49 +1,7 @@
-/* NT image preparation (W1). See nt_image.h. Our own code. */
+/* NT image preparation (W1; binding moved to ntdll in W2). See nt_image.h.
+ * Our own code. */
 #include "nt_image.h"
 #include "nt_layout.h"
-
-/* ASCII case-insensitive equality, as Windows compares DLL names. */
-static int same_dll(const char *a, const char *b) {
-    for (;; a++, b++) {
-        char x = *a >= 'A' && *a <= 'Z' ? (char)(*a + 32) : *a;
-        char y = *b >= 'A' && *b <= 'Z' ? (char)(*b + 32) : *b;
-        if (x != y) return 0;
-        if (!x) return 1;
-    }
-}
-
-static void put64(uint8_t *p, uint64_t v) { for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i)); }
-
-int nt_bind_imports(uint8_t *exe_view, const struct pe_image *exe, const uint8_t *nt_view,
-                    const struct pe_image *nt, uint64_t nt_base, const char **what) {
-    struct pe_exports ex;
-    struct pe_import_dll d;
-    struct pe_import_sym s;
-    struct pe_export e;
-    size_t elen = exe->size_of_image, nlen = nt->size_of_image;
-    *what = 0;
-    int r = pe_exports(nt_view, nlen, nt, &ex);
-    if (r && r != PE_END) return NT_EPE;
-    int have_exports = r == PE_OK;
-    uint32_t ndesc = exe->dir[PE_DIR_IMPORT].size / 20, slots = 0;
-    for (unsigned i = 0;; i++) {
-        r = i < ndesc ? pe_import_dll(exe_view, elen, exe, i, &d) : PE_END;
-        if (r == PE_END) return NT_OK;
-        if (r) return NT_EPE;
-        if (!same_dll(d.name, "ntdll.dll")) { *what = d.name; return NT_EDLL; }
-        for (unsigned k = 0;; k++) {
-            r = pe_import_sym(exe_view, elen, &d, k, &s);
-            if (r == PE_END) break;
-            if (r) return NT_EPE;
-            if (++slots > NT_MAX_IMPORTS) return NT_EMANY;
-            r = !have_exports ? PE_ENOTFOUND
-                : s.name ? pe_export_by_name(nt_view, nlen, &ex, s.name, s.hint, &e)
-                         : pe_export_by_ordinal(nt_view, nlen, &ex, s.hint, &e);
-            if (r || e.forwarder) { *what = s.name; return NT_ESYM; }
-            put64(exe_view + s.iat_slot_rva, nt_base + e.rva);
-        }
-    }
-}
 
 int nt_entry(const uint8_t *nt_view, const struct pe_image *nt, uint64_t nt_base, uint64_t *va) {
     struct pe_exports ex;

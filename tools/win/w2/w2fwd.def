@@ -1,0 +1,7 @@
+LIBRARY w2fwd.dll
+EXPORTS
+    f_value = w2d.d_value
+    f_ord = w2d.#5
+    f_chain = w2e.e_chain
+    f_api = ext-c2o-w2test-l1-1-7.h_value
+    f_missing = w2d.d_nope

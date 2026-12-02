@@ -126,6 +126,20 @@ int pe_parse(const void *file, size_t len, struct pe_image *img);
  * raw_size = vsize, and the file offsets in the section table are ignored. */
 int pe_parse_view(const void *view, size_t view_len, struct pe_image *img);
 
+/* pe_parse() with only the start of the file in hand: head holds its first
+ * head_len bytes, file_len is the whole length. The headers (SizeOfHeaders)
+ * must lie inside head; section data is only checked against file_len (the
+ * caller reads it from the file later). The kernel uses this to map an
+ * image without reading the file whole. */
+int pe_parse_head(const void *head, size_t head_len, uint64_t file_len, struct pe_image *img);
+
+/* 1 if the image may be placed elsewhere than its ImageBase: not
+ * IMAGE_FILE_RELOCS_STRIPPED, and either it has base relocations or it says
+ * DYNAMIC_BASE with none (then there is nothing to fix). An image whose
+ * relocation directory is empty and which doesn't say DYNAMIC_BASE runs at
+ * its own base or not at all. */
+int pe_movable(const struct pe_image *img);
+
 /* Lay the file out as an image view in view[0, view_len), which must be
  * exactly img->size_of_image bytes: headers, sections, zero elsewhere.
  * Every copy is re-checked against len and view_len first (the image need
@@ -138,6 +152,19 @@ int pe_map(const void *file, size_t len, const struct pe_image *img, void *view,
  * checked first (even when nothing moves), and a relocation may not target
  * the relocation table itself; on an error the view is unchanged. */
 int pe_relocate(void *view, size_t view_len, const struct pe_image *img, uint64_t new_base);
+
+/* Base relocations one field at a time, from a copy of the relocation
+ * table (exactly img->dir[PE_DIR_BASERELOC].size bytes) instead of a whole
+ * view: begin checks the whole table by pe_relocate's rules (fields inside
+ * the image, none in the table itself, DIR64 and ABSOLUTE only); next gives
+ * the RVA of each DIR64 field in table order (add the slide to its 8 bytes),
+ * then PE_END. The table must not change between begin and the last next. */
+struct pe_reloc_iter {
+    const uint8_t *table;
+    uint32_t len, block, at;
+};
+int pe_reloc_begin(const void *table, size_t len, const struct pe_image *img, struct pe_reloc_iter *it);
+int pe_reloc_next(struct pe_reloc_iter *it, uint32_t *rva);
 
 /* Imports. Walk DLLs with idx = 0, 1, ... until PE_END; then each DLL's
  * symbols the same way. Names point into the view. */
@@ -189,6 +216,7 @@ struct pe_tls {
     uint32_t zero_fill;
     uint32_t index_rva;           /* where the loader stores the module's TLS index */
     uint32_t callbacks_rva;       /* the NULL-terminated callback array, or 0 */
+    uint32_t align;               /* the block's alignment in bytes (Characteristics), 0 if unstated */
 };
 int pe_tls(const void *view, size_t view_len, const struct pe_image *img, uint64_t base,
            struct pe_tls *out);

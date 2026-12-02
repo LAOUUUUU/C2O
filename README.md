@@ -42,7 +42,12 @@ threads running), waits on user addresses (futex-style, with timeouts),
 signals with handlers and masks, a program's own faults delivered to a
 handler or to its personality (for SEH and stack overflows), kill from
 outside, pipes, `dup2` and children's descriptors by map (calls 28-41,
-[docs/modules/threads.md](docs/modules/threads.md)). K10 (on its own
+[docs/modules/threads.md](docs/modules/threads.md)). K11a (on its own
+branch) adds shared memory between processes: `shm_create` gives an fd on a
+new object, `mmap` with `C2O_MAP_SHARED` maps it in every process that
+holds such an fd (passed to children by the fd map), `shm_restrict` gives
+a read-only fd, and `vm_stats` counts each process's memory (calls 44-46,
+[docs/modules/shm.md](docs/modules/shm.md)). K10 (on its own
 branch) brings names up to 255 bytes and paths up to 4 KiB, 256 open files,
 symbolic links, `rename`, owners, modes and file times, `statfs`,
 case-insensitive mounts (one fixed rule: Unicode 17.0 upper case per
@@ -67,11 +72,13 @@ a panic draws its QR code on the screen.
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
-The Mac track has begun (M1): a `mac` pack whose kernel module adds the
-Mach-O format and the Darwin personality (`svc #0x80`, number in x16), so
-static arm64 Mach-O programs that make raw Darwin system calls run.
-Ordinary Mac programs need dyld (M2 onward); see
-[docs/modules/mac-darwin.md](docs/modules/mac-darwin.md).
+The Mac track runs ordinary Mac programs (M2): a `mac` pack whose kernel
+module adds the Mach-O format and the Darwin personality (`svc #0x80`,
+number in x16), with our own dyld and libSystem (clean-room, built with
+clang + ld64.lld, no Apple files). Command-line programs built by Xcode
+that use stdio, printf, malloc, strings and files print the same bytes on
+C2O as on macOS; see [docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)
+and [docs/modules/mac-dyld.md](docs/modules/mac-dyld.md).
 
 ## Building and running
 Builds and tests run on a Linux build box over SSH, never on the Mac. Copy
@@ -90,7 +97,7 @@ tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, termina
 tools/run-mac.sh --hvf --append c2o.test=pauth-cpus        # PAuth keys on every CPU, EL0's own key
 tools/run-mac.sh --hvf --append c2o.test=pauth-ret         # a forged return address must fault
 tools/box.sh test-k7       # module loader, packs and signature tests (K7)
-tools/box.sh test-mac      # Mach-O parser and Darwin call tests (Mac track M1)
+tools/box.sh test-mac      # Mac track host tests: Mach-O parser, Darwin calls, dyld, libSystem
 tools/box.sh test-mac-boot # only the Mac boot cases (also in `test`)
 ```
 
@@ -176,16 +183,20 @@ module adds a personality (`/packs/pktest/bin/pktest` runs through it);
 see [docs/modules/modules-packs.md](docs/modules/modules-packs.md). The K8
 exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md)
 and the user address space in [docs/modules/user-vm.md](docs/modules/user-vm.md);
-threads, signals and pipes in [docs/modules/threads.md](docs/modules/threads.md).
+threads, signals and pipes in [docs/modules/threads.md](docs/modules/threads.md);
+shared-memory objects in [docs/modules/shm.md](docs/modules/shm.md).
 Windows, Mac and Linux support come as Hub packs (see the
 [roadmap](docs/roadmap.md)). Both foreign tracks run their first programs.
-**Windows (W1):** in a dev-key build, `hub install /share/packs/windows-support.c2pack`
+**Windows (W1, W2):** in a dev-key build, `hub install /share/packs/windows-support.c2pack`
 installs the signed Windows Support pack (the `nt` kernel module and our
 own ntdll), and our ARM64 console test programs then run from the shell,
-e.g. `/share/win/w1/w1-hello.exe` ([docs/modules/nt.md](docs/modules/nt.md)).
-They are built with clang and lld-link and no Microsoft files
-([docs/modules/pe.md](docs/modules/pe.md)); programs that need kernel32
-or a C runtime come with W2-W3.
+e.g. `/share/win/w1/w1-hello.exe`. Since W2 they load DLLs: at start
+(`/share/win/w2/w2-load.exe` pulls in five, each `DllMain` in dependency
+order) and at run time (`LdrLoadDll`, forwarders, API sets, delay-loads,
+DLL TLS), plus `NtAllocateVirtualMemory`-style memory
+([docs/modules/nt.md](docs/modules/nt.md)). They are built with clang and
+lld-link and no Microsoft files ([docs/modules/pe.md](docs/modules/pe.md));
+programs that need kernel32 or a C runtime come with W3.
 **Mac (M1):** `hub install /share/packs/mac.c2pack` installs the Mac pack, and
 `/packs/mac/test/hello` is a static Mach-O program running through the Darwin
 personality ([docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)); ordinary Mac
@@ -200,7 +211,7 @@ glass material that the window server will use
 - [brand/](brand/README.md): the C2O mark (full and small), colours, construction and coordinates, icons.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
 - [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
-- [packs/](packs/README.md): Hub support pack sources (Mac: the `mac` pack, M1; Windows: the PE parser, the `nt` module and our ntdll, W0-W1).
+- [packs/](packs/README.md): Hub support pack sources (Mac: the `mac` pack, M1; Windows: the PE parser, the `nt` module and our ntdll with its DLL loader, W0-W2).
 - [rootfs/](rootfs/README.md): extra files for the initial file system.
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.

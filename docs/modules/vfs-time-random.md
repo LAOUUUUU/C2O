@@ -56,7 +56,7 @@ covers what K10 changed and added.
 | 57 | `clock_ns(clock)` | `C2O_CLOCK_MONOTONIC` (since boot) or `REALTIME` (since 1970 UTC; `ENOENT` without an RTC) |
 | 58 | `getentropy(buf, len, flags)` | 0; `len` ≤ 256; waits until seeded (`EINTR`), `C2O_GRND_NONBLOCK` → `EAGAIN` |
 New errors: `C2O_ELOOP` -28, `C2O_EXDEV` -29, `C2O_EILSEQ` -30. New type
-`C2O_T_LINK` 5.
+`C2O_T_LINK` 6.
 
 ## How a lookup goes
 1. `path_resolve(cwd, path)`: canonical, lexical.

@@ -8,6 +8,7 @@
 #include "percpu.h"
 #include "personality.h"
 #include "process.h"
+#include "shm.h"
 #include "services.h"
 #include "vfs.h"
 #include "registry.h"
@@ -99,6 +100,17 @@ static int s_vm_query(uint64_t va, struct c2o_vminfo *info) {
     return p && info ? vm_query(p, va, info) : C2O_EINVAL;
 }
 
+static long s_shm_create(uint64_t size, uint64_t flags) {
+    struct process *p = process_current();
+    return p ? shm_call_create(p, size, flags) : C2O_EINVAL;
+}
+static long s_shm_restrict(long fd) {
+    struct process *p = process_current();
+    return p ? shm_call_restrict(p, fd) : C2O_EINVAL;
+}
+static int s_vm_stats(long pid, struct c2o_vmstats *out) {
+    return out ? vm_stats_get(process_current(), pid, out) : C2O_EINVAL;
+}
 /* K10 */
 static int s_overlay_add(const struct personality *p, const char *prefix, const char *target) {
     return p ? vfs_overlay_add_owned(p, registry_owner(), prefix, target) : C2O_EINVAL;
@@ -151,6 +163,9 @@ static const struct c2o_services table = {
     .sig_send = signal_send,
     .frame_restore = signal_frame_restore,
     .frame_capture = signal_frame_capture,
+    .shm_create = s_shm_create,
+    .shm_restrict = s_shm_restrict,
+    .vm_stats = s_vm_stats,
     .vfs_overlay_add = s_overlay_add,
     .vfs_mount_ram = vfs_mount_ram,
     .random_bytes = random_bytes,

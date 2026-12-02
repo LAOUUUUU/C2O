@@ -9,6 +9,7 @@
 #include "c2o_abi.h"
 #include "kmalloc.h"
 #include "pmm.h"
+#include "shm.h"
 #include "uvm.h"
 
 #define MiB (1024ull * 1024)
@@ -427,6 +428,215 @@ static void test_many(void) {
     uvm_destroy(&vm);
 }
 
+/* K11a: shared-memory regions. Two spaces map one object and see each
+ * other's bytes; unmaps, splits and destroys never free the object's pages;
+ * the object goes when the last mapping and handle do. */
+static void test_shm(void) {
+    uint64_t free0 = pmm_free_pages(), objs, pages;
+    struct shm *o;
+    CHECK(shm_create(8 * PAGE, 1, &o) == 0);
+    struct uvm a, b;
+    CHECK(uvm_init(&a, 0) == 0 && uvm_init(&b, 0) == 0);
+    uvm_set_asid(&a, 5);
+    /* What is refused. */
+    CHECK(uvm_map_shm(&a, 0x10000000, 2 * PAGE, SEG_R | SEG_X, 0, o, 0) == -1);          /* never X */
+    CHECK(uvm_map_shm(&a, 0x10000000, 2 * PAGE, SEG_W | SEG_X, 0, o, 0) == -1);
+    CHECK(uvm_map_shm(&a, 0x10000000, 2 * PAGE, SEG_R, 0, o, 0x800) == -1);              /* offset not a page */
+    CHECK(uvm_map_shm(&a, 0x10000000, 2 * PAGE, SEG_R, 0, o, 7 * PAGE) == -1);           /* past the end */
+    CHECK(uvm_map_shm(&a, 0x10000000, 9 * PAGE, SEG_R, 0, o, 0) == -1);
+    CHECK(uvm_map_shm(&a, 0x10000000, 2 * PAGE, SEG_R, 0, o, ~0ull & ~(PAGE - 1)) == -1); /* wraps */
+    CHECK(uvm_map_shm(&a, 0x10000000, 2 * PAGE, SEG_W, SEG_R, o, 0) == -1);              /* beyond maxprot */
+    CHECK(uvm_map_shm(&a, 0x10000000, 2 * PAGE, SEG_R, 0, 0, 0) == -1);                  /* no object */
+    CHECK(a.n == 0);
+    /* A caller's maxprot with X loses it: the view can never become executable. */
+    CHECK(uvm_map_shm(&a, 0x10000000, PAGE, SEG_R, SEG_R | SEG_W | SEG_X, o, 0) == 0);
+    CHECK(uvm_find(&a, 0x10000000)->maxprot == (SEG_R | SEG_W));
+    CHECK(uvm_protect(&a, 0x10000000, PAGE, SEG_R | SEG_X) == -1 && uvm_protect(&a, 0x10000000, PAGE, SEG_X) == -1);
+    CHECK(uvm_unmap(&a, 0x10000000, PAGE) == 0 && a.n == 0);
+    /* a: the whole object read-write; b: pages 2-5 read-only (maxprot R). */
+    CHECK(uvm_map_shm(&a, 0x10000000, 8 * PAGE, SEG_R | SEG_W, 0, o, 0) == 0);
+    CHECK(uvm_map_shm(&b, 0x20000000, 4 * PAGE, SEG_R, SEG_R, o, 2 * PAGE) == 0);
+    const struct uvm_region *r = uvm_find(&a, 0x10003000);
+    CHECK(r && r->kind == UVM_SHM && r->maxprot == (SEG_R | SEG_W) && r->foff == 0);    /* X never in maxprot */
+    r = uvm_find(&b, 0x20000000);
+    CHECK(r && r->kind == UVM_SHM && r->maxprot == SEG_R && r->foff == 2 * PAGE);
+    CHECK(a.shm_bytes == 8 * PAGE && b.shm_bytes == 4 * PAGE);
+    shm_put(o);   /* only the mappings hold it now */
+    shm_totals(&objs, &pages);
+    CHECK(objs == 1 && pages == 8);
+    /* Faults map the object's own pages. */
+    uint64_t pa, fl;
+    CHECK(uvm_fault(&a, 0x10002000, UVM_WRITE) == 0);
+    CHECK(pt_translate(&a.pt, 0x10002000, &pa, &fl) == 0 && pa == shm_page(o, 2) && fl == (PT_R | PT_W | PT_U));
+    CHECK(a.pages == 0 && a.shm_pages == 1);
+    CHECK(uvm_fault(&a, 0x10002000, UVM_EXEC) == -1);
+    CHECK(uvm_fault(&b, 0x20000000, UVM_WRITE) == -1);                                  /* read-only */
+    CHECK(uvm_fault(&b, 0x20000000, UVM_READ) == 0);
+    CHECK(pt_translate(&b.pt, 0x20000000, &pa, &fl) == 0 && pa == shm_page(o, 2) && fl == (PT_R | PT_U));
+    /* Each sees the other's bytes. */
+    char msg[] = "written by a, read by b";
+    CHECK(uvm_poke(&a, 0x10002ff0, msg, sizeof msg) == 0);
+    char got[sizeof msg] = { 0 };
+    CHECK(uvm_peek(&b, 0x20000ff0, got, sizeof got) == 0 && !memcmp(got, msg, sizeof msg));
+    CHECK(uvm_poke(&b, 0x20003000, "zz", 2) == 0);                                     /* the kernel may (UVM_KERNEL) */
+    CHECK(uvm_peek(&a, 0x10005000, got, 2) == 0 && got[0] == 'z' && got[1] == 'z');
+    CHECK(uvm_poke(&b, 0x20003ffe, "abcd", 4) == -1);                                   /* runs past b's mapping */
+    /* Protection: never X, never W past maxprot, W and back on a. */
+    CHECK(uvm_protect(&a, 0x10000000, PAGE, SEG_R | SEG_X) == -1);
+    CHECK(uvm_protect(&b, 0x20000000, PAGE, SEG_R | SEG_W) == -1);
+    CHECK(uvm_protect(&a, 0x10002000, PAGE, SEG_R) == 0);
+    CHECK(pt_translate(&a.pt, 0x10002000, &pa, &fl) == 0 && pa == shm_page(o, 2) && fl == (PT_R | PT_U));
+    CHECK(uvm_fault(&a, 0x10002000, UVM_WRITE) == -1);
+    CHECK(uvm_protect(&a, 0x10002000, PAGE, 0) == 0);
+    CHECK(pt_translate(&a.pt, 0x10002000, &pa, &fl) == 0 && (fl & PT_UNONE));
+    CHECK(uvm_protect(&a, 0x10002000, PAGE, SEG_R | SEG_W) == 0);
+    CHECK(a.shm_pages == 3 && a.n == 1);   /* pages 2, 3, 5 present; split in three, merged back */
+    CHECK(uvm_find(&a, 0x10003000)->foff == 0 && uvm_find(&a, 0x10003000)->end == 0x10008000);
+    CHECK(uvm_guard(&a, 0x10000000, PAGE) == -1);                                       /* no guards on shared pages */
+    /* Unmapping gives no page back: they are the object's. */
+    uint64_t f = pmm_free_pages();
+    CHECK(uvm_unmap(&a, 0x10000000, 3 * PAGE) == 0 && a.shm_pages == 2 && a.shm_bytes == 5 * PAGE);
+    CHECK(uvm_find(&a, 0x10003000)->foff == 3 * PAGE);
+    CHECK(pmm_free_pages() == f);
+    CHECK(uvm_peek(&b, 0x20000ff0, got, sizeof got) == 0 && !memcmp(got, msg, sizeof msg));
+    /* Bring every page of a in, then end a: b still sees them. */
+    CHECK(uvm_poke(&a, 0x10003000, "abc", 3) == 0 && a.shm_pages == 2);
+    for (uint64_t v = 0x10003000; v < 0x10008000; v += PAGE) CHECK(uvm_fault(&a, v, UVM_READ) == 0);
+    CHECK(a.shm_pages == 5);
+    uvm_destroy(&a);
+    shm_totals(&objs, &pages);
+    CHECK(objs == 1);
+    CHECK(uvm_peek(&b, 0x20001000, got, 3) == 0 && !memcmp(got, "abc", 3));
+    /* The last mapping goes: so do the object and its pages. */
+    CHECK(uvm_unmap(&b, 0x20000000, 0x1000) == 0);
+    shm_totals(&objs, &pages);
+    CHECK(objs == 1);
+    uvm_destroy(&b);
+    shm_totals(&objs, &pages);
+    CHECK(objs == 0 && pages == 0);
+    CHECK(pmm_free_pages() == free0);
+}
+
+/* K11a: neighbouring pieces of one object at following offsets are one
+ * region (one reference); other neighbours stay apart. */
+static void test_shm_merge(void) {
+    uint64_t free0 = pmm_free_pages(), objs, pages;
+    struct shm *o = 0, *p = 0;
+    CHECK(shm_create(8 * PAGE, 1, &o) == 0 && shm_create(8 * PAGE, 1, &p) == 0);
+    struct uvm vm;
+    CHECK(uvm_init(&vm, 0) == 0);
+    CHECK(uvm_map_shm(&vm, 0x30000000, 2 * PAGE, SEG_R | SEG_W, 0, o, 0) == 0);
+    CHECK(uvm_map_shm(&vm, 0x30002000, 2 * PAGE, SEG_R | SEG_W, 0, o, 2 * PAGE) == 0);   /* follows: joins */
+    CHECK(vm.n == 1 && vm.r[0].end == 0x30004000 && vm.r[0].foff == 0);
+    CHECK(uvm_map_shm(&vm, 0x30004000, PAGE, SEG_R | SEG_W, 0, o, 7 * PAGE) == 0);       /* a gap in offsets */
+    CHECK(uvm_map_shm(&vm, 0x30005000, PAGE, SEG_R | SEG_W, 0, p, 0) == 0);              /* another object */
+    CHECK(uvm_map_shm(&vm, 0x30006000, PAGE, SEG_R, 0, p, PAGE) == 0);                   /* another prot */
+    CHECK(vm.n == 4);
+    CHECK(uvm_protect(&vm, 0x30006000, PAGE, SEG_R | SEG_W) == 0 && vm.n == 3);          /* now it joins */
+    shm_put(o);
+    shm_put(p);
+    CHECK(uvm_unmap(&vm, 0x30000000, 4 * PAGE) == 0);
+    shm_totals(&objs, &pages);
+    CHECK(objs == 2);                                                                    /* the joined piece held one reference */
+    CHECK(uvm_unmap(&vm, 0x30004000, PAGE) == 0);
+    shm_totals(&objs, &pages);
+    CHECK(objs == 1);
+    uvm_destroy(&vm);
+    shm_totals(&objs, &pages);
+    CHECK(objs == 0 && pmm_free_pages() == free0);
+}
+
+/* Shared regions in a random mix with anonymous ones, in two spaces over
+ * two objects, against a model of which object page every address shows. */
+struct sm { int8_t o, page; uint8_t kind; };
+static void test_shm_model(void) {
+    uint64_t free0 = pmm_free_pages();
+    enum { NP = 64 };
+    for (int round = 0; round < 150; round++) {
+        struct shm *obj[2];
+        CHECK(shm_create(16 * PAGE, 1, &obj[0]) == 0 && shm_create(16 * PAGE, 2, &obj[1]) == 0);
+        struct uvm vm[2];
+        struct sm m[2][NP];
+        memset(m, 0, sizeof m);
+        for (int s = 0; s < 2; s++) {
+            CHECK(uvm_init(&vm[s], 0) == 0);
+            uvm_set_asid(&vm[s], (uint16_t)(7 + s));
+            for (int i = 0; i < NP; i++) m[s][i].o = -1;
+        }
+        for (int k = 0; k < 80; k++) {
+            int s = (int)(rnd() % 2), at = (int)(rnd() % NP), n = 1 + (int)(rnd() % 8);
+            if (at + n > NP) n = NP - at;
+            uint64_t va = BASE + (uint64_t)at * PAGE, sz = (uint64_t)n * PAGE;
+            int free_ = 1;
+            for (int i = at; i < at + n; i++) free_ &= !m[s][i].kind;
+            switch (rnd() % 5) {
+            case 0: {
+                int oi = (int)(rnd() % 2), off = (int)(rnd() % 16);
+                int r = uvm_map_shm(&vm[s], va, sz, SEG_R | SEG_W, 0, obj[oi], (uint64_t)off * PAGE);
+                CHECK((r == 0) == (free_ && off + n <= 16));
+                if (!r)
+                    for (int i = 0; i < n; i++) m[s][at + i] = (struct sm){ (int8_t)oi, (int8_t)(off + i), UVM_SHM };
+                break;
+            }
+            case 1: {
+                int r = uvm_map_anon(&vm[s], va, sz, SEG_R | SEG_W, 0);
+                CHECK((r == 0) == free_);
+                if (!r)
+                    for (int i = at; i < at + n; i++) m[s][i] = (struct sm){ -1, 0, UVM_ANON };
+                break;
+            }
+            case 2:
+                CHECK(uvm_unmap(&vm[s], va, sz) == 0);
+                for (int i = at; i < at + n; i++) m[s][i] = (struct sm){ -1, 0, 0 };
+                break;
+            case 3: {
+                int ok = 1;
+                for (int i = at; i < at + n; i++) ok &= m[s][i].kind != 0;
+                CHECK((uvm_protect(&vm[s], va, sz, rnd() % 2 ? SEG_R : SEG_R | SEG_W) == 0) == ok);
+                break;
+            }
+            default: {
+                /* Write a marker through the kernel copy and check it lands
+                 * on the right object page. */
+                if (m[s][at].kind != UVM_SHM) {
+                    CHECK(m[s][at].kind == UVM_ANON || uvm_poke(&vm[s], va, "x", 1) == -1);
+                    break;
+                }
+                uint8_t v = (uint8_t)rnd();
+                CHECK(uvm_poke(&vm[s], va + 17, &v, 1) == 0);
+                const uint8_t *k = (const uint8_t *)(uintptr_t)shm_page(obj[m[s][at].o], (uint64_t)m[s][at].page);
+                CHECK(k[17] == v);
+            }
+            }
+        }
+        /* Every present shared page is the model's object page. */
+        for (int s = 0; s < 2; s++) {
+            uint64_t present = 0;
+            for (int i = 0; i < NP; i++) {
+                uint64_t pa, fl;
+                const struct uvm_region *r = uvm_find(&vm[s], BASE + (uint64_t)i * PAGE);
+                CHECK((r ? r->kind : 0) == m[s][i].kind);
+                if (m[s][i].kind == UVM_SHM && pt_translate(&vm[s].pt, BASE + (uint64_t)i * PAGE, &pa, &fl) == 0) {
+                    CHECK(pa == shm_page(obj[m[s][i].o], (uint64_t)m[s][i].page) && !(fl & PT_X));
+                    present++;
+                }
+            }
+            CHECK(present == vm[s].shm_pages);
+            uint64_t bytes = 0;
+            for (int i = 0; i < NP; i++) bytes += m[s][i].kind == UVM_SHM ? PAGE : 0;
+            CHECK(bytes == vm[s].shm_bytes);
+        }
+        shm_put(obj[0]);
+        shm_put(obj[1]);
+        uvm_destroy(&vm[0]);
+        uvm_destroy(&vm[1]);
+        uint64_t objs, pages;
+        shm_totals(&objs, &pages);
+        CHECK(objs == 0 && pages == 0);
+    }
+    CHECK(pmm_free_pages() == free0);
+}
+
 int main(void) {
     uint8_t *arena = aligned_alloc(4 * MiB, 16 * MiB);
     struct mem_range ram[] = { { (uint64_t)(uintptr_t)arena, 16 * MiB } };
@@ -440,5 +650,8 @@ int main(void) {
     test_model();
     test_ops_model();
     test_many();
+    test_shm();
+    test_shm_merge();
+    test_shm_model();
     CHECK_DONE("uvm");
 }

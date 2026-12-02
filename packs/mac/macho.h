@@ -27,11 +27,19 @@
 #define CPU_SUBTYPE_ARM64E    2u
 
 #define MH_EXECUTE  2u
+#define MH_DYLINKER 7u
 #define MH_PIE      0x200000u
 
 #define LC_REQ_DYLD 0x80000000u
 
 #define MACHO_PAGE  0x4000ull           /* Darwin arm64 pages: 16 KiB */
+/* M2: where a dynamic program goes. Its __PAGEZERO starts at the slide,
+ * __TEXT at 0x100000000 + slide. Fixed in M2 (random once K10 has a
+ * CSPRNG); the kernel may still pick another slide if this one is taken. */
+#define MACHO_MAIN_SLIDE 0x4000000ull     /* 64 MiB */
+#define MACHO_STACK_DEFAULT (8ull << 20) /* a Mac main thread's stack: 8 MiB */
+/* The only dyld a program may ask for; ours is mapped in its place. */
+#define MACHO_DYLD_NAME "/usr/lib/dyld"
 #define MACHO_SEG_MAX 16                /* LC_SEGMENT_64 commands we read */
 
 /* Why a file was refused (macho_load returns minus one of these). */
@@ -55,7 +63,7 @@ enum macho_err {
     MACHO_E_CMDSIZE,        /* a load command's size is wrong */
     MACHO_E_CMD_DUP,        /* a command allowed once appears twice */
     MACHO_E_REQ_DYLD,       /* an unknown command marked LC_REQ_DYLD */
-    MACHO_E_NEEDS_DYLD,     /* LC_MAIN, libraries or fixups: needs dyld (M2) */
+    MACHO_E_NEEDS_DYLD,     /* libraries, fixups or LC_MAIN without LC_LOAD_DYLINKER */
     MACHO_E_ENTRY_BOTH,     /* both LC_MAIN and LC_UNIXTHREAD */
     MACHO_E_THREAD,         /* LC_THREAD, or an LC_UNIXTHREAD we can't read */
     MACHO_E_NO_ENTRY,       /* no LC_UNIXTHREAD */
@@ -76,8 +84,22 @@ enum macho_err {
     MACHO_E_SIGNATURE,      /* the code signature isn't inside __LINKEDIT */
     MACHO_E_PIE,            /* a static PIE: nothing would relocate it */
     MACHO_E_OBSOLETE,       /* an obsolete load command, or a 32-bit LC_SEGMENT */
+    MACHO_E_DYLD_NAME,      /* M2: LC_LOAD_DYLINKER names another dyld */
+    MACHO_E_NOT_PIE,        /* M2: a dynamic program or dyld without MH_PIE */
+    MACHO_E_DYLD_FILE,      /* M2: a dyld file (MH_DYLINKER) that isn't shaped like ours */
+    MACHO_E_STACK,          /* M2: LC_MAIN asks for a stack over EXEC_STACK_MAX */
     MACHO_E_COUNT
 };
+
+/* What M2 accepts (docs/modules/mac-darwin.md has the full rules):
+ *   - a static program (M1): LC_UNIXTHREAD, no dyld, not PIE: fixed image;
+ *   - a dynamic program: MH_EXECUTE, MH_PIE, LC_MAIN, LC_LOAD_DYLINKER
+ *     naming /usr/lib/dyld: IMG_RELOC (16 KiB steps) at MACHO_MAIN_SLIDE,
+ *     entry = __TEXT + LC_MAIN's offset (dyld starts first, set by the
+ *     personality), an 8 MiB stack unless LC_MAIN asks for one;
+ *   - our dyld: MH_DYLINKER, MH_PIE, LC_ID_DYLINKER, an entry (LC_MAIN or
+ *     LC_UNIXTHREAD), no libraries and no LC_LOAD_DYLINKER: IMG_RELOC.
+ * The kernel never applies fixups: dyld does, its own included. */
 
 /* 1 if the first len bytes (at most BINFMT_PROBE_BYTES) look like a thin
  * arm64 or x86-64 Mach-O, or a fat file with a plausible first entry. The

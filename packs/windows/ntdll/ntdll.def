@@ -1,4 +1,4 @@
-; Our ntdll.dll (W1): the NT calls programs import, and the loader entry the
+; Our ntdll.dll (W1, W2): the NT calls programs import, and the loader entry the
 ; NT personality starts every process at. Our own code.
 LIBRARY ntdll.dll
 EXPORTS
@@ -7,3 +7,17 @@ EXPORTS
     NtClose
     C2oAbiVersion
     C2oLdrStart
+    NtUnmapViewOfSection
+    NtAllocateVirtualMemory
+    NtFreeVirtualMemory
+    NtProtectVirtualMemory
+    NtQueryVirtualMemory
+    LdrLoadDll
+    LdrUnloadDll
+    LdrGetProcedureAddress
+    LdrGetDllHandle
+    LdrAddDllDirectory
+    LdrRemoveDllDirectory
+    LdrSetDefaultDllDirectories
+    C2oLdrResolveDelayImport
+    RtlExitUserProcess
