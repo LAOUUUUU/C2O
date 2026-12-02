@@ -305,6 +305,25 @@ static void text_lines(void) {
     c2o_fclose(f);
 }
 
+/* An error flag left from before doesn't lose fgets' last line (macOS). */
+static void fgets_old_error(void) {
+    const char *p = path("olderr.txt");
+    put_file(p, "first\nlast", 10);
+    F *f = c2o_fopen(p, "r");
+    char line[32];
+    CHECK(c2o_fputc('x', f) == EOF_ && c2o_ferror(f));   /* a write on a read-only stream sets the error */
+    CHECK(c2o_fgets(line, sizeof line, f) && !strcmp(line, "first\n"));
+    CHECK(c2o_fgets(line, sizeof line, f) && !strcmp(line, "last"));
+    CHECK(!c2o_fgets(line, sizeof line, f));
+    c2o_fclose(f);
+#ifdef __APPLE__
+    FILE *h = fopen(p, "r");
+    CHECK(fputc('x', h) == EOF && ferror(h));
+    CHECK(fgets(line, sizeof line, h) && fgets(line, sizeof line, h) && !strcmp(line, "last"));
+    fclose(h);
+#endif
+}
+
 static void ungetc_tests(void) {
     const char *p = path("ung.txt");
     put_file(p, "abc", 3);
@@ -312,7 +331,7 @@ static void ungetc_tests(void) {
     CHECK(c2o_ungetc(EOF_, f) == EOF_);
     CHECK(c2o_ungetc('Q', f) == 'Q');
     CHECK(c2o_ungetc('R', f) == 'R');
-    CHECK(c2o_ftell(f) == 0);
+    CHECK(c2o_ftell(f) == -1);                       /* pushed back before the start: -1 on macOS too */
     CHECK(c2o_fgetc(f) == 'R' && c2o_fgetc(f) == 'Q' && c2o_fgetc(f) == 'a');
     CHECK(c2o_ftell(f) == 1);
     CHECK(c2o_ungetc('a', f) == 'a' && c2o_ftell(f) == 0 && c2o_fgetc(f) == 'a');
@@ -684,6 +703,7 @@ int main(void) {
     for (unsigned m = 0; m < 4; m++) model_test(m == 0 ? 60000 : 20000, m);
     text_lines();
     ungetc_tests();
+    fgets_old_error();
     modes();
     emfile();
     buffering();

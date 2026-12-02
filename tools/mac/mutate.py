@@ -21,7 +21,7 @@ ENV = dict(os.environ, MACHO_FUZZ="60000", PATH=os.environ.get("PATH", "") + ":/
 
 T_MACHO = "nice -n 10 make -s build/host/test_macho && build/host/test_macho"
 T_DARWIN = "nice -n 10 make -s build/host/test_macho_darwin && build/host/test_macho_darwin"
-T_DYLD = "nice -n 10 make -s build/host/test_dyld && DYLD_FUZZ=20000 build/host/test_dyld"
+T_DYLD = "nice -n 10 make -s build/host/test_dyld && C2O_FUZZ_DYLD=20000 build/host/test_dyld"
 def T_BOOT(case):
     # A mutant that doesn't build must say so (exit 99), not run the old image.
     return ("nice -n 10 make -s -j3 build/c2o.img >/dev/null 2>&1 || "

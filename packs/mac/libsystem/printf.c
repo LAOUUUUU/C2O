@@ -49,6 +49,7 @@ struct out {
     unsigned long long total;
     int stopped;                          /* the sink said stop */
     int err;                              /* errno to fail with, 0 for none */
+    const char *fmt;                      /* the whole format (the %n rule) */
     char buf[256];
 };
 
@@ -660,7 +661,12 @@ static void run(struct out *o, struct st *s, const char *fmt) {
         }
         case 'n': {
             void *ptr = (void *)(uintptr_t)getarg(s, idx, K_LONG);
-            if (dry || !ptr) break;
+            if (dry) break;
+            /* As macOS does: %n only from a format in read-only memory (a
+             * literal), never one a program built at run time, which is how
+             * format-string attacks write memory. */
+            if (!__ls_readonly(o->fmt)) __ls_fatal("%n in a writable format string");
+            if (!ptr) break;
             unsigned long long t = o->total;
             if (sp.len == LEN_HH) *(signed char *)ptr = (signed char)t;
             else if (sp.len == LEN_H) *(short *)ptr = (short)t;
@@ -687,6 +693,7 @@ int __ls_vformat(ls_sink put, void *ctx, const char *fmt, va_list ap) {
     o.total = 0;
     o.stopped = 0;
     o.err = 0;
+    o.fmt = fmt;
     s.mode = 0;
     s.used_pos = 0;
     s.nextidx = 1;
@@ -761,6 +768,7 @@ static int do_snprintf(char *s, size_t n, const char *fmt, va_list ap) {
 static int do_sprintf(char *s, const char *fmt, va_list ap, size_t slen) {
     struct bufsink b = { s, (size_t)-1, 0, slen, slen != (size_t)-1 };
     int r = __ls_vformat(buf_put, &b, fmt, ap);
+    if (b.chk && b.pos >= slen) __ls_fatal("buffer overflow detected");   /* no room for the NUL */
     s[b.pos] = 0;
     return r;
 }

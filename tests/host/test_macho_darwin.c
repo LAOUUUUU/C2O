@@ -334,6 +334,7 @@ static void test_mmap_args(void) {
     CHECK(darwin_mmap_args(0, 0x5000, 3, 0x1, 3, 0, &m) == DARWIN_ERR_NOTSUP);         /* shared, writable */
     CHECK(darwin_mmap_args(0, 0x5000, 3, 0x0, 3, 0, &m) == DARWIN_ERR_NOTSUP);         /* neither: shared */
     CHECK(darwin_errno(DARWIN_ERR_NOTSUP) == DARWIN_ENOTSUP);
+    CHECK(darwin_errno(DARWIN_ERR_IO) == DARWIN_EIO);
     uint64_t len;
     CHECK(darwin_range(0x4000, 1, &len) == 0 && len == 0x4000);
     CHECK(darwin_range(0x4000, 0, &len) == 0 && len == 0);

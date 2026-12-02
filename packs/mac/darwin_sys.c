@@ -30,6 +30,7 @@ int darwin_errno(long e) {
     case C2O_ESIG: return DARWIN_EAUTH;        /* "authentication error" */
     case C2O_ESTALE: return DARWIN_ESTALE;
     case DARWIN_ERR_NOTSUP: return DARWIN_ENOTSUP;
+    case DARWIN_ERR_IO: return DARWIN_EIO;
     default: return DARWIN_EIO;                /* an error this table doesn't know yet */
     }
 }

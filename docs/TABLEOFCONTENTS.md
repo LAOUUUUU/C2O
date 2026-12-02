@@ -22,6 +22,8 @@
 - [decisions/006](decisions/006-modules-and-packs.md): modules, support packs and C2O signatures
 - [modules/mac-darwin.md](modules/mac-darwin.md): the mac pack: Mach-O format and Darwin personality (Mac track M1)
 - [decisions/012](decisions/012-mach-o-and-darwin-personality.md): Mach-O loading and the Darwin personality as a pack
+- [modules/mac-dyld.md](modules/mac-dyld.md): c2o-dyld and libSystem v0: ordinary Mac programs (Mac track M2)
+- [decisions/019](decisions/019-dyld-and-libsystem-v0.md): our own dyld and libSystem, the start-up stack, the fixed M2 slide
 - [modules/exec.md](modules/exec.md): exec build, personality hooks, service table, static PIE, spawnx/execx, exit values (K8 part a)
 - [modules/user-vm.md](modules/user-vm.md): regions, demand paging, mmap/munmap/mprotect, guard pages, file mappings, exec without the 4 MiB limit (K8 part b)
 - [decisions/014](decisions/014-nt-personality-w1.md): the NT personality and our ntdll, SVCs only from ntdll (W1)

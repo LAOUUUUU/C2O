@@ -34,7 +34,7 @@ mac_case() {
 
 mac_case mac-hello "virt,gic-version=3" 4 "$MAC_BIN/hello\rhub list\r" \
   "Hello from a Mach-O program" \
-  "mac 0.2 (serial 2, 32 files, kernel module loaded)"
+  "mac 0.2 (serial 2, 33 files, kernel module loaded)"
 
 mac_case mac-errors "virt,gic-version=3" 4 "$MAC_BIN/errors\r" \
   "mac-errors: write works" \
@@ -114,6 +114,7 @@ mac_oracle malloc
 mac_oracle file
 mac_oracle tables
 mac_oracle raw
+mac_oracle badptr
 mac_oracle args "$MAC_BIN/macrun M2_A=one M2_B=two-words OTHER=x $MAC_BIN/m2-args x yz"
 
 # M1's LC_MAIN fixture, refused in M1, runs now.

@@ -31,9 +31,9 @@ BSD _getpid, 20
 BSD _munmap, 73
 BSD _mprotect, 74
 BSD _pread, 153
-BSD _mmap, 197
+BSDH ___ls_sys_mmap, 197          /* mmap: the C wrapper refuses length 0 */
 BSD _lseek, 199
-BSD _sysctlbyname, 274
+BSDH ___ls_sys_sysctlbyname, 274  /* (name, namelen, old, oldlenp, new, newlen): see exit.c */
 BSD _issetugid, 327
 BSD _fstat, 339                  /* fstat64: the 64-bit-inode struct stat */
 BSD _getentropy, 500

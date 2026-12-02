@@ -40,7 +40,10 @@ the program and dyld, the start-up stack, the new Darwin calls) is in
      libSystem's `exit`.
 5. libSystem's initializer (first) keeps argv/envp for `_NSGetArgv` and
    friends, sets the thread's TSD base with the platform call and checks it
-   reads back, and seeds the stack guard from `getentropy`.
+   reads back, records the read-only segments of the program and of
+   itself (printf's `%n` is only allowed with a format there, as on macOS:
+   a format built at run time stops the program), and seeds the stack
+   guard from `getentropy` (it keeps its constant when that fails).
 
 `C2O_DYLD_SHOW=1` in the environment makes dyld say where everything
 went. Errors are one line on fd 2 starting `dyld:` and exit status 127.
@@ -56,7 +59,7 @@ went. Errors are one line on fd 2 starting `dyld:` and exit status 127.
 | `packs/mac/libsystem/init.c`, `exit.c` | The initializer, errno, `_NSGet*`, `getprogname`, the stack guard; `exit`/`atexit`/`abort`, `open` (variadic). |
 | `packs/mac/libsystem/string.c`, `ctype.c` | Strings and memory with the fortify `_chk` variants; `_DefaultRuneLocale` and the ctype functions. |
 | `packs/mac/libsystem/printf.c`, `stdio.c` | printf-style formatting (exact decimal floats), `FILE` and buffered I/O, `__srget`/`__swbuf`. |
-| `packs/mac/libsystem/malloc.c`, `stdlib.c` | The allocator (size classes over `mmap`), `getenv`/`setenv`, `strto*`, `qsort`, `bsearch`. |
+| `packs/mac/libsystem/malloc.c`, `stdlib.c` | The allocator (size classes over `mmap`; a sorted table of its own mappings, so `free` of a foreign pointer is reported and `malloc_size` of one is 0, never a fault), `getenv`/`setenv`, `strto*`, `qsort`, `bsearch`. |
 | `tools/mac/mkdylinker.py` | Turns lld's PIE into a dyld file (see below). |
 | `tools/mac/mktbd.py` | Writes `libSystem.tbd` (TAPI v4) from our dylib's exports. |
 | `tests/host/test_dyld.c` | The walker and trie reader: hand-made chains, real files against llvm-objdump at five slides, fuzz. |
@@ -89,7 +92,7 @@ headers or libraries: `-target arm64-apple-macos13.0 -ffreestanding
   host's own functions, randomized), plus M1's `test_macho` and
   `test_macho_darwin` with the M2 rules.
 - Boot (`tests/boot/cases.d/mac.sh`): `mac-m2-hello`, `-printf`,
-  `-malloc`, `-file`, `-tables`, `-raw`, `-args` (**differential**: every
+  `-malloc`, `-file`, `-tables`, `-raw`, `-badptr`, `-args` (**differential**: every
   line macOS printed and the same exit status, from
   `tests/fixtures/mac/expected/`), `mac-m2-lcmain`, `mac-m2-tbd` (no SDK),
   `mac-m2-slides` (four programs, four dyld places), `mac-m2-slides-max`
@@ -106,6 +109,10 @@ headers or libraries: `-target arm64-apple-macos13.0 -ffreestanding
   refused with a message. No thread-local variables, no arm64e.
 - One thread (no locks in malloc or stdio; errno in one TSD block).
 - stdout is line-buffered even when it isn't a terminal (no `isatty` yet);
-  `getentropy` is a weak source until K10's CSPRNG.
+  `getentropy` needs RNDR until K10's CSPRNG (EIO otherwise).
+- Fortify: `__strlcpy_chk`/`__strlcat_chk` stop when the size argument is
+  bigger than the buffer, as macOS does; positional printf arguments up to
+  64; `%.2147483647d` isn't refused (macOS gives EOVERFLOW); at most 64
+  FILEs open at once.
 - No Darwin path overlay: dyld maps library files by their pack path, and
   programs see C2O's real tree. M2 didn't need the overlay; K10 does it.

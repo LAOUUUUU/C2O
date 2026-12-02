@@ -545,8 +545,11 @@ static void collect_stubs(const struct image *im) {
         for (uint32_t k = 0; k < nsect; k++) {
             const uint8_t *s = c + 72 + 80 * k;
             if ((cf_rd32(s + 64) & SECTION_TYPE) != S_SYMBOL_STUBS || cf_rd32(s + 72) != 12) continue;   /* reserved2: stub size */
-            uint64_t addr = cf_rd64(s + 32) + im->slide, size = cf_rd64(s + 40);
-            if (!size || size > im->seg[i].vmsize) continue;
+            uint64_t va = cf_rd64(s + 32), size = cf_rd64(s + 40), addr = va + im->slide;
+            /* inside its segment, as the load command says */
+            if (!size || va < im->seg[i].vmaddr || size > im->seg[i].vmsize ||
+                va - im->seg[i].vmaddr > im->seg[i].vmsize - size)
+                continue;
             for (uint64_t o = 0; o + 12 <= size && nstubgot < STUBGOT_MAX; o += 12) {
                 const uint8_t *p = (const uint8_t *)(addr + o);
                 uint32_t adrp = cf_rd32(p), ldr = cf_rd32(p + 4);

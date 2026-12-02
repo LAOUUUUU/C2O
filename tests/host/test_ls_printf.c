@@ -143,18 +143,45 @@ static void table(void) {
         short n4 = -1;
         long long n5 = -1;
         char a[64], b[64];
-        int ra = snprintf(a, sizeof a, "ab%ncd%n", &n1, &n2);
+        /* %n only from read-only formats (macOS's rule): these literals are
+         * registered as such, as init.c does for loaded images */
+        static const char F1[] = "ab%ncd%n", F2[] = "abc%hhn|%hn|%lln", F3[] = "abcdefgh%n";
+        __ls_add_readonly((uintptr_t)F1, (uintptr_t)F1 + sizeof F1);
+        __ls_add_readonly((uintptr_t)F2, (uintptr_t)F2 + sizeof F2);
+        __ls_add_readonly((uintptr_t)F3, (uintptr_t)F3 + sizeof F3);
+        int ra = snprintf(a, sizeof a, F1, &n1, &n2);
         int na1 = n1, na2 = n2;
         n1 = n2 = -1;
-        int rb = c2o_snprintf(b, sizeof b, "ab%ncd%n", &n1, &n2);
+        int rb = c2o_snprintf(b, sizeof b, F1, &n1, &n2);
         CHECK(ra == rb && na1 == n1 && na2 == n2 && !strcmp(a, b));
-        c2o_snprintf(b, sizeof b, "abc%hhn|%hn|%lln", &n3, &n4, &n5);
+        c2o_snprintf(b, sizeof b, F2, &n3, &n4, &n5);
         CHECK(n3 == 3 && n4 == 4 && n5 == 5);
         /* %n counts what the format produced, even past a short buffer */
         char tiny[4];
         n1 = -1;
-        c2o_snprintf(tiny, sizeof tiny, "abcdefgh%n", &n1);
+        c2o_snprintf(tiny, sizeof tiny, F3, &n1);
         CHECK(n1 == 8);
+        /* a format built at run time: the process stops (status 134) */
+        int pfd[2];
+        CHECK(pipe(pfd) == 0);
+        pid_t pid = fork();
+        if (pid == 0) {
+            dup2(pfd[1], 2);
+            char w[16];
+            strcpy(w, "ab%n");
+            c2o_snprintf(b, sizeof b, w, &n1);
+            _exit(0);
+        }
+        close(pfd[1]);
+        char why[128] = { 0 };
+        size_t got = 0;
+        ssize_t k;
+        while (got < sizeof why - 1 && (k = read(pfd[0], why + got, sizeof why - 1 - got)) > 0) got += (size_t)k;
+        close(pfd[0]);
+        int wst = 0;
+        waitpid(pid, &wst, 0);
+        CHECK(WIFEXITED(wst) && WEXITSTATUS(wst) == 134);
+        CHECK_STR(why, "libSystem: %n in a writable format string\n");
     }
     /* pointers: only the shape is checked against glibc, exactly on macOS */
     {
@@ -447,7 +474,8 @@ static int run_child_overflow(int which, char *msg, size_t msglen) {
         if (which == 0) c2o___sprintf_chk(small, 0, sizeof small, "%s", "this is longer than eight bytes");
         else if (which == 1) c2o___snprintf_chk(small, 100, 0, sizeof small, "%d", 5);
         else if (which == 2) c2o___sprintf_chk(small, 0, sizeof small, "12345678");   /* needs 9 with the NUL */
-        else c2o___snprintf_chk(small, 20, 0, 8, "x");
+        else if (which == 3) c2o___snprintf_chk(small, 20, 0, 8, "x");
+        else c2o___sprintf_chk(small, 0, 0, "%s", "");   /* nothing to print, but no room for the NUL */
         _exit(99);
     }
     close(fds[1]);
@@ -471,7 +499,7 @@ static void test_fortify(void) {
     CHECK(r == 21 && !strcmp(b, "this is a long "));
     r = c2o___sprintf_chk(b, 0, (size_t)-1, "%d", 7);              /* unknown size: unchecked */
     CHECK(r == 1 && !strcmp(b, "7"));
-    for (int w = 0; w < 4; w++) {
+    for (int w = 0; w < 5; w++) {
         int st = run_child_overflow(w, msg, sizeof msg);
         CHECK(st == 134);
         CHECK_STR(msg, "libSystem: buffer overflow detected\n");

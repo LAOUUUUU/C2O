@@ -428,19 +428,14 @@ LS_API char *LS(__strncat_chk)(char *d, const char *s, size_t n, size_t dl) {
     return LS(strncat)(d, s, n);
 }
 
+/* strlcpy/strlcat: a size argument bigger than the buffer is the bug,
+ * whatever the source's length (macOS stops here too, verified). */
 LS_API size_t LS(__strlcpy_chk)(char *d, const char *s, size_t n, size_t dl) {
-    size_t sl = LS(strlen)(s);
-    size_t w = n ? (sl < n - 1 ? sl : n - 1) + 1 : 0;   /* bytes written, NUL included */
-    if (w > dl) overflow();
+    if (n > dl) overflow();
     return LS(strlcpy)(d, s, n);
 }
 
 LS_API size_t LS(__strlcat_chk)(char *d, const char *s, size_t n, size_t dl) {
-    size_t dlen = LS(strnlen)(d, n);
-    if (dlen < n) {
-        size_t sl = LS(strlen)(s);
-        size_t room = n - dlen - 1;
-        if (dlen + (sl < room ? sl : room) + 1 > dl) overflow();
-    }
+    if (n > dl) overflow();
     return LS(strlcat)(d, s, n);
 }

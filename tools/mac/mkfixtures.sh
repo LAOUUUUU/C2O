@@ -59,7 +59,7 @@ oracle() {  # name, then the program's arguments (after env NAME=VALUE ones)
   name=$1; shift
   ( cd "$T" && cp "$OLDPWD_ABS/$OUT/m2-$name.macho" "./m2-$name" && set +e && env -i "$@" > "$EXP/m2-$name.out"; echo $? > "$EXP/m2-$name.status" )
 }
-for p in hello printf malloc file tables raw args; do m2 $p; done
+for p in hello printf malloc file tables raw args badptr; do m2 $p; done
 m2 missfn
 m2 missdata
 m2 weak
@@ -71,6 +71,7 @@ oracle malloc ./m2-malloc
 oracle file ./m2-file
 oracle tables ./m2-tables
 oracle raw ./m2-raw
+oracle badptr ./m2-badptr
 oracle args M2_A=one M2_B=two-words OTHER=x ./m2-args x yz
 
 # Nothing in a committed file may name this machine.

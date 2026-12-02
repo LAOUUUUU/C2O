@@ -452,10 +452,14 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
-- M1: static Mach-O only (dyld, the Darwin start-up stack and TPIDRRO_EL0
-  come in M2 on K8's hooks); the Mac boot cases can't check that every
-  page comes back (installed pack files stay in the RAM file system); the
-  shell prints a BADSYS kill as `exited with -130`.
+- Mac (M2): dyld maps `/usr/lib/<name>` only (no `@rpath`, frameworks,
+  re-exports, `dlopen`, TLV, opcode tables: M3); the program's slide is
+  fixed and dyld's cycles through 16 places, and `getentropy` needs RNDR
+  (EIO otherwise), until K10's CSPRNG; `pread` is seek-read-seek (needs a native positioned
+  read before K9's threads share fds); no Darwin path overlay (K10);
+  stdout is always line-buffered (no `isatty` yet); the Mac boot cases
+  can't check that every page comes back (installed pack files stay in the
+  RAM file system); the shell prints a BADSYS kill as `exited with -130`.
 - Panic QR: no display driver yet (only the `struct panic_screen` hook;
   QEMU's ramfb through fw_cfg is the likely first user); the CoreImage oracle
   exists only on macOS (elsewhere the boot cases check the printed URL, and

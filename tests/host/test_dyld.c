@@ -86,6 +86,18 @@ static void fake_init(struct fake *f, uint16_t fmt, uint16_t page0, uint16_t pag
     f->im = (struct cf_image){ f->blob, f->blob_len, f->seg, 3, BASE, 0, 0, 0 };
 }
 static void fake_free(struct fake *f) { free(f->text); free(f->data); }
+static int *seen_count;
+static uint8_t *seen_at_g[4];
+static uint32_t seen_ord_g[4];
+void seen(void *ctx, uint8_t *at, uint32_t ord);
+void seen(void *ctx, uint8_t *at, uint32_t ord) {
+    seen_count = ctx;
+    if (*seen_count < 4) {
+        seen_at_g[*seen_count] = at;
+        seen_ord_g[*seen_count] = ord;
+    }
+    (*seen_count)++;
+}
 static uint64_t rebase(uint64_t target, uint64_t high8, uint64_t next) {
     return target | high8 << 36 | next << 51;
 }
@@ -123,6 +135,30 @@ static void test_hand(void) {
     CHECK(rd64(f.data + 20) == 0x7000000000ull);
     CHECK(rd64(f.data + 0x7ff8) == BASE + 0x4000 + 0x10000);
     CHECK(rd64(f.data + 0x7ff0) == 0);                        /* nothing else written */
+    fake_free(&f);
+
+    /* every bind is reported with its location and ordinal (dyld's
+     * missing-symbol check), rebases aren't */
+    {
+        static int nseen;
+        fake_init(&f, CF_PTR_64, 0, 0xffff, 1);
+        wr64(f.data + 0, bind(1, 0, 2));
+        wr64(f.data + 8, rebase(BASE, 0, 2));
+        wr64(f.data + 16, bind(2, 7, 0));
+        nseen = 0;
+        f.im.bind_seen = 0;
+        f.im.ctx = &nseen;
+        f.im.bind_seen = seen;
+        CHECK(walk(&f, &done) == 0 && done == 3 && nseen == 2);
+        CHECK(seen_at_g[0] == f.data && seen_ord_g[0] == 1 && seen_at_g[1] == f.data + 16 && seen_ord_g[1] == 2);
+        fake_free(&f);
+    }
+    /* 4 KiB pages (page_size 0x1000): page 1 starts at 0x1000 */
+    fake_init(&f, CF_PTR_64, 0xffff, 0x10, 1);
+    wr16(f.blob + 48, 0x1000);
+    wr64(f.data + 0x1010, rebase(BASE + 8, 0, 0));
+    f.im.slide = 0x4000;
+    CHECK(walk(&f, &done) == 0 && done == 1 && rd64(f.data + 0x1010) == BASE + 8 + 0x4000);
     fake_free(&f);
 
     /* format 6 rebase alone with high8 */
@@ -602,7 +638,7 @@ int main(int argc, char **argv) {
         *eq = 0;
         test_real(argv[i], eq + 1);
     }
-    const char *e = getenv("DYLD_FUZZ");
+    const char *e = getenv("C2O_FUZZ_DYLD");
     long iters = e ? atol(e) : 100000;
     for (int i = 1; i < argc; i++) fuzz(argv[i] + strlen(argv[i]) + 1, iters / (argc - 1 > 0 ? argc - 1 : 1));
     CHECK_DONE("test_dyld");

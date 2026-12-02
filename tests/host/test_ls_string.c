@@ -296,11 +296,14 @@ static void bad_strcat(void) { strcpy(cbuf, "ab"); c2o___strcat_chk(cbuf, "cd", 
 static void bad_strncat(void) { strcpy(cbuf, "ab"); c2o___strncat_chk(cbuf, "cdef", 2, 4); }
 static void bad_strlcpy(void) { c2o___strlcpy_chk(cbuf, "abcdef", 5, 4); }
 static void bad_strlcat(void) { strcpy(cbuf, "ab"); c2o___strlcat_chk(cbuf, "cdef", 8, 4); }
+/* a size bigger than the buffer stops even when the source is short (macOS) */
+static void bad_strlcpy_n(void) { c2o___strlcpy_chk(cbuf, "a", 100, 4); }
+static void bad_strlcat_n(void) { cbuf[0] = 0; c2o___strlcat_chk(cbuf, "a", 100, 4); }
 
 static void test_fortify(void) {
     char err[200];
     void (*bad[])(void) = { bad_memcpy, bad_memmove, bad_memset, bad_memccpy, bad_strcpy, bad_stpcpy, bad_strncpy,
-                            bad_stpncpy, bad_strcat, bad_strncat, bad_strlcpy, bad_strlcat };
+                            bad_stpncpy, bad_strcat, bad_strncat, bad_strlcpy, bad_strlcat, bad_strlcpy_n, bad_strlcat_n };
     for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++) {
         int st = child(bad[i], err, sizeof err);
         CHECK(st == 134);

@@ -90,6 +90,7 @@
 /* An error only the Darwin layer makes (C2O has no ENOTSUP): negative like
  * the C2O_E* codes, far from them, and darwin_errno turns it into ENOTSUP. */
 #define DARWIN_ERR_NOTSUP (-0x4e01)
+#define DARWIN_ERR_IO (-0x4e02)           /* EIO, said on purpose (getentropy without a source) */
 #define DARWIN_EISDIR 21
 #define DARWIN_EINVAL 22
 #define DARWIN_EMFILE 24

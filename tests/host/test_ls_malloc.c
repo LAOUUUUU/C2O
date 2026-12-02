@@ -58,11 +58,17 @@ static int misuse_status(int kind, char *msg, size_t msgsz) {
         if (kind == 1) { c2o_free(a); c2o_free(a); }      /* double free */
         if (kind == 2) c2o_free(a + 1);                   /* misaligned */
         if (kind == 3) c2o_free(a + 16);                  /* inside a block */
+        if (kind == 4) { c2o_free(page + 4096 + 16); }    /* the start of a page whose page before isn't mapped */
+        if (kind == 5) { unsigned char *big = c2o_malloc(1 << 20); c2o_free(big); c2o_free(big); }   /* large, twice */
         _exit(0);
     }
     close(fd[1]);
-    ssize_t n = read(fd[0], msg, msgsz - 1);
-    msg[n < 0 ? 0 : n] = 0;
+    /* until EOF: the message comes in three writes, and closing early
+     * would kill the child with SIGPIPE */
+    size_t n = 0;
+    ssize_t k;
+    while (n < msgsz - 1 && (k = read(fd[0], msg + n, msgsz - 1 - n)) > 0) n += (size_t)k;
+    msg[n] = 0;
     close(fd[0]);
     int st = 0;
     waitpid(pid, &st, 0);
@@ -73,7 +79,7 @@ int main(void) {
     /* ---- basics ---- */
     void *a = c2o_malloc(0), *b = c2o_malloc(0);
     CHECK(a && b && a != b);
-    CHECK(((uintptr_t)a & 15) == 0 && c2o_malloc_size(a) >= 0);
+    CHECK(((uintptr_t)a & 15) == 0 && c2o_malloc_size(a) >= 16);
     c2o_free(a);
     c2o_free(b);
     c2o_free(0);
@@ -213,7 +219,7 @@ int main(void) {
     printf("stress: %ld operations, %d failures\n", ops, check_failures - (int)failures_before);
 
     /* ---- misuse: each ends the process with 134 and a message ---- */
-    for (int kind = 0; kind < 4; kind++) {
+    for (int kind = 0; kind < 6; kind++) {
         char msg[200];
         int st = misuse_status(kind, msg, sizeof msg);
         CHECK(st == 134);
@@ -222,7 +228,17 @@ int main(void) {
     {
         unsigned char *page = mmap(0, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
         CHECK(c2o_malloc_size(page + 64) == 0);
+        /* A page whose page before is unmapped: malloc_size must not read
+         * the "header" there (it would fault). */
         munmap(page, 4096);
+        unsigned char *two = mmap(0, 8192, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        munmap(two, 4096);
+        CHECK(c2o_malloc_size(two + 4096) == 0);
+        munmap(two + 4096, 4096);
+        unsigned char *big = c2o_malloc(1 << 20);
+        CHECK(c2o_malloc_size(big) >= 1 << 20);
+        c2o_free(big);
+        CHECK(c2o_malloc_size(big) == 0);                  /* unmapped: not ours any more */
     }
     CHECK_DONE("test_ls_malloc");
 }

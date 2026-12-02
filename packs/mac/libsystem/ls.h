@@ -123,6 +123,11 @@ LS_API int LS(atexit)(void (*fn)(void));
 LS_HIDDEN void __ls_stdio_flushall(void);
 /* Write a message to fd 2 and abort (no stdio, no malloc). */
 LS_HIDDEN LS_NORETURN void __ls_fatal(const char *msg);
+/* Read-only memory of the loaded images (init.c: the program's and our
+ * own segments that are never writable once dyld is done): printf's %n is
+ * only allowed with a format there. Host tests add ranges themselves. */
+LS_HIDDEN void __ls_add_readonly(uintptr_t lo, uintptr_t hi);
+LS_HIDDEN int __ls_readonly(const void *p);
 
 /* ---- memory (malloc.c) ---- */
 LS_API void *LS(malloc)(size_t n);

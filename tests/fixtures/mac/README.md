@@ -1,6 +1,6 @@
 # tests/fixtures/mac/
 
-Mach-O fixtures for the Mac track (M1), built from our own sources in
+Mach-O fixtures for the Mac track (M1, M2), built from our own sources in
 [src/](src/) by [tools/mac/mkfixtures.sh](../../../tools/mac/mkfixtures.sh)
 on a Mac (Apple's `ld -static` is the only linker that writes static
 `LC_UNIXTHREAD` files) and committed, so the box and Linux never need
@@ -19,8 +19,12 @@ Apple's tools. No Apple code is linked into any of them. They go into the
 | `hello-signed.macho` | `hello.macho` | Ad-hoc signed (`codesign -s -`): accepted. |
 | `hello-fat.macho`, `hello-fat64.macho` | `intel` + `hello` | Fat files (32- and 64-bit tables): the arm64 slice runs. |
 | `intel-arm64e-fat.macho` | `intel` + `hello-arm64e` | Fat with no usable slice: refused (arm64e). |
-| `lcmain.macho` | `src/lcmain.c` | An ordinary dynamic program: refused ("needs dyld") until M2. |
+| `lcmain.macho` | `src/lcmain.c` | An ordinary dynamic program: refused in M1, runs in M2. |
+| `m2-hello`, `m2-printf`, `m2-malloc`, `m2-file`, `m2-tables`, `m2-raw`, `m2-badptr`, `m2-args` (`.macho`) | `src/m2/*.c` | M2: ordinary programs built by Xcode clang (macOS 13 target, chained fixups). Their stdout and exit status on macOS are in `expected/` (the oracle); on C2O they must match. `tables` has rebases, an addend bind, the stack guard, fortify calls, ctype macros and a `___chkstk_darwin` frame; `raw` makes its own `svc #0x80` calls; `badptr` checks the calls' error paths with raw calls (bad pointers, descriptors, arguments; macOS hangs on a bad `oldlenp` for sysctlbyname, so that one isn't there); `args` runs with a fixed environment (`macrun` on C2O). |
+| `m2-missfn`, `m2-missdata`, `m2-weak`, `m2-needlib`, `m2-old` (`.macho`) | `src/m2/*.c` | M2 refusals: a missing function (stub), a missing data symbol, a missing weak import (NULL), a missing library (`-lz`), a macOS 11 target (opcode tables). Expected lines written by hand in the boot cases. |
 
-`src/natgate.c` and `src/macbusy.c` are native C2O programs (built by
-`mk/mac.mk`) for the gate and unload boot cases. `src/darwin.inc` holds the
+`src/natgate.c`, `src/macbusy.c` and `src/macrun.c` (runs a program with
+an environment) are native C2O programs (built by `mk/mac.mk`) for the
+boot cases. `src/m2/tbdhello.c` is built by `mk/mac.mk` with clang +
+ld64.lld against our own `libSystem.tbd` (no SDK), not committed. `src/darwin.inc` holds the
 assembly helpers.

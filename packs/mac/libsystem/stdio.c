@@ -458,11 +458,13 @@ LS_API char *LS(fgets)(char *s, int n, LS_FILE *f) {
         LS_ERRNO = LS_EINVAL;
         return 0;
     }
-    int i = 0;
+    int i = 0, had_err = f->flags & LS_F_ERR;
     while (i < n - 1) {
         int c = get1(f);
         if (c == EOF_) {
-            if (i == 0 || (f->flags & LS_F_ERR)) return 0;
+            /* NULL for nothing read, or a read error in this call (an error
+             * flag left over from before doesn't lose the line: macOS). */
+            if (i == 0 || (!had_err && (f->flags & LS_F_ERR))) return 0;
             break;
         }
         s[i++] = (char)c;
@@ -530,7 +532,11 @@ static ls_off_t do_tell(LS_FILE *f) {
     if (pos < 0) return -1;
     if (p->dir == DIR_WRITE) pos += p->wr_len;
     else if (p->dir == DIR_READ) pos -= (ls_off_t)(p->rd_len - p->rd_pos) + p->ugn;
-    return pos < 0 ? 0 : pos;
+    if (pos < 0) {                        /* pushed back before the start: macOS says -1 */
+        LS_ERRNO = LS_EINVAL;
+        return -1;
+    }
+    return pos;
 }
 
 LS_API int LS(fseek)(LS_FILE *f, long off, int whence) { return do_seek(f, off, whence); }

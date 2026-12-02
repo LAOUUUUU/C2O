@@ -376,6 +376,10 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
         if (is_name(ps.seg[i].name, "__LINKEDIT")) linkedit = &ps.seg[i];
     }
     if (!text || text->fileoff || text->filesize < end || !(text->initprot & VM_PROT_R)) return -MACHO_E_TEXT;
+    /* Only __TEXT maps the header: the kernel and dyld find the program's
+     * mach_header as the segment with the file's first bytes. */
+    for (int i = 0; i < ps.nseg; i++)
+        if (&ps.seg[i] != text && ps.seg[i].vmsize && !ps.seg[i].fileoff && ps.seg[i].filesize) return -MACHO_E_TEXT;
 
     /* LC_MAIN's entry is an offset into __TEXT (which starts the file). */
     if (ps.main) {
@@ -411,8 +415,10 @@ static int thin(const uint8_t *f, uint64_t len, uint64_t base, struct exec_image
     img->flags = kind == STATIC ? 0 : IMG_RELOC;
     img->align = kind == STATIC ? 0 : MACHO_PAGE;
     img->slide = kind == DYNAMIC ? MACHO_MAIN_SLIDE : 0;
+    /* LC_MAIN's stack size is a wish for more, never less than the default. */
     img->stack_size = kind != DYNAMIC ? 0
-                      : ps.stacksize ? (ps.stacksize + MACHO_PAGE - 1) & ~(MACHO_PAGE - 1) : MACHO_STACK_DEFAULT;
+                      : ps.stacksize > MACHO_STACK_DEFAULT ? (ps.stacksize + MACHO_PAGE - 1) & ~(MACHO_PAGE - 1)
+                                                           : MACHO_STACK_DEFAULT;
     img->stack_commit = 0;
     img->nseg = 0;
     for (int i = 0; i < ps.nseg; i++) {

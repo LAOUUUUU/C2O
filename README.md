@@ -47,11 +47,13 @@ data is in the URL fragment ([docs/modules/panic.md](docs/modules/panic.md)).
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
-The Mac track has begun (M1): a `mac` pack whose kernel module adds the
-Mach-O format and the Darwin personality (`svc #0x80`, number in x16), so
-static arm64 Mach-O programs that make raw Darwin system calls run.
-Ordinary Mac programs need dyld (M2 onward); see
-[docs/modules/mac-darwin.md](docs/modules/mac-darwin.md).
+The Mac track runs ordinary Mac programs (M2): a `mac` pack whose kernel
+module adds the Mach-O format and the Darwin personality (`svc #0x80`,
+number in x16), with our own dyld and libSystem (clean-room, built with
+clang + ld64.lld, no Apple files). Command-line programs built by Xcode
+that use stdio, printf, malloc, strings and files print the same bytes on
+C2O as on macOS; see [docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)
+and [docs/modules/mac-dyld.md](docs/modules/mac-dyld.md).
 
 ## Building and running
 Builds and tests run on a Linux build box over SSH, never on the Mac. Copy
@@ -70,7 +72,7 @@ tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, termina
 tools/run-mac.sh --hvf --append c2o.test=pauth-cpus        # PAuth keys on every CPU, EL0's own key
 tools/run-mac.sh --hvf --append c2o.test=pauth-ret         # a forged return address must fault
 tools/box.sh test-k7       # module loader, packs and signature tests (K7)
-tools/box.sh test-mac      # Mach-O parser and Darwin call tests (Mac track M1)
+tools/box.sh test-mac      # Mac track host tests: Mach-O parser, Darwin calls, dyld, libSystem
 tools/box.sh test-mac-boot # only the Mac boot cases (also in `test`)
 ```
 

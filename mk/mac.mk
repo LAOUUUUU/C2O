@@ -142,7 +142,7 @@ $(MAC_UPROGS:%=$(B)/mac/user/%.elf): $(B)/mac/user/%.elf: $(B)/mac/user/%.o $(UL
 # ---- the signed mac pack: the module, the fixtures and the helpers ----
 MAC_FIXTURES := hello errors unknown gate fault hello-fat hello-fat64 hello-signed lcmain intel hello-arm64e \
                 intel-arm64e-fat \
-                m2-hello m2-args m2-printf m2-malloc m2-file m2-tables m2-raw m2-missfn m2-missdata m2-weak \
+                m2-hello m2-args m2-printf m2-malloc m2-file m2-tables m2-raw m2-badptr m2-missfn m2-missdata m2-weak \
                 m2-needlib m2-old
 MAC_PACK := $(B)/packs/mac.c2pack
 # M2: dyld and libSystem under usr/lib/ (the kernel maps /packs/mac/usr/lib/dyld;

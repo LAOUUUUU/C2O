@@ -43,6 +43,25 @@ LS_NORETURN void __ls_fatal(const char *msg) {
 #ifndef LS_HOST_TEST
 int __ls_sys_open(const char *path, int flags, int mode);
 
+void *__ls_sys_mmap(void *addr, size_t len, int prot, int flags, int fd, ls_off_t off);
+
+/* The kernel maps nothing for length 0 and returns 0; the C function says
+ * EINVAL, as macOS's does (measured). */
+LS_API void *LS(mmap)(void *addr, size_t len, int prot, int flags, int fd, ls_off_t off) {
+    if (!len) {
+        LS_ERRNO = LS_EINVAL;
+        return LS_MAP_FAILED;
+    }
+    return __ls_sys_mmap(addr, len, prot, flags, fd, off);
+}
+
+int __ls_sys_sysctlbyname(const char *name, size_t namelen, void *old, size_t *oldlenp, void *new, size_t newlen);
+
+/* The kernel call takes the name's length too. */
+LS_API int LS(sysctlbyname)(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
+    return __ls_sys_sysctlbyname(name, LS(strlen)(name), oldp, oldlenp, newp, newlen);
+}
+
 /* open's mode is variadic: on Apple arm64 it is on the stack, not in x2. */
 LS_API int LS(open)(const char *path, int flags, ...) {
     int mode = 0;

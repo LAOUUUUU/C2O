@@ -16,6 +16,9 @@ int main(void) {
     char buf[8];
     int n = snprintf(buf, sizeof buf, "%s", "truncated text");
     printf("printf: snprintf returned %d and kept [%s] (%zu bytes)\n", n, buf, strlen(buf));
+    int counted = 0;
+    printf("printf: a literal format may count%n", &counted);   /* %n: only from read-only formats */
+    printf(" (%d bytes)\n", counted);
     n = printf("printf: done\n");
     printf("printf: that line was %d bytes\n", n);
     return 0;

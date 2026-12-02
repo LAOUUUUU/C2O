@@ -87,23 +87,24 @@ static long user_strlen(uint64_t p, uint64_t max) {
     return C2O_ENAMETOOLONG;
 }
 
-/* A weak random source until K10 brings a CSPRNG: RNDR when the CPU has
- * it, mixed with the counter and a sequence through splitmix64. Good
- * enough for stack guards and malloc layout in M2, NOT for keys
- * (docs/modules/mac-darwin.md says so). */
-static uint64_t mix_state;
-static uint64_t weak_random(void) {
-    uint64_t x = read_sysreg(cntvct_el0);
-    if ((read_sysreg(id_aa64isar0_el1) >> 60) & 0xf) {
-        uint64_t v, ok;
-        __asm__ volatile("mrs %0, s3_3_c2_c4_0\n cset %1, ne" : "=r"(v), "=r"(ok) : : "cc");
-        if (ok) x ^= v;
+/* Random bytes only from the CPU's own generator (RNDR, FEAT_RNG) until
+ * K10 brings a kernel CSPRNG: anything mixed from counters would be
+ * guessable, and programs use getentropy for keys. Without RNDR (most
+ * CPUs QEMU and Apple's hypervisor show) getentropy fails with EIO, said
+ * once in the kernel log. 0, or -1 if no random number came. */
+static int rndr64(uint64_t *v) {
+    if (!((read_sysreg(id_aa64isar0_el1) >> 60) & 0xf)) return -1;
+    for (int tries = 0; tries < 16; tries++) {
+        uint64_t x, ok;
+        __asm__ volatile("mrs %0, s3_3_c2_c4_0\n cset %1, ne" : "=r"(x), "=r"(ok) : : "cc");
+        if (ok) {
+            *v = x;
+            return 0;
+        }
     }
-    uint64_t z = __atomic_add_fetch(&mix_state, 0x9e3779b97f4a7c15ull, __ATOMIC_RELAXED) ^ x;
-    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
-    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
-    return z ^ (z >> 31);
+    return -1;
 }
+static int said_no_entropy;
 
 static long d_open(uint64_t path, uint32_t dflags) {
     unsigned cflags;
@@ -150,7 +151,17 @@ static long d_sysctl(uint64_t name, uint64_t namelen, uint64_t old, uint64_t old
     if (!oldlenp) return C2O_EINVAL;
     if (old) {
         if (S->copy_from_user(&have, oldlenp, sizeof have)) return C2O_EFAULT;
-        if (have < vlen) return C2O_ENOMEM;
+        /* As XNU (measured): a 64-bit number fits a 4-byte buffer if its
+         * value does; any other short buffer is ENOMEM with *oldlenp = 0. */
+        uint64_t n64 = 0;
+        if (have < vlen && vlen == 8 && have == 4) {
+            for (int i = 0; i < 8; i++) n64 |= (uint64_t)((const uint8_t *)v)[i] << (8 * i);
+            if (n64 <= 0xffffffffu) vlen = 4;
+        }
+        if (have < vlen) {
+            uint64_t zero = 0;
+            return S->copy_to_user(oldlenp, &zero, sizeof zero) ? C2O_EFAULT : C2O_ENOMEM;
+        }
         if (S->copy_to_user(old, v, vlen)) return C2O_EFAULT;
     }
     return S->copy_to_user(oldlenp, &vlen, sizeof vlen) ? C2O_EFAULT : 0;
@@ -160,7 +171,12 @@ static long d_getentropy(uint64_t buf, uint64_t len) {
     if (len > DARWIN_ENTROPY_MAX) return C2O_EINVAL;
     uint8_t b[DARWIN_ENTROPY_MAX];
     for (uint64_t i = 0; i < len; i += 8) {
-        uint64_t v = weak_random();
+        uint64_t v;
+        if (rndr64(&v)) {
+            if (!__atomic_exchange_n(&said_no_entropy, 1, __ATOMIC_RELAXED))
+                S->kprintf("c2o: darwin: getentropy: no hardware random numbers and no CSPRNG yet (K10): EIO\n");
+            return DARWIN_ERR_IO;
+        }
         for (int k = 0; k < 8 && i + k < len; k++) b[i + k] = (uint8_t)(v >> (8 * k));
     }
     long r = S->copy_to_user(buf, b, len) ? C2O_EFAULT : 0;
@@ -189,6 +205,7 @@ static long d_bsd(uint32_t nr, const uint64_t *a) {
         if (fd < 0) return C2O_EBADF;
         return a[2] > 0x7fffffff ? C2O_EINVAL : d_pread(fd, a[1], a[2], (int64_t)a[3]);
     case DARWIN_SYS_MMAP:
+        if (!a[1]) return 0;                      /* XNU (measured): length 0 maps nothing and returns 0 */
         r = darwin_mmap_args(a[0], a[1], (uint32_t)a[2], (uint32_t)a[3], (int32_t)(uint32_t)a[4], a[5], &m);
         return r ? r : S->vm_map(m.addr, m.len, m.prot, m.flags, m.fd, m.off);
     case DARWIN_SYS_MUNMAP:

@@ -2,7 +2,9 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 int main(void) {
@@ -33,5 +35,10 @@ int main(void) {
     printf("file: read %zd bytes [%.4s]\n", n, buf);
     close(fd);
     printf("file: opening a missing file gives %s\n", fopen("/tmp/m2-no/such", "r") ? "a file" : "NULL");
+    long long page = 0;
+    size_t plen = sizeof page;
+    int r = sysctlbyname("hw.pagesize", &page, &plen, 0, 0);
+    printf("file: hw.pagesize %lld (%d, %zu bytes)\n", page, r, plen);
+    printf("file: mmap of 0 bytes %s\n", mmap(0, 0, PROT_READ, MAP_ANON | MAP_PRIVATE, -1, 0) == MAP_FAILED ? "fails" : "works");
     return 0;
 }

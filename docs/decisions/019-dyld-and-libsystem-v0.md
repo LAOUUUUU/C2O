@@ -47,7 +47,8 @@ Research: [research/mac-track/RESEARCH.md](../../research/mac-track/RESEARCH.md)
   (seek-read-seek, one thread), mmap/munmap/mprotect (K8b's `vm_*`; no
   `MAP_JIT`, no shared writable file mappings), fstat64 (translated to
   Darwin's 144-byte `stat`), sysctlbyname (read-only: `hw.pagesize`),
-  issetugid (0), getentropy (weak until K10); the platform call sets and
+  issetugid (0), getentropy (RNDR only; EIO without it until K10, never
+  guessable bytes); the platform call sets and
   reads TPIDRRO_EL0; Mach traps -3 (nanoseconds) and -89 (timebase 1/1).
 - **Tests are differential where they can be:** fixtures built by Xcode
   clang run once on macOS and their stdout and status are committed; the
@@ -68,4 +69,5 @@ incompatibility into a to-do item instead of a crash.
   libSystem (the M3 calls) on this base; Mach-O files need `LC_MAIN` +
   PIE to be dynamic.
 - The pack is 0.2 (serial 2) with `usr/lib/{dyld,libSystem.B.dylib,libSystem.tbd}`.
-- `getentropy` and the dyld/main slides become random when K10 lands.
+- `getentropy` works everywhere and the dyld/main slides become random
+  when K10 lands.

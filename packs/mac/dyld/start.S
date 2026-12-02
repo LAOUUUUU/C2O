@@ -37,5 +37,3 @@ CALL _dy_pread, 153
 CALL _dy_mmap, 197
 CALL _dy_fstat, 339
 
-/* The stub a missing function is bound to jumps here with x0 = its name
- * (dyld.c writes the stubs; see missing_stub). */

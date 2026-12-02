@@ -21,8 +21,12 @@
  *   - Alignments above 16 over-allocate and put a small "aligned" header
  *     in front of the user pointer that points at the real block.
  *
- * One thread only until M5: there are no locks anywhere in this file.
- * A double free of a large block touches unmapped memory and crashes. */
+ *   - Every mapping the allocator owns (chunks and large blocks) is in a
+ *     sorted table of address ranges, so free and malloc_size never read
+ *     a "header" outside memory we own: a foreign pointer is reported (free)
+ *     or gives 0 (malloc_size), as on macOS, instead of faulting.
+ *
+ * One thread only until M5: there are no locks anywhere in this file. */
 #include "ls.h"
 
 #define HDR 16
@@ -48,6 +52,64 @@ typedef struct { unsigned char *cur, *end; } region;
 static void *free_list[NCLASS];
 static region small_reg, med_reg;
 
+/* ---- the mappings we own: sorted [lo, hi) ranges in a growing table ---- */
+typedef struct { uintptr_t lo, hi; } span;
+static span *spans;
+static size_t nspans, capspans;
+
+/* The first span whose hi is above a (binary search). */
+static size_t span_find(uintptr_t a) {
+    size_t lo = 0, hi = nspans;
+    while (lo < hi) {
+        size_t mid = lo + (hi - lo) / 2;
+        if (spans[mid].hi <= a) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo;
+}
+
+/* [a, a + n) lies inside one mapping we own. */
+static int owned(uintptr_t a, size_t n) {
+    size_t i = span_find(a);
+    return i < nspans && spans[i].lo <= a && n <= spans[i].hi - a;
+}
+
+static int span_add(uintptr_t lo, uintptr_t hi) {
+    if (nspans == capspans) {
+        size_t cap = capspans ? capspans * 2 : LS_PAGE / sizeof(span);
+        span *t = LS(mmap)(0, cap * sizeof(span), LS_PROT_READ | LS_PROT_WRITE, LS_MAP_ANON | LS_MAP_PRIVATE, -1, 0);
+        if (t == LS_MAP_FAILED) return -1;
+        if (nspans) LS(memcpy)(t, spans, nspans * sizeof(span));
+        if (spans) LS(munmap)(spans, capspans * sizeof(span));
+        spans = t;
+        capspans = cap;
+    }
+    size_t i = span_find(lo);
+    LS(memmove)(spans + i + 1, spans + i, (nspans - i) * sizeof(span));
+    spans[i] = (span){ lo, hi };
+    nspans++;
+    return 0;
+}
+
+static void span_del(uintptr_t lo) {
+    size_t i = span_find(lo);
+    if (i < nspans && spans[i].lo == lo) {
+        LS(memmove)(spans + i, spans + i + 1, (nspans - i - 1) * sizeof(span));
+        nspans--;
+    }
+}
+
+/* mmap'd memory the table knows about, or LS_MAP_FAILED (errno ENOMEM). */
+static void *map_owned(size_t len) {
+    void *m = LS(mmap)(0, len, LS_PROT_READ | LS_PROT_WRITE, LS_MAP_ANON | LS_MAP_PRIVATE, -1, 0);
+    if (m != LS_MAP_FAILED && span_add((uintptr_t)m, (uintptr_t)m + len)) {
+        LS(munmap)(m, len);
+        m = LS_MAP_FAILED;
+    }
+    if (m == LS_MAP_FAILED) LS_ERRNO = LS_ENOMEM;
+    return m;
+}
+
 static uint64_t make_tag(const hdr *h, int state) {
     return (((uint64_t)(uintptr_t)h * 0x9E3779B97F4A7C15ull) & ~7ull) | (uint64_t)state;
 }
@@ -69,7 +131,7 @@ static size_t class_size(int idx) {
 
 /* Look at the header of a user pointer. Returns 0 if it is not ours. */
 static hdr *check_header(const void *p, int *state) {
-    if (!p || ((uintptr_t)p & 15)) return 0;
+    if (!p || ((uintptr_t)p & 15) || !owned((uintptr_t)p - HDR, HDR)) return 0;
     hdr *h = (hdr *)p - 1;
     int st = (int)(h->tag & 7);
     if (st < ST_LIVE || st > ST_ALIGNED || h->tag != make_tag(h, st)) return 0;
@@ -91,8 +153,8 @@ static void *pool_alloc(size_t n, int *fresh) {
         region *r = idx < NSMALL ? &small_reg : &med_reg;
         if ((size_t)(r->end - r->cur) < stride) {
             size_t sz = idx < NSMALL ? SMALL_CHUNK : MED_CHUNK;
-            void *m = LS(mmap)(0, sz, LS_PROT_READ | LS_PROT_WRITE, LS_MAP_ANON | LS_MAP_PRIVATE, -1, 0);
-            if (m == LS_MAP_FAILED) { LS_ERRNO = LS_ENOMEM; return 0; }
+            void *m = map_owned(sz);
+            if (m == LS_MAP_FAILED) return 0;
             r->cur = m;
             r->end = r->cur + sz;
         }
@@ -110,8 +172,8 @@ static void *alloc_block(size_t n, int *fresh) {
     if (n > SIZE_MAX / 2) { LS_ERRNO = LS_ENOMEM; return 0; }
     if (n <= POOL_MAX) return pool_alloc(n, fresh);
     size_t len = (n + HDR + LS_PAGE - 1) & ~(size_t)(LS_PAGE - 1);
-    void *m = LS(mmap)(0, len, LS_PROT_READ | LS_PROT_WRITE, LS_MAP_ANON | LS_MAP_PRIVATE, -1, 0);
-    if (m == LS_MAP_FAILED) { LS_ERRNO = LS_ENOMEM; return 0; }
+    void *m = map_owned(len);
+    if (m == LS_MAP_FAILED) return 0;
     hdr *h = m;
     h->tag = make_tag(h, ST_LARGE);
     h->info = len;
@@ -126,6 +188,7 @@ static size_t usable(const hdr *h, int state) {
 
 static void release(hdr *h, int state) {
     if (state == ST_LARGE) {
+        span_del((uintptr_t)h);
         LS(munmap)(h, (size_t)h->info);
         return;
     }

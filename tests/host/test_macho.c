@@ -454,13 +454,25 @@ static void test_dynamic(void) {
     c = dup_blob(m); wr64(c.p + mc + 8, rd64(c.p + mc + 8) + 2); CHECK(err(c) == -MACHO_E_ENTRY);
     c = dup_blob(m); wr64(c.p + mc + 8, tsize - 4); CHECK(err(c) == 0);
     c = dup_blob(m); wr32(c.p + mc + 4, 16); CHECK(err(c) < 0);
-    /* The stack LC_MAIN asks for, rounded to 16 KiB; at most EXEC_STACK_MAX. */
-    c = dup_blob(m); wr64(c.p + mc + 16, 1); CHECK(load(c, &img) == 0 && img.stack_size == MACHO_PAGE);
-    c = dup_blob(m); wr64(c.p + mc + 16, 0x10001); CHECK(load(c, &img) == 0 && img.stack_size == 0x14000);
+    /* The stack LC_MAIN asks for: never less than 8 MiB, rounded to 16 KiB,
+     * at most EXEC_STACK_MAX. */
+    c = dup_blob(m); wr64(c.p + mc + 16, 1); CHECK(load(c, &img) == 0 && img.stack_size == MACHO_STACK_DEFAULT);
+    c = dup_blob(m); wr64(c.p + mc + 16, MACHO_STACK_DEFAULT); CHECK(load(c, &img) == 0 && img.stack_size == MACHO_STACK_DEFAULT);
+    c = dup_blob(m); wr64(c.p + mc + 16, MACHO_STACK_DEFAULT + 1);
+    CHECK(load(c, &img) == 0 && img.stack_size == MACHO_STACK_DEFAULT + MACHO_PAGE);
     c = dup_blob(m); wr64(c.p + mc + 16, EXEC_STACK_MAX); CHECK(load(c, &img) == 0 && img.stack_size == EXEC_STACK_MAX);
     CHECK(image_ok(&img, c.n, &why));
     c = dup_blob(m); wr64(c.p + mc + 16, EXEC_STACK_MAX + 1); CHECK(err(c) == -MACHO_E_STACK);
     c = dup_blob(m); wr64(c.p + mc + 16, ~0ull); CHECK(err(c) == -MACHO_E_STACK);
+
+    /* Only __TEXT may hold the file's first bytes (the header): a second
+     * segment at file offset 0 would make the header ambiguous. */
+    {
+        size_t dc = find_seg(m.p, "__DATA_CONST");
+        CHECK(dc);
+        c = dup_blob(m); wr64(c.p + dc + S_FILEOFF, 0); CHECK(err(c) == -MACHO_E_TEXT);
+        c = dup_blob(m); wr64(c.p + dc + S_FILEOFF, 0); wr64(c.p + dc + S_FILESIZE, 0); CHECK(err(c) == 0);   /* zero-fill only */
+    }
 
     /* Our dyld: MH_DYLINKER, LC_ID_DYLINKER, PIE, no libraries. */
     struct blob d = dyld_shaped(m);
@@ -736,7 +748,10 @@ static void fuzz(long iters) {
     printf("test_macho: fuzz %ld inputs, %ld accepted;", iters, accepted);
     int kinds = 0;
     for (int i = 1; i < MACHO_E_COUNT; i++) kinds += by_err[i] != 0;
-    printf(" %d of %d refusal kinds seen\n", kinds, MACHO_E_COUNT - 1);
+    printf(" %d of %d refusal kinds seen (not:", kinds, MACHO_E_COUNT - 1);
+    for (int i = 1; i < MACHO_E_COUNT; i++)
+        if (!by_err[i]) printf(" %s;", macho_strerror(i));
+    printf(")\n");
     for (int i = 0; i < N; i++) free(seed[i].p);
 }
 
