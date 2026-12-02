@@ -67,7 +67,6 @@ describe("routing", () => {
 	it.each([
 		["/robots.txt", "text/plain"],
 		["/sitemap.xml", "xml"],
-		["/assets/logo.svg", "image/svg+xml"],
 		["/assets/style.css", "text/css"],
 		["/assets/og.png", "image/png"],
 		["/assets/c2o-mark.svg", "image/svg+xml"],

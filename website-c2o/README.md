@@ -126,12 +126,13 @@ bomb, and 3,000 mangled links that must only ever give a `PanicError`.
 - **At go-live:** the roadmap page's phase 10.
 - **Docs pages:** edit `../docs/*.md`; the build picks them up. Everything in
   those top-level files is published on the site.
-- **Logo:** the C2O mark from `../brand/` (Lao's pick, 2026-12-01; rules in
-  `../brand/README.md`). Copies here: `public/assets/logo.svg` = the small
-  mark (`brand/web/favicon.svg`: header, favicon), `public/assets/c2o-mark.svg`
-  = the full mark (`brand/c2o-mark.svg`: the home page, 96 px wide and up),
-  `public/favicon.ico` and `public/assets/apple-touch-icon.png` from
-  `brand/web/`. `public/assets/og.png` (1200x630, link previews) is drawn from
+- **Logo:** the full C2O mark (C 2 O) from `../brand/` everywhere, the header
+  and tab icon included (Lao, 2026-12-01, over the brand rule that keeps the
+  full mark above 96 px; rules in `../brand/README.md`). Copies here:
+  `public/assets/c2o-mark.svg` = `brand/c2o-mark.svg` (header, SVG tab icon,
+  home page), `public/assets/apple-touch-icon.png` = `brand/web/`'s, and
+  `public/favicon.ico` packed from `brand/png/c2o-mark-{16,32,64}.png` with
+  `python3 scripts/favicon-ico.py public/favicon.ico <the three PNGs>`. `public/assets/og.png` (1200x630, link previews) is drawn from
   the mark's geometry: `python3 scripts/og-image.py ../brand/c2o-mark-geometry.json public/assets/og.png`.
   If the mark changes, copy the files again and redraw `og.png`.
 - **Colours:** the tokens at the top of `public/assets/style.css`. `--blue` and

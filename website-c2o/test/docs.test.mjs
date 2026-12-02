@@ -190,7 +190,7 @@ describe("building docs from a folder", () => {
 		for (const page of ["docs/index.html", "docs/state.html", "docs/modules/a.html"]) {
 			const html = readFileSync(join(target, page), "utf8");
 			// The layout's own script and logo aside, nothing from the Markdown is a tag.
-			const own = html.replace('<script src="/assets/site.js"></script>', "").replace(/<img src="\/assets\/logo\.svg"[^>]*>/, "");
+			const own = html.replace('<script src="/assets/site.js"></script>', "").replace(/<img src="\/assets\/c2o-mark\.svg"[^>]*>/, "");
 			expect(own, page).not.toMatch(/<(script|img|b|i)[ >]|javascript:/);
 			expect(own, page).toMatch(/&lt;(script|b|i)&gt;/);
 			const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
