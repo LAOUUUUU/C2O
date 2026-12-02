@@ -121,8 +121,9 @@ writable before anything is mapped; every error unmaps what was made.
   of `LDR_DATA_TABLE_ENTRY` records (`DllBase`, `EntryPoint`,
   `SizeOfImage`, `FullDllName` = the C2O path, `BaseDllName`, `TlsIndex`);
   the program first, then ntdll.
-- *Unload*: `LdrUnloadDll` drops a count (explicit loads + depending
-  modules); at zero: `DLL_PROCESS_DETACH` (`lpReserved` NULL), its
+- *Unload*: `LdrUnloadDll` drops one of the module's explicit loads (a
+  module only imported by others isn't touched); the count (explicit
+  loads + depending modules) at zero: `DLL_PROCESS_DETACH` (`lpReserved` NULL), its
   dependencies released, TLS freed, unmapped. A cycle stays loaded.
 - *Exit*: `RtlExitUserProcess(status)` (our crt0's `mainCRTStartup` and
   `C2oLdrStart` end through it) detaches in reverse: the program's TLS
@@ -148,7 +149,7 @@ and `memset`/`memcpy`/`memmove` internally (clang emits calls to them).
 |---|---|
 | `NtAllocateVirtualMemory(-1, *base, 0, *size, type, protect)` | `MEM_RESERVE` (start down to 64 KiB, end up to a page; at `*base` or anywhere), `MEM_COMMIT` inside one of our reservations (pages already committed keep contents and protection; all or nothing), both, or a commit with no address (reserves too). `PAGE_NOACCESS/READONLY/READWRITE/EXECUTE/EXECUTE_READ` (+`GUARD`, `NOCACHE`, `WRITECOMBINE`); `EXECUTE_READWRITE`, write-copy: `STATUS_INVALID_PAGE_PROTECTION`. Taken: `STATUS_CONFLICTING_ADDRESSES`. |
 | `NtFreeVirtualMemory(-1, *base, *size, type)` | `MEM_RELEASE`: the base, size 0 (else `STATUS_FREE_VM_NOT_AT_BASE` / invalid parameter 3); `MEM_DECOMMIT`: a range inside one reservation, size 0 = to its end. Images: invalid parameter 2. |
-| `NtProtectVirtualMemory(-1, *base, *size, new, *old)` | committed pages only (`STATUS_NOT_COMMITTED`), page-rounded, the first page's old protection back; never W+X; `PAGE_GUARD`: `STATUS_NOT_SUPPORTED`. |
+| `NtProtectVirtualMemory(-1, *base, *size, new, *old)` | committed pages only (`STATUS_NOT_COMMITTED`), inside one allocation (`STATUS_CONFLICTING_ADDRESSES`), page-rounded, the first page's old protection back; never W+X; `PAGE_GUARD`: `STATUS_NOT_SUPPORTED`. |
 | `NtQueryVirtualMemory(-1, base, 0, buffer, length, *returned)` | `MEMORY_BASIC_INFORMATION` (48 bytes): the run of pages like the one at `base` inside its allocation; state, protection, `AllocationBase`, `AllocationProtect`, `MEM_PRIVATE`/`MEM_IMAGE`. Other classes: `STATUS_INVALID_INFO_CLASS`. |
 | `NtUnmapViewOfSection(-1, base)` | an image the map call made, by its base; the program and ntdll are pinned. |
 

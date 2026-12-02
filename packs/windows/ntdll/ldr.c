@@ -193,13 +193,13 @@ _Static_assert(offsetof(struct ldr_entry, tls_index) == 0x6e, "TlsIndex");
 struct ldr_data {
     uint32_t length;                   /* 0x00 */
     uint8_t initialized, pad0[3];
-    uint64_t ss_handle;                /* 0x08 */
+    uint64_t reserved08;               /* 0x08 */
     struct list in_load;               /* 0x10 */
     struct list in_memory;             /* 0x20 */
     struct list in_init;               /* 0x30 */
-    uint64_t entry_in_progress;        /* 0x40 */
-    uint8_t shutdown_in_progress, pad1[7];
-    uint64_t shutdown_thread_id;       /* 0x50 */
+    uint64_t attaching;                /* 0x40: the module whose entry runs (ours) */
+    uint8_t exiting, pad1[7];          /* 0x48: process exit under way (ours) */
+    uint64_t reserved50;               /* 0x50 */
 };
 _Static_assert(offsetof(struct ldr_data, in_memory) == 0x20, "PEB_LDR_DATA InMemoryOrderModuleList");
 static struct ldr_data ldr_data;
@@ -213,6 +213,7 @@ struct ldr_mod {
     char path[LDR_NAME_MAX];           /* C2O path it was mapped from */
     uint16_t wpath[LDR_NAME_MAX];      /* FullDllName/BaseDllName text */
     uint32_t refs;                     /* explicit loads + modules that depend on it */
+    uint32_t explicit_refs;            /* of those, LdrLoadDll's (only these LdrUnloadDll may drop) */
     int state, pinned, is_exe, initialized;
     struct op *new_in;                 /* the operation that mapped it, until that one ends */
     uint32_t mark;
@@ -538,7 +539,7 @@ static uint32_t bind(struct ldr_mod *m) {
         for (int i = 0; !st && i < TLS_SLOTS && idx < 0; i++)
             if (!tls_used[i]) idx = i;
         if (!st && idx < 0) st = LDR_NO_MEMORY;
-        uint64_t init = t.end_rva - t.start_rva, total = init + t.zero_fill;
+        uint64_t init = st ? 0 : t.end_rva - t.start_rva, total = st ? 0 : init + t.zero_fill;
         /* Its own allocation: page (64 KiB) aligned, which covers any
          * alignment the directory can state. */
         void *blk = st ? 0 : vm_alloc(total ? total : 1);
@@ -602,14 +603,17 @@ static uint32_t init_tree(struct op *op, struct ldr_mod *m) {
     if (m->state != M_BOUND) return LDR_SUCCESS;
     void *reserved = op->is_static ? (void *)1 : 0;
     if (!m->is_exe) list_add(&ldr_data.in_init, &m->e.in_init);
-    if (op->ninited < op->n) op->inited[op->ninited++] = m;
+    /* Recorded with the operation that mapped it (an inner one may attach
+     * a module the outer mapped: the outer's rollback must detach it). */
+    struct op *owner = m->new_in && m->new_in->inited ? m->new_in : op;
+    if (owner->ninited < owner->n) owner->inited[owner->ninited++] = m;
     m->state = M_READY;
-    ldr_data.entry_in_progress = m->e.dll_base;
+    ldr_data.attaching = m->e.dll_base;
     run_callbacks(m, DLL_PROCESS_ATTACH, reserved);
     int ok = 1;
     if (!m->is_exe && m->e.entry_point)
         ok = ((dll_entry)(void *)(uintptr_t)m->e.entry_point)((void *)(uintptr_t)m->e.dll_base, DLL_PROCESS_ATTACH, reserved);
-    ldr_data.entry_in_progress = 0;
+    ldr_data.attaching = 0;
     m->initialized = 1;
     if (!ok) {
         m->state = M_FAILED;
@@ -631,7 +635,9 @@ static void detach(struct ldr_mod *m, void *reserved) {
 
 static void unmap(struct ldr_mod *m) {
     free_tls(m);
-    if (!m->is_exe && m != ntdll_mod) NtUnmapViewOfSection(SELF, m->e.dll_base);
+    /* If the kernel can't take the image away, keep its record (listed,
+     * detached, no references) rather than forget memory that is mapped. */
+    if (!m->is_exe && m != ntdll_mod && NtUnmapViewOfSection(SELF, m->e.dll_base)) return;
     free_record(m);
 }
 
@@ -685,7 +691,7 @@ static void end_op(struct op *op, uint32_t st) {
 static void begin_op(struct op *op) {
     op->outer = cur_op;
     cur_op = op;
-    what.text[0] = 0;
+    if (!op->outer) what.text[0] = 0;     /* a nested one keeps the outer's message */
 }
 
 /* ---- the program's start and end ---- */
@@ -706,7 +712,7 @@ static void report(const char *what_failed, uint32_t st) {
 
 static void shutdown(void) {
     lock();
-    ldr_data.shutdown_in_progress = 1;
+    ldr_data.exiting = 1;
     /* The program's own TLS callbacks first (it was set up last), then
      * every DLL in reverse initialisation order, lpReserved != NULL. */
     detach(exe_mod, (void *)1);
@@ -799,7 +805,7 @@ __attribute__((noreturn)) void C2oLdrStart(struct nt_peb *peb) {
 struct counted { uint16_t length, maximum_length; uint32_t pad; uint64_t buffer; };
 
 static uint32_t name_from(const struct nt_unicode_string *u, char *out, size_t cap) {
-    if (!u || !u->buffer || (u->length & 1)) return LDR_INVALID_PARAMETER;
+    if (!u || !u->buffer || !u->length || (u->length & 1)) return LDR_INVALID_PARAMETER;
     if (ldr_utf8((const uint16_t *)(uintptr_t)u->buffer, u->length / 2, out, cap) <= 0) return LDR_NAME_TOO_LONG;
     return LDR_SUCCESS;
 }
@@ -810,7 +816,7 @@ static uint32_t load(const char *name, uint32_t flags, const char *dirs, struct 
     uint32_t st;
     struct ldr_mod *m = load_named(0, name, &st);
     if (m) st = finish(&op, m);
-    if (!st) m->refs++;
+    if (!st) { m->refs++; m->explicit_refs++; }
     end_op(&op, st);
     *out = st ? 0 : m;
     return st;
@@ -835,7 +841,7 @@ long LdrLoadDll(const uint16_t *path_or_flags, uint32_t *characteristics, const 
     } else {
         size_t k = 0;
         while (path_or_flags[k] && k < 512) k++;
-        if (ldr_utf8(path_or_flags, k, dirs, sizeof dirs) < 0) return LDR_NAME_TOO_LONG;
+        if (path_or_flags[k] || ldr_utf8(path_or_flags, k, dirs, sizeof dirs) < 0) return LDR_NAME_TOO_LONG;
         dl = dirs;
     }
     lock();
@@ -853,10 +859,15 @@ static void release(struct ldr_mod *m) {
     unmap(m);
 }
 
+/* Only what LdrLoadDll counted may be dropped: a module the program or
+ * another DLL imports stays (Windows treats those as pinned too). */
 long LdrUnloadDll(uint64_t handle) {
     lock();
     struct ldr_mod *m = by_base(handle);
-    if (m) release(m);
+    if (m && m->explicit_refs) {
+        m->explicit_refs--;
+        release(m);
+    }
     unlock();
     return m ? LDR_SUCCESS : LDR_DLL_NOT_FOUND;
 }

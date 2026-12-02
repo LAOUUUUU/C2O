@@ -228,7 +228,6 @@ uint32_t nt_vm_free(const struct nt_vm_ops *o, struct nt_vm *vm, uint64_t *base,
 
 uint32_t nt_vm_protect(const struct nt_vm_ops *o, struct nt_vm *vm, uint64_t *base, uint64_t *size, uint32_t newprot,
                        uint32_t *oldprot) {
-    (void)vm;
     uint64_t b = *base, s = *size;
     if (!s || s > USER_TOP) return NT_ST_INVALID_PARAMETER_N(3);
     if (b >= USER_TOP || b + s > USER_TOP) return NT_ST_INVALID_PARAMETER_N(2);
@@ -237,6 +236,11 @@ uint32_t nt_vm_protect(const struct nt_vm_ops *o, struct nt_vm *vm, uint64_t *ba
     if (nt_vm_prot(newprot, &prot, &guard)) return NT_ST_INVALID_PAGE_PROTECTION;
     if (guard) return NT_ST_NOT_SUPPORTED;      /* the service table has no "make these guard pages" */
     uint64_t start = b & ~(PG - 1), end = page_up(b + s);
+    /* One allocation at a time, as on Windows (memory the kernel mapped
+     * outside any allocation, like the stack, may be changed too). */
+    const struct nt_alloc *a = nt_vm_find(vm, start);
+    uint32_t next = upper(vm, start);
+    if (a ? end > a->base + a->size : (next < vm->n && vm->a[next].base < end)) return NT_ST_CONFLICTING_ADDRESSES;
     struct c2o_vminfo in, first = { 0, 0, 0, 0, 0, 0 };
     for (uint64_t va = start; va < end; va = min64(in.end, end)) {
         if (o->query(va, &in) || in.end <= va) return NT_ST_NOT_COMMITTED;

@@ -36,6 +36,10 @@ int main(void) {
     check(call(b, "b_value", 0) == 14, "b_value", 0);
     st = w2_handle("W2D.DLL", &d);                       check(st == 0 && d, "handle W2D.DLL", st);
     check(call(d, 0, 5) == 5, "d ordinal 5", 0);
+    /* w2d came in only as w2b's import: unloading it changes nothing. */
+    st = LdrUnloadDll(d);                                check(st == 0, "unload implicit", st);
+    st = w2_handle("w2d", &x);                           check(st == 0 && x == d, "implicit stays", st);
+    check(call(b, "b_value", 0) == 14, "b still works", 0);
     st = w2_load("w2b.dll", 0, &b2);                     check(st == 0 && b2 == b, "load w2b again", st);
     w2_say("win: dyn unload b once", 0, 0);
     st = LdrUnloadDll(b);                                check(st == 0, "unload 1", st);

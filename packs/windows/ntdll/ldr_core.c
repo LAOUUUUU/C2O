@@ -246,7 +246,7 @@ uint32_t ldr_resolve(const struct ldr_ops *o, struct ldr_mod *m, const char *nam
         ordinal = ford;
         hint = 0;
     }
-    say(what, by_name ? sym : "forwarder loop", 0, 0);
+    say(what, o->view(o->ctx, cur)->name, by_name ? sym : "forwarder loop", by_name ? 0 : ordinal);
     return by_name ? LDR_ENTRYPOINT_NOT_FOUND : LDR_ORDINAL_NOT_FOUND;
 }
 

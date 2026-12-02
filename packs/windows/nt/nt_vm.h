@@ -57,7 +57,7 @@
 #define NT_ST_FREE_VM_NOT_AT_BASE     0xC000009Fu
 #define NT_ST_MEMORY_NOT_ALLOCATED    0xC00000A0u
 #define NT_ST_NOT_SUPPORTED           0xC00000BBu
-#define NT_ST_INVALID_PARAMETER_N(n)  (0xC00000EFu + (n))   /* _1 = 0xC00000EF ... */
+#define NT_ST_INVALID_PARAMETER_N(n)  (0xC00000EFu + (n) - 1)   /* _1 = 0xC00000EF, _2 = 0xC00000F0 ... */
 
 /* What the kernel lends this code: the calling process's memory (the
  * K8 services vm_*, c2o_abi.h flags and errors), uaccess copies, and the

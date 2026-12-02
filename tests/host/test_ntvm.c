@@ -164,6 +164,9 @@ static void test_protections(void) {
                                     0x3, 0x80000000u };
     for (unsigned i = 0; i < sizeof bad / sizeof *bad; i++)
         CHECK(nt_vm_prot(bad[i], &prot, &guard) == NT_ST_INVALID_PAGE_PROTECTION);
+    /* [MS-ERREF]: STATUS_INVALID_PARAMETER_2 = 0xC00000F0, _6 = 0xC00000F4. */
+    CHECK(NT_ST_INVALID_PARAMETER_N(1) == 0xC00000EFu && NT_ST_INVALID_PARAMETER_N(2) == 0xC00000F0u &&
+          NT_ST_INVALID_PARAMETER_N(6) == 0xC00000F4u);
     CHECK(nt_vm_page(0, 0) == NT_PAGE_NOACCESS);
     CHECK(nt_vm_page(C2O_PROT_READ, 0) == NT_PAGE_READONLY);
     CHECK(nt_vm_page(C2O_PROT_READ | C2O_PROT_WRITE, 1) == (NT_PAGE_READWRITE | NT_PAGE_GUARD));
@@ -215,9 +218,31 @@ static void test_calls(void) {
     CHECK(nt_vm_protect(&ops, &vm, &base, &size, NT_PAGE_EXECUTE_READWRITE, &old) == NT_ST_INVALID_PAGE_PROTECTION);
     CHECK(nt_vm_protect(&ops, &vm, &base, &size, NT_PAGE_READWRITE | NT_PAGE_GUARD, &old) == NT_ST_NOT_SUPPORTED);
     base = 0x10000000; size = 0x4000;          /* runs past the reservation into free pages */
+    CHECK(nt_vm_protect(&ops, &vm, &base, &size, NT_PAGE_READWRITE, &old) == NT_ST_CONFLICTING_ADDRESSES);
+    base = 0x10000000; size = 0x1000;          /* reserved, not committed */
+    CHECK(nt_vm_free(&ops, &vm, &(uint64_t){ 0x10001000 }, &(uint64_t){ 0x1000 }, NT_MEM_DECOMMIT) == 0);
+    base = 0x10001000; size = 0x1000;
     CHECK(nt_vm_protect(&ops, &vm, &base, &size, NT_PAGE_READWRITE, &old) == NT_ST_NOT_COMMITTED);
+    CHECK(nt_vm_allocate(&ops, &vm, &(uint64_t){ 0x10001000 }, 0, &(uint64_t){ 0x1000 }, NT_MEM_COMMIT, NT_PAGE_READWRITE) == 0);
     base = 0x10000000; size = 0;
     CHECK(nt_vm_protect(&ops, &vm, &base, &size, NT_PAGE_READWRITE, &old) == NT_ST_INVALID_PARAMETER_N(3));
+    {   /* two committed reservations side by side: one protect may not span both */
+        uint64_t p1 = 0x20000000, s1 = 0x10000, p2 = 0x20010000, s2 = 0x10000;
+        CHECK(nt_vm_allocate(&ops, &vm, &p1, 0, &s1, NT_MEM_RESERVE | NT_MEM_COMMIT, NT_PAGE_READWRITE) == 0);
+        CHECK(nt_vm_allocate(&ops, &vm, &p2, 0, &s2, NT_MEM_RESERVE | NT_MEM_COMMIT, NT_PAGE_READWRITE) == 0);
+        base = 0x2000f000; size = 0x2000;
+        CHECK(nt_vm_protect(&ops, &vm, &base, &size, NT_PAGE_READONLY, &old) == NT_ST_CONFLICTING_ADDRESSES);
+        base = 0x1ffff000; size = 0x2000;           /* from outside into one */
+        f_map(0x1ffff000, 0x1000, C2O_PROT_READ, C2O_MAP_ANON | C2O_MAP_FIXED, -1, 0);
+        CHECK(nt_vm_protect(&ops, &vm, &base, &size, NT_PAGE_READONLY, &old) == NT_ST_CONFLICTING_ADDRESSES);
+        base = 0x1ffff000; size = 0x1000;           /* kernel memory outside any allocation: allowed */
+        CHECK(nt_vm_protect(&ops, &vm, &base, &size, NT_PAGE_READWRITE, &old) == 0 && old == NT_PAGE_READONLY);
+        f_unmap(0x1ffff000, 0x1000);
+        base = p1; size = 0;
+        CHECK(nt_vm_free(&ops, &vm, &base, &size, NT_MEM_RELEASE) == 0);
+        base = p2; size = 0;
+        CHECK(nt_vm_free(&ops, &vm, &base, &size, NT_MEM_RELEASE) == 0);
+    }
     /* Decommit a page, then the rest (size 0 = to the end). */
     base = 0x10001000; size = 0x10;
     CHECK(nt_vm_free(&ops, &vm, &base, &size, NT_MEM_DECOMMIT) == 0 && base == 0x10001000 && size == 0x1000);
@@ -363,7 +388,7 @@ static void test_random(int rounds) {
             st = nt_vm_protect(&ops, &vm, &ob, &os, pr, &old);
             uint64_t lo = b & ~(PG - 1), hi = (b + s + PG - 1) & ~(PG - 1);
             int good = in_win(lo, hi);
-            for (uint64_t va = lo; good && va < hi; va += PG) good = M(va)->state == 2;
+            for (uint64_t va = lo; good && va < hi; va += PG) good = M(va)->state == 2 && M(va)->abase == M(lo)->abase;
             CHECK(good == (st == 0));
             if (st == 0) {
                 CHECK(old == M(lo)->prot);

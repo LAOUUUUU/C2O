@@ -108,9 +108,11 @@ static int pe_fmt_fixup(struct exec_ctx *x, const void *file, size_t len, const 
         v += slide;
         if (!r && S->exec_write(x, base + rva, &v, 8)) r = C2O_ENOEXEC;
     }
-    const uint8_t *f = file;
-    uint64_t lfanew = (uint64_t)f[0x3c] | (uint64_t)f[0x3d] << 8 | (uint64_t)f[0x3e] << 16 | (uint64_t)f[0x3f] << 24;
-    if (!r && S->exec_write(x, base + lfanew + 4 + 20 + 24, &base, 8)) r = C2O_ENOEXEC;
+    if (!r) {          /* pe_parse accepted the file: e_lfanew is inside it */
+        const uint8_t *f = file;
+        uint64_t lfanew = (uint64_t)f[0x3c] | (uint64_t)f[0x3d] << 8 | (uint64_t)f[0x3e] << 16 | (uint64_t)f[0x3f] << 24;
+        if (S->exec_write(x, base + lfanew + 4 + 20 + 24, &base, 8)) r = C2O_ENOEXEC;
+    }
     if (t) S->kfree(t);
     S->kfree(pe);
     return r;

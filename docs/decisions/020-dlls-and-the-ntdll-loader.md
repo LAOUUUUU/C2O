@@ -38,7 +38,8 @@ Module page: [nt.md](../modules/nt.md).
   reservations start on 64 KiB, commits on pages; commit only inside a
   reservation (or with no address: reserve and commit); committing again
   keeps contents and protection; release only at the base with size 0;
-  decommit with size 0 up to the reservation's end. `PAGE_EXECUTE_READWRITE`
+  decommit with size 0 up to the reservation's end; protect within one
+  allocation (memory the kernel mapped outside any, like the stack, too). `PAGE_EXECUTE_READWRITE`
   and write-copy are refused (`STATUS_INVALID_PAGE_PROTECTION`);
   `PAGE_EXECUTE` gives execute-read. The module keeps each process's
   allocations (reservations and images, sorted, at most 65,536) to answer
@@ -66,7 +67,9 @@ Module page: [nt.md](../modules/nt.md).
   fails the load with `STATUS_DLL_INIT_FAILED` (it gets
   `DLL_PROCESS_DETACH` first); at start the process ends.
 - **Reference counts**: explicit loads plus one per depending module.
-  Unloading to zero detaches and releases dependencies. A cycle keeps its
+  `LdrUnloadDll` drops only what `LdrLoadDll` counted, so a DLL the program
+  or another DLL imports can't be unloaded under it. Unloading to zero
+  detaches and releases dependencies. A cycle keeps its
   own counts up and stays loaded until the process ends (W2 limit).
 - **Search order** (no current folder, no `PATH` yet): an API set name
   goes to its host; a loaded module of that name is used, whatever folder
@@ -119,6 +122,17 @@ Module page: [nt.md](../modules/nt.md).
   supported (`STATUS_NOT_SUPPORTED`: the service table has no way to make
   committed pages guard pages); the loader lock spins (threads are W4).
 - `STATUS_NOT_MAPPED_VIEW` (0xC0000019) and `STATUS_INVALID_PARAMETER_3..5`
-  are taken from [MS-ERREF]'s sequence without a page read in this run.
+  are taken from [MS-ERREF]'s sequence without a page read in this run
+  (`_1` = 0xC00000EF and `_2`/`_6` were read; the host test checks them).
+- Clean room: the `LDR_DATA_TABLE_ENTRY` offsets past the published
+  struct, the `PEB_LDR_DATA` list heads other than `InMemoryOrderModuleList`,
+  and the `Ldr*`/`NtProtectVirtualMemory` parameter lists are ABI facts
+  from [community] sources (Geoff Chappell, ntdoc), marked so in the code
+  and each checked by a static assert or a boot case; the private fields
+  of our records carry our own names. No reimplementation's source was read.
+- A program can make ntdll's code writable and executable again with
+  its own SVCs in it: the "SVCs only from ntdll" check (decision 014) is
+  about compatibility, not a security boundary; every NT call checks its
+  arguments as if called directly.
 - New threads (W4) must get `DLL_THREAD_ATTACH` and their own TLS blocks
   for every slot.
