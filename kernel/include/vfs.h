@@ -173,6 +173,9 @@ int fd_install(struct fdtable *t, struct file *f);   /* the lowest free fd (take
 /* Two at once (a pipe's ends): 0 and fds[0], fds[1], or C2O_EMFILE and
  * neither installed (the references stay the caller's). */
 int fd_install2(struct fdtable *t, struct file *a, struct file *b, int fds[2]);
+/* K11b: n files at the lowest free fds, each with a reference of its own
+ * (the caller keeps its): 0 and fds[], or C2O_EMFILE and none installed. */
+int fd_install_n(struct fdtable *t, struct file *const *f, int n, int *fds);
 struct file *fd_get(struct fdtable *t, long fd);      /* a new reference (vfs_close it), or 0 if not open */
 int fd_close(struct fdtable *t, long fd);             /* 0 or C2O_EBADF */
 /* Close fd only if it still holds f (another thread may have reused the

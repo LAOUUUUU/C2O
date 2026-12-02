@@ -538,6 +538,22 @@ int main(void) {
     CHECK(fd_close_file(&t, 5, b2) == C2O_EBADF && t.fd[5] == a);
     CHECK(fd_close_file(&t, 6, b2) == 0 && t.fd[6] == 0);
     CHECK(fd_install(&t, b2) == 6);
+    /* K11b: n files at once, each with a reference of its own, or none */
+    struct fdtable u;
+    memset(&u, 0, sizeof u);
+    struct file *three[3] = { a, b2, a };
+    int got[3];
+    uint32_t ra = a->refs, rb = b2->refs;
+    CHECK(fd_install_n(&u, three, 3, got) == 0 && got[0] == 0 && got[1] == 1 && got[2] == 2);
+    CHECK(u.fd[0] == a && u.fd[1] == b2 && u.fd[2] == a && a->refs == ra + 2 && b2->refs == rb + 1);
+    CHECK(fd_install_n(&u, three, 0, got) == 0);
+    fd_close_all(&u);
+    CHECK(a->refs == ra && b2->refs == rb);
+    for (int i = 0; i < C2O_FD_MAX - 2; i++) CHECK(fd_install(&u, vfs_dup(a)) == i);
+    CHECK(fd_install_n(&u, three, 3, got) == C2O_EMFILE && b2->refs == rb);      /* two free, three asked: none */
+    CHECK(fd_install_n(&u, three, 2, got) == 0 && got[1] == C2O_FD_MAX - 1);
+    fd_close_all(&u);
+    CHECK(a->refs == ra && b2->refs == rb);
     /* the pair took over the references passed in; keep one each past the close below */
     vfs_dup(a);
     vfs_dup(b2);

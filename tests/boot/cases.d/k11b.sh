@@ -23,6 +23,17 @@ run_case k11b-timers-${n}cpu "virt,gic-version=3" $n \
   "c2o: test: /bin/timertest: all pages back" \
   "c2o: powering off"
 done
+APPEND="c2o.test=channels"
+for n in 1 4 8; do
+run_case k11b-channels-${n}cpu "virt,gic-version=3" $n \
+  "c2o: user: chantest: messages, refusals, limits, close ok" \
+  "c2o: user: chantest: descriptors ok" \
+  "c2o: user: chantest: no cycles ok" \
+  "c2o: user: chantest: processes, credentials, shared memory, 2000 echoes ok" \
+  "c2o: user: chantest: stress ok" \
+  "c2o: test: /bin/chantest: all pages back" \
+  "c2o: powering off"
+done
 APPEND="c2o.test=wait-many"
 for n in 1 4 8; do
 run_case k11b-wait-${n}cpu "virt,gic-version=3" $n \

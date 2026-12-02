@@ -2,7 +2,7 @@
 
 Design: [research/k11b-channels/RESEARCH.md](../../research/k11b-channels/RESEARCH.md).
 Built so far: steps 1 and 2 (deadlines between ticks, timer descriptors,
-wait-many). Channels and the urgent class follow.
+wait-many). Channels: [channels.md](channels.md). The urgent class follows.
 
 ## Files
 | File | What |
@@ -52,7 +52,7 @@ that returns nothing touches the timer any more.
   item's `got` says what holds **now** (state, not edges), so a caller that
   loses a race to another reader just waits again. A bad item fails the
   whole call.
-- Items: an fd (pipes, the console, `/dev/input/N`, timers; files and
+- Items: an fd (pipes, the console, `/dev/input/N`, timers, channels; files and
   directories are always ready; devices without the hook and shared memory
   are `C2O_EINVAL`), a futex word (ready when its value isn't the given
   one), a child (ready when `wait` wouldn't block). `HUP` (the other end of
@@ -69,5 +69,5 @@ that returns nothing touches the timer any more.
   waited on (G5's rule for reads).
 
 ## Not done yet
-The service-table entries, channels, the urgent class. The sleep queue
+The service-table entries, the urgent class. The sleep queue
 is a sorted list: an insert walks it with interrupts off.

@@ -41,6 +41,7 @@ struct thread {
     uint8_t timed;               /* in the sleep queue (a deadline) */
     uint8_t woke;                /* why its last block ended: SCHED_* */
     volatile uint8_t attn;       /* a kill or a signal to see to before EL0 */
+    uint8_t chan_reaping;        /* K11b: it is freeing dead messages (chan.c) */
     char name[24];
 };
 

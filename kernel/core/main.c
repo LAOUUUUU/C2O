@@ -197,6 +197,7 @@ static int run_test_hooks(const struct fdt *f) {
     if (contains(args, len, "c2o.test=deadlines")) ktest_k11b("deadlines");
     if (contains(args, len, "c2o.test=timer-fds")) ktest_k11b("timer-fds");
     if (contains(args, len, "c2o.test=wait-many")) ktest_k11b("wait-many");
+    if (contains(args, len, "c2o.test=channels")) ktest_k11b("channels");
     return 1;
 }
 

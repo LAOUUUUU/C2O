@@ -1,6 +1,7 @@
 /* K11b boot tests (c2o.test=...). Our own code. "deadlines": sleeps end
  * between ticks, many sleepers at once cost one interrupt each rather than
  * one per CPU, and an idle machine takes only its ticks. */
+#include "chan.h"
 #include "kernel.h"
 #include "ktest.h"
 #include "percpu.h"
@@ -97,6 +98,14 @@ void ktest_k11b(const char *name) {
         warm_stack_tables();
         run("/bin/timertest");
         run("/bin/timertest");
+    }
+    if (!strcmp(name, "channels")) {
+        uint64_t chans, bytes;
+        warm_stack_tables();
+        run("/bin/chantest");
+        run("/bin/chantest");
+        chan_totals(&chans, &bytes);
+        if (chans || bytes) panic("k11b test: %ld channels, %ld bytes left", (long)chans, (long)bytes);
     }
     if (!strcmp(name, "wait-many")) {
         warm_stack_tables();
