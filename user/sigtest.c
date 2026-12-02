@@ -121,6 +121,14 @@ static void basics(void) {
     if (sys_sigmask(C2O_SIG_UNBLOCK, BIT(C2O_SIGUSR1), &old) || old != BIT(C2O_SIGUSR1)) fail(N, "unblock", (long)old);
     if (hits != 2) fail(N, "pending signal on unblock", hits);
     if (sys_sigmask(9, 0, 0) != C2O_EINVAL) fail(N, "bad how", 0);
+    /* two at once: both handlers have run when the unblocking call returns */
+    on(C2O_SIGUSR2, count, 0, 0);
+    sys_sigmask(C2O_SIG_BLOCK, BIT(C2O_SIGUSR1) | BIT(C2O_SIGUSR2), 0);
+    sys_kill(me, C2O_SIGUSR1);
+    sys_kill(me, C2O_SIGUSR2);
+    long before2 = hits;
+    sys_sigmask(C2O_SIG_UNBLOCK, BIT(C2O_SIGUSR1) | BIT(C2O_SIGUSR2), 0);
+    if (hits != before2 + 2) fail(N, "two pending signals delivered together", hits - before2);
     /* KILL can't be caught or blocked */
     if (set_handler(C2O_SIGKILL, count, 0, 0) != C2O_EINVAL) fail(N, "catch KILL", 0);
     sys_sigmask(C2O_SIG_SETMASK, ~0ull, 0);
