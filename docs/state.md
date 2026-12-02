@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K11a on branch claude/kernel-k11a, not merged; K9 on branch claude/quirky-perlman-479fa3, not merged; K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx merged into dev 9a14684; G1-G3 done on branch claude/gui-drivers, dev merged in; G10 glass host part on claude/gui-material-g10, dev merged in, not merged)
+**Updated:** 2026-12-01 (K10 on branch claude/kernel-k10 with dev b3bec40 merged in, not merged into dev; see the K10 entry)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -630,7 +630,7 @@
   led to a `maxprot`-with-X host check and the `k11a-shm-1cpu` case.
   See docs/modules/threads.md, decision 018.
 
-- **K10** (2026-12-01, branch `claude/kernel-k10`, not merged): the
+- **K10** (2026-12-01, branch `claude/kernel-k10`, dev b3bec40 merged in, not merged into dev): the
   file-system basics, time and randomness both compatibility tracks and the
   desktop need (KP6, KP10's clock, K-e's VFS part, K-g, sysplan P1-P3).
   Limits: 255-byte names, 4 KiB paths (page-sized path buffers, never on
@@ -652,7 +652,28 @@
   stage (jitter when nothing better is there: no counter-only keys without
   the boot saying so) and every address space gets a random top for
   kernel-picked places. Calls 48-58, errors -28 to -30, `C2O_T_LINK` 6 (5 is K11a's shared memory).
-  @NUMBERS@
+  Host: `test_fold` (the table against ICU, 300,000 strings against a
+  reference), `test_vfs_k10` (links, rename, metadata, folding, overlays,
+  failed writes, trailing slashes, the heap quota, then 200,000
+  model-checked operations with rename on a plain and a folding mount),
+  `test_rng` (RFC 8439, key erasure, the estimator against floating
+  point, both health tests at their cut-offs), `test_clock`; `test_path`,
+  `test_vfs`, `test_initfs` at the new limits. After merging dev (K11a,
+  M2, W2): 42 host test programs, test-k7, test-mac and 185 boot cases
+  green (9 new in `tests/boot/cases.d/k10.sh`: `k10-all` at 4/1 CPUs and
+  EL2, each entropy source alone and none; one timer-self-check flake
+  under load passed on rerun). HVF on the M3: 16 boots (k10-all x3, 8
+  CPUs with 4 GiB, 1 CPU, EL2; virtio-rng, unseeded, jitter x3; fs-all,
+  user-all, k9-all, k8-all, pack-all). Sonnet (high) review: no critical;
+  fixed a failed far write growing a file, the RNDR reseed not marking the
+  generator seeded, ramfs heap use outside the quota, trailing slashes,
+  exact tick conversion, chdir's in-place write (now a counted, shared
+  string); design answers in decision 024 (jitter may seed and the boot
+  line says when it alone did, overlays read-only through their prefix
+  only). Jitter under HVF (24 MHz counter, big L1) first failed its health
+  tests; the walk now reads across the kernel image and is sized to the
+  counter. `small-ram` moved from 8 to 9 MiB (the 2 MiB initfs lives
+  twice). @MUTATION@
   See docs/modules/vfs-time-random.md, decision 024.
 
 ## In progress

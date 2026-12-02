@@ -111,6 +111,10 @@ int main(void) {
     CHECK(path_resolve("/", longp, C2O_PATH_MAX - 2, out) == C2O_PATH_MAX - 1);   /* "/" + 4094 bytes: fits */
     CHECK(path_resolve("/", longp, C2O_PATH_MAX - 1, out) == C2O_ENAMETOOLONG);   /* the result doesn't */
     CHECK(path_resolve("/", longp, C2O_PATH_MAX, out) == C2O_ENAMETOOLONG);       /* input too long */
+    static char slashes[C2O_PATH_MAX + 1];
+    memset(slashes, '/', sizeof slashes);
+    CHECK(path_resolve("/", slashes, C2O_PATH_MAX - 1, out) == 1);                /* 4,095 slashes: "/" */
+    CHECK(path_resolve("/", slashes, C2O_PATH_MAX, out) == C2O_ENAMETOOLONG);    /* 4,096: the input itself is too long */
     /* cwd + path that overflows together. */
     static char cwd[C2O_PATH_MAX];
     int cl = path_resolve("/", longp, C2O_PATH_MAX - 6, cwd);

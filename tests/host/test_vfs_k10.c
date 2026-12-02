@@ -535,6 +535,22 @@ static void test_edges(void) {
     struct file *f, *g;
     struct c2o_statx x;
     CHECK(vfs_mkdir("/", S("/q")) == 0);
+    /* ramfs's own contract (an on-disk file system gets the same rules):
+     * create refuses a name that is there, also by another case when folding */
+    struct vnode *rr = ramfs_new(), *fr = ramfs_new_flags(RAMFS_FOLD), *na, *nA, *nb, *vx;
+    struct vnode_new nf = { C2O_T_FILE, 0644, 0, 0, 0, 0 };
+    CHECK(rr->ops->create(rr, "a", 1, &nf, &na) == 0);
+    CHECK(rr->ops->create(rr, "a", 1, &nf, &vx) == C2O_EEXIST);
+    CHECK(rr->ops->create(rr, "A", 1, &nf, &nA) == 0);             /* another name without folding */
+    CHECK(fr->ops->create(fr, "Ab", 2, &nf, &nb) == 0);
+    CHECK(fr->ops->create(fr, "aB", 2, &nf, &vx) == C2O_EEXIST);
+    vnode_put(na);
+    vnode_put(nA);
+    vnode_put(nb);
+    CHECK(rr->ops->remove(rr, "a", 1) == 0 && rr->ops->remove(rr, "A", 1) == 0);
+    CHECK(fr->ops->remove(fr, "AB", 2) == 0);
+    ramfs_free_empty(rr);
+    ramfs_free_empty(fr);
     /* a write that stores nothing doesn't move the size: fill the quota,
      * then write far out */
     static uint8_t chunk[65536];

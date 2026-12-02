@@ -192,6 +192,8 @@ int main(void) {
     /* fold_equal: the comparison a folding file system uses. */
     CHECK(fold_equal("Readme.md", 9, "README.MD", 9) == 1);
     CHECK(fold_equal("readme", 6, "readmf", 6) == 0);
+    CHECK(fold_equal("ab", 2, "A", 1) == 0 && fold_equal("a", 1, "AB", 2) == 0);   /* a prefix isn't equal */
+    CHECK(fold_equal("", 0, "", 0) == 1 && fold_equal("", 0, "x", 1) == 0);
     CHECK(fold_equal("\xc4\xb1", 2, "i", 1) == 1);
     CHECK(fold_equal("K", 1, "\xe2\x84\xaa", 3) == 0);
     CHECK(fold_equal("\xff", 1, "\xff", 1) == C2O_EILSEQ);
