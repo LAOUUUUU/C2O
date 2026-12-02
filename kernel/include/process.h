@@ -49,6 +49,7 @@ struct process {
     int exit_status;           /* and its status (value & 0xff, or a kill status) */
     int exiting;               /* its end has begun: the exit hooks ran or are running */
     int building;              /* an exec build it asked for is running (services refuse proc_exit) */
+    int in_vfs_io;             /* K8b: inside vfs_read/vfs_write with its pages: no file faults (vfs_lock) */
     uint64_t start_pc, start_sp, start_reg[31];   /* the first EL0 registers */
     uint64_t tpidr, tpidrro;
     uint64_t stack_lo;         /* the lowest address of its stack (fault reports) */
@@ -96,6 +97,21 @@ __attribute__((noreturn)) void process_exit(int code);
 __attribute__((noreturn)) void process_exit_value(uint32_t value);
 /* K8: TPIDRRO_EL0 for the current process (and this CPU, now). */
 void process_set_tpidrro(uint64_t value);
+
+/* K8 part b (vmcall.c): the process's memory. Results as the native calls
+ * (c2o_abi.h): an address or 0, or a negative C2O_E* error. */
+struct c2o_vminfo;
+void vm_calls_init(void);
+long vm_mmap(struct process *p, uint64_t addr, uint64_t len, unsigned prot, unsigned flags, long fd, uint64_t off);
+int vm_munmap(struct process *p, uint64_t addr, uint64_t len);
+int vm_mprotect(struct process *p, uint64_t addr, uint64_t len, unsigned prot);
+int vm_query(struct process *p, uint64_t va, struct c2o_vminfo *out);
+/* A fault from EL0 the address space can serve (demand page, file page,
+ * guard page): 1 if served. */
+int vm_user_fault(struct process *p, struct trap_frame *f);
+/* vfs_read/vfs_write on user memory: its absent pages are brought in
+ * first, since a file page's fault needs the VFS lock those calls hold. */
+long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, int to_user);
 /* Kill the current process for a fault taken in it (report already printed). */
 __attribute__((noreturn)) void process_kill(int status);
 struct process *process_current(void);   /* 0 in a kernel thread */
@@ -105,9 +121,10 @@ int process_alive(int pid);              /* started and not yet ended */
 /* From the scheduler, lock held: switch FP/SIMD, TPIDR_EL0 and TTBR0. */
 void proc_switch(struct thread *prev, struct thread *next);
 
-/* EL0 traps (trap.c). */
+/* EL0 traps (trap.c). user_fault returns only when the fault was served
+ * (a page brought in): the program then retries the access. */
 void syscall_entry(struct trap_frame *f);
-__attribute__((noreturn)) void user_fault(struct trap_frame *f, uint64_t vector);
+void user_fault(struct trap_frame *f, uint64_t vector);
 
 void fpsimd_save(struct fpstate *s);
 void fpsimd_load(const struct fpstate *s);

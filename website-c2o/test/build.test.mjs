@@ -24,7 +24,7 @@ const docFiles = readdirSync(docs).filter((f) => f.endsWith(".md"));
 
 describe("built pages", () => {
 	it("has the pages of the brief and one per file in docs/", () => {
-		for (const route of ["/", "/hub", "/download", "/compatibility", "/roadmap", "/docs/", "/404"])
+		for (const route of ["/", "/hub", "/download", "/compatibility", "/roadmap", "/panic", "/docs/", "/404"])
 			expect(routes.has(route), route).toBe(true);
 		// One page per document is checked in docs.test.mjs.
 		expect(Object.keys(pages).filter((f) => f.startsWith("docs/")).length).toBeGreaterThanOrEqual(docFiles.length);
@@ -87,6 +87,16 @@ describe("built pages", () => {
 			for (const [, url] of html.matchAll(/<link [^>]*href="(https?:[^"]*)"/g))
 				expect(url, file).toMatch(/^https:\/\/getc2o\.com\//);
 		}
+	});
+
+	it("has a /panic page that works without sending anything", () => {
+		const html = pages["panic.html"];
+		// site.js loads the decoder when it finds these; the report goes into _panic-report.
+		for (const id of ["_panic", "_panic-report", "_panic-input"]) expect(html).toContain(`id="${id}"`);
+		expect(html).toMatch(/class="panic-nojs[ "]/);
+		expect(html).not.toMatch(/<form\b/);
+		const site = readFileSync(join(root, "public/assets/site.js"), "utf8");
+		expect(site).toContain('import("/assets/panic.mjs")');
 	});
 
 	it("uses no emoji", () => {

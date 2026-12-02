@@ -39,3 +39,5 @@ started by path. They may use FP/SIMD. The position-independent programs (`pie`,
 | [ttytest.c](ttytest.c) | Reads typed lines from fd 0 and checks the line discipline's results (edits, Ctrl-D, a first read that blocks). |
 | [orphan.c](orphan.c) | Leaves three running children behind (`orphan 1`), or acts as a stand-in init that must reap them (`orphan 0`). |
 | [sleep.c](sleep.c) | `sleep MS`. |
+| [vmtest.c](vmtest.c) | K8 part b: the user VM through the native calls: anonymous memory, holes, fixed/noreplace/hinted maps, RW to RX running new code, reserve/commit/decommit, guard pages, no access, file mappings with offsets and private writes, `read()` into absent pages, the stack guard, children that must be killed, 1 GiB mapped lazily. |
+| [bigprog.c](bigprog.c) | K8 part b: a program padded to over 6 MiB; the test writes it to `/tmp` and execs it (exec beyond the old 4 MiB limit). |

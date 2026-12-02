@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6, K7, W0 and K8 part a on dev; hardening merged with dev on branch claude/kernel-harden-c7e229; K8 part b in progress; panic QR code merged with dev on branch claude/kernel-panic-qr-21bc7f)
+**Updated:** 2026-12-01 (K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -277,8 +277,7 @@
   host gaps the first run found (a zero-size region at a window's end,
   unbuildable mutants) were fixed. See docs/modules/hardening.md, decision 008.
 
-- **Panic QR code** (2026-12-01, branch claude/kernel-panic-qr-21bc7f, not
-  merged): after the usual report, a panic or fatal exception draws a QR
+- **Panic QR code** (2026-12-01, merged into dev): after the usual report, a panic or fatal exception draws a QR
   code on the serial console (Unicode half blocks, ANSI black on white)
   holding the whole report as `https://getc2o.com/panic#1.<digits>`: a
   zlib-compressed record (message, flags, build id, CPU, uptime, thread, the
@@ -309,6 +308,46 @@
   panic cases moved to `tests/boot/cases.d/panic.sh`, plus `panic-qr-pauth`
   and `panic-qr-pauth-nofpac` (a forged return still draws its code).
   See docs/modules/panic.md, decision 011 (009 and 010 went to K8).
+- **K8 part b** (2026-12-01, merged into dev): the user address
+  space. A process's memory is a region list: anonymous regions committed
+  lazily (demand-zero), private file mappings read on first touch
+  (`vfs_pread`), reservations, and guard ranges. One-shot guard pages grow a
+  stack down; unmap and protect split regions (slots reserved first, so a
+  failure changes nothing) and like neighbours merge. TLB invalidated by
+  ASID (`TLBI VALE1IS`, break-before-make once live), I-cache maintenance
+  before new code runs, `PT_UNONE` for no access, W+X never. Native calls 25-27
+  `mmap`, `munmap`, `mprotect`; `vm_map/unmap/protect/query` in the service
+  table. `uaccess` brings absent pages in through a fault hook; `user_fault`
+  serves translation and permission faults from EL0 and returns. Exec reads
+  program files into a 512 MiB kernel view window (files up to 256 MiB; no
+  4 MiB heap block) and commits nothing until touched. Host: `test_uvm`
+  (about 270,000 checks, two models: regions against a brute-force model,
+  random operations against a page model), `test_uaccess` (the hook),
+  `test_pgtable` (`PT_UNONE`, `pt_prealloc`, `pt_next_page`). Boot: new cases
+  `user-vm` and `user-vm-1cpu` (`user/vmtest.c`, a 1 GiB lazy map, a 6 MiB
+  `bigprog`), and the `k8-hooks` services part (reserve, commit, guard growth,
+  query, decommit); both in `k8-all`. Sonnet (high) review fixes: a
+  file-mapped buffer given to `read`/`write` would have taken the VFS lock
+  twice (pages now come in before the lock); huge lazy ranges were walked
+  page by page (now only present pages); slots reserved only for real
+  splits; regions merge so a stack growing by guard hits stays one region;
+  TLB sync before a page is freed; file read errors fault; uaccess serves
+  only the caller's own tables. Verified on the Mac after merging dev
+  (K8 part a, W0, hardening): all host test programs, test-k7, 75 boot
+  cases (PAN on). Mutation checks on scratch copies: 95 mutants, 90
+  caught; 5 survive: a copy pre-check the per-page fault repeats
+  (equivalent), the D-cache clean before new code (the M3 doesn't need it:
+  survives under HVF too), serving permission faults (only present guard
+  pages give them, which no call creates yet), and two defences behind
+  other checks (file faults refused inside VFS I/O, uaccess serving only
+  the caller's tables). Under HVF the I-cache invalidates are caught: on
+  mprotect RW→RX 3 of 3 boots, at exec 5 of 5 (`user-all`). HVF on the M3:
+  15 boots (`k8-all` 3x at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-vm` 3x,
+  8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
+  Also (a Request from hardening): `/reserved-memory` without its required
+  empty `ranges` is reserved untranslated, and a `no-map` region there
+  stops the boot (`tests/boot/cases.d/k8-memory.sh`, device trees made with
+  dtc). See docs/modules/user-vm.md and decision 010.
 
 - **M1, Mac track** (2026-12-01, branch `claude/mac-m1`, on K8 part a): the
   `mac` support pack. Its kernel module (module API 2, K8's service table)
@@ -339,14 +378,11 @@
   docs/modules/mac-darwin.md, decision 012.
 
 ## In progress
-- K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,
-  file mappings, and exec without the 4 MiB limit, on the region list part a
-  added.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- Merge K8 part a (branch `claude/kernel-k8-1306a8`) into `dev` (coordinator).
+- Merge K8 part b (branch `claude/kernel-k8-1306a8`) into `dev` (coordinator).
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).
@@ -373,15 +409,18 @@
   `test_qr` still runs the golden symbols); the website's `/panic` decoder
   page is not built yet (the website session builds it from
   docs/modules/panic.md).
+- K8 part b: one thread per process, so no lock per address space (K9);
+  file mappings are private copies (no shared mappings, no page cache);
+  guard hits aren't reported to programs until K9; the view window means a
+  big exec briefly holds the whole file in RAM.
+- K8 part a: placement is deterministic (no CSPRNG); one thread per
+  process, so `thread_start`/`thread_exit` run once; packs from before
+  API 2 must be rebuilt.
 - W0: `pe.c` doesn't read the load configuration, resources, debug data or
   certificates; only lld-link images were checked against the oracle (no
   Microsoft-linked image yet); raw data offsets must be file-aligned
   (packers may break that); the ARM64X/ARM64EC fixtures have no load config;
   `__chkstk` is assembled but not executed until W1.
-- K8 part a: the program file is read whole (4 MiB) and every page is
-  committed at exec (part b); placement is deterministic (no CSPRNG); one
-  thread per process, so `thread_start`/`thread_exit` run once; packs from
-  before API 2 must be rebuilt.
 - K7: modules import kernel functions only (no module-to-module exports,
   no kernel data); veneers have no BTI landing pad (BTI is off
   kernel-wide); module pages keep a RW alias in the linear map (W^X per
@@ -415,9 +454,6 @@
   threads (per-thread keys later); EL0 has one per-boot key, no per-process
   keys or B/data keys until arm64e; `cpu_switch` contexts and trap frames
   (saved ELR) are not signed. No BTI (needs the GP bit on kernel text in
-  `vm.c`, landing pads in assembly and K7 veneers, GP on module text). A
-  non-conforming DTB whose `/reserved-memory` lacks `ranges` gets those
-  regions ignored (spec requires `ranges`; fallback to `fdt_reg_raw` is a
-  Request to the memory lane). `fdt_reg` translates at most 2 address
-  cells per level (no PCI).
+  `vm.c`, landing pads in assembly and K7 veneers, GP on module text).
+  `fdt_reg` translates at most 2 address cells per level (no PCI).
 - fdt_find_compatible restarts from the top each call (fine at DTB sizes).

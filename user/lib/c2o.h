@@ -23,6 +23,18 @@ static inline long c2o_syscall4(long nr, long a0, long a1, long a2, long a3) {
     return x0;
 }
 static inline long c2o_syscall(long nr, long a0, long a1, long a2) { return c2o_syscall4(nr, a0, a1, a2, 0); }
+static inline long c2o_syscall6(long nr, long a0, long a1, long a2, long a3, long a4, long a5) {
+    register long x8 __asm__("x8") = nr;
+    register long x0 __asm__("x0") = a0;
+    register long x1 __asm__("x1") = a1;
+    register long x2 __asm__("x2") = a2;
+    register long x3 __asm__("x3") = a3;
+    register long x4 __asm__("x4") = a4;
+    register long x5 __asm__("x5") = a5;
+    __asm__ volatile("svc #" C2O_STR(C2O_USER_SVC) : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5)
+                     : "memory");
+    return x0;
+}
 
 static inline __attribute__((noreturn)) void sys_exit(int code) {
     c2o_syscall(SYS_EXIT, code, 0, 0);
@@ -56,6 +68,13 @@ static inline long sys_pack_remove(const char *name, size_t len) { return c2o_sy
 static inline long sys_pack_list(struct c2o_packinfo *buf, long max) { return c2o_syscall(SYS_PACK_LIST, (long)buf, max, 0); }
 static inline long sys_spawnx(const struct c2o_spawnx *req) { return c2o_syscall(SYS_SPAWNX, (long)req, 0, 0); }
 static inline long sys_execx(const struct c2o_spawnx *req) { return c2o_syscall(SYS_EXECX, (long)req, 0, 0); }
+static inline long sys_mmap(uint64_t addr, uint64_t len, long prot, long flags, long fd, uint64_t off) {
+    return c2o_syscall6(SYS_MMAP, (long)addr, (long)len, prot, flags, fd, (long)off);
+}
+static inline long sys_munmap(uint64_t addr, uint64_t len) { return c2o_syscall(SYS_MUNMAP, (long)addr, (long)len, 0); }
+static inline long sys_mprotect(uint64_t addr, uint64_t len, long prot) {
+    return c2o_syscall(SYS_MPROTECT, (long)addr, (long)len, prot);
+}
 static inline uint64_t read_tpidrro(void) {
     uint64_t v;
     __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(v));

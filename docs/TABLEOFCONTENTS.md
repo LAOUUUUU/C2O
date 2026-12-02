@@ -22,7 +22,9 @@
 - [modules/mac-darwin.md](modules/mac-darwin.md): the mac pack: Mach-O format and Darwin personality (Mac track M1)
 - [decisions/012](decisions/012-mach-o-and-darwin-personality.md): Mach-O loading and the Darwin personality as a pack
 - [modules/exec.md](modules/exec.md): exec build, personality hooks, service table, static PIE, spawnx/execx, exit values (K8 part a)
+- [modules/user-vm.md](modules/user-vm.md): regions, demand paging, mmap/munmap/mprotect, guard pages, file mappings, exec without the 4 MiB limit (K8 part b)
 - [decisions/009](decisions/009-personality-services-v2.md): personality services v2, module API 2, exec hooks, SPSR rule
+- [decisions/010](decisions/010-user-vm.md): user VM: lazy regions, private file mappings, one-shot guard pages, TLBI by ASID, exec through a view window
 - [modules/hardening.md](modules/hardening.md): PAN, kernel pointer authentication, `ranges` in `fdt_reg`
 - [decisions/008](decisions/008-pan-pauth-ranges.md): PAN, PAuth keys (EL0's own key), `ranges`
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats

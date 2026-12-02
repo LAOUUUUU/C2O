@@ -34,9 +34,10 @@ runtime packages.
 | `public/assets/style.css` | the whole look; colour tokens at the top |
 | `public/assets/site.js` | the only script: search, copy buttons, docs menu, contents highlight |
 | `public/assets/search.mjs` | search ranking over `/search.json` (loaded when search opens) |
+| `public/assets/panic.mjs` | the `/panic` decoder (loaded on that page only) |
 | `scripts/cf-token.sh` | keeps a Cloudflare API token in the Keychain |
 | `public/` | static files; generated pages, `search.json` and the sitemap are not committed |
-| `test/` | `*.test.ts` run in `workerd`, `*.test.mjs` in Node |
+| `test/` | `*.test.ts` run in `workerd`, `*.test.mjs` in Node; `fixtures/panic/` holds panic links and their expected reports |
 | `R2-LAYOUT.md` | bucket layout, index format, signature rules |
 | `../research/website/RESEARCH.md` | what Cloudflare's docs said, with links |
 | `../research/website-design/RESEARCH.md` | the design and docs research behind the current look |
@@ -65,6 +66,37 @@ Pages read fully without JavaScript. `site.js` adds:
 - Copy buttons on code blocks (not on the boot log, class `no-copy`).
 - On narrow screens, the docs menu folds behind a button.
 - The "On this page" entry for the section being read is highlighted.
+- On `/panic`, the report decoder (below).
+
+## The panic page
+When the kernel panics it draws a QR code of `https://getc2o.com/panic#1.<digits>`
+(format: `docs/modules/panic.md`, "The URL format"; decision 009). `/panic`
+reads the report out of the fragment **in the browser**: browsers never send
+the fragment to a server, and `panic.mjs` sends nothing, stores nothing and
+writes text only, never HTML. It has its own inflate (RFC 1950/1951) so the
+spec's limits for untrusted input hold the same in every browser: at most
+8,000 digits, 64 KiB of report, 10-byte numbers, and a stream that ends
+early, fails its Adler-32 or has bytes after it is refused with a readable
+reason. It shows the message, build, CPU, thread, uptime, the exception
+(ESR and SPSR in plain words) with all registers, and the log; "Copy as text"
+copies the report (where a browser refuses, the text appears selected
+instead), and the GitHub issues link fills nothing in. A box takes a pasted
+link or bare digits too. Without JavaScript the page says so and points at
+`tools/panic-decode.py`.
+
+Tests (`test/panic.test.mjs`) decode real panic links: 4 printed by the
+kernel under QEMU (panic, null-pointer fault, long message, panic with the
+console lock held) and 30 from the kernel's fuzzed host test, each compared
+field by field with `tools/panic-decode.py`'s output. To redo
+`fixtures/panic/expected.json` after a format change:
+
+```sh
+python3 test/fixtures/panic/make-expected.py ../tools/panic-decode.py > test/fixtures/panic/expected.json
+```
+
+The inflater is checked against Node's zlib (stored, fixed, dynamic, RLE,
+Huffman-only, many small blocks), cut and corrupted streams, a 10 MiB zip
+bomb, and 3,000 mangled links that must only ever give a `PanicError`.
 
 ## Worker behaviour
 - `GET`/`HEAD /dl/<key>`: streams the object. Content-Type by extension, always
