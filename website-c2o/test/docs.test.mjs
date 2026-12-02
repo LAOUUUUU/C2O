@@ -227,6 +227,17 @@ describe("building docs from a folder", () => {
 		for (const dir of [source, target]) rmSync(dir, { recursive: true, force: true });
 	});
 
+	it("keeps numbered files in number order even when a title names a milestone", () => {
+		const [source, target] = [scratch(), scratch()];
+		mkdirSync(join(source, "decisions"));
+		writeFileSync(join(source, "decisions/001-a.md"), "# 001: A\n");
+		writeFileSync(join(source, "decisions/002-b.md"), "# 002: B (K8 part b)\n");
+		build({ out: target, docs: source });
+		const html = readFileSync(join(target, "docs/decisions/index.html"), "utf8");
+		expect(html.indexOf('href="/docs/decisions/001-a"')).toBeLessThan(html.indexOf('href="/docs/decisions/002-b"'));
+		for (const dir of [source, target]) rmSync(dir, { recursive: true, force: true });
+	});
+
 	it("makes a folder index page even without a README", () => {
 		const [source, target] = [scratch(), scratch()];
 		mkdirSync(join(source, "modules"));

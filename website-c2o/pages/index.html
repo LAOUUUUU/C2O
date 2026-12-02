@@ -6,7 +6,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <p class="eyebrow">ARM64 &middot; C and C++ &middot; written from scratch</p>
 <h1>A small system from scratch. Everything else on demand.</h1>
 <p class="lead">C2O is an operating system for ARM64 and Apple Silicon Macs. The base stays tiny; a Hub is meant to add Windows, Mac and Linux support only when you need it.</p>
-<p class="measure">Today the kernel boots on every core, protects memory, runs a shell and its programs from a RAM disk, and installs signed modules. It runs no apps yet, and there is nothing to download.</p>
+<p class="measure">Today the kernel boots on every core, protects and maps memory, runs a shell and its programs from a RAM disk, and installs signed modules. It runs no apps yet, and there is nothing to download.</p>
 <div class="actions">
 <a class="button" href="/docs/">Read the docs</a>
 <a class="button plain" href="https://github.com/LAOUUUUU/C2O">Source on GitHub</a>
@@ -24,9 +24,9 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <section class="band">
 <div class="wrap">
 <dl class="stats">
-<div><dt>Kernel milestones done (K1-K7)</dt><dd>7</dd></div>
-<div><dt>Boot test cases</dt><dd>82</dd></div>
-<div><dt>Host test programs</dt><dd>20</dd></div>
+<div><dt>Kernel milestones done (K1-K8)</dt><dd>8</dd></div>
+<div><dt>Boot test cases</dt><dd>80<span>+</span></dd></div>
+<div><dt>Host test programs</dt><dd>20<span>+</span></dd></div>
 <div><dt>Windows, Mac or Linux apps it runs</dt><dd>0</dd></div>
 </dl>
 </div>
@@ -46,7 +46,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <li><a href="/docs/modules/processes"><span class="ms-id">K5</span><span class="ms-name">Processes</span><span class="ms-what">User mode, system calls, personalities, ELF loader</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
 <li><a href="/docs/modules/files"><span class="ms-id">K6</span><span class="ms-name">Files and a shell</span><span class="ms-what">File system, RAM disk, terminal input, <code>/bin/sh</code></span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
 <li><a href="/docs/modules/modules-packs"><span class="ms-id">K7</span><span class="ms-name">Modules and packs</span><span class="ms-what">Ed25519-signed packs, a module loader, the <code>hub</code> command</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
-<li class="planned"><a href="/docs/modules/exec"><span class="ms-id">K8</span><span class="ms-name">Personality services</span><span class="ms-what">Hooks for the Mac and Windows packs (done), then user memory mapping</span><span class="ms-state"><span class="tag now">In progress</span></span></a></li>
+<li><a href="/docs/modules/user-vm"><span class="ms-id">K8</span><span class="ms-name">Services and user memory</span><span class="ms-what">Hooks for the Mac and Windows packs; mmap, demand paging, guard pages</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
 </ol>
 </div>
 </section>
@@ -61,7 +61,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <div class="stack-layers">
 <div class="layer partial"><p class="layer-name">Hub packs <small>signing and install done in K7; packs in phases 3-9</small></p><ul><li class="on"><code>hub</code> command</li><li>Windows Support</li><li>Mac Support</li><li>Linux Support</li><li>x86-64 translator</li><li>Drivers</li><li>File formats</li></ul></div>
 <div class="layer partial"><p class="layer-name">Personalities <small>native done in K5</small></p><ul><li class="on">C2O native, <code>svc #0xC2</code></li><li>Darwin</li><li>NT</li><li>Linux</li></ul></div>
-<div class="layer"><p class="layer-name">Kernel, in C <small>K1-K7 done</small></p><ul><li class="on">Boot</li><li class="on">Traps and interrupts</li><li class="on">Pages and MMU</li><li class="on">Threads, all cores</li><li class="on">Processes and ELF</li><li class="on">Files and a shell</li><li class="on">Signed modules</li><li>User memory mapping (K8)</li></ul></div>
+<div class="layer"><p class="layer-name">Kernel, in C <small>K1-K8 done</small></p><ul><li class="on">Boot</li><li class="on">Traps and interrupts</li><li class="on">Pages and MMU</li><li class="on">Threads, all cores</li><li class="on">Processes and ELF</li><li class="on">Files and a shell</li><li class="on">Signed modules</li><li class="on">Memory mapping</li></ul></div>
 <div class="layer"><p class="layer-name">Drivers, in C++ <small>found in the device tree</small></p><ul><li class="on">PL011 serial</li><li class="on">GICv3</li><li class="on">Arm timer</li></ul></div>
 <div class="layer partial"><p class="layer-name">Machines</p><ul><li class="on">QEMU virt</li><li class="on">M3 Mac, Apple's hypervisor</li><li>M1, M2 bare metal</li></ul></div>
 </div>
@@ -84,7 +84,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <li>Fault reports, interrupts, a 100 Hz timer and serial input</li>
 <li>Memory protection: the MMU, write-or-execute pages, guard pages</li>
 <li>Threads on up to 8 cores with a preemptive scheduler</li>
-<li>A shell and programs loaded from a RAM disk, each in its own address space</li>
+<li>A shell and programs loaded from a RAM disk, each in its own address space with memory mapping and demand paging</li>
 <li>Signed packs and kernel modules, installed with the <code>hub</code> command</li>
 <li>Pointer authentication and PAN, and a QR code on every panic (<a href="/panic">read one</a>)</li>
 </ul>
@@ -92,7 +92,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <div>
 <h3><span class="tag">Planned</span></h3>
 <ul class="plain-list">
-<li>User memory mapping (K8, in progress)</li>
+<li>The first real pack: streaming installs and an offline release key</li>
 <li>Windows <code>.exe</code> support: the reader for ARM64 programs is built (W0)</li>
 <li>Mac <code>.app</code> support, then Linux</li>
 <li>Graphics, then a desktop: C2O is meant to boot to a GUI</li>

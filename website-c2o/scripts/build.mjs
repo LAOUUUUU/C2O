@@ -298,11 +298,12 @@ function collectDocs(docsDir) {
 		if (files.length === 0) continue;
 		const guide = folderGuide(join(docsDir, dir, "README.md"));
 		const title = GROUPS[dir] ?? dir[0].toUpperCase() + dir.slice(1);
+		// A folder of numbered files (decisions/001-x.md) keeps its numbers' order;
+		// otherwise pages go by the milestone in their title, "(K1)" first.
 		const milestone = (p) => Number(p.heading.match(/\(K(\d+)/)?.[1] ?? Number.POSITIVE_INFINITY);
-		const pages = files
-			.filter((f) => f !== "README.md")
-			.map((file) => docPage(docsDir, dir, file, guide))
-			.sort((a, b) => milestone(a) - milestone(b) || a.file.localeCompare(b.file));
+		const pages = files.filter((f) => f !== "README.md").map((file) => docPage(docsDir, dir, file, guide));
+		const numbered = pages.every((p) => /^\d+-/.test(p.file.slice(dir.length + 1)));
+		pages.sort((a, b) => (numbered ? 0 : milestone(a) - milestone(b)) || a.file.localeCompare(b.file));
 		const readme = files.includes("README.md");
 		const intro = readme
 			? readFileSync(join(docsDir, dir, "README.md"), "utf8").split(/\n\s*\n/).find((p) => !p.startsWith("#") && !p.startsWith("|"))
