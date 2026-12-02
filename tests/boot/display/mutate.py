@@ -56,6 +56,25 @@ MUTANTS = [
     ("ramfb-stride-k", "kernel/drivers/ramfb.cpp", "uint32_t stride = w * 4;", "uint32_t stride = w * 4 + 64;", B, "^ramfb-1280x800$"),
     ("fw-halves", "kernel/drivers/fwcfg.cpp", "mmio_write32(base + FWCFG_DMA, __builtin_bswap32(static_cast<uint32_t>(a >> 32)));", "mmio_write32(base + FWCFG_DMA, __builtin_bswap32(static_cast<uint32_t>(a)));", B, "^ramfb-1280x800$"),
     ("irq-loop", "kernel/drivers/virtio_mmio.cpp", "for (int round = 0; round < 64; round++) {", "for (int round = 0; round < 1; round++) {", B, "^(gpu-resize|input-keys|desktop-devices)$"),
+    # G4: the console core, the keymap, the panic screen, the kernel wiring.
+    ("con-scroll", "kernel/drivers/display_console_core.cpp", "(c->y0 + (r + 1) * ch + y)) + x;", "(c->y0 + r * ch + y)) + x;", H, "test_console"),
+    ("con-wrap", "kernel/drivers/display_console_core.cpp", "    default:\n        if (c->wrap) newline(c, s);", "    default:", H, "test_console"),
+    ("con-csi", "kernel/drivers/display_console_core.cpp", "if (b >= 0x20 && b <= 0x3f) return;", "if (b >= 0x20 && b <= 0x7e) return;", H, "test_console"),
+    ("con-cursor", "kernel/drivers/display_console_core.cpp", "    cursor(c, s, false);\n    switch (b) {", "    switch (b) {", H, "test_console"),
+    ("con-dirty", "kernel/drivers/display_console_core.cpp", "    glyph(s, x, y, glyph_of(c->cell[row][col]), CON_FG, CON_BG, c->scale);\n    add_dirty(c, x, y, cell_w(c), cell_h(c));", "    glyph(s, x, y, glyph_of(c->cell[row][col]), CON_FG, CON_BG, c->scale);", H, "test_console"),
+    ("con-keep", "kernel/drivers/display_console_core.cpp", "int shift = keep_to - (c->rows - 1);", "int shift = keep_to - c->rows;", H, "test_console"),
+    ("panic-quiet", "kernel/drivers/display_console_core.cpp", "int side_mod = q->size + 8;", "int side_mod = q->size + 4;", H, "test_console"),
+    ("key-shift", "kernel/drivers/input_core.cpp", "0, 0x1b, '!', '@',", "0, 0x1b, '1', '@',", H, "test_input"),
+    ("key-caps", "kernel/drivers/input_core.cpp", "if (letter && (leds & INPUT_LED_CAPS)) shift = !shift;", "", H, "test_input"),
+    ("key-ctrl", "kernel/drivers/input_core.cpp", "return letter ? (c & 0x1f) : -1;", "return letter ? (c & 0x3f) : -1;", H, "test_input"),
+    ("key-mods", "kernel/drivers/input_core.cpp", "return value ? mods | bit : mods & ~bit;", "return value == 1 ? mods | bit : mods & ~bit;", H, "test_input"),
+    ("g4-sink", "kernel/drivers/display_console.cpp", "    console_set_screen(screen_putc);", "    (void)screen_putc;", B, "^console-ls$"),
+    ("g4-flush", "kernel/drivers/display_console.cpp", "if (got) display_flush(&r, 1);", "(void)got;", B, "^console-ls$"),
+    ("g4-client", "kernel/drivers/display_console.cpp", "    display_set_client(&client);", "    (void)client;", B, "^console-resize$"),
+    ("g4-tty", "kernel/drivers/input.cpp", "if (typed >= 0) console_input(static_cast<char>(typed));", "(void)typed;", B, "^console-keys$"),
+    ("g4-lazy", "kernel/drivers/display_console.cpp", "        repaint();\n", "        (void)repaint;\n", B, "^console-ls$"),
+    ("con-repaint-row", "kernel/drivers/display_console_core.cpp", "            if (c->cell[r][k] != ' ') draw_cell(c, s, k, r);\n        return step + 1;", "        return step + 1;", H, "test_console"),
+    ("g4-present", "kernel/drivers/display_console.cpp", "    display_panic_screen(&s, q, caption);\n    display_panic_present();", "    display_panic_screen(&s, q, caption);", B, "^panic-screen$"),
 ]
 
 

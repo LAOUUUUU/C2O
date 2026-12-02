@@ -459,6 +459,29 @@
   QEMU's virtio-input status queue reports bytes read as a read-only
   buffer's used length (accepted, reported as 0). See
   docs/modules/display.md and decision 015.
+- **G4** (2026-12-01, branch `claude/gui-console`, not merged): the text
+  console on the display. Our own 8x16 font; a console core (grid, wrap,
+  scrolling, cursor, escape sequences skipped) drawing straight into the
+  frame; `console.c` feeds it the same bytes as the UART through a second
+  sink (by Request), never while panicking; a flush thread; the console is
+  the display's client (stops drawing before a mode change, redraws after);
+  virtio keyboards type into the console terminal with a US keymap; the
+  panic QR code on screen through `panic_screen_set` (caption + code with a
+  quiet zone, lock-free, `display_panic_present`). Host: `test_console`
+  (incremental drawing equal to a fresh redraw over 3,000 random streams,
+  every QR module read back), keymap tests in `test_input`. Boot: 9 new
+  cases (39 display cases): the screen equal to a replay of the serial
+  output after `ls /bin` typed on the virtio keyboard (virtio-gpu, ramfb,
+  modern at EL2), every printable character typed through QEMU's keys, a
+  resize while the shell runs, panic screens whose QR code CoreImage reads
+  back as the printed URL (console on, ramfb, modern, console lock held).
+  Sonnet (high) review: no critical; fixed the sink set before the "console
+  on" line (no byte on serial only), lazy scrolls/resizes repainted row by
+  row by the flush thread (no whole-frame drawing with interrupts off), the
+  thread before the screen is taken, a missing QR decoder failing the case,
+  the cursor below descenders, control bytes inside escape sequences.
+  Mutation checks: 18 G4 mutants, all caught. HVF: the G4 cases green on
+  the M3. See docs/modules/display.md and decision 022.
 
 ## In progress
 - dev also holds the website session's commits, which Lao hasn't cleared for
@@ -473,9 +496,6 @@
   part b gives ntdll `vm_protect`.
 - W1 (Windows track): an ARM64 console `.exe` runs through our ntdll; needs
   the exec/personality hooks from K8 part a (requested in STATUS.md).
-- G4 (after G1-G3 are merged): the text console on the display, the shell
-  typed from the virtio keyboard, panics and the panic QR on screen (through
-  `display_panic_surface` + `display_panic_present`).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -528,9 +548,12 @@
   committed at exec (part b); placement is deterministic (no CSPRNG); one
   thread per process, so `thread_start`/`thread_exit` run once; packs from
   before API 2 must be rebuilt.
+- G4: no colours on the console (escape sequences skipped), no scrollback,
+  one keyboard layout (US), arrow keys type nothing; under a flood of output
+  the screen catches up a few ticks later.
 - G1-G3: one primary display and one scanout; no EDID; the frame is
   physically contiguous (a resize past it can fail on fragmented memory);
-  `display_flush` sleeps (G4's console needs a deferred flush); the cursor
+  `display_flush` sleeps (the G4 console flushes from its own thread); the cursor
   move waits for its answer; one kernel input queue for all devices (G5
   splits it); virtio-mmio only (UTM needs virtio-pci and USB HID, G-utm);
   the input scripts wait a fixed 0.3 s after sending events.

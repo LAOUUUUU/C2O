@@ -127,6 +127,16 @@ uint32_t display_host_changes(void);
 /* What to draw after the display follows a host size change (default:
  * the boot frame; the G4 console sets its own). */
 void display_set_redraw(void (*fn)(const struct display_surface *s));
+/* One client (the G4 console) is told around every mode change: suspend()
+ * before the frame may move (stop drawing into it), resume(new surface)
+ * after (redraw everything), with the display lock held. Neither may take
+ * the display lock or sleep. */
+struct display_client {
+    void (*suspend)(void);
+    void (*resume)(const struct display_surface *s);
+};
+void display_set_client(const struct display_client *c);
+
 /* Boot tests: print "c2o: display: frame done TAG-WxH" and wait for the
  * harness's line (it screendumps in between). */
 void display_test_frame_done(const char *tag);
@@ -136,6 +146,63 @@ void display_test_answer(void);     /* wait for the harness's line */
  * frame (0 if there is no display), then display_panic_present() shows it. */
 int display_panic_surface(struct display_surface *out);
 void display_panic_present(void);
+
+/* ---- Text console (G4) ----
+ * A grid of 8x16 cells (16x32 on screens 2560x1440 and up) with an 8-pixel
+ * margin, drawn straight into a surface. display_console_core.cpp is pure
+ * (also built on the host, where tests/host/console_replay.c turns a
+ * serial log into the frame the screen must show). Bytes: printable ASCII,
+ * '\r', '\n' (also back to column 0), '\b', '\t' (every 8 columns);
+ * other controls are ignored, escape sequences (ESC [ ... final) skipped,
+ * a UTF-8 sequence shows one box. The cursor is a bar under its cell. */
+#define CON_MAX_COLS 512
+#define CON_MAX_ROWS 256
+#define CON_FG 0xE4E8EEu            /* text */
+#define CON_BG 0x000000u            /* the canvas */
+#define CON_CURSOR 0x418AD1u        /* Twinlight accent-fg */
+struct qr_code;
+struct display_console {
+    uint16_t cols, rows, col, row;
+    uint8_t scale;
+    uint8_t state;                  /* escape parser */
+    uint8_t wrap;                   /* the last column was written: the next character wraps */
+    uint8_t stale;                  /* cells changed with no surface: redraw everything */
+    uint8_t lazy;                   /* kernel: scrolls, resizes and starts only mark stale */
+    uint32_t gen;                   /* counts the times it went stale (con_repaint restarts) */
+    int32_t x0, y0;                 /* pixel origin of cell (0, 0) */
+    struct display_rect dirty;      /* pixels changed since the last take (w 0: none) */
+    uint8_t cell[CON_MAX_ROWS][CON_MAX_COLS];
+};
+/* Fit the grid to s (s may be 0: cells only), clear and draw the cursor. */
+void con_init(struct display_console *c, const struct display_surface *s);
+/* A new size: keep the cursor's row and the rows above it that still fit,
+ * then redraw everything. */
+void con_resize(struct display_console *c, const struct display_surface *s);
+/* One byte. s 0 = the frame is away (cells only; the next con_resize or
+ * con_redraw draws them). */
+void con_putc(struct display_console *c, const struct display_surface *s, char ch);
+void con_redraw(struct display_console *c, const struct display_surface *s);
+/* Lazy mode (the kernel's sink runs with interrupts off): a scroll, a
+ * resize or a start changes only the cells and marks the console stale;
+ * nothing is drawn while stale. con_repaint then draws it back in short
+ * steps: call with step 0, then with what it returns, until it returns 0
+ * (the console is current again, everything dirty). A step returns -1 if
+ * the console went stale again meanwhile (start over at 0). Between steps
+ * the caller may drop its lock. */
+int con_repaint(struct display_console *c, const struct display_surface *s, int step, uint32_t *gen);
+/* The pixels changed since the last call: 1 and the rect, or 0. */
+int con_take_dirty(struct display_console *c, struct display_rect *r);
+/* A string at pixel (x, y), cells scaled by scale; clipped to s. */
+void con_text(const struct display_surface *s, int x, int y, const char *t, uint32_t fg, uint32_t bg, int scale);
+/* The panic screen: the caption on top, the QR code below it with a light
+ * quiet zone of 4 modules, as large as fits (modules at least 2 pixels when
+ * the screen allows). Pure drawing; lock-free. */
+void display_panic_screen(const struct display_surface *s, const struct qr_code *q, const char *caption);
+/* Kernel side (display_console.cpp): the console on the primary display.
+ * Started by input_init unless c2o.console=off or a display-* or input-*
+ * test owns the screen. */
+void display_console_start(const struct fdt *f);
+int display_console_active(void);
 
 #ifdef __cplusplus
 }

@@ -17,6 +17,7 @@ extern "C" int ramfb_start(const struct fdt *f, uint32_t w, uint32_t h, uint64_t
 extern "C" int virtio_gpu_start(const struct fdt *f, uint32_t w, uint32_t h);
 extern "C" void virtio_probe(const struct fdt *f);
 extern "C" int display_test_virtio(const char *name);
+extern "C" void display_panic_screen_register(void);
 
 namespace {
 
@@ -26,6 +27,7 @@ kmutex lock = KMUTEX_INIT("display");
 volatile uint32_t host_changes;
 bool booted;                                  // display_init done: carving is no longer at boot
 void (*redraw)(const display_surface *) = display_boot_frame;
+const display_client *client;                 // G4: the console, told around mode changes
 
 constexpr uint64_t BLOCK = PAGE_SIZE << PMM_MAX_ORDER;   // 4 MiB
 constexpr int CARVE_TRIES = 64;
@@ -193,6 +195,7 @@ extern "C" void display_init(const struct fdt *f) {
             primary->height, (void *)primary->frame_phys, (unsigned long)(primary->frame_bytes >> 10),
             r == 0 ? "shown" : "NOT shown");
     booted = true;
+    display_panic_screen_register();
     char t[24];
     if (display_bootarg(f, "c2o.test", t, sizeof t) == 0 && !strncmp(t, "display-", 8)) run_test(t);
 }
@@ -259,13 +262,24 @@ extern "C" int display_flush(const struct display_rect *r, int n) {
 }
 
 namespace {
+// The client stops drawing before the frame may move and gets the new
+// surface after (redrawing itself), whether or not the change worked.
 int set_mode_locked(display_dev *d, uint32_t w, uint32_t h) {
     if (!d || !d->ops->set_mode || w < DISPLAY_MIN_SIDE || h < DISPLAY_MIN_SIDE || w > DISPLAY_MAX_SIDE ||
         h > DISPLAY_MAX_SIDE)
         return -1;
-    return d->ops->set_mode(d, w, h);
+    const display_client *c = client;
+    if (c) c->suspend();
+    int r = d->ops->set_mode(d, w, h);
+    if (c) {
+        display_surface s = surface_of(d);
+        c->resume(&s);
+    }
+    return r;
 }
 }  // namespace
+
+extern "C" void display_set_client(const struct display_client *c) { client = c; }
 
 extern "C" int display_set_mode(uint32_t w, uint32_t h) {
     display_dev *d = primary;
@@ -303,8 +317,10 @@ extern "C" void display_host_changed(struct display_dev *d) {
         uint32_t ow = d->width, oh = d->height;
         if (w != ow || h != oh) {
             if (set_mode_locked(d, w, h) == 0) {
-                display_surface s = surface_of(d);
-                redraw(&s);
+                if (!client) {                       // a client redrew itself on resume
+                    display_surface s = surface_of(d);
+                    redraw(&s);
+                }
                 display_flush_locked(nullptr, 0);
                 kprintf("c2o: display: host asked for %ux%u, now %ux%u (was %ux%u)\n", w, h, d->width, d->height,
                         ow, oh);

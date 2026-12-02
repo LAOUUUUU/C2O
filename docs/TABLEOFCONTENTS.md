@@ -33,6 +33,7 @@
 - [decisions/016](decisions/016-gfx-cpu-drawing-library.md): one deterministic CPU drawing library in 16-bit linear light
 - [modules/display.md](modules/display.md): display API, ramfb, virtio core, virtio-gpu 2D, virtio-input, boot frame (G1-G3)
 - [decisions/015](decisions/015-display-input-virtio.md): one kernel display, a contiguous frame, one virtio core, one input event
+- [decisions/022](decisions/022-text-console.md): the text console: our own font, a second console sink, the keyboard in the kernel, the panic QR on screen
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP
 - [decisions/002](decisions/002-kernel-address-space.md): kernel address space, MMU bring-up

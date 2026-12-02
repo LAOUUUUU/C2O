@@ -48,6 +48,9 @@ The desktop's first steps (G1-G3, on their own branch) put pixels and keys in: w
 `-device ramfb` or `-device virtio-gpu-device` the kernel draws the C2O mark
 on the screen at boot, and virtio keyboards, mice and tablets deliver
 events to one kernel queue ([docs/modules/display.md](docs/modules/display.md)).
+With G4 the shell runs on the screen: a text console in our own font shows
+everything the serial console prints, a virtio keyboard types into it, and
+a panic draws its QR code on the screen.
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).

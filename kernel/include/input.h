@@ -72,6 +72,24 @@ uint32_t input_classify(const uint8_t *ev, unsigned ev_len, const uint8_t *keys,
 /* Lock-key state: the new LED bits after a key event. */
 uint32_t input_lock_update(uint32_t leds, uint16_t code, int32_t value);
 
+/* Modifier state (bits) kept from key events, for the console keymap. */
+#define INPUT_MOD_LSHIFT 1u
+#define INPUT_MOD_RSHIFT 2u
+#define INPUT_MOD_LCTRL 4u
+#define INPUT_MOD_RCTRL 8u
+#define INPUT_MOD_LALT 16u
+#define INPUT_MOD_RALT 32u
+#define INPUT_MOD_SHIFT (INPUT_MOD_LSHIFT | INPUT_MOD_RSHIFT)
+#define INPUT_MOD_CTRL (INPUT_MOD_LCTRL | INPUT_MOD_RCTRL)
+#define INPUT_MOD_ALT (INPUT_MOD_LALT | INPUT_MOD_RALT)
+/* The modifier bits after a key event. */
+uint32_t input_mod_update(uint32_t mods, uint16_t code, int32_t value);
+/* The console's keymap (US layout, G4): the byte a key press (or repeat)
+ * types, or -1. Caps Lock shifts letters only; Num Lock turns the keypad
+ * into digits; Ctrl with a letter gives its control code (Ctrl-C = 3);
+ * Enter gives '\r' and Backspace DEL (0x7f), as a serial terminal sends. */
+int input_key_char(uint16_t code, uint32_t mods, uint32_t leds);
+
 /* A fixed ring of events. Full: new events are dropped and the next SYNC
  * that fits carries INPUT_F_DROPPED, so a reader knows to resync. */
 struct input_ring {

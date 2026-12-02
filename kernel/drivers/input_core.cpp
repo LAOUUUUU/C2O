@@ -95,3 +95,52 @@ extern "C" int input_ring_pop(struct input_ring *r, struct input_event *e) {
     r->head++;
     return 1;
 }
+
+// ---- The console keymap (G4): US layout, keys by their virtio-input codes.
+namespace {
+
+// Codes 0-58: unshifted and shifted characters, 0 = none.
+const char plain[59] = {
+    0, 0x1b, '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '-', '=', 0x7f, '\t',
+    'q', 'w', 'e', 'r', 't', 'y', 'u', 'i', 'o', 'p', '[', ']', '\r', 0,
+    'a', 's', 'd', 'f', 'g', 'h', 'j', 'k', 'l', ';', '\'', '`', 0, '\\',
+    'z', 'x', 'c', 'v', 'b', 'n', 'm', ',', '.', '/', 0, '*', 0, ' ', 0,
+};
+const char shifted[59] = {
+    0, 0x1b, '!', '@', '#', '$', '%', '^', '&', '*', '(', ')', '_', '+', 0x7f, '\t',
+    'Q', 'W', 'E', 'R', 'T', 'Y', 'U', 'I', 'O', 'P', '{', '}', '\r', 0,
+    'A', 'S', 'D', 'F', 'G', 'H', 'J', 'K', 'L', ':', '"', '~', 0, '|',
+    'Z', 'X', 'C', 'V', 'B', 'N', 'M', '<', '>', '?', 0, '*', 0, ' ', 0,
+};
+// The keypad, codes 71-83, with Num Lock (0 = only with Num Lock).
+const char keypad_num[13] = { '7', '8', '9', '-', '4', '5', '6', '+', '1', '2', '3', '0', '.' };
+const bool keypad_always[13] = { false, false, false, true, false, false, false, true, false, false, false, false,
+                                 false };
+
+}  // namespace
+
+extern "C" uint32_t input_mod_update(uint32_t mods, uint16_t code, int32_t value) {
+    uint32_t bit = code == KEY_LEFTSHIFT ? INPUT_MOD_LSHIFT : code == KEY_RIGHTSHIFT ? INPUT_MOD_RSHIFT
+                 : code == KEY_LEFTCTRL ? INPUT_MOD_LCTRL : code == KEY_RIGHTCTRL ? INPUT_MOD_RCTRL
+                 : code == KEY_LEFTALT ? INPUT_MOD_LALT : code == KEY_RIGHTALT ? INPUT_MOD_RALT : 0;
+    if (!bit) return mods;
+    return value ? mods | bit : mods & ~bit;
+}
+
+extern "C" int input_key_char(uint16_t code, uint32_t mods, uint32_t leds) {
+    if (mods & INPUT_MOD_ALT) return -1;
+    if (code >= 71 && code <= 83) {
+        int i = code - 71;
+        return keypad_always[i] || (leds & INPUT_LED_NUM) ? keypad_num[i] : -1;
+    }
+    if (code == 96) return '\r';                    // keypad Enter
+    if (code == 98) return '/';                     // keypad slash
+    if (code >= sizeof plain) return -1;
+    char c = plain[code];
+    if (!c) return -1;
+    bool letter = c >= 'a' && c <= 'z';
+    bool shift = (mods & INPUT_MOD_SHIFT) != 0;
+    if (letter && (leds & INPUT_LED_CAPS)) shift = !shift;
+    if (mods & INPUT_MOD_CTRL) return letter ? (c & 0x1f) : -1;
+    return shift ? shifted[code] : c;
+}

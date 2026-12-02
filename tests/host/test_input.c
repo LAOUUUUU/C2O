@@ -167,7 +167,64 @@ static void test_ring(void) {
     }
 }
 
+static void test_keymap(void) {
+    /* Every printable character from the codes and Shift (US layout). */
+    static const char plain[] = "1234567890-=qwertyuiop[]asdfghjkl;'`\\zxcvbnm,./ ";
+    static const char shifted[] = "!@#$%^&*()_+QWERTYUIOP{}ASDFGHJKL:\"~|ZXCVBNM<>? ";
+    static const uint16_t codes[] = { 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+                                      25, 26, 27, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 43, 44, 45,
+                                      46, 47, 48, 49, 50, 51, 52, 53, 57 };
+    CHECK(sizeof codes / sizeof codes[0] == sizeof plain - 1 && sizeof plain == sizeof shifted);
+    for (unsigned i = 0; i < sizeof codes / sizeof codes[0]; i++) {
+        CHECK(input_key_char(codes[i], 0, 0) == plain[i]);
+        CHECK(input_key_char(codes[i], INPUT_MOD_LSHIFT, 0) == shifted[i]);
+        CHECK(input_key_char(codes[i], INPUT_MOD_RSHIFT, 0) == shifted[i]);
+    }
+    /* Caps Lock: letters only, and Shift undoes it. */
+    CHECK(input_key_char(KEY_A, 0, INPUT_LED_CAPS) == 'A');
+    CHECK(input_key_char(KEY_A, INPUT_MOD_LSHIFT, INPUT_LED_CAPS) == 'a');
+    CHECK(input_key_char(2, 0, INPUT_LED_CAPS) == '1');
+    /* Control codes. */
+    CHECK(input_key_char(46, INPUT_MOD_LCTRL, 0) == 3);      /* Ctrl-C */
+    CHECK(input_key_char(32, INPUT_MOD_RCTRL, 0) == 4);      /* Ctrl-D */
+    CHECK(input_key_char(22, INPUT_MOD_LCTRL | INPUT_MOD_LSHIFT, 0) == 21);   /* Ctrl-U */
+    CHECK(input_key_char(2, INPUT_MOD_LCTRL, 0) == -1);      /* Ctrl-1: nothing */
+    CHECK(input_key_char(KEY_ENTER, 0, 0) == '\r' && input_key_char(KEY_BACKSPACE, 0, 0) == 0x7f);
+    CHECK(input_key_char(KEY_TAB, 0, 0) == '\t' && input_key_char(KEY_ESC, 0, 0) == 0x1b);
+    CHECK(input_key_char(KEY_A, INPUT_MOD_LALT, 0) == -1);   /* Alt combinations: not typed */
+    /* The keypad: digits with Num Lock, nothing without; operators always. */
+    CHECK(input_key_char(79, 0, INPUT_LED_NUM) == '1' && input_key_char(79, 0, 0) == -1);
+    CHECK(input_key_char(82, 0, INPUT_LED_NUM) == '0' && input_key_char(83, 0, INPUT_LED_NUM) == '.');
+    CHECK(input_key_char(55, 0, 0) == '*' && input_key_char(74, 0, 0) == '-' && input_key_char(78, 0, 0) == '+');
+    CHECK(input_key_char(98, 0, 0) == '/' && input_key_char(96, 0, 0) == '\r');
+    /* Keys that type nothing. */
+    static const uint16_t none[] = { KEY_LEFTSHIFT, KEY_LEFTCTRL, KEY_LEFTALT, KEY_CAPSLOCK, KEY_F1, KEY_UP, 0,
+                                     BTN_LEFT, INPUT_KEY_MAX, 0xffff };
+    for (unsigned i = 0; i < sizeof none / sizeof none[0]; i++) CHECK(input_key_char(none[i], 0, 0) == -1);
+    /* Modifiers follow presses and releases, left and right apart. */
+    uint32_t m = 0;
+    m = input_mod_update(m, KEY_LEFTSHIFT, 1);
+    m = input_mod_update(m, KEY_RIGHTSHIFT, 1);
+    m = input_mod_update(m, KEY_LEFTSHIFT, 0);
+    CHECK(m == INPUT_MOD_RSHIFT);
+    m = input_mod_update(m, KEY_RIGHTCTRL, 1);
+    m = input_mod_update(m, KEY_RIGHTCTRL, 2);                /* repeat: still down */
+    CHECK(m == (INPUT_MOD_RSHIFT | INPUT_MOD_RCTRL));
+    m = input_mod_update(m, KEY_A, 1);
+    m = input_mod_update(m, KEY_RIGHTALT, 1);
+    m = input_mod_update(m, KEY_LEFTALT, 1);
+    m = input_mod_update(m, KEY_LEFTCTRL, 1);
+    CHECK(m == (INPUT_MOD_RSHIFT | INPUT_MOD_CTRL | INPUT_MOD_ALT));
+    m = input_mod_update(m, KEY_RIGHTSHIFT, 0);
+    m = input_mod_update(m, KEY_RIGHTCTRL, 0);
+    m = input_mod_update(m, KEY_LEFTCTRL, 0);
+    m = input_mod_update(m, KEY_RIGHTALT, 0);
+    m = input_mod_update(m, KEY_LEFTALT, 0);
+    CHECK(m == 0);
+}
+
 int main(void) {
+    test_keymap();
     test_translate();
     test_classify();
     test_locks();

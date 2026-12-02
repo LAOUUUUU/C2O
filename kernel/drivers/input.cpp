@@ -29,6 +29,8 @@ input_ring ring;
 spinlock lock = SPINLOCK_INIT("input", LOCK_RANK_INPUT);
 waitq readers = WAITQ_INIT;
 volatile uint32_t leds;
+uint32_t mods;                      // modifier keys held (under lock)
+bool to_tty;                        // G4: keyboards type into the console terminal
 
 uint64_t now_ns() {
     uint64_t c = counter_now(), f = counter_freq();
@@ -90,11 +92,17 @@ extern "C" void input_report(int device, uint16_t type, uint16_t code, int32_t v
     uint64_t fl = spin_lock_irqsave(&lock);
     input_ring_push(&ring, &e);
     uint32_t before = leds, after = before;
-    if (e.type == INPUT_KEY && (devs[device].info.kinds & INPUT_KIND_KEYBOARD))
+    int typed = -1;
+    if (e.type == INPUT_KEY && (devs[device].info.kinds & INPUT_KIND_KEYBOARD)) {
         after = input_lock_update(before, e.code, e.value);
+        mods = input_mod_update(mods, e.code, e.value);
+        if (to_tty && e.value) typed = input_key_char(e.code, mods, after);
+    }
     leds = after;
     spin_unlock_irqrestore(&lock, fl);
     waitq_wake_all(&readers);
+    // The terminal outside the queue lock: it echoes through the console.
+    if (typed >= 0) console_input(static_cast<char>(typed));
     // LEDs outside the queue lock: a driver takes its device lock (rank 45).
     if (after != before)
         for (int i = 0; i < ndev; i++)
@@ -136,5 +144,12 @@ extern "C" void input_init(const struct fdt *f) {
                 d.has_leds ? " (leds)" : "");
     }
     char t[24];
-    if (display_bootarg(f, "c2o.test", t, sizeof t) == 0 && !strcmp(t, "input-log")) test_log(f);
+    bool testing = display_bootarg(f, "c2o.test", t, sizeof t) == 0;
+    // The input and display tests read raw events and keep the terminal
+    // quiet; everything else (the shell, other tests) types into it.
+    to_tty = !(testing && (!strncmp(t, "input-", 6) || !strncmp(t, "display-", 8)));
+    if (testing && !strcmp(t, "input-log")) test_log(f);
+    // G4: the text console takes over the screen from here (unless a test
+    // owns it or c2o.console=off).
+    display_console_start(f);
 }

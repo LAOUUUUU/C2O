@@ -17,6 +17,11 @@ if ! command -v run_case >/dev/null 2>&1; then
   fails=0
 fi
 
+for tool in console_replay screen-qr; do
+  [ -x "build/host/$tool" ] || [ "$(uname -s)" != Darwin -a "$tool" = screen-qr ] || \
+    echo "display cases: build/host/$tool is missing (make test-display-boot builds it); the G4 cases will fail"
+done
+
 display_case() {  # name machine smp [harness options...]
   dname="$1"; dmachine="$2"; dsmp="$3"; shift 3
   if [ -n "$ONLY" ] && ! echo "$dname" | grep -qE "$ONLY"; then return; fi
@@ -143,6 +148,55 @@ display_case desktop-devices "$V3" 4 --device virtio-gpu-device --device "$KBD" 
   --expect "c2o: virtio: 3 devices on mmio" \
   --expect "c2o: display: virtio-gpu 1280x800" \
   --expect "c2o: test: input-log ok"
+
+# ---- G4: the text console, the shell from the virtio keyboard, the panic screen ----
+# Each dump must equal the replay (build/host/console_replay) of every byte
+# the serial port printed after "c2o: display: console on": the screen shows
+# exactly what the console printed.
+CON="--script $DSCRIPTS/console.script"
+LS1="C2O shell.|1|keys|ls"
+LS2="c2o:/\$ |2"
+display_case console-ls "$V3" 2 --device virtio-gpu-device --device "$KBD" $CON \
+  --at "$LS1" --at "$LS2|dump|console-ls" --at "$LS2|keys|exit" \
+  --expect "c2o: display: console on, 158x49 cells on 1280x800" \
+  --expect "c2o:/\$ ls /bin" \
+  --expect "c2o: init: ended with status 0, 0 orphans reaped, all pages back"
+display_case console-ls-ramfb "$V3" 2 --device ramfb --device "$KBD" $CON \
+  --append "c2o.display=1024x768" \
+  --at "$LS1" --at "$LS2|dump|console-ls-ramfb" --at "$LS2|keys|exit" \
+  --expect "c2o: display: console on, 126x47 cells on 1024x768" \
+  --expect "all pages back"
+display_case console-ls-el2 "$V3EL2" 4 --global "$MODERN" --device "virtio-gpu-device,xres=1920,yres=1080" \
+  --device "$KBD" $CON --at "$LS1" --at "$LS2|dump|console-ls-1080" --at "$LS2|keys|exit" \
+  --expect "c2o: display: console on, 238x66 cells on 1920x1080" \
+  --expect "all pages back"
+# Every printable character through the keymap (echoed by the terminal),
+# Ctrl-U, Caps Lock.
+display_case console-keys "$V3" 2 --device virtio-gpu-device --device "$KBD" $CON \
+  --at "C2O shell.|1|keys|all" --at "CAPS|1|keys|exit" \
+  --expect 'c2o:/$ !"#$%&'"'"'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~' \
+  --expect "CAPS" \
+  --expect "all pages back"
+# A host resize while the shell runs: the console keeps its text and
+# redraws at the new size.
+display_case console-resize "$V3" 2 --vnc --device virtio-gpu-device --device "$KBD" $CON \
+  --at "$LS1" --at "$LS2|vnc|1024x768" --at "c2o: display: host asked for 1024x768|1|dump|console-resized" \
+  --at "c2o: display: host asked for 1024x768|1|keys|exit" \
+  --expect "c2o: display: host asked for 1024x768, now 1024x768 (was 1280x800)" \
+  --expect "all pages back"
+# Panics on the screen: the QR code decoded off the screendump (CoreImage)
+# must be the URL the serial port printed. With the console on (the panic
+# screen takes over from it), on ramfb, on the modern transport, and with
+# the console's output lock held.
+display_case panic-screen "$V3" 2 --fault --device virtio-gpu-device --device "$KBD" --append "c2o.test=panic" \
+  --at "c2o: panic url: |1|panic|panic-gpu" \
+  --expect "c2o: display: console on" --expect "C2O PANIC: deliberate panic"
+display_case panic-screen-ramfb "$V3" 2 --fault --device ramfb --append "c2o.test=panic" \
+  --at "c2o: panic url: |1|panic|panic-ramfb" --expect "C2O PANIC: deliberate panic"
+display_case panic-screen-modern "$V3EL2" 4 --fault --global "$MODERN" --device "virtio-gpu-device,xres=640,yres=480" \
+  --append "c2o.test=panic" --at "c2o: panic url: |1|panic|panic-640" --expect "C2O PANIC: deliberate panic"
+display_case panic-screen-locked "$V3" 2 --fault --device virtio-gpu-device --append "c2o.test=panic-qr-locked" \
+  --at "c2o: panic url: |1|panic|panic-locked" --expect "C2O PANIC: deliberate panic while holding the console lock"
 
 if [ $dstandalone = 1 ]; then
   echo "display boot tests: $cases cases, $fails failed"
