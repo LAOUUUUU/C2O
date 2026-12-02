@@ -52,6 +52,8 @@
   every period that passed, so `timer_ticks()` tracks real time even when an
   interrupt comes late. It writes the next deadline and an `isb` before the
   EOI: without it, Apple's hypervisor delivered about 1.5 interrupts per tick.
+  K11b: the same timer also fires at the first sleeper's deadline between
+  ticks (`timer_program`, [smp.md](smp.md)); that is not a tick.
 - At boot, `timer_selftest` waits about 300 ms by the counter with
   interrupts on and requires the ticks to match the time that really passed
   (± 1) and at least 5 interrupts (`c2o: timer ok`); it gives up after 3 s.

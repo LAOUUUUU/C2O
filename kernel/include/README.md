@@ -35,7 +35,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [panic.h](panic.h) | `panic_fault`, `panic_qr_init`, `panic_qr_mark`, `panic_qr_emit`, the test hook `console_test_panic_locked`, and `struct panic_screen` with `panic_screen_set` (the hook a display driver can use to show the code). |
 | [panic_payload.h](panic_payload.h) | The panic report as data: `panic_payload_build` (record, zlib, digits, log fitting, symbol), `panic_payload_url`, `panic_qr_render` (text), `panic_digits`. |
 | [path.h](path.h) | `path_resolve` (cwd + path → canonical absolute path), `path_split`, K10 `path_get`/`path_put` (page-sized path buffers). |
-| [percpu.h](percpu.h) | `struct cpu` (lock ranks, current and idle thread, id, MPIDR, GIC redistributor, timer deadline, counters), `this_cpu()` through `TPIDR_EL1`, `MAX_CPUS` (8), stack slot constants. |
+| [percpu.h](percpu.h) | `struct cpu` (lock ranks, current and idle thread, id, MPIDR, GIC redistributor, timer deadline, the sleeper deadline it is armed for, counters), `this_cpu()` through `TPIDR_EL1`, `MAX_CPUS` (8), stack slot constants. |
 | [personality.h](personality.h) | `struct personality` (name, gate immediate, call-number register, dispatch; K8: `struct pers_ops` hooks `exec_setup`, `build_stack`, `thread_start`/`thread_exit`, `exit`, `PERS_RET_*`, `PERS_TPIDRRO_CPU`, `PERS_EXIT_*`), the registry, `native_personality`, `test_personality`. |
 | [pgtable.h](pgtable.h) | Page-table API (`pt_map`, `pt_unmap`, `pt_translate`, `pt_free`) and `PT_R/W/X/DEVICE/BLOCKS/U` flags (`PT_U`: an EL0 page, ASID-tagged, never kernel-executable). Part b: `PT_UNONE`, `pt_prealloc`, `pt_next_page`. |
 | [pmm.h](pmm.h) | Page allocator API, `PAGE_SIZE`, `PMM_MAX_ORDER`, `struct mem_range`. |
@@ -43,7 +43,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [psci.h](psci.h) | `psci_init`, `psci_method`, `psci_version`, `psci_system_off`, `psci_cpu_on`. |
 | [qr.h](qr.h) | The QR encoder: `qr_encode` over segments, `qr_module`, `qr_data_bits`, `qr_segments_bits`, `qr_penalty`, versions 1-40 at ECC L and M. |
 | [registry.h](registry.h) | K7: what the binfmt and personality registries share: the lock, owners, `registry_count`/`in_use`/`drop`/`close`/`reopen`, `REG_ENOENT`/`REG_EBUSY`. |
-| [runq.h](runq.h) | Run queue and sleep queue structures and functions. |
+| [runq.h](runq.h) | Run queue, sleep queue and `wakearm` (whose timer wakes the first sleeper) structures and functions. |
 | [sha512.h](sha512.h) | K7: SHA-512 (`sha512_init/update/final`, `sha512`). |
 | [services.h](services.h) | K8: `struct c2o_services` (versioned, grows only at its end) and `c2o_services(version)`. Part b: `vm_map`, `vm_unmap`, `vm_protect`, `vm_query`. |
 | [smp.h](smp.h) | `smp_start`. |

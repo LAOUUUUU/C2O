@@ -1,7 +1,6 @@
 # K11b: channels, wait-many, deadline timers, an urgent class
 
-**Date:** 2026-12-02 · **Status:** brief, waiting for Lao's approval (no
-code yet) · Asked of the coordinator: decision 026, native calls 65-71,
+**Date:** 2026-12-02 · **Status:** approved by Lao (2026-12-02) · Asked of the coordinator: decision 026, native calls 65-71,
 lock rank 43
 
 ## Question
@@ -201,7 +200,7 @@ decisions 003, 005, 018, 023, 024, 025; research/desktop,
 research/system-services, research/mac-track, research/windows-track.
 
 ## Next steps
-- [ ] Lao approves, or changes, this brief.
+- [x] Lao approved this brief (2026-12-02).
 - [ ] Coordinator confirms decision 026, calls 65-71, rank 43, and that no
       other session is in `sched.c`/`timer.cpp`.
 - [ ] Step 1, test first.

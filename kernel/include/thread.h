@@ -107,7 +107,7 @@ uint64_t sched_deadline_ns(uint64_t ns);
 void sched_init(void);                       /* boot CPU, after vm_init */
 struct thread *sched_new_idle(unsigned cpu); /* for a CPU about to start */
 __attribute__((noreturn)) void sched_cpu_run(void);   /* a started CPU's idle loop */
-void sched_tick(void);                       /* from the timer interrupt */
+void sched_tick(int ticked);                 /* from the timer interrupt; ticked: a 100 Hz period passed */
 void sched_irq_exit(void);                   /* end of an IRQ: preempt if due */
 int sched_running(void);
 

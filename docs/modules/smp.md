@@ -24,6 +24,15 @@
   (`trap.c` → `sched_irq_exit`) the CPU switches threads from inside the
   interrupt; the interrupted thread's trap frame stays on its own stack
   until it runs again.
+- **Deadlines between ticks (K11b):** a sleeper doesn't wait for a tick.
+  One CPU at a time owns the sleep queue's first deadline (`struct
+  wakearm`, `runq.c`, checked against a model on the host): whoever adds an
+  earlier one arms its own timer for it (`timer_program` takes the earlier
+  of that and the next tick), and the owner looks at the new first deadline
+  each time it fires. So one deadline costs one interrupt, not one per CPU;
+  a deadline that was taken over or removed costs one for nothing. Only
+  real ticks use up a thread's slice. A 1 ms sleep takes about 1.3 ms
+  (before: up to 10 ms more). The boot test is `c2o.test=deadlines`.
 - **Context switch** (`switch.S` `cpu_switch`): saves x19-x30 and sp,
   loads the next thread's. It always runs with IRQs masked and the
   scheduler lock held; the thread switched *to* releases the lock (a new

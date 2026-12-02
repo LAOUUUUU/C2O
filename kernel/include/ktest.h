@@ -10,5 +10,6 @@ void ktest_harden(const char *name); /* pan, pauth-cpus, pauth-ret */
 void ktest_k9(const char *name);     /* K9: uthreads, futex, signals, pipes, k9-hooks, k9-stress, k9-all */
 void ktest_k11a(const char *name);   /* K11a: shm-objects, shm-stress, k11a-all */
 void ktest_k10(const char *name);    /* K10: k10-fs, k10-time, k10-random, k10-place, k10-unseeded, k10-all */
+void ktest_k11b(const char *name);   /* K11b: deadlines */
 void run_init(void);   /* main.c: /bin/sh as init, until it ends */
 #endif

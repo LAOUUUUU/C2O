@@ -78,3 +78,24 @@ int sleepq_remove(struct sleepq *s, struct sleep_node *n) {
 }
 
 uint64_t sleepq_next_deadline(const struct sleepq *s) { return s->head ? s->head->deadline : ~0ull; }
+
+void wakearm_init(struct wakearm *w) {
+    w->at = ~0ull;
+    w->cpu = -1;
+}
+
+int wakearm_want(struct wakearm *w, uint64_t head, int cpu, uint64_t *mine) {
+    if (head >= w->at) return 0;   /* someone fires first (or nobody sleeps: ~0) */
+    w->at = head;
+    w->cpu = cpu;
+    *mine = head;
+    return 1;
+}
+
+int wakearm_fired(struct wakearm *w, uint64_t now, int cpu, uint64_t *mine) {
+    if (!*mine || *mine > now) return 0;
+    *mine = 0;
+    if (w->cpu != cpu) return 0;
+    wakearm_init(w);
+    return 1;
+}

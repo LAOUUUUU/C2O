@@ -194,6 +194,7 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, k10_tests[i], m + 1);
         if (contains(args, len, want)) ktest_k10(k10_tests[i]);
     }
+    if (contains(args, len, "c2o.test=deadlines")) ktest_k11b("deadlines");
     return 1;
 }
 

@@ -22,18 +22,17 @@ volatile uint64_t ticks;   // counted by the boot CPU
 void tick(void *) {
     cpu *c = this_cpu();
     uint64_t now = counter_now();
+    int ticked = c->next_deadline <= now;   // K11b: else a sleeper's deadline between ticks
     // Count every period that passed, even if the interrupt came late
     // (slow emulation, a paused VM), so ticks always track real time.
-    if (c->next_deadline <= now) {
+    if (ticked) {
         uint64_t missed = (now - c->next_deadline) / interval + 1;
         c->next_deadline += missed * interval;
         if (c->id == 0) ticks = ticks + missed;
     }
-    write_sysreg(cntv_cval_el0, c->next_deadline);
-    isb();   // the new deadline must take effect before the EOI, or the
-             // still-high timer line can fire once more
     c->timer_irqs = c->timer_irqs + 1;
-    sched_tick();
+    sched_tick(ticked);   // drops a wake_at that is due, maybe sets a new one
+    timer_program();
 }
 
 void start_local() {
@@ -75,6 +74,16 @@ extern "C" uint64_t counter_now(void) {
 }
 
 extern "C" uint64_t counter_freq(void) { return read_sysreg(cntfrq_el0); }
+// The new deadline must take effect before the EOI, or the still-high
+// timer line can fire once more (HVF).
+extern "C" void timer_program(void) {
+    cpu *c = this_cpu();
+    uint64_t at = c->next_deadline;
+    if (c->wake_at && c->wake_at < at) at = c->wake_at;
+    write_sysreg(cntv_cval_el0, at);
+    isb();
+}
+
 extern "C" uint64_t timer_ticks(void) { return ticks; }
 extern "C" uint64_t timer_interrupts(void) { return this_cpu()->timer_irqs; }
 

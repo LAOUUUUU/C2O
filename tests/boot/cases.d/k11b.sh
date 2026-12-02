@@ -1,0 +1,16 @@
+# K11b boot cases. Sourced by tests/boot/run.sh after its own cases.
+APPEND="c2o.test=deadlines"
+run_case k11b-deadlines "virt,gic-version=3" 4 \
+  "c2o: test: deadlines ok" \
+  "c2o: powering off"
+run_case k11b-deadlines-1cpu "virt,gic-version=3" 1 \
+  "c2o: test: deadlines ok" \
+  "c2o: powering off"
+run_case k11b-deadlines-8cpu "virt,gic-version=3" 8 \
+  "c2o: test: deadlines ok" \
+  "c2o: powering off"
+run_case k11b-deadlines-el2 "virt,gic-version=3,virtualization=on" 4 \
+  "c2o: entered at EL2, running at EL1" \
+  "c2o: test: deadlines ok" \
+  "c2o: powering off (psci smc)"
+APPEND=""

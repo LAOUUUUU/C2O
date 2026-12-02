@@ -24,6 +24,7 @@ __attribute__((noreturn)) void thread_start(struct thread *t);
 static struct spinlock sched_lock = SPINLOCK_INIT("sched", LOCK_RANK_SCHED);
 static struct runq rq;
 static struct sleepq sq;
+static struct wakearm warm;             /* K11b: whose timer is armed for sq's first deadline */
 static volatile uint32_t idle_mask;    /* CPUs waiting in the idle loop */
 static int next_id = 1;
 static int running;
@@ -59,6 +60,13 @@ static void kick(struct thread *t) {
     if (target < 0) return;
     __atomic_and_fetch(&idle_mask, ~(1u << target), __ATOMIC_RELEASE);   /* one kick is enough */
     irq_send_ipi((unsigned)target, SGI_WAKE);
+}
+
+/* Lock held, after adding to the sleep queue: if the first deadline is
+ * now earlier than any CPU's timer is armed for, arm this CPU's. */
+static void arm_head(void) {
+    struct cpu *c = this_cpu();
+    if (wakearm_want(&warm, sleepq_next_deadline(&sq), (int)c->id, &c->wake_at)) timer_program();
 }
 
 static void make_ready(struct thread *t) {
@@ -194,6 +202,7 @@ void thread_sleep_ms(uint64_t ms) {
     cur->state = T_SLEEPING;
     cur->timed = 1;
     sleepq_add(&sq, &cur->sl, until);
+    arm_head();
     schedule_locked();
     spin_unlock_irqrestore(&sched_lock, f);
 }
@@ -247,6 +256,7 @@ int sched_block(struct waitq *q, uint32_t seq, uint64_t deadline, int intr) {
             if (deadline) {
                 cur->timed = 1;
                 sleepq_add(&sq, &cur->sl, deadline);
+                arm_head();
             }
             schedule_locked();             /* back once woken, timed out or interrupted */
             cur = this_cpu()->current;
@@ -273,6 +283,7 @@ int thread_sleep_intr(uint64_t ms) {
         cur->intr = 1;
         cur->woke = SCHED_TIMEOUT;
         sleepq_add(&sq, &cur->sl, until);
+        arm_head();
         schedule_locked();
         r = this_cpu()->current->woke;
     }
@@ -323,13 +334,16 @@ uint64_t sched_deadline_ns(uint64_t ns) {
     return d < now ? ~0ull : d;
 }
 
-/* Timer interrupt, every CPU: wake sleepers that are due, and ask for a
- * switch when the slice is used up and someone else can run here. */
-void sched_tick(void) {
+/* Timer interrupt, every CPU: wake sleepers that are due, and (on a tick)
+ * ask for a switch when the slice is used up and someone else can run
+ * here. K11b: it also comes at a sleeper's deadline between ticks; the
+ * timer driver programs the next one (timer_program) afterwards. */
+void sched_tick(int ticked) {
     if (!sched_running()) return;
     struct cpu *c = this_cpu();
     uint64_t f = spin_lock_irqsave(&sched_lock);
     uint64_t now = counter_now();
+    int owner = wakearm_fired(&warm, now, (int)c->id, &c->wake_at);
     for (struct sleep_node *s; (s = sleepq_pop_due(&sq, now));) {
         struct thread *t = container_of(s, struct thread, sl);
         t->timed = 0;
@@ -338,9 +352,12 @@ void sched_tick(void) {
         t->intr = 0;
         make_ready(t);
     }
+    if (owner) wakearm_want(&warm, sleepq_next_deadline(&sq), (int)c->id, &c->wake_at);
     int waiting = runq_has_for(&rq, (int)c->id);
     if (c->current == c->idle) {
         if (waiting) c->need_resched = 1;
+    } else if (!ticked) {
+        /* a deadline between ticks: the slice goes on */
     } else if (c->slice <= 1) {
         if (waiting) c->need_resched = 1;
         else c->slice = SCHED_SLICE_TICKS;
@@ -388,6 +405,7 @@ void sched_init(void) {
     c->current = &boot_thread;
     runq_init(&rq);
     sleepq_init(&sq);
+    wakearm_init(&warm);
     c->idle = new_thread("idle0", idle_loop, 0, 0);
     if (!c->idle) panic("no stack for the idle thread");
     c->idle->state = T_RUNNING;

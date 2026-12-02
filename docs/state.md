@@ -719,6 +719,9 @@
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
+- K11b (doing, branch `claude/kernel-k11b`, brief research/k11b-channels):
+  step 1a done (deadlines between ticks); then timer descriptors, wait-many,
+  channels, the urgent class.
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).
@@ -860,7 +863,8 @@
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Device interrupts (SPIs) all go to CPU 0; no balancing.
 - One global run queue and lock; no tickless idle (idle CPUs tick at
-  100 Hz); at most 8 CPUs; a thread that is never joined keeps its stack.
+  100 Hz; K11b: the sleep queue is a sorted list, an insert walks it with
+  interrupts off); at most 8 CPUs; a thread that is never joined keeps its stack.
 - DTB and kernel must be in RAM 1-2 GiB at boot (boot tables).
 - Hardening (decision 008): the PAuth keys come from RNDR, the DTB's seeds
   and the counter; where only the counter exists they are guessable (the

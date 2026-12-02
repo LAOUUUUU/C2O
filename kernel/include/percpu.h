@@ -27,7 +27,8 @@ struct cpu {
     volatile uint32_t need_resched;
     uint32_t slice;                /* ticks left for current */
     uintptr_t gicr;                /* this CPU's GIC redistributor */
-    uint64_t next_deadline;        /* timer */
+    uint64_t next_deadline;        /* timer: the next tick */
+    uint64_t wake_at;              /* K11b: a sleeper this CPU's timer is armed for, 0 = none (under sched_lock) */
     volatile uint64_t timer_irqs;
     volatile uint64_t switches;    /* context switches */
     volatile uint64_t ipis;        /* wake-up IPIs received */

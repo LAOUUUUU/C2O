@@ -38,4 +38,21 @@ void sleepq_add(struct sleepq *s, struct sleep_node *n, uint64_t deadline);
 struct sleep_node *sleepq_pop_due(struct sleepq *s, uint64_t now);
 int sleepq_remove(struct sleepq *s, struct sleep_node *n);    /* 0, or -1 if not there */
 uint64_t sleepq_next_deadline(const struct sleepq *s);        /* ~0 if empty */
+
+/* K11b: which CPU's timer is armed for the first sleeper. One CPU at a
+ * time owns that deadline, so it costs one interrupt, not one per CPU.
+ * The rule: at <= the sleep queue's first deadline, always (call want
+ * after every add). A CPU whose deadline was taken over or removed fires
+ * once for nothing. *mine is the calling CPU's own armed deadline, 0 for
+ * none. Not locked (the scheduler's lock). */
+struct wakearm {
+    uint64_t at;                 /* ~0: nobody is armed */
+    int cpu;
+};
+void wakearm_init(struct wakearm *w);
+/* 1 if cpu must arm its timer for head (then *mine is head). */
+int wakearm_want(struct wakearm *w, uint64_t head, int cpu, uint64_t *mine);
+/* cpu's timer fired: drop its armed deadline if due. 1 if it was the
+ * owner: it must call wakearm_want with the new first deadline. */
+int wakearm_fired(struct wakearm *w, uint64_t now, int cpu, uint64_t *mine);
 #endif

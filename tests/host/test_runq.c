@@ -3,7 +3,90 @@
 #include "check.h"
 #include "runq.h"
 
+/* K11b: which CPU arms its timer for the first sleeper (wakearm, runq.h).
+ * A model of NCPU CPUs with random adds, removals, ticks and time: no
+ * sleeper is ever left without an armed CPU, none fires late, and one
+ * deadline costs one timer interrupt plus at most one per superseded or
+ * removed deadline (CPUs never all arm for the same one). */
+#define NCPU 8
+#define NS 24
+static uint64_t rnd_state = 88172645463325252ull;
+static uint64_t rnd(void) {
+    rnd_state ^= rnd_state << 13;
+    rnd_state ^= rnd_state >> 7;
+    return rnd_state ^= rnd_state << 17;
+}
+
+static void wakearm_rules(void) {
+    struct wakearm w;
+    uint64_t mine[2] = { 0, 0 };
+    wakearm_init(&w);
+    CHECK(!wakearm_want(&w, ~0ull, 0, &mine[0]) && mine[0] == 0);   /* nobody sleeps */
+    CHECK(wakearm_want(&w, 500, 0, &mine[0]) && mine[0] == 500);
+    CHECK(!wakearm_want(&w, 500, 1, &mine[1]) && mine[1] == 0);     /* cpu 0 has it */
+    CHECK(!wakearm_want(&w, 900, 1, &mine[1]) && mine[1] == 0);     /* a later one: cpu 0 fires first */
+    CHECK(wakearm_want(&w, 300, 1, &mine[1]) && mine[1] == 300);    /* an earlier one is taken over */
+    CHECK(!wakearm_fired(&w, 299, 1, &mine[1]) && mine[1] == 300);  /* not due */
+    CHECK(wakearm_fired(&w, 300, 1, &mine[1]) && mine[1] == 0);     /* due and the owner: look at the head */
+    CHECK(wakearm_want(&w, 500, 1, &mine[1]) && mine[1] == 500);    /* the head moved on; cpu 1 carries it */
+    CHECK(!wakearm_fired(&w, 500, 0, &mine[0]) && mine[0] == 0);    /* cpu 0's old arm is stale, and dropped */
+    CHECK(wakearm_fired(&w, 600, 1, &mine[1]) && mine[1] == 0);
+    CHECK(!wakearm_fired(&w, 600, 1, &mine[1]));                    /* nothing armed */
+}
+
+static void wakearm_model(void) {
+    struct wakearm w;
+    struct sleepq s;
+    struct sleep_node n[NS];
+    int in[NS] = { 0 };
+    uint64_t mine[NCPU] = { 0 }, now = 1000, fires = 0, adds = 0, late = 0, unarmed = 0;
+    wakearm_init(&w);
+    sleepq_init(&s);
+    for (int step = 0; step < 300000; step++) {
+        unsigned cpu = (unsigned)(rnd() % NCPU);
+        int i = (int)(rnd() % NS);
+        if (rnd() % 3 && !in[i]) {
+            sleepq_add(&s, &n[i], now + 1 + rnd() % 400);
+            in[i] = 1;
+            adds++;
+            wakearm_want(&w, sleepq_next_deadline(&s), (int)cpu, &mine[cpu]);
+        } else if (in[i] && rnd() % 4 == 0) {
+            sleepq_remove(&s, &n[i]);
+            in[i] = 0;
+        }
+        /* time moves to the next armed deadline, or a little */
+        uint64_t to = now + rnd() % 60;
+        for (;;) {
+            int c = -1;
+            for (int k = 0; k < NCPU; k++)
+                if (mine[k] && mine[k] <= to && (c < 0 || mine[k] < mine[c])) c = k;
+            if (c < 0) break;
+            if (mine[c] > now) now = mine[c];
+            fires++;
+            int look = wakearm_fired(&w, now, c, &mine[c]);
+            for (struct sleep_node *d; (d = sleepq_pop_due(&s, now));) {
+                if (d->deadline != now) late++;
+                in[d - n] = 0;
+            }
+            if (look) wakearm_want(&w, sleepq_next_deadline(&s), c, &mine[c]);
+        }
+        if (to > now) now = to;
+        if (s.head) {
+            int armed = 0;
+            for (int k = 0; k < NCPU; k++) armed |= mine[k] && mine[k] <= s.head->deadline;
+            unarmed += !armed;
+        }
+    }
+    CHECK(late == 0);
+    CHECK(unarmed == 0);
+    CHECK(adds > 50000);
+    CHECK(fires <= adds + adds / 2);
+    if (fires > adds + adds / 2) printf("fires %llu adds %llu\n", (unsigned long long)fires, (unsigned long long)adds);
+}
+
 int main(void) {
+    wakearm_rules();
+    wakearm_model();
     struct runq q;
     struct rq_node n[6];
     runq_init(&q);
