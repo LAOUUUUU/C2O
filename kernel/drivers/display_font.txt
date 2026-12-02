@@ -1,5 +1,10 @@
 # C2O console font: 8x16 cells, ASCII 32-126 plus a box for anything else.
-# Our own drawing (G4), made for the kernel console; no other font was used.
+# How it was made (clean-room trail): drawn by us for C2O's kernel console
+# (G4, 2026-12-01), glyph by glyph as the '#'/'.' rows below, on our own
+# grid (7 columns, capitals 10 rows, x-height 7, descenders 2). It was not
+# traced, converted or copied from any other font, bitmap or image, and no
+# font file was opened while drawing it. The desktop's text fonts come later
+# with G7 (c2o-text).
 # Each glyph: "= CODE START" then its rows, '#' = on, '.' = off, 7 columns
 # (cell columns 0-6; column 7 is the gap). START is the cell row of the
 # first line given, counted from row 2 (START 0 = cell row 2). Rows not
