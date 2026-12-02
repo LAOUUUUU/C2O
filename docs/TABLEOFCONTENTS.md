@@ -13,6 +13,7 @@
 - [modules/processes.md](modules/processes.md): user processes, system calls, personalities, ELF/binfmt (K5)
 - [modules/files.md](modules/files.md): heap, wait queues, VFS, ramfs, devfs, initfs, console terminal, shell (K6)
 - [modules/pe.md](modules/pe.md): the PE32+ parser and the ARM64 Windows test kit (W0)
+- [modules/nt.md](modules/nt.md): the NT personality and ntdll v0: ARM64 console `.exe` files run (W1)
 - [modules/panic.md](modules/panic.md): the panic QR code: report in a URL, the URL format, boot options, safety in the panic path
 - [decisions/011](decisions/011-panic-qr-code.md): panics end with a QR code; data in the URL fragment; our own encoder and compressor
 - [decisions/007](decisions/007-pe-parser-and-test-kit.md): one PE parser for the kernel module and ntdll; a test kit with no Microsoft files
@@ -21,6 +22,7 @@
 - [decisions/006](decisions/006-modules-and-packs.md): modules, support packs and C2O signatures
 - [modules/exec.md](modules/exec.md): exec build, personality hooks, service table, static PIE, spawnx/execx, exit values (K8 part a)
 - [modules/user-vm.md](modules/user-vm.md): regions, demand paging, mmap/munmap/mprotect, guard pages, file mappings, exec without the 4 MiB limit (K8 part b)
+- [decisions/014](decisions/014-nt-personality-w1.md): the NT personality and our ntdll, SVCs only from ntdll (W1)
 - [decisions/009](decisions/009-personality-services-v2.md): personality services v2, module API 2, exec hooks, SPSR rule
 - [decisions/010](decisions/010-user-vm.md): user VM: lazy regions, private file mappings, one-shot guard pages, TLBI by ASID, exec through a view window
 - [modules/hardening.md](modules/hardening.md): PAN, kernel pointer authentication, `ranges` in `fdt_reg`

@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev)
+**Updated:** 2026-12-01 (K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -348,18 +348,50 @@
   empty `ranges` is reserved untranslated, and a `no-map` region there
   stops the boot (`tests/boot/cases.d/k8-memory.sh`, device trees made with
   dtc). See docs/modules/user-vm.md and decision 010.
+- **W1** (2026-12-01, branch `claude/win-w1`, not merged): ARM64 console
+  `.exe` files run. The signed Windows Support pack
+  (`windows-support.c2pack`, module API 2) = the `nt` kernel module (the
+  `pe` binary format and the `nt` personality, gate `svc #0x4E`/x8, SVCs
+  only from ntdll's code) + our own `ntdll.dll` v0 (system-call stubs,
+  `C2oLdrStart`: TLS, callbacks, entry). The module loads ntdll as the
+  interpreter at its own base or moved, relocates moved images, binds the
+  program's ntdll imports (bounded: directory size, 65,536 slots), maps one
+  PEB/TEB/process-parameters block at Windows' offsets (UTF-16 strings,
+  the command line quoted by Microsoft's rules), x0 = PEB, x18 = TEB,
+  TPIDRRO_EL0 = CPU; calls: terminate (32-bit status), write (looped,
+  status block checked first), close, ABI version. Host: `test_ntimage`
+  (20,124 checks: real ntdll and programs, the command line against an
+  independent parser, a hostile import table, string limits). Boot (TCG
+  and HVF): `win-base`, `win-run`, `win-calls`, `win-run-1cpu`,
+  `win-gate`, `win-bad`, each ending with the page count of a plain
+  install-and-remove. Sonnet (high) review: no critical; fixed an
+  unbounded import walk, a UNICODE_STRING wrap at 32,767 units, ntdll's
+  untested relocation (it now always has one, and only images with
+  relocations move), short writes over 64 KiB, the status block checked
+  before writing, headers over a page refused, the linked module checked
+  for undefined symbols, and test holes (a `w1-stack` frame clang had
+  shrunk to 16 bytes, binding failures, TLS over 16 KiB, an SVC above
+  ntdll, the command line in a boot case). Mutation checks on a scratch
+  copy: 42 mutants, 32 caught, 8 equivalent, 2 not observable from user
+  space yet (the full exit value, a small kmalloc leak; also TPIDRRO's
+  CPU number). Verified on the Mac, merged with dev 7fd19bc (hardening:
+  the module is built with pac-ret; panic QR; K8 part b): every host test
+  program, test-k7, 92 boot cases; HVF on the M3: the six W1 cases in 6 setups (EL1 4 CPUs
+  x3, 8 CPUs with 4 GiB, 1 CPU, EL2), 36 boots. The W1 programs live in
+  the dev initfs under `/share/win/w1`. See docs/modules/nt.md, decision
+  014 (011 went to the panic QR code).
 
 ## In progress
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- Merge K8 part b (branch `claude/kernel-k8-1306a8`) into `dev` (coordinator).
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).
-- W1 (Windows track): an ARM64 console `.exe` runs through our ntdll; needs
-  the exec/personality hooks from K8 part a (requested in STATUS.md).
+- W2 (Windows track): DLL loading in ntdll (imports, delay-loads,
+  exports, `LdrLoadDll`); moves import binding out of the kernel once K8
+  part b gives ntdll `vm_protect`.
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -389,6 +421,20 @@
   Microsoft-linked image yet); raw data offsets must be file-aligned
   (packers may break that); the ARM64X/ARM64EC fixtures have no load config;
   `__chkstk` is assembled but not executed until W1.
+- W1: only ntdll imports; one thread; a static 16 KiB TLS block (its
+  alignment unchecked); images whose `SizeOfImage` is past the kernel
+  heap's largest block (about 4 MiB) fail with ENOMEM (laid out whole for
+  fixup and binding); the kernel slides only upward, so images linked
+  above 0x700000000000 are refused (ask k8 for downward slides); a moved
+  image's header keeps its old `ImageBase`; delay-load and bound imports
+  unbound; the SVC check is by address only (each new call must check its
+  arguments as if called directly); no user program can see a 32-bit exit
+  value yet; `tests/boot/run.sh` removes its log folder before sourcing
+  `cases.d` (win.sh makes its own; one-line fix for k8).
+- K8 part a: the program file is read whole (4 MiB) and every page is
+  committed at exec (part b); placement is deterministic (no CSPRNG); one
+  thread per process, so `thread_start`/`thread_exit` run once; packs from
+  before API 2 must be rebuilt.
 - K7: modules import kernel functions only (no module-to-module exports,
   no kernel data); veneers have no BTI landing pad (BTI is off
   kernel-wide); module pages keep a RW alias in the linear map (W^X per

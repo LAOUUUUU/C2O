@@ -36,7 +36,8 @@ static uint8_t prot_of(uint32_t flags) {
 
 static int pow2(uint32_t v) { return v && !(v & (v - 1)); }
 
-int pe_parse(const void *file, size_t len, struct pe_image *img) {
+/* mapped: the buffer is an image view (section data at its RVA), not a file. */
+static int parse(const void *file, size_t len, struct pe_image *img, int mapped) {
     const uint8_t *f = file;
     zero(img, sizeof *img);
     if (!f || len < DOS_HEADER) return PE_ESHORT;
@@ -103,9 +104,13 @@ int pe_parse(const void *file, size_t len, struct pe_image *img) {
         uint64_t end = (uint64_t)rva + vsize;
         if (end > size) return PE_ESECTION;
         next = (end + sa - 1) & ~(uint64_t)(sa - 1);
-        /* Only min(raw, virtual) bytes come from the file. */
+        /* Only min(raw, virtual) bytes come from the file; in a view the
+         * whole section is already at its RVA. */
         uint32_t copy = raw_size < vsize ? raw_size : vsize;
-        if (copy) {
+        if (mapped) {
+            copy = vsize;
+            raw_off = rva;
+        } else if (copy) {
             if (raw_off & (fa - 1)) return PE_ESECTION;
             if ((uint64_t)raw_off + copy > len) return PE_ESECTION;
         } else {
@@ -134,13 +139,26 @@ int pe_parse(const void *file, size_t len, struct pe_image *img) {
      * range, inside the file). Size 0 means absent. */
     for (unsigned d = 0; d < ndirs; d++) {
         uint32_t rva = rd32(opt + OPT_FIXED + 8 * d), dsize = rd32(opt + OPT_FIXED + 8 * d + 4);
-        if (!dsize) continue;
+        if (!dsize || (mapped && d == PE_DIR_SECURITY)) continue;   /* certificates aren't mapped */
         uint64_t limit = d == PE_DIR_SECURITY ? len : size;
         if ((uint64_t)rva + dsize > limit) return PE_EDIR;
         img->dir[d].rva = rva;
         img->dir[d].size = dsize;
     }
     return PE_OK;
+}
+
+/* Public entry points: img is all zero unless the image was accepted. */
+int pe_parse(const void *file, size_t len, struct pe_image *img) {
+    int r = parse(file, len, img, 0);
+    if (r) zero(img, sizeof *img);
+    return r;
+}
+
+int pe_parse_view(const void *view, size_t view_len, struct pe_image *img) {
+    int r = parse(view, view_len, img, 1);
+    if (r) zero(img, sizeof *img);
+    return r;
 }
 
 static void copy(uint8_t *d, const uint8_t *s, size_t n) { while (n--) *d++ = *s++; }
