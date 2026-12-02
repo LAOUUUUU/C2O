@@ -19,6 +19,8 @@
 - [decisions/006](decisions/006-modules-and-packs.md): modules, support packs and C2O signatures
 - [modules/exec.md](modules/exec.md): exec build, personality hooks, service table, static PIE, spawnx/execx, exit values (K8 part a)
 - [decisions/009](decisions/009-personality-services-v2.md): personality services v2, module API 2, exec hooks, SPSR rule
+- [modules/gfx.md](modules/gfx.md): c2o-gfx, the CPU drawing library: formats, paths, rasteriser, strokes, canvas, tests (G6)
+- [decisions/016](decisions/016-gfx-cpu-drawing-library.md): one deterministic CPU drawing library in 16-bit linear light
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP
 - [decisions/002](decisions/002-kernel-address-space.md): kernel address space, MMU bring-up

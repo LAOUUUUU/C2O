@@ -230,6 +230,44 @@ static void test_alloc_failure(void) {
     gfx_path_free(&p);
 }
 
+/* A path written straight into the struct (no leading move, no close):
+ * the rasteriser must still close every subpath, so no row leaks coverage. */
+static void test_raw_path(void) {
+    gfx_point pts[4] = { { 10, 2 }, { 10, 10 }, { 2, 10 }, { 2, 2 } };
+    uint8_t verbs[4] = { GFX_LINE, GFX_LINE, GFX_LINE, GFX_LINE };
+    gfx_path p = { 0 };
+    p.pts = pts; p.verbs = verbs; p.npts = 4; p.nverbs = 4;
+    p.al = t_al;
+    render(&p, gfx_matrix_identity(), GFX_NONZERO, 16, 16, full(16, 16));
+    CHECK_EQ(covbuf[5 * 16 + 14], 0); /* right of the shape: nothing */
+    CHECK_EQ(covbuf[5 * 16 + 5], 65535);
+    /* inconsistent counts are refused */
+    p.npts = 2;
+    CHECK_EQ(render(&p, gfx_matrix_identity(), GFX_NONZERO, 16, 16, full(16, 16)), GFX_EINVAL);
+    p.npts = 4; p.pts = NULL;
+    CHECK_EQ(render(&p, gfx_matrix_identity(), GFX_NONZERO, 16, 16, full(16, 16)), GFX_EINVAL);
+}
+
+/* A draw too expensive to do is refused up front, quickly. */
+static void test_work_limit(void) {
+    gfx_path p;
+    gfx_path_init(&p, &t_al);
+    for (int i = 0; i < 100000; i++) {
+        gfx_path_move_to(&p, 0, (float)(i % 200));
+        gfx_path_line_to(&p, 4000, (float)((i * 7) % 200));
+        gfx_path_line_to(&p, 0, (float)((i * 3) % 200 + 1));
+    }
+    static int64_t acc[(4096 + 2) * GFX_BAND];
+    static uint16_t cov[4096];
+    gfx_raster r;
+    gfx_raster_init(&r, &t_al, (gfx_irect){ 0, 0, 4096, 200 });
+    gfx_raster_add_path(&r, &p, gfx_matrix_identity());
+    cw = 0;
+    CHECK_EQ(gfx_raster_sweep(&r, GFX_NONZERO, acc, cov, collect, NULL), GFX_ELIMIT);
+    gfx_raster_free(&r);
+    gfx_path_free(&p);
+}
+
 /* 300,000 random paths: no crash, no read outside, coverage in range. */
 static void test_fuzz(void) {
     gfx_path p;
@@ -274,6 +312,8 @@ int main(void) {
     test_clip_and_extremes();
     test_shift_and_determinism();
     test_alloc_failure();
+    test_raw_path();
+    test_work_limit();
     test_fuzz();
     CHECK_DONE("test_gfx_raster");
 }

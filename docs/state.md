@@ -247,6 +247,22 @@
   clean isn't needed there; unverified). HVF on the M3: 9 boots (`k8-all` 3x
   at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
   See docs/modules/exec.md and decision 009.
+- **G6** (2026-12-01, branch `claude/gui-gfx`, not merged): the first
+  desktop milestone ([plan](../research/desktop/RESEARCH.md)). c2o-gfx,
+  `user/lib/gfx/`: a freestanding, deterministic C library for 2D drawing
+  (only `memset`/`memcpy` from outside, caller's allocator). Paths (lines,
+  quads, cubics, ellipses, arcs, Twinlight's continuous-curvature rounded
+  rectangle), an exact-area coverage rasteriser (nonzero and even-odd),
+  strokes (caps, joins), a canvas with state stack, clips and masks, solid,
+  image and gradient paints, and six blend modes in 16-bit linear light
+  over ARGB8888, XRGB8888, A8 and RGBA16 (dithered stores; src-over also in
+  NEON). Our own sin/cos/exp2/log2/pow/atan2, same answer everywhere.
+  `mk/gfx.mk`: five host tests under ASan/UBSan (about 1,000 checks, a
+  300,000-path rasteriser fuzz, a 20,000-target canvas fuzz, three golden
+  scenes with exact hashes), a benchmark (`bench-gfx`) and a check that the
+  library compiles freestanding for user space. Not in the root Makefile yet
+  (one `include mk/gfx.mk` line after `HOST_TESTS`, by request); no kernel
+  files touched. See docs/modules/gfx.md, decision 016.
 
 ## In progress
 - K8 part b (user VM): mmap/munmap/mprotect, demand-zero pages, guard pages,
@@ -273,6 +289,11 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- G6: no dashes, hairlines or mipmapped downscaling; bilinear sampling and
+  the non-src-over blend modes are scalar (no NEON); one thread; coverage is
+  exact only for outlines that don't overlap themselves inside one pixel;
+  paths are capped at 4M points; text (A8 masks) arrives in G7; not yet
+  linked into any program or the root Makefile.
 - W0: `pe.c` doesn't read the load configuration, resources, debug data or
   certificates; only lld-link images were checked against the oracle (no
   Microsoft-linked image yet); raw data offsets must be file-aligned

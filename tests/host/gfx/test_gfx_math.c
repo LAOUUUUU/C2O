@@ -32,6 +32,22 @@ static void test_sin_cos(void) {
     CHECK(gfx_sinf(0.123f) == gfx_sinf(0.123f));
 }
 
+static void test_huge_angles(void) {
+    /* far outside the usual range: finite, in [-1, 1], no undefined casts */
+    float big[] = { 1e30f, -1e30f, 3e38f, 1e8f, 123456789.0f };
+    for (unsigned i = 0; i < sizeof big / sizeof big[0]; i++) {
+        float s = gfx_sinf(big[i]), c = gfx_cosf(big[i]);
+        CHECK(gfx_isfinite(s) && s >= -1 && s <= 1);
+        CHECK(gfx_isfinite(c) && c >= -1 && c <= 1);
+    }
+    /* 1e8 is still accurate */
+    CHECK_NEAR(gfx_sinf(1e8f), sin((double)1e8f), 1e-6);
+    CHECK_NEAR(gfx_cosf(123456789.0f), cos((double)123456789.0f), 1e-6); /* the float is 123456792 */
+    /* exp2 just under its overflow point */
+    CHECK(gfx_isfinite((float)(gfx_exp2(1023.7) / 1e300)));
+    CHECK_NEAR(gfx_exp2(1023.7) / exp2(1023.7), 1, 1e-14);
+}
+
 static void test_floor_ceil(void) {
     float cases[] = { 0.0f, -0.0f, 0.5f, -0.5f, 1.0f, -1.0f, 2.999f, -2.999f, 1e9f, -1e9f, 8388607.5f, -8388607.5f, 3e38f };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++) {
@@ -123,6 +139,7 @@ static void test_matrix(void) {
 int main(void) {
     test_sqrt();
     test_sin_cos();
+    test_huge_angles();
     test_floor_ceil();
     test_exp_log_pow();
     test_atan2();

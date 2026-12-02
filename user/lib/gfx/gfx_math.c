@@ -10,6 +10,7 @@
  * exp2/log2 within 1e-14.
  */
 #include "gfx.h"
+#pragma STDC FP_CONTRACT OFF /* no fused multiply-add: the same bits everywhere */
 
 typedef union { double d; uint64_t u; } f64bits;
 typedef union { float f; uint32_t u; } f32bits;
@@ -52,8 +53,21 @@ static double cos_poly(double r) {
     return 1.0 - r2 * p;
 }
 
-/* Reduce x to r in [-pi/4, pi/4] and the quadrant k (x = k*pi/2 + r). */
+/* 2*pi split: the high part has 26 bits, so n * TWO_PI_HI is exact for
+ * |n| < 2^27 (|x| up to about 8e8). */
+#define TWO_PI_HI 6.283185243606567
+#define TWO_PI_LO 6.357301884918343e-08
+
+/* Reduce x to r in [-pi/4, pi/4] and the quadrant k (x = k*pi/2 + r).
+ * Large |x| is first brought into one turn; past about 1e9 the result has
+ * no accuracy left (a float can't name the angle) but stays finite, and
+ * beyond 1e15 the angle is taken as 0. No out-of-range conversions. */
 static double reduce(double x, int64_t *k) {
+    if (x > 1e5 || x < -1e5) {
+        double n = __builtin_floor(x / (TWO_PI_HI + TWO_PI_LO));
+        x = (x - n * TWO_PI_HI) - n * TWO_PI_LO;
+        if (!(x > -1e15 && x < 1e15)) x = 0;
+    }
     double q = __builtin_floor(x * TWO_OVER_PI + 0.5);
     *k = (int64_t)q;
     return (x - q * PIO2_HI) - q * PIO2_LO;
@@ -70,7 +84,7 @@ float gfx_sinf(float xf) {
     case 2: v = -sin_poly(r); break;
     default: v = -cos_poly(r); break;
     }
-    return (float)v;
+    return (float)(v > 1 ? 1 : v < -1 ? -1 : v);
 }
 
 float gfx_cosf(float xf) {
@@ -84,7 +98,7 @@ float gfx_cosf(float xf) {
     case 2: v = -cos_poly(r); break;
     default: v = sin_poly(r); break;
     }
-    return (float)v;
+    return (float)(v > 1 ? 1 : v < -1 ? -1 : v);
 }
 
 /* 2^n for an integer n in [-1022, 1023]. */
@@ -118,6 +132,7 @@ double gfx_exp2(double x) {
     p = 1.0 + f * p;
     int64_t ni = (int64_t)n;
     if (ni < -1022) return p * pow2i(ni + 600) * pow2i(-600); /* into the subnormals */
+    if (ni > 1023) return p * pow2i(1023) * 2.0;              /* x just under 1024 */
     return p * pow2i(ni);
 }
 

@@ -28,6 +28,7 @@
  * rectangle is too small, s is lowered first, then R.
  */
 #include "gfx_internal.h"
+#pragma STDC FP_CONTRACT OFF /* no fused multiply-add: the same bits everywhere */
 
 static int fin(float v) { return gfx_isfinite(v); }
 
@@ -146,7 +147,7 @@ void gfx_path_close(gfx_path *p) {
     if (p->error || !p->nverbs) return;
     uint8_t last = p->verbs[p->nverbs - 1];
     if (last == GFX_CLOSE) return;
-    if (last == GFX_MOVE) { p->nverbs--; p->npts--; return; } /* nothing to close */
+    if (last == GFX_MOVE) return; /* nothing to close; the pen stays at the move */
     if (!grow(p, 0, 1)) return;
     p->verbs[p->nverbs++] = GFX_CLOSE;
 }

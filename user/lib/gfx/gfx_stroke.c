@@ -23,6 +23,7 @@
  * a non-uniform scale stretches the pen, as it should.
  */
 #include "gfx_internal.h"
+#pragma STDC FP_CONTRACT OFF /* no fused multiply-add: the same bits everywhere */
 
 typedef struct { double x, y; } sp;
 
@@ -113,15 +114,16 @@ static void flush(stroker *k) {
 static int arc_steps(const stroker *k, double angle) {
     double r = k->rdev, step;
     if (r <= GFX_FLATTEN_TOL) step = 1.5707963267948966;
+    else if (r > 1e6) step = __builtin_sqrt(8.0 * GFX_FLATTEN_TOL / r); /* where 1 - tol/r rounds to 1 */
     else {
         /* chord error r (1 - cos(step / 2)) <= tol */
         double c = 1.0 - GFX_FLATTEN_TOL / r;
         step = 2.0 * gfx_atan2d(__builtin_sqrt(1.0 - c * c), c);
     }
-    int n = (int)__builtin_ceil(angle / step);
-    if (n < 1) n = 1;
-    if (n > 256) n = 256;
-    return n;
+    double n = angle / step;
+    if (!(n > 1)) return 1;           /* also NaN */
+    if (!(n < 255)) return 256;       /* huge pens: capped (past ~1e5 px, coarser than tol) */
+    return (int)__builtin_ceil(n);
 }
 
 /* The inner points of an arc around c from offset o0 turning by `angle`
@@ -169,7 +171,7 @@ static void side(stroker *k, const sp *w, uint32_t m, int cyclic) {
         out(k, add(p, n0));
         if (k->s->join == GFX_JOIN_ROUND) {
             double turn = gfx_atan2d(-cross, dot);    /* 0..pi */
-            arc(k, p, n0, crs(n0, n1) >= 0 ? turn : -turn);
+            arc(k, p, n0, -turn); /* the outer side always turns this way (also at a 180-degree reversal) */
         } else if (k->s->join == GFX_JOIN_MITER && 1 + dot > 1e-12) {
             double limit = k->s->miter_limit < 1 ? 1 : k->s->miter_limit;
             if (__builtin_sqrt(2.0 / (1.0 + dot)) <= limit) out(k, add(p, mul(add(n0, n1), 1.0 / (1.0 + dot))));
@@ -195,15 +197,16 @@ static void cap(stroker *k, sp p, sp d) {
 
 static void dot(stroker *k, sp p) {
     double h = k->hw;
+    /* the same direction as every other contour, so overlaps add up */
     if (k->s->cap == GFX_CAP_ROUND) {
         out(k, (sp){ p.x + h, p.y });
-        arc(k, p, (sp){ h, 0 }, 3.141592653589793);
+        arc(k, p, (sp){ h, 0 }, -3.141592653589793);
         out(k, (sp){ p.x - h, p.y });
-        arc(k, p, (sp){ -h, 0 }, 3.141592653589793);
+        arc(k, p, (sp){ -h, 0 }, -3.141592653589793);
         flush(k);
     } else if (k->s->cap == GFX_CAP_SQUARE) {
-        out(k, (sp){ p.x - h, p.y - h }); out(k, (sp){ p.x + h, p.y - h });
-        out(k, (sp){ p.x + h, p.y + h }); out(k, (sp){ p.x - h, p.y + h });
+        out(k, (sp){ p.x - h, p.y - h }); out(k, (sp){ p.x - h, p.y + h });
+        out(k, (sp){ p.x + h, p.y + h }); out(k, (sp){ p.x + h, p.y - h });
         flush(k);
     }
 }
@@ -218,7 +221,12 @@ static void finish(stroker *k, int closed, int had_segment) {
         k->n = 0;
         return;
     }
-    if (closed && n > 2) {
+    if (closed && n == 2) {
+        /* there and back: one loop already goes round both sides, with a
+         * join (not a cap) at each end */
+        side(k, v, n, 1);
+        flush(k);
+    } else if (closed) {
         /* two loops, one per side, opposite in direction */
         side(k, v, n, 1);
         flush(k);
@@ -267,6 +275,9 @@ void gfx_raster_add_stroke(gfx_raster *r, const gfx_path *p, gfx_matrix m, const
     if (p->error) { r->error = p->error; return; }
     if (!gfx_isfinite(s->width) || !gfx_isfinite(s->miter_limit)) { r->error = GFX_EINVAL; return; }
     if (!(s->width > 0)) return;
+    if ((p->nverbs && !p->verbs) || (p->npts && !p->pts) ||
+        !gfx_isfinite(m.a) || !gfx_isfinite(m.b) || !gfx_isfinite(m.c) || !gfx_isfinite(m.d) ||
+        !gfx_isfinite(m.e) || !gfx_isfinite(m.f)) { r->error = GFX_EINVAL; return; }
     double sa = (double)m.a * m.a + (double)m.b * m.b, sb = (double)m.c * m.c + (double)m.d * m.d;
     double scale = __builtin_sqrt(sa > sb ? sa : sb);
     if (!(scale > 0) || scale != scale || scale - scale != 0) return;
@@ -289,6 +300,11 @@ void gfx_raster_add_stroke(gfx_raster *r, const gfx_path *p, gfx_matrix m, const
         q[0] = cur;
         for (int i = 0; i < np; i++) q[i + 1] = (sp){ p->pts[pi + (uint32_t)i].x, p->pts[pi + (uint32_t)i].y };
         pi += (uint32_t)np;
+        if (!open && vb != GFX_MOVE && vb != GFX_CLOSE) { /* a path written by hand: start here */
+            k.n = 0;
+            push(&k, cur);
+            open = 1;
+        }
         switch (vb) {
         case GFX_MOVE:
             if (open) finish(&k, 0, had_segment);

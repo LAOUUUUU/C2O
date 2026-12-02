@@ -9,6 +9,7 @@
  * which keeps 8 fraction bits so a dithered store can round with noise.
  */
 #include "gfx_internal.h"
+#pragma STDC FP_CONTRACT OFF /* no fused multiply-add: the same bits everywhere */
 #ifdef __ARM_NEON
 #include <arm_neon.h>
 #endif
@@ -16,6 +17,9 @@
 uint16_t gfx_dec8[256];
 uint16_t gfx_enc16[65536];
 int gfx_ready;
+/* Dither offsets in 1/256 code, triangular in [-255, 255]: a 64x64 tile per
+ * channel, made from gfx_dither_hash so it is the same everywhere. */
+static int16_t dith[3][64 * 64];
 
 static double decode(double c) { return c <= 0.04045 ? c / 12.92 : gfx_pow((c + 0.055) / 1.055, 2.4); }
 static double encode(double l) { return l <= 0.0031308 ? 12.92 * l : 1.055 * gfx_pow(l, 1.0 / 2.4) - 0.055; }
@@ -28,6 +32,11 @@ void gfx_init(void) {
         double e = encode(v / 65535.0) * 255.0 * 256.0;
         gfx_enc16[v] = (uint16_t)(e > 65280.0 ? 65280.0 : e);
     }
+    for (uint32_t k = 0; k < 3; k++)
+        for (int32_t i = 0; i < 64 * 64; i++) {
+            uint32_t h = gfx_dither_hash(i & 63, i >> 6, k);
+            dith[k][i] = (int16_t)((int32_t)(h & 255u) + (int32_t)((h >> 8) & 255u) - 255);
+        }
     gfx_ready = 1;
 }
 
@@ -94,8 +103,7 @@ uint32_t gfx_dither_hash(int32_t x, int32_t y, uint32_t k) {
 static uint32_t enc_channel(uint32_t lin, int dither, int32_t x, int32_t y, uint32_t k) {
     int32_t e = (int32_t)gfx_enc16[lin] + 128;
     if (dither) {
-        uint32_t h = gfx_dither_hash(x, y, k);
-        e += (int32_t)(h & 255u) + (int32_t)((h >> 8) & 255u) - 255;
+        e += dith[k][(y & 63) * 64 + (x & 63)];
         if (e < 0) e = 0;
         if (e > 65535) e = 65535;
     }

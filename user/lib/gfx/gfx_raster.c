@@ -28,6 +28,7 @@
  * its chord, which crosses each row the same net number of times.
  */
 #include "gfx_internal.h"
+#pragma STDC FP_CONTRACT OFF /* no fused multiply-add: the same bits everywhere */
 
 void gfx_raster_init(gfx_raster *r, const gfx_allocator *al, gfx_irect clip) {
     __builtin_memset(r, 0, sizeof *r);
@@ -156,6 +157,7 @@ void gfx_raster_add_path(gfx_raster *r, const gfx_path *p, gfx_matrix m) {
     if (p->error) { r->error = p->error; return; }
     if (!gfx_isfinite(m.a) || !gfx_isfinite(m.b) || !gfx_isfinite(m.c) || !gfx_isfinite(m.d) ||
         !gfx_isfinite(m.e) || !gfx_isfinite(m.f)) { r->error = GFX_EINVAL; return; }
+    if ((p->nverbs && !p->verbs) || (p->npts && !p->pts)) { r->error = GFX_EINVAL; return; }
     uint32_t pi = 0;
     dpt cur = { 0, 0 }, start = { 0, 0 };
     int open = 0;
@@ -170,6 +172,7 @@ void gfx_raster_add_path(gfx_raster *r, const gfx_path *p, gfx_matrix m) {
             if (!dfin(q[i + 1].x) || !dfin(q[i + 1].y)) { r->error = GFX_EINVAL; return; }
         }
         pi += (uint32_t)np;
+        if (!open && vb != GFX_MOVE && vb != GFX_CLOSE) { start = cur; open = 1; } /* hand-written paths */
         switch (vb) {
         case GFX_MOVE:
             if (open) line_d(r, cur.x, cur.y, start.x, start.y);
@@ -259,13 +262,27 @@ int gfx_raster_sweep(gfx_raster *r, enum gfx_fill_rule rule, int64_t *acc, uint1
     int32_t rmin = floordiv256(r->ymin), rmax = floordiv256(r->ymax + 255);
     if (rmin < 0) rmin = 0;
     if (rmax > H) rmax = H;
+    /* Refuse a draw that would take too long (a compositor can't stall):
+     * the work is about the rows and columns each line crosses, plus one
+     * pass over the lines per band, plus the rows' spans. */
+    {
+        double work = (double)(rmax - rmin) * W + (double)r->n * ((rmax - rmin) / GFX_BAND + 1);
+        for (uint32_t k = 0; k < r->n && work <= GFX_MAX_WORK; k++) {
+            const gfx_edge *e = &r->e[k];
+            double dy = (double)(e->y1 > e->y0 ? e->y1 - e->y0 : e->y0 - e->y1) / 256.0;
+            double dx = e->x1 > e->x0 ? e->x1 - e->x0 : e->x0 - e->x1;
+            work += (dy < H ? dy : H) + (dx < W ? dx : W) + 2;
+        }
+        if (work > GFX_MAX_WORK) return GFX_ELIMIT;
+    }
     int32_t stride = W + 2;
     for (int32_t by = rmin; by < rmax; by += GFX_BAND) {
         int32_t bh = rmax - by < GFX_BAND ? rmax - by : GFX_BAND;
         int32_t lo[GFX_BAND], hi[GFX_BAND];
         uint8_t right[GFX_BAND];
         for (int32_t i = 0; i < bh; i++) { lo[i] = W + 2; hi[i] = -1; right[i] = 0; }
-        __builtin_memset(acc, 0, (size_t)stride * (size_t)bh * sizeof *acc);
+        /* acc is all zero here: the caller hands it over zeroed, and each row
+         * is cleared below as it is read */
         int32_t band0 = by * 256, band1 = (by + bh) * 256;
         for (uint32_t k = 0; k < r->n; k++) {
             const gfx_edge *e = &r->e[k];
@@ -288,12 +305,13 @@ int gfx_raster_sweep(gfx_raster *r, enum gfx_fill_rule rule, int64_t *acc, uint1
         }
         for (int32_t i = 0; i < bh; i++) {
             if (hi[i] < 0) continue;
+            int64_t *a = acc + (size_t)i * (size_t)stride;
             int32_t x0 = lo[i], x1 = right[i] ? W - 1 : (hi[i] < W ? hi[i] : W - 1);
-            if (x0 > x1) continue;
-            const int64_t *a = acc + (size_t)i * (size_t)stride;
+            if (x0 > x1) { __builtin_memset(a + x0, 0, (size_t)(hi[i] - x0 + 1) * sizeof *a); continue; }
             int64_t run = 0;
             for (int32_t x = x0; x <= x1; x++) {
                 run += a[x];
+                a[x] = 0;
                 uint64_t v = (uint64_t)(run < 0 ? -run : run);
                 if (rule == GFX_EVENODD) {
                     v &= 0x1FFFFu;
@@ -301,6 +319,7 @@ int gfx_raster_sweep(gfx_raster *r, enum gfx_fill_rule rule, int64_t *acc, uint1
                 }
                 cov[x - x0] = (uint16_t)(v >= 65536u ? 65535u : v);
             }
+            if (hi[i] > x1) __builtin_memset(a + x1 + 1, 0, (size_t)(hi[i] - x1) * sizeof *a);
             fn(ctx, r->clip.y + by + i, r->clip.x + x0, x1 - x0 + 1, cov);
         }
     }

@@ -40,7 +40,9 @@ uint32_t gfx_dither_hash(int32_t x, int32_t y, uint32_t k);
  * fixed point (clipped to one pixel around the clip), x as a double. */
 typedef struct gfx_edge { double x0, x1; int32_t y0, y1; } gfx_edge;
 
-#define GFX_MAX_EDGES (1u << 22)
+#define GFX_MAX_EDGES (1u << 20)
+/* Most work one sweep may do (pixel steps); about 0.3 s on the M3. */
+#define GFX_MAX_WORK 6.4e7
 #define GFX_FLATTEN_TOL 0.05f /* device pixels */
 #define GFX_MAX_CURVE_STEPS 1024
 
@@ -69,7 +71,8 @@ void gfx_raster_add_stroke(gfx_raster *r, const gfx_path *p, gfx_matrix m, const
 /* Called once per row that may have coverage: cov[0..n) for device
  * pixels x..x+n-1 of row y (some may be 0). */
 typedef void (*gfx_span_fn)(void *ctx, int32_t y, int32_t x, int32_t n, const uint16_t *cov);
-/* acc: (clip.w + 2) * GFX_BAND int64; cov: clip.w uint16. */
+/* acc: (clip.w + 2) * GFX_BAND int64, all zero on entry and left all zero
+ * (so it is cleared once, when allocated); cov: clip.w uint16. */
 int gfx_raster_sweep(gfx_raster *r, enum gfx_fill_rule rule, int64_t *acc, uint16_t *cov,
                      gfx_span_fn fn, void *ctx);
 

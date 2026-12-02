@@ -487,6 +487,216 @@ static void test_goldens(void) {
     }
 }
 
+/* Random operations on every target format: no crash, no write outside the
+ * target (ASan), and nothing outside the clip changes. */
+static void test_fuzz(void) {
+    enum gfx_format fmts[4] = { GFX_ARGB8888, GFX_XRGB8888, GFX_A8, GFX_RGBA16 };
+    gfx_path p;
+    gfx_path_init(&p, &t_al);
+    gfx_image src = t_image(5, 4, GFX_ARGB8888);
+    for (int i = 0; i < 20; i++) t_set32(&src, i % 5, i / 5, (uint32_t)t_rand64());
+    int outside = 0, changed = 0;
+    t_live = 0;
+    static const float wild[] = { 1e30f, -1e30f, 3e38f, 1e16f, NAN, INFINITY, 0.0f, 1e-30f };
+    for (int it = 0; it < 20000; it++) {
+        gfx_image im = t_image(1 + (int)(t_rand64() % 40), 1 + (int)(t_rand64() % 30), fmts[t_rand64() % 4]);
+        for (int k = 0; k < im.stride * im.height; k++) im.data[k] = (uint8_t)t_rand64();
+        gfx_image before = im;
+        before.data = malloc((size_t)im.stride * (size_t)im.height);
+        memcpy(before.data, im.data, (size_t)im.stride * (size_t)im.height);
+        gfx_canvas c;
+        if (gfx_canvas_init(&c, &im, &t_al_count)) { CHECK(0); break; }
+        int wildrun = (t_rand64() & 7) == 0; /* sometimes hostile numbers everywhere */
+        gfx_irect clip = { (int)(t_rand64() % 50) - 5, (int)(t_rand64() % 40) - 5, (int)(t_rand64() % 50), (int)(t_rand64() % 40) };
+        if ((t_rand64() & 3) == 0) gfx_clip_rect(&c, clip);
+        gfx_irect eff = c.st.clip;
+        int ops = 1 + (int)(t_rand64() % 6);
+        for (int o = 0; o < ops; o++) {
+            gfx_path_reset(&p);
+            for (int v = 0; v < 6; v++) {
+                float a = (float)t_range(-20, 60), b = (float)t_range(-20, 50);
+                if (v == 0) gfx_path_move_to(&p, a, b);
+                else if (t_rand64() & 1) gfx_path_line_to(&p, a, b);
+                else gfx_path_cubic_to(&p, a, b, b, a, a + 3, b - 2);
+            }
+            gfx_paint paint = gfx_paint_solid(gfx_color_from_argb((uint32_t)t_rand64()));
+            gfx_stop st[2] = { { 0, (uint32_t)t_rand64() }, { 1, (uint32_t)t_rand64() } };
+            switch (t_rand64() % 4) {
+            case 1: paint = gfx_paint_image(&src, (enum gfx_filter)(t_rand64() & 1), gfx_matrix_scale((float)t_range(0.2, 4), (float)t_range(0.2, 4))); break;
+            case 2: paint.kind = GFX_PAINT_LINEAR; paint.p0 = (gfx_point){ 0, 0 }; paint.p1 = (gfx_point){ 30, (float)t_range(-10, 10) };
+                    paint.stops = st; paint.nstops = 2; break;
+            case 3: paint.kind = GFX_PAINT_RADIAL; paint.p0 = (gfx_point){ 15, 15 }; paint.radius = (float)t_range(-1, 30);
+                    paint.stops = st; paint.nstops = 2; break;
+            default: break;
+            }
+            paint.opacity = (uint16_t)t_rand64();
+            if (wildrun) paint.matrix.a = wild[t_rand64() % 8], paint.matrix.e = wild[t_rand64() % 8], paint.radius = wild[t_rand64() % 8];
+            enum gfx_blend bl = (enum gfx_blend)(t_rand64() % 6);
+            gfx_stroke sk = { (float)t_range(0, 6), (enum gfx_cap)(t_rand64() % 3), (enum gfx_join)(t_rand64() % 3), (float)t_range(0, 5) };
+            if (wildrun) sk.width = wild[t_rand64() % 8], sk.miter_limit = wild[t_rand64() % 8];
+            switch (t_rand64() % 7) {
+            case 0: gfx_fill_path(&c, &p, (enum gfx_fill_rule)(t_rand64() & 1), &paint, bl); break;
+            case 1: gfx_stroke_path(&c, &p, &sk, &paint, bl); break;
+            case 2: gfx_fill_rect(&c, (float)t_range(-10, 40), (float)t_range(-10, 30), (float)t_range(-10, 30), (float)t_range(-10, 30), &paint, bl); break;
+            case 3: gfx_draw_image(&c, &src, gfx_matrix_mul(gfx_matrix_rotate((float)t_range(0, 6.3)), gfx_matrix_translate((float)t_range(0, 30), (float)t_range(0, 20))),
+                                   (enum gfx_filter)(t_rand64() & 1), (uint16_t)t_rand64(), bl); break;
+            case 4: gfx_save(&c); gfx_clip_path(&c, &p, GFX_NONZERO); gfx_fill_rect(&c, 0, 0, 40, 30, &paint, bl); gfx_restore(&c); break;
+            case 5: { gfx_image m = t_image(7, 5, GFX_A8);
+                      for (int k = 0; k < 35; k++) m.data[k] = (uint8_t)t_rand64();
+                      gfx_fill_mask(&c, &m, (int)(t_rand64() % 50) - 10, (int)(t_rand64() % 40) - 10, &paint, bl);
+                      free(m.data); break; }
+            default:
+                if (wildrun) gfx_concat(&c, gfx_matrix_mul(gfx_matrix_rotate(wild[t_rand64() % 8]), gfx_matrix_scale(wild[t_rand64() % 8], 2)));
+                else gfx_concat(&c, gfx_matrix_rotate((float)t_range(-1, 1)));
+                if ((t_rand64() & 3) == 0) gfx_save(&c); /* unbalanced saves, freed at any depth */
+                break;
+            }
+        }
+        int bpp = gfx_bytes_per_pixel(im.format);
+        for (int y = 0; y < im.height; y++)
+            for (int x = 0; x < im.width; x++) {
+                int in = x >= eff.x && x < eff.x + eff.w && y >= eff.y && y < eff.y + eff.h;
+                size_t off = (size_t)y * (size_t)im.stride + (size_t)x * (size_t)bpp;
+                if (!in && memcmp(im.data + off, before.data + off, (size_t)bpp)) outside++;
+            }
+        if (memcmp(im.data, before.data, (size_t)im.stride * (size_t)im.height)) changed++;
+        gfx_canvas_free(&c);
+        free(im.data);
+        free(before.data);
+    }
+    CHECK_EQ(outside, 0);
+    CHECK_EQ(t_live, 0); /* every canvas, mask and edge list freed */
+    CHECK(changed > 10000); /* the operations really draw */
+    if (getenv("DBG")) fprintf(stderr, "fuzz: %d of 20000 targets changed\n", changed);
+    gfx_path_free(&p);
+    free(src.data);
+}
+
+/* Findings of the G6 review: each was a real bug. */
+static void test_review(void) {
+    /* 1. more saves than the stack holds, then free: no overrun, no double free */
+    gfx_image im = fresh(20, 20, 0xFF000000);
+    gfx_canvas c;
+    t_live = 0;
+    gfx_canvas_init(&c, &im, &t_al_count);
+    gfx_path circle;
+    gfx_path_init(&circle, &t_al_count);
+    gfx_path_ellipse(&circle, 10, 10, 6, 6);
+    for (int i = 0; i < GFX_SAVE_DEPTH + 5; i++) { gfx_save(&c); gfx_clip_path(&c, &circle, GFX_NONZERO); }
+    gfx_canvas_free(&c);
+    gfx_path_free(&circle);
+    CHECK_EQ(t_live, 0); /* nothing leaked, nothing freed twice */
+    /* 2. a failed path clip fails closed: nothing is drawn afterwards */
+    gfx_canvas_init(&c, &im, &t_al);
+    gfx_path bad;
+    gfx_path_init(&bad, &t_al);
+    gfx_path_move_to(&bad, NAN, 0);
+    gfx_paint w = solid(0xFFFFFFFF);
+    gfx_save(&c);
+    gfx_clip_path(&c, &bad, GFX_NONZERO);
+    gfx_fill_rect(&c, 0, 0, 20, 20, &w, GFX_BLEND_SRC_OVER);
+    CHECK_EQ(t_px32(&im, 5, 5), 0xFF000000);
+    gfx_restore(&c);
+    gfx_fill_rect(&c, 0, 0, 2, 2, &w, GFX_BLEND_SRC_OVER);
+    CHECK_EQ(t_px32(&im, 1, 1), 0xFFFFFFFF); /* and the restore brings drawing back */
+    gfx_path_free(&bad);
+    /* ... also when the mask can't be allocated */
+    gfx_image im2 = fresh(20, 20, 0xFF000000);
+    gfx_canvas c2;
+    t_budget = 5; /* the canvas's own allocations, then refuse */
+    CHECK_EQ(gfx_canvas_init(&c2, &im2, &t_al_budget), GFX_OK);
+    gfx_path ok;
+    gfx_path_init(&ok, &t_al);
+    gfx_path_ellipse(&ok, 10, 10, 5, 5);
+    gfx_clip_path(&c2, &ok, GFX_NONZERO);
+    CHECK_EQ(c2.error, GFX_ENOMEM);
+    gfx_fill_rect(&c2, 0, 0, 20, 20, &w, GFX_BLEND_SRC_OVER);
+    CHECK_EQ(t_px32(&im2, 10, 10), 0xFF000000);
+    gfx_canvas_free(&c2);
+    gfx_path_free(&ok);
+    free(im2.data);
+    /* 3. huge paint and stroke numbers: no undefined casts (the build traps them) */
+    gfx_image src = fresh(4, 4, 0xFF808080);
+    gfx_draw_image(&c, &src, gfx_matrix_translate(1e30f, 0), GFX_BILINEAR, 65535, GFX_BLEND_SRC_OVER);
+    gfx_paint ip = gfx_paint_image(&src, GFX_BILINEAR, gfx_matrix_translate(-1e30f, 1e30f));
+    gfx_fill_rect(&c, 0, 0, 20, 20, &ip, GFX_BLEND_SRC_OVER);
+    gfx_path line;
+    gfx_path_init(&line, &t_al);
+    gfx_path_move_to(&line, 2, 2);
+    gfx_path_line_to(&line, 18, 9);
+    gfx_stroke huge = { 1e16f, GFX_CAP_ROUND, GFX_JOIN_ROUND, 4 };
+    gfx_stroke_path(&c, &line, &huge, &w, GFX_BLEND_SRC_OVER);
+    gfx_set_matrix(&c, gfx_matrix_rotate(1e30f));
+    gfx_fill_rect(&c, 0, 0, 3, 3, &w, GFX_BLEND_SRC_OVER);
+    gfx_set_matrix(&c, gfx_matrix_identity());
+    gfx_path_free(&line);
+    free(src.data);
+    gfx_canvas_free(&c);
+    free(im.data);
+
+    gfx_stroke round = { 12, GFX_CAP_ROUND, GFX_JOIN_ROUND, 4 };
+    /* 6. a dot over a line draws the line, not a hole */
+    gfx_image a = fresh(64, 64, 0xFF000000), b = fresh(64, 64, 0xFF000000);
+    gfx_canvas ca, cb;
+    gfx_canvas_init(&ca, &a, &t_al);
+    gfx_canvas_init(&cb, &b, &t_al);
+    gfx_path p;
+    gfx_path_init(&p, &t_al);
+    gfx_path_move_to(&p, 5, 32);
+    gfx_path_line_to(&p, 55, 32);
+    gfx_stroke_path(&ca, &p, &round, &w, GFX_BLEND_SRC_OVER);
+    gfx_path_move_to(&p, 30, 32);
+    gfx_path_line_to(&p, 30, 32);
+    gfx_stroke_path(&cb, &p, &round, &w, GFX_BLEND_SRC_OVER);
+    CHECK(t_hash(&a) == t_hash(&b));
+    /* 7. a 180-degree round join is a round tip at the far end */
+    gfx_image t = fresh(64, 64, 0xFF000000);
+    gfx_canvas ct;
+    gfx_canvas_init(&ct, &t, &t_al);
+    gfx_stroke rb = { 12, GFX_CAP_BUTT, GFX_JOIN_ROUND, 4 };
+    gfx_path_reset(&p);
+    gfx_path_move_to(&p, 10, 32);
+    gfx_path_line_to(&p, 40, 32);
+    gfx_path_line_to(&p, 10, 32);
+    gfx_stroke_path(&ct, &p, &rb, &w, GFX_BLEND_SRC_OVER);
+    CHECK_EQ(t_px32(&t, 44, 32), 0xFFFFFFFF); /* inside the tip's half circle (to x = 46) */
+    CHECK_EQ(t_px32(&t, 38, 32), 0xFFFFFFFF);
+    CHECK_EQ(t_px32(&t, 47, 32), 0xFF000000);
+    /* 8. a closed two-point path: joins at both ends, no caps */
+    gfx_image z = fresh(64, 64, 0xFF000000);
+    gfx_canvas cz;
+    gfx_canvas_init(&cz, &z, &t_al);
+    gfx_path_reset(&p);
+    gfx_path_move_to(&p, 15, 32);
+    gfx_path_line_to(&p, 45, 32);
+    gfx_path_close(&p);
+    gfx_stroke_path(&cz, &p, &rb, &w, GFX_BLEND_SRC_OVER);
+    CHECK_EQ(t_px32(&z, 49, 32), 0xFFFFFFFF); /* round at both ends despite butt caps */
+    CHECK_EQ(t_px32(&z, 11, 32), 0xFFFFFFFF);
+    /* 15. a matrix that overflows is refused, not silently drawn as nothing */
+    gfx_canvas_init(&c, &z, &t_al);
+    gfx_set_matrix(&c, gfx_matrix_scale(3e38f, 3e38f));
+    gfx_concat(&c, gfx_matrix_scale(1e10f, 1e10f));
+    CHECK_EQ(c.error, GFX_EINVAL);
+    gfx_canvas_free(&c);
+    /* 16. clear refuses a colour that isn't premultiplied */
+    gfx_canvas_init(&c, &z, &t_al);
+    gfx_clear(&c, (gfx_color16){ 65535, 0, 0, 100 });
+    CHECK_EQ(c.error, GFX_EINVAL);
+    gfx_canvas_free(&c);
+    /* 18. a close after a lone move keeps the pen there */
+    gfx_path_reset(&p);
+    gfx_path_move_to(&p, 1, 1);
+    gfx_path_line_to(&p, 5, 1);
+    gfx_path_move_to(&p, 20, 20);
+    gfx_path_close(&p);
+    gfx_path_line_to(&p, 25, 20);
+    CHECK(p.pts[p.npts - 2].x == 20 && p.pts[p.npts - 2].y == 20);
+    gfx_path_free(&p);
+    gfx_canvas_free(&ca); gfx_canvas_free(&cb); gfx_canvas_free(&ct); gfx_canvas_free(&cz);
+    free(a.data); free(b.data); free(t.data); free(z.data);
+}
+
 int main(void) {
     test_init();
     test_fill_basic();
@@ -497,5 +707,7 @@ int main(void) {
     test_strokes();
     test_rgba16_target();
     test_goldens();
+    test_review();
+    test_fuzz();
     CHECK_DONE("test_gfx_canvas");
 }

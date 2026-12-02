@@ -38,3 +38,4 @@ started by path. They may use FP/SIMD. The position-independent programs (`pie`,
 | [ttytest.c](ttytest.c) | Reads typed lines from fd 0 and checks the line discipline's results (edits, Ctrl-D, a first read that blocks). |
 | [orphan.c](orphan.c) | Leaves three running children behind (`orphan 1`), or acts as a stand-in init that must reap them (`orphan 0`). |
 | [sleep.c](sleep.c) | `sleep MS`. |
+| [lib/gfx/](lib/gfx/README.md) | G6: c2o-gfx, the freestanding CPU drawing library (paths, fills, strokes, clips, images, gradients, 16-bit linear light). Not built into `/bin` yet; its tests run from `mk/gfx.mk`. |

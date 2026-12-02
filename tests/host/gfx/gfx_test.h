@@ -26,6 +26,12 @@ static int t_budget;
 static inline void *t_alloc_budget(size_t n, void *u) { (void)u; if (t_budget <= 0) return NULL; t_budget--; return malloc(n); }
 static const gfx_allocator t_al_budget = { t_alloc_budget, t_free, NULL };
 
+/* A counting allocator: t_live is the number of blocks not yet freed. */
+static int t_live;
+static inline void *t_alloc_count(size_t n, void *u) { (void)u; void *p = malloc(n); if (p) t_live++; return p; }
+static inline void t_free_count(void *p, void *u) { (void)u; if (p) t_live--; free(p); }
+static const gfx_allocator t_al_count = { t_alloc_count, t_free_count, NULL };
+
 /* Deterministic random numbers (xorshift64*). */
 static uint64_t t_rng = 0x9E3779B97F4A7C15ull;
 static inline uint64_t t_rand64(void) {

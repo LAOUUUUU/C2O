@@ -92,7 +92,8 @@ gfx_color16 gfx_color_from_argb(uint32_t argb);
 /* Back to non-premultiplied sRGB 0xAARRGGBB (rounded). */
 uint32_t gfx_color_to_argb(gfx_color16 c);
 
-/* The shared colour tables; built on first use, or here. Idempotent. */
+/* The shared colour tables; built on first use, or here. Idempotent, but
+ * not thread-safe: call it once before more than one thread draws. */
 void gfx_init(void);
 uint16_t gfx_srgb8_to_linear16(uint8_t v);
 uint8_t gfx_linear16_to_srgb8(uint16_t v);
@@ -211,11 +212,17 @@ typedef struct gfx_canvas {
 int gfx_canvas_init(gfx_canvas *c, const gfx_image *target, const gfx_allocator *al);
 void gfx_canvas_free(gfx_canvas *c);
 
+/* Saves beyond GFX_SAVE_DEPTH set GFX_ELIMIT and are only counted: their
+ * restores restore nothing, so state changed at that depth leaks outwards.
+ * gfx_canvas_free is safe at any depth. */
 void gfx_save(gfx_canvas *c);
 void gfx_restore(gfx_canvas *c);
 void gfx_set_matrix(gfx_canvas *c, gfx_matrix m);
 void gfx_concat(gfx_canvas *c, gfx_matrix m); /* m first, then the current matrix */
 void gfx_clip_rect(gfx_canvas *c, gfx_irect r); /* device pixels; intersects */
+/* Intersects with a path's coverage (an A8 mask the size of the target).
+ * If it fails (a bad path, no memory, too much work) the clip becomes
+ * empty: it fails closed. */
 void gfx_clip_path(gfx_canvas *c, const gfx_path *p, enum gfx_fill_rule rule);
 
 void gfx_fill_path(gfx_canvas *c, const gfx_path *p, enum gfx_fill_rule rule,

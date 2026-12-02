@@ -87,7 +87,7 @@ nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, abo
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
 | `packs/` | sources of the Hub support packs (not in the base image): the Windows pack's PE parser so far |
-| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit and PE parser test) |
+| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit and PE parser test; `gfx.mk`: the drawing library's tests) |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -107,6 +107,9 @@ packs (see the [roadmap](docs/roadmap.md)). The Windows track has started
 with W0: a PE parser for ARM64 `.exe`/`.dll` files and a test kit that
 builds Windows test programs with no Microsoft files
 ([docs/modules/pe.md](docs/modules/pe.md)); nothing runs them yet.
+The desktop track has started with G6: c2o-gfx,
+a CPU drawing library in `user/lib/gfx/` that draws into memory (nothing is on
+a screen yet; [docs/modules/gfx.md](docs/modules/gfx.md)).
 
 ## Repository map
 - [brand/](brand/README.md): logo directions.
