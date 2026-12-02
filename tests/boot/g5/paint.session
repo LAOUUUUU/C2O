@@ -1,0 +1,67 @@
+# G5: the session /bin/paint -t 4 printed in QEMU for tests/boot/g5/paint.script
+# (virtio tablet, 1280x800): its events and where it showed each frame.
+# paint_replay turns it into the golden frames; the boot case compares the
+# events paint prints with these lines and the screen with those frames.
+frame paint0
+c2o: input: ev tablet abs 0 32768
+c2o: input: ev tablet abs 1 32768
+c2o: input: ev tablet sync
+frame paint1
+c2o: input: ev tablet abs 0 16000
+c2o: input: ev tablet abs 1 24000
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 1
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 18000
+c2o: input: ev tablet abs 1 26000
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 22000
+c2o: input: ev tablet abs 1 29000
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 28000
+c2o: input: ev tablet abs 1 30000
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 34000
+c2o: input: ev tablet abs 1 28000
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 0
+c2o: input: ev tablet sync
+frame paint2
+c2o: input: ev tablet abs 0 11468
+c2o: input: ev tablet abs 1 2294
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 1
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 0
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 12000
+c2o: input: ev tablet abs 1 40000
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 1
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 16000
+c2o: input: ev tablet abs 1 44000
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 20000
+c2o: input: ev tablet abs 1 50000
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 24000
+c2o: input: ev tablet abs 1 48000
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 26000
+c2o: input: ev tablet abs 1 42000
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 0
+c2o: input: ev tablet sync
+frame paint3
+c2o: input: ev tablet abs 0 50000
+c2o: input: ev tablet abs 1 18000
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 1
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 0
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 54000
+c2o: input: ev tablet abs 1 52000
+c2o: input: ev tablet sync
+frame paint4

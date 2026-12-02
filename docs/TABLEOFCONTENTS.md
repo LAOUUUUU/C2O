@@ -43,7 +43,9 @@
 - [modules/glass.md](modules/glass.md): Twinlight's glass material for the window server: pipeline, guarantees, tests (G10 host part)
 - [decisions/021](decisions/021-glass-material.md): the glass material: aligned pyramid, per-texel contrast floor, server-coloured foreground
 - [modules/display.md](modules/display.md): display API, ramfb, virtio core, virtio-gpu 2D, virtio-input, boot frame (G1-G3)
+- [modules/devices.md](modules/devices.md): /dev/display0 and /dev/input/N for one program, devctl, /bin/paint (G5)
 - [decisions/015](decisions/015-display-input-virtio.md): one kernel display, a contiguous frame, one virtio core, one input event
+- [decisions/025](decisions/025-devices-for-one-program.md): devices for one program: exclusive opens, devctl, kernel-owned buffers copied on flush, generations
 - [decisions/022](decisions/022-text-console.md): the text console: our own font, a second console sink, the keyboard in the kernel, the panic QR on screen
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP

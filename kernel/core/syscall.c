@@ -469,6 +469,17 @@ static long sys_shm_create(struct process *p, struct trap_frame *f) { return shm
 static long sys_shm_restrict(struct process *p, struct trap_frame *f) { return shm_call_restrict(p, (long)f->x[0]); }
 static long sys_vm_stats(struct process *p, struct trap_frame *f) { return vm_stats_call(p, (long)f->x[0], f->x[1]); }
 
+/* G5: devctl(fd, op, arg, len) on a device file (decision 025). */
+static long sys_devctl(struct process *p, struct trap_frame *f) {
+    if (f->x[1] > 0xffffffffull) return C2O_EINVAL;
+    struct file *fl = fd_get(&p->fds, (long)f->x[0]);
+    if (!fl) return C2O_EBADF;
+    struct iobuf io = { &p->vm.pt, f->x[2] };
+    long r = vfs_devctl(fl, (uint32_t)f->x[1], &io, f->x[3]);
+    vfs_close(fl);
+    return r;
+}
+
 static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame *) = {
     [SYS_EXIT] = sys_exit,         [SYS_WRITE] = sys_write,   [SYS_YIELD] = sys_yield,
     [SYS_SLEEP_MS] = sys_sleep_ms, [SYS_GETPID] = sys_getpid, [SYS_SPAWN] = sys_spawn,
@@ -490,6 +501,7 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_PIPE] = sys_pipe,                   [SYS_DUP2] = sys_dup2,
     [SYS_SHM_CREATE] = sys_shm_create,       [SYS_SHM_RESTRICT] = sys_shm_restrict,
     [SYS_VM_STATS] = sys_vm_stats,
+    [SYS_DEVCTL] = sys_devctl,
 };
 
 long svc_native(struct trap_frame *f, uint64_t nr) {

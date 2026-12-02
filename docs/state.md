@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-01 (K11a on branch claude/kernel-k11a, not merged; K9 on branch claude/quirky-perlman-479fa3, not merged; K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx merged into dev 9a14684; G1-G3 done on branch claude/gui-drivers, dev merged in; G10 glass host part on claude/gui-material-g10, dev merged in, not merged)
+**Updated:** 2026-12-01 (G5 on branch claude/gui-g5, not merged; K11a on branch claude/kernel-k11a, not merged; K9 on branch claude/quirky-perlman-479fa3, not merged; K6, K7, W0, K8 parts a and b, hardening and the panic QR code on dev; W1 done on branch claude/win-w1, not merged; G6 c2o-gfx merged into dev 9a14684; G1-G3 done on branch claude/gui-drivers, dev merged in; G10 glass host part on claude/gui-material-g10, dev merged in, not merged)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -629,6 +629,45 @@
   map, which the range check already refuses); the first run's survivors
   led to a `maxprot`-with-X host check and the `k11a-shm-1cpu` case.
   See docs/modules/threads.md, decision 018.
+
+- **G5** (2026-12-01, on branch `claude/gui-g5`, not merged): display and
+  input for one program (decision 025, docs/modules/devices.md): the first
+  program that draws on the screen itself. `/dev/display0` and
+  `/dev/input/N` are claimed by being open (new optional vnode hooks
+  `open`/`close`/`devctl` in `vfs.h`, called outside the VFS lock; every
+  other open is `C2O_EBUSY` until the last fd closes, also at exit or a
+  kill); devfs takes nodes drivers add at boot (`devfs_add`, one level of
+  subdirectory). Call 64 `devctl(fd, op, arg, len)` with exact lengths:
+  INFO, MAP (an fd on a kernel-owned shm buffer for the mode), FLUSH
+  (rectangles copied into the frame and shown; `C2O_ESTALE` after a mode
+  change: generations), WAIT (a 60 Hz counter clock, no vblank exists; it
+  also returns the generation), input INFO and SET_FLAGS; reads return
+  whole 24-byte events from the holder's own ring. The checks live in a
+  pure core (`devctl_core.cpp`) behind an environment of calls; the kernel
+  side is `devdisplay.cpp`. The console steps aside while the screen is
+  held and repaints itself after; keys go to the holder. `/bin/paint`
+  draws with c2o-gfx (toolbar swatches, a round brush, a ring at the
+  pointer; damage flushes, WAIT pacing, Esc ends; `-t N` for the boot
+  cases); `/bin/g5test` checks the rules from user space. Host:
+  `test_devctl` (597,887 checks, 300,000 random calls against a model of
+  the frame and every buffer reference), `test_vfs_dev` (134, the real
+  `vfs_init`), `make g5-goldens` (paint's frames replayed on the host
+  through the same drawing code; QEMU's screendumps hash the same). Boot:
+  `cases.d/g5.sh`, 9 cases (paint on virtio-gpu, ramfb, modern at EL2 by
+  golden hash with its event log and the console back after; the rules
+  with a crash and a kill; interactive paint on a mouse with Esc; a host
+  resize while owned; the panic screen over a program on virtio-gpu and
+  ramfb with its QR decoded; no display), all green under TCG and HVF on
+  the M3. Sonnet (high) review: no lifetime, lock-order or exit-path bug;
+  fixed: a MAP whose answer another thread unmapped left an fd behind (now
+  closed again), a read-only open could steal the keyboard from the console
+  (claims now need read+write), paint leaked its old buffer on a resize and
+  dropped events after ESTALE, one fuzz gap (a frame smaller than the
+  buffer); a read blocked in another thread keeps the claim until it
+  returns (documented). Mutation checks (`tests/boot/g5/mutate.py`): 42
+  mutants, 39 caught, 2 equivalent, 1 documented survivor (the console
+  resumed during a resize while owned); the first run's survivors added
+  three checks.
 
 ## In progress
 - dev also holds the website session's commits, which Lao hasn't cleared for

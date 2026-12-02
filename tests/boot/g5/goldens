@@ -1,0 +1,7 @@
+# SHA-256 of each golden frame as QEMU's screendump writes it (binary PPM).
+# Written by goldens.py record from paint_replay's frames after checking them by eye.
+paint0-1280x800 d99227d04dae81eadf37e63f40dae174fc1be0176365ef48869908b945e55e7f
+paint1-1280x800 59dcd32e66414ab781efeb549c1bd8d0cc0c78e243c473b78b59e1fe0d681ae0
+paint2-1280x800 0b4ea480d980aa98ace4beb19abf835a70598b953c28c399933dcf7a10cbec40
+paint3-1280x800 19bc98c566cd7e837ea6694868ac503e4496e5e6ccdbf766c112aa165d9c7731
+paint4-1280x800 a173ca87d660091af2785beccecb9b12f617e4032521631f2d49fef1e9b252ea

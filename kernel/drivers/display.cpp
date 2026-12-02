@@ -28,6 +28,8 @@ volatile uint32_t host_changes;
 bool booted;                                  // display_init done: carving is no longer at boot
 void (*redraw)(const display_surface *) = display_boot_frame;
 const display_client *client;                 // G4: the console, told around mode changes
+bool owned;                                   // G5: a program owns the screen (under the lock)
+volatile uint32_t generation;                 // G5: mode changes (written under the lock)
 
 constexpr uint64_t BLOCK = PAGE_SIZE << PMM_MAX_ORDER;   // 4 MiB
 constexpr int CARVE_TRIES = 64;
@@ -271,7 +273,8 @@ int set_mode_locked(display_dev *d, uint32_t w, uint32_t h) {
     const display_client *c = client;
     if (c) c->suspend();
     int r = d->ops->set_mode(d, w, h);
-    if (c) {
+    generation = generation + 1;
+    if (c && !owned) {                // G5: an owned screen keeps the client away
         display_surface s = surface_of(d);
         c->resume(&s);
     }
@@ -280,6 +283,39 @@ int set_mode_locked(display_dev *d, uint32_t w, uint32_t h) {
 }  // namespace
 
 extern "C" void display_set_client(const struct display_client *c) { client = c; }
+
+extern "C" int display_acquire(void) {
+    if (!primary) return -1;
+    kmutex_lock(&lock);
+    int r = -1;
+    if (!owned) {
+        owned = true;
+        if (client) client->suspend();
+        r = 0;
+    }
+    kmutex_unlock(&lock);
+    return r;
+}
+
+extern "C" void display_release(void) {
+    display_dev *d = primary;
+    if (!d) return;
+    kmutex_lock(&lock);
+    if (owned) {
+        owned = false;
+        display_surface s = surface_of(d);
+        if (client) {
+            client->resume(&s);              // the console repaints itself (its flush thread)
+        } else {
+            redraw(&s);
+            display_flush_locked(nullptr, 0);
+        }
+    }
+    kmutex_unlock(&lock);
+}
+
+extern "C" int display_owned(void) { return owned; }
+extern "C" uint32_t display_generation(void) { return generation; }
 
 extern "C" int display_set_mode(uint32_t w, uint32_t h) {
     display_dev *d = primary;
@@ -317,10 +353,11 @@ extern "C" void display_host_changed(struct display_dev *d) {
         uint32_t ow = d->width, oh = d->height;
         if (w != ow || h != oh) {
             if (set_mode_locked(d, w, h) == 0) {
-                if (!client) {                       // a client redrew itself on resume
-                    display_surface s = surface_of(d);
+                display_surface s = surface_of(d);
+                if (owned)                           // G5: the owner redraws (a new generation)
+                    display_fill(&s, { 0, 0, s.w, s.h }, TWIN_BLACK);
+                else if (!client)                    // a client redrew itself on resume
                     redraw(&s);
-                }
                 display_flush_locked(nullptr, 0);
                 kprintf("c2o: display: host asked for %ux%u, now %ux%u (was %ux%u)\n", w, h, d->width, d->height,
                         ow, oh);

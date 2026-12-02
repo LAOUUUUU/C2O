@@ -63,7 +63,9 @@
 #define SYS_SHM_CREATE    44  /* shm_create(size, flags 0): an fd open for reading and writing on a new object */
 #define SYS_SHM_RESTRICT  45  /* shm_restrict(fd): a new fd on the same object, open for reading only */
 #define SYS_VM_STATS      46  /* vm_stats(pid or 0, struct c2o_vmstats *): 0 */
-#define SYS_COUNT     47
+/* G5: devices a program drives itself (decision 025). 48-63 are K10's. */
+#define SYS_DEVCTL        64  /* devctl(fd, op, arg, len): the op's result (>= 0) */
+#define SYS_COUNT     65
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -357,4 +359,102 @@ struct c2o_dirent {
 #define USER_STACK_SIZE 0x10000ull               /* 64 KiB, a guard page under it */
 #define USER_TOP        0x0001000000000000ull    /* 48-bit TTBR0 range */
 #define USER_IMAGE_MAX  0x10000000ull            /* 256 MiB of segments per program */
+/* ---- G5: device control (decision 025, docs/modules/devices.md) ----
+ * devctl(fd, op, arg, len) on a device file: arg points at exactly len
+ * bytes (the op's structure; FLUSH: the header and count rectangles). A
+ * wrong len is C2O_EINVAL, an op the device doesn't have C2O_ENOSYS, a
+ * file that isn't a device C2O_EINVAL. /dev/display0 and /dev/input/N are
+ * exclusive and opened for reading and writing (a read-only open is
+ * C2O_EINVAL): while one open file on them exists (in any process,
+ * through any fd or dup), every other open is C2O_EBUSY. Closing the last fd
+ * (also at exit or a kill) gives the device back: the text console
+ * returns to the screen and keys type into it again. */
+#define C2O_DEVCTL_DISPLAY_INFO   0x0101  /* out: struct c2o_display_info; 0 */
+#define C2O_DEVCTL_DISPLAY_MAP    0x0102  /* out: struct c2o_display_map; the new fd */
+#define C2O_DEVCTL_DISPLAY_FLUSH  0x0103  /* in: struct c2o_display_flush + rects; 0 */
+#define C2O_DEVCTL_DISPLAY_WAIT   0x0104  /* out: struct c2o_display_wait; 0 */
+#define C2O_DEVCTL_DISPLAY_TEST_PANIC 0x01ff /* only when booted with c2o.g5=panic (a test): panics */
+#define C2O_DEVCTL_INPUT_INFO     0x0201  /* out: struct c2o_input_info; 0 */
+#define C2O_DEVCTL_INPUT_SET_FLAGS 0x0202 /* in: uint32_t flags (C2O_INPUT_NONBLOCK); 0 */
+
+#define C2O_DISPLAY_XRGB8888 1     /* 32-bit words 0x00RRGGBB (bytes B, G, R, X) */
+#define C2O_DISPLAY_FLUSH_MAX 64   /* rectangles per flush */
+#define C2O_DISPLAY_HZ 60          /* the WAIT pacing clock (no vblank exists: decision 025) */
+
+#ifndef __ASSEMBLER__
+/* The display's mode. generation changes with every mode change (a host
+ * resize): a buffer mapped at an older generation can't be flushed
+ * (C2O_ESTALE); ask again and map a new one. */
+struct c2o_display_info {
+    uint32_t width, height;       /* pixels */
+    uint32_t format;              /* C2O_DISPLAY_XRGB8888 */
+    uint32_t generation;
+    uint32_t pref_width, pref_height;   /* what the host prefers, 0 if unknown */
+    char name[16];                /* the driver: "virtio-gpu", "ramfb" */
+};
+/* MAP: a buffer for the current mode, kernel-owned shared memory; fd is
+ * a new fd on it (read and write) to mmap with C2O_MAP_SHARED. Mapping
+ * again in the same generation gives another fd on the same buffer. */
+struct c2o_display_map {
+    int32_t fd;
+    uint32_t generation;
+    uint32_t width, height, stride;     /* stride: bytes per row */
+    uint32_t reserved;
+    uint64_t bytes;                     /* the object's size (whole pages) */
+};
+struct c2o_rect { uint32_t x, y, w, h; };
+/* FLUSH: this header, then count struct c2o_rect right after it (len =
+ * 8 + 16 * count). Copies the rectangles (buffer pixels; clipped to the
+ * buffer and the mode) from the buffer to the screen and shows them;
+ * count 0 = all of it. Returns once the device has the pixels. */
+struct c2o_display_flush {
+    uint32_t generation;          /* the buffer's (C2O_ESTALE if the mode changed since) */
+    uint32_t count;               /* 0..C2O_DISPLAY_FLUSH_MAX */
+};
+/* WAIT: sleep until the next tick of a 60 Hz frame clock (from the
+ * monotonic counter, as fine as the scheduler's timer allows); frame is
+ * its number since boot, generation the display's now (a program that
+ * only paces still learns of a mode change). C2O_EINTR if a signal or a
+ * kill came. */
+struct c2o_display_wait {
+    uint64_t frame;
+    uint64_t time_ns;
+    uint32_t generation;
+    uint32_t reserved;
+};
+
+/* An input event as read() from /dev/input/N: whole events only (len
+ * below 24 is C2O_EINVAL); a read blocks for the first one unless the
+ * file is non-blocking (then 0 when none is queued). Codes are the
+ * virtio-input (evdev) key and axis numbers; absolute axes 0..65535. */
+struct c2o_input_event {
+    uint64_t time_ns;             /* monotonic */
+    uint16_t device;              /* N */
+    uint16_t type;                /* C2O_INPUT_SYNC, _KEY, _REL, _ABS */
+    uint16_t code;
+    uint16_t flags;               /* C2O_INPUT_F_DROPPED on a SYNC: events were lost before it */
+    int32_t value;                /* key: 0 up, 1 down, 2 repeat; rel: delta; abs: 0..65535 */
+    uint32_t reserved;
+};
+#endif
+#define C2O_INPUT_SYNC 0
+#define C2O_INPUT_KEY  1
+#define C2O_INPUT_REL  2
+#define C2O_INPUT_ABS  3
+#define C2O_INPUT_F_DROPPED 1
+#define C2O_INPUT_ABS_MAX 65535
+#define C2O_INPUT_KEYBOARD 1u      /* kinds */
+#define C2O_INPUT_MOUSE    2u      /* relative pointer */
+#define C2O_INPUT_TABLET   4u      /* absolute pointer */
+#define C2O_INPUT_NONBLOCK 1u      /* SET_FLAGS */
+#ifndef __ASSEMBLER__
+struct c2o_input_info {
+    char name[64];
+    uint32_t kinds;               /* C2O_INPUT_KEYBOARD | _MOUSE | _TABLET */
+    uint16_t bus, vendor, product, version;
+    uint32_t flags;               /* the SET_FLAGS bits in force */
+    uint32_t reserved;
+};
+#endif
+
 #endif

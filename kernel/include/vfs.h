@@ -33,6 +33,7 @@ int io_zero(const struct iobuf *io, uint64_t at, size_t n);
 int io_check(const struct iobuf *io, size_t n, int write);
 
 struct vnode;
+struct file;
 
 #define VOPS_UNLOCKED_IO 1       /* read/write are called without vfs_lock */
 
@@ -52,6 +53,15 @@ struct vnode_ops {
     void (*stat)(struct vnode *v, struct c2o_stat *st);
     /* The last reference is gone. */
     void (*release)(struct vnode *v);
+    /* G5, optional (devices; decision 025). open is asked before an open
+     * file on v is handed out: 0, or an error that fails the open
+     * (C2O_EBUSY: an exclusive device in use). close is told once that
+     * file's last reference is gone. devctl runs a device-control call
+     * (vfs_devctl): arg is len bytes at io. All three run without
+     * vfs_lock and may sleep. */
+    int (*open)(struct vnode *v, unsigned flags);
+    void (*close)(struct vnode *v);
+    long (*devctl)(struct vnode *v, uint32_t op, const struct iobuf *io, uint64_t len);
 };
 
 struct vnode {
@@ -89,6 +99,9 @@ long vfs_pread(struct file *f, uint64_t off, const struct iobuf *io, size_t n);
 long vfs_seek(struct file *f, int64_t off, int whence);
 int vfs_fstat(struct file *f, struct c2o_stat *st);
 int vfs_readdir(struct file *f, struct c2o_dirent *ent);
+/* G5: a device-control call on f's device: its result, or C2O_EINVAL if
+ * f isn't a device with devctl. */
+long vfs_devctl(struct file *f, uint32_t op, const struct iobuf *io, uint64_t len);
 int vfs_stat(const char *cwd, const char *path, size_t len, struct c2o_stat *st);
 int vfs_mkdir(const char *cwd, const char *path, size_t len);
 int vfs_unlink(const char *cwd, const char *path, size_t len);
@@ -145,4 +158,12 @@ int vfs_file_new(struct vnode *v, unsigned flags, struct file **out);
 
 /* Kernel boot: ramfs at /, the embedded initfs, devfs at /dev. */
 void vfs_init(void);
+/* G5: a driver adds a device node: /dev/name, or /dev/dir/name (dir made
+ * on first use; one level). Boot only, before init runs. v stays the
+ * driver's (static, refs starting at 1). 0, C2O_EINVAL (a name empty,
+ * longer than 15 bytes or with a '/'), C2O_EEXIST, C2O_ENOSPC (full). */
+int devfs_add(const char *dir, const char *name, struct vnode *v);
+/* The inode number devfs gives an added node (for the driver's stat), 0
+ * if it isn't one. */
+uint64_t devfs_ino(const struct vnode *v);
 #endif

@@ -109,6 +109,10 @@ static inline long sys_dup2(long fd, long newfd) { return c2o_syscall(SYS_DUP2, 
 static inline long sys_shm_create(uint64_t size, long flags) { return c2o_syscall(SYS_SHM_CREATE, (long)size, flags, 0); }
 static inline long sys_shm_restrict(long fd) { return c2o_syscall(SYS_SHM_RESTRICT, fd, 0, 0); }
 static inline long sys_vm_stats(long pid, struct c2o_vmstats *st) { return c2o_syscall(SYS_VM_STATS, pid, (long)st, 0); }
+/* G5: device control (decision 025). */
+static inline long sys_devctl(long fd, uint32_t op, void *arg, size_t len) {
+    return c2o_syscall4(SYS_DEVCTL, fd, (long)op, (long)arg, (long)len);
+}
 
 /* thr.S: new threads start here with x0 = fn, x1 = arg and end with
  * thread_exit(fn(arg)); handlers return to c2o_sigrestorer, which calls
