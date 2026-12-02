@@ -410,8 +410,8 @@
   cases under HVF too. Mutation checks: 69, 68 caught, 1 equivalent (a fat slice placed on
   its own table can only fail the header check first). See
   docs/modules/mac-darwin.md, decision 012.
-- **M2, Mac track** (2026-12-01, branch `claude/mac-m2`, dev 3d25b06 merged
-  in): ordinary Mac programs run. The `mac` pack (0.2) maps an Xcode-built
+- **M2, Mac track** (2026-12-01, branch `claude/mac-m2`, dev d8387d4 (K9)
+  merged in): ordinary Mac programs run. The `mac` pack (0.2) maps an Xcode-built
   `LC_MAIN` program at a fixed 64 MiB slide and **our own dyld** in place of
   `/usr/lib/dyld` (one of 16 places, a new one per program), with XNU's
   start-up stack and `apple[]`. dyld v0 (`packs/mac/dyld/`) rebases itself,
@@ -427,8 +427,9 @@
   against llvm-objdump at five slides + fuzz; test_ls_* against the host
   libc; the parser and call layer with the M2 rules), 14 new boot cases
   (eight **differential**: Xcode-built fixtures print exactly what they
-  printed on macOS 27.2), 155/155 boot cases on the merged tree (with
-  `make test-display-boot` for G4's), Mac cases 5x under HVF. Reviews:
+  printed on macOS 27.2), 167/167 boot cases and 39/39 display cases
+  (`make test-display-boot`) on the tree merged with K9, Mac cases 7x under
+  HVF. The module's tables are designated initializers (K9 grew pers_ops). Reviews:
   Sonnet (high) on the loader and module, Opus on the Sonnet-written
   libSystem parts; all warnings fixed. Mutation checks: 164, 159 caught, 5
   documented (3 equivalent, 1 not reachable with our files, 1 is the check
