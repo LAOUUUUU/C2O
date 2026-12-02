@@ -33,9 +33,12 @@ started by path. They may use FP/SIMD. The position-independent programs (`pie`,
 | [k8interp.S](k8interp.S), [lib/note_k8.S](lib/note_k8.S) | K8: the boot tests' stand-in interpreter (a PIE mapped at a slide, then jumps to the program); the ELF note naming the `k8test` personality. |
 | [hub.c](hub.c) | K7: `hub list`, `hub install FILE`, `hub remove NAME` through the pack calls, with plain-words errors (not signed by a trusted key, older than one installed before, in use...). |
 | [pktest.c](pktest.c), [lib/note_pktest.S](lib/note_pktest.S) | K7: speaks the `pktest` personality (`svc #0x7D`, native numbering), which exists only while the pktest test pack's module is loaded; the library is built again for that gate (`C2O_USER_SVC`). Optional sleep (or `exec`: becomes `/bin/hello 5`, giving the personality back), exits 7. |
+| [pacuser.c](pacuser.c) | Hardening: signs a fixed pointer with `PACIA1716` (a hint: NOP without PAuth) before and after a system call and hands both to the kernel test in a `getpid` call marked in x2 (`c2o.test=pauth-cpus` checks EL0 has its own key). |
 | [packcalls.c](packcalls.c) | K7: the pack system calls with bad pointers (unmapped, kernel, read-only), `max` 0 and over the limit, empty and long names, NUL inside a path, a file that isn't a pack. |
 | [args.c](args.c) | Checks its own argv (strings, empty ones, the 32-string limit, alignment) and, by mode, its pid, working directory and inherited fds. |
 | [ttytest.c](ttytest.c) | Reads typed lines from fd 0 and checks the line discipline's results (edits, Ctrl-D, a first read that blocks). |
 | [orphan.c](orphan.c) | Leaves three running children behind (`orphan 1`), or acts as a stand-in init that must reap them (`orphan 0`). |
 | [sleep.c](sleep.c) | `sleep MS`. |
+| [vmtest.c](vmtest.c) | K8 part b: the user VM through the native calls: anonymous memory, holes, fixed/noreplace/hinted maps, RW to RX running new code, reserve/commit/decommit, guard pages, no access, file mappings with offsets and private writes, `read()` into absent pages, the stack guard, children that must be killed, 1 GiB mapped lazily. |
+| [bigprog.c](bigprog.c) | K8 part b: a program padded to over 6 MiB; the test writes it to `/tmp` and execs it (exec beyond the old 4 MiB limit). |
 | [lib/gfx/](lib/gfx/README.md) | G6: c2o-gfx, the freestanding CPU drawing library (paths, fills, strokes, clips, images, gradients, 16-bit linear light). Not built into `/bin` yet; its tests run from `mk/gfx.mk`. |

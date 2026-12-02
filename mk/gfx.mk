@@ -2,8 +2,8 @@
 # the check that it builds freestanding for C2O user space. Our own rules.
 #
 # Works on its own:   make -f mk/gfx.mk test-gfx
-# and, once the root Makefile has `include mk/gfx.mk` after HOST_TESTS,
-# its tests join `make test-host`.
+# and is included by the root Makefile after HOST_TESTS, so its tests also
+# run in `make test-host`.
 #
 #   test-gfx       every gfx host test (ASan/UBSan) + the freestanding check
 #   bench-gfx      the single-thread speed table (-O2, no sanitizers);

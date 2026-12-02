@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="197 129 403 403" width="403" height="403">
-  <!-- "Twin hex", not final: brand/logo-directions.png, panel 1. Replace this one file to change the logo
-       (then remake og.png and apple-touch-icon.png, see README.md). -->
-  <title>C2O</title>
-  <path fill="#A8B9CC" d="M356 147 515 238.75V422.25L356 514 197 422.25V238.75Z"/>
-  <path fill="#00599C" d="M441 147 600 238.75V422.25L441 514 282 422.25V238.75Z"/>
-  <path fill="#004482" d="M398.5 171.5 515 238.75V422.25L398.5 489.5 282 422.25V238.75Z"/>
-  <path fill="#FFFFFF" d="M494.15 277.8A81.5 81.5 0 1 0 494.15 383.2L466.1 359.4A44.75 44.75 0 1 1 466.1 301.6Z"/>
-</svg>

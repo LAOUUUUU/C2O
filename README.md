@@ -34,9 +34,24 @@ module API 2 and a versioned service table, exec hooks on a personality
 (extra mappings, an interpreter image, its own stack layout, thread and
 exit hooks), static PIE ELF files placed at a slide, and `spawnx`/`execx`
 (calls 23 and 24) that pass an environment, so native programs start with
-x2 = envp. User memory (mmap and demand paging) is part b. The plan is in
+x2 = envp. K8 part b adds user memory: `mmap`, `munmap` and `mprotect`
+(calls 25-27), pages that arrive on first touch, guard pages, and programs
+larger than 4 MiB. The kernel is
+hardened with PAN (it can't touch user memory except through its checked
+copy routines) and pointer authentication of its return addresses, where
+the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).
+A panic or fatal
+exception ends with a QR code on the serial console holding the whole
+report (message, registers, build, log lines) as a getc2o.com link; the
+data is in the URL fragment ([docs/modules/panic.md](docs/modules/panic.md)).
+The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
+The Mac track has begun (M1): a `mac` pack whose kernel module adds the
+Mach-O format and the Darwin personality (`svc #0x80`, number in x16), so
+static arm64 Mach-O programs that make raw Darwin system calls run.
+Ordinary Mac programs need dyld (M2 onward); see
+[docs/modules/mac-darwin.md](docs/modules/mac-darwin.md).
 
 ## Building and running
 Builds and tests run on a Linux build box over SSH, never on the Mac. Copy
@@ -52,12 +67,21 @@ tools/run-mac.sh --hvf --el2   # start at EL2 (QEMU 11.1+, M3 or later)
 tools/run-mac.sh --hvf --smp 8 --append c2o.test=threads   # a boot test
 tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program test
 tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test
+tools/run-mac.sh --hvf --append c2o.test=pauth-cpus        # PAuth keys on every CPU, EL0's own key
+tools/run-mac.sh --hvf --append c2o.test=pauth-ret         # a forged return address must fault
 tools/box.sh test-k7       # module loader, packs and signature tests (K7)
+tools/box.sh test-mac      # Mach-O parser and Darwin call tests (Mac track M1)
+tools/box.sh test-mac-boot # only the Mac boot cases (also in `test`)
 ```
 
+The Mac track's Mach-O test programs are committed (`tests/fixtures/mac`);
+only rebuilding them needs a Mac (`tools/mac/mkfixtures.sh`, Apple's `ld`).
+`python3 tools/mac/macho_oracle.py` compares the Mach-O parser with
+`llvm-objdump`.
+
 Box needs: clang, lld, llvm (objcopy, nm, readelf; and lld-link,
-llvm-dlltool, llvm-lib, llvm-readobj for the Windows test kit that
-`test-host` builds), make, python3, qemu-system-aarch64, and openssl 3 or
+llvm-dlltool, llvm-readobj for the Windows test kit that `test-host`
+builds), make, python3, qemu-system-aarch64, and openssl 3 or
 later for the K7 tests. The first
 build makes a signing key in `build/keys/dev.key` (never committed) that
 the kernel trusts and the test packs are signed with; put your own in
@@ -75,6 +99,12 @@ nice -n 10 make test-boot       # QEMU boot tests (about 2 minutes on an M3)
 nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, about 1.5 minutes)
 ```
 
+Boot options for the panic QR code (kernel command line): `c2o.panic_qr=0`
+turns it off, `c2o.panic_qr=plain` draws it without colour codes,
+`c2o.panic_qr_max=N` sets the largest QR version (1-40, default 15). Try it
+with `tools/run-mac.sh --append c2o.test=panic`; `tools/panic-decode.py URL`
+reads a link on the command line.
+
 ## Layout
 | Folder | What's in it |
 |---|---|
@@ -86,8 +116,8 @@ nice -n 10 make -j3 test-k7     # modules, packs, signatures (needs openssl, abo
 | `rootfs/` | other files for the initial file system (`/etc/motd`) |
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
-| `packs/` | sources of the Hub support packs (not in the base image): the Windows pack's PE parser so far |
-| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit and PE parser test; `gfx.mk`: the drawing library's tests) |
+| `packs/` | sources of the Hub support packs (not in the base image): the Windows pack (PE parser, `nt` module, ntdll) |
+| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit, the Windows Support pack and their tests; `gfx.mk`: the drawing library's tests; `panic.mk`: panic QR tests) |
 
 ## What runs today
 Boot with no options and you get `c2o:/$`, the C2O shell, running as the
@@ -101,26 +131,35 @@ and [docs/modules/files.md](docs/modules/files.md). On the K7 branch,
 `hub remove pktest` install and remove a signed test pack whose kernel
 module adds a personality (`/packs/pktest/bin/pktest` runs through it);
 see [docs/modules/modules-packs.md](docs/modules/modules-packs.md). The K8
-exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md).
-Nothing foreign yet: Windows, Mac and Linux support come later as Hub
-packs (see the [roadmap](docs/roadmap.md)). The Windows track has started
-with W0: a PE parser for ARM64 `.exe`/`.dll` files and a test kit that
-builds Windows test programs with no Microsoft files
-([docs/modules/pe.md](docs/modules/pe.md)); nothing runs them yet.
-The desktop track has started with G6: c2o-gfx,
-a CPU drawing library in `user/lib/gfx/` that draws into memory (nothing is on
-a screen yet; [docs/modules/gfx.md](docs/modules/gfx.md)).
+exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md)
+and the user address space in [docs/modules/user-vm.md](docs/modules/user-vm.md).
+Windows, Mac and Linux support come as Hub packs (see the
+[roadmap](docs/roadmap.md)). Both foreign tracks run their first programs.
+**Windows (W1):** in a dev-key build, `hub install /share/packs/windows-support.c2pack`
+installs the signed Windows Support pack (the `nt` kernel module and our
+own ntdll), and our ARM64 console test programs then run from the shell,
+e.g. `/share/win/w1/w1-hello.exe` ([docs/modules/nt.md](docs/modules/nt.md)).
+They are built with clang and lld-link and no Microsoft files
+([docs/modules/pe.md](docs/modules/pe.md)); programs that need kernel32
+or a C runtime come with W2-W3.
+**Mac (M1):** `hub install /share/packs/mac.c2pack` installs the Mac pack, and
+`/packs/mac/test/hello` is a static Mach-O program running through the Darwin
+personality ([docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)); ordinary Mac
+programs need dyld (M2 onward). Linux support comes later.
+**Desktop (G6):** c2o-gfx, a CPU drawing library in `user/lib/gfx/` that
+draws into memory (nothing is on a screen yet;
+[docs/modules/gfx.md](docs/modules/gfx.md)).
 
 ## Repository map
 - [brand/](brand/README.md): logo directions.
 - [docs/](docs/README.md): roadmap, state, clean-room rules, decisions, module pages.
 - [kernel/](kernel/README.md): the kernel (arch, core, drivers, fs, include, lib, mm).
-- [packs/](packs/README.md): Hub support pack sources (Windows: the PE parser, W0).
+- [packs/](packs/README.md): Hub support pack sources (Mac: the `mac` pack, M1; Windows: the PE parser, the `nt` module and our ntdll, W0-W1).
 - [rootfs/](rootfs/README.md): extra files for the initial file system.
 - [research/](research/README.md): research briefs with their sources.
 - [tests/](tests/README.md): host unit tests and QEMU boot tests.
-- [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit).
-- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit).
+- [tools/](tools/README.md): build-box, run and image-check scripts, `mkpack.py`, `win/` (Windows test kit), `mac/` (Mac track tools).
+- [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, panic QR tests, the Mac track).
 - [user/](user/README.md): the shell, EL0 test programs and their small library.
 
 ## Rules

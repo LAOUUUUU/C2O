@@ -1152,6 +1152,42 @@ static void test_review_fixes(void) {
     CHECK(pe_export_name(big, sizeof big, &ex, 1, &e) == PE_EEXPORT);
 }
 
+/* ---- pe_parse_view: the headers of an image already mapped (W1) ---- */
+static void test_parse_view(void) {
+    size_t len = build();
+    CHECK(load_view(len) == PE_OK);
+    struct pe_image fi, vi;
+    CHECK(pe_parse(file, len, &fi) == PE_OK);
+    /* Only the headers need to be readable: pass their size. */
+    CHECK(pe_parse_view(view, 0x400, &vi) == PE_OK);
+    CHECK(vi.size_of_image == fi.size_of_image && vi.entry_rva == fi.entry_rva);
+    CHECK(vi.nsections == 3 && vi.sec[1].rva == 0x2000 && vi.sec[1].vsize == 0x300);
+    CHECK(vi.sec[0].prot == (PE_PROT_R | PE_PROT_X));
+    /* Section data lives at its RVA in a view: raw fields describe that. */
+    CHECK(vi.sec[1].raw_off == 0x2000 && vi.sec[1].raw_size == 0x300);
+    CHECK(vi.sec[2].raw_off == 0x3000 && vi.sec[2].raw_size == 0x2000);
+    /* Raw offsets in the headers no longer matter: a file offset past the
+     * view is fine, since nothing is copied. */
+    put32(view + SECT + 40 * 2 + 20, 0x7fff0000);
+    CHECK(pe_parse_view(view, 0x400, &vi) == PE_OK);
+    /* Every other rule still holds. */
+    put32(view + SECT + 40 * 2 + 36, SCN_DATA | PE_SCN_MEM_EXECUTE);
+    CHECK(pe_parse_view(view, 0x400, &vi) == PE_EWX);
+    CHECK(load_view(len) == PE_OK);
+    CHECK(pe_parse_view(view, 0x3ff, &vi) == PE_EHEADER);       /* headers not all readable */
+    CHECK(pe_parse_view(view, 0x80, &vi) == PE_ESHORT);
+    put16(view + COFF, 0x8664);
+    CHECK(pe_parse_view(view, 0x400, &vi) == PE_EMACHINE);
+    /* A refused image leaves nothing half-filled (sections parsed before
+     * the bad one, fields read before the failing check). */
+    len = build();
+    section(2, ".data", 0x2000, 0x3000, 0x200, 0xa00, SCN_DATA | PE_SCN_MEM_EXECUTE);
+    ZERO_ON_ERROR(fi, pe_parse(file, len, &fi));
+    CHECK(load_view(build()) == PE_OK);
+    put32(view + OPT + 16, 0x2000);               /* entry in .rdata: found after all sections */
+    ZERO_ON_ERROR(vi, pe_parse_view(view, 0x400, &vi));
+}
+
 /* Tests the mutation checks asked for: each isolates one rule that the
  * earlier tests reached only through another. */
 static void test_mutation_gaps(void) {
@@ -1276,6 +1312,7 @@ int main(void) {
     test_tls();
     test_pdata();
     test_review_fixes();
+    test_parse_view();
     test_mutation_gaps();
     test_walk_cost();
 #ifdef WIN_DIR

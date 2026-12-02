@@ -166,3 +166,6 @@ Read only for numbers and dispatch shape; nothing copied.
   binds `libSystem/dyld_stub_binder` through `__got`.
 - `va_list` is 8 bytes (a `char *`) for `arm64-apple-macos`.
 - Platform 6 in `LC_BUILD_VERSION` is `PLATFORM_MACCATALYST`.
+- (M1, 2026-12-01, own probe) Indirect calls (`x16 = 0`) take the number
+  from **x0's low 16 bits**: x0 = 0x10014 and x0 = 0x1_0000_0014 both ran
+  `getpid`. After every BSD call x1 = 0 (success and error); x9 kept.

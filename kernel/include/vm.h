@@ -37,6 +37,17 @@ void vm_module_free(uint64_t va, uint64_t size);
 /* Pages the window holds (tests). */
 uint64_t vm_module_pages(void);
 
+/* The file view window (K8 part b): exec reads a program file into fresh
+ * pages here, contiguous for its format's loader, instead of one heap
+ * block. 512 MiB in all, 4 GiB above the module window; its page tables
+ * are made at boot (1 MiB), so using it never keeps a page. */
+#define VIEW_VBASE (MODULE_VBASE + (4ull << 30))
+#define VIEW_WINDOW (512ull << 20)
+/* size bytes (page multiple) of fresh zeroed read-write pages; 0 if none. */
+uint64_t vm_view_alloc(uint64_t size);
+void vm_view_free(uint64_t va, uint64_t size);
+uint64_t vm_view_pages(void);   /* tests */
+
 /* Map device registers; returns their virtual address, or 0. Works before
  * vm_init (from the boot tables) and after (on demand). */
 uintptr_t ioremap(uint64_t pa, uint64_t size);

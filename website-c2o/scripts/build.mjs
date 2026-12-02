@@ -51,9 +51,10 @@ ${where}
 <meta property="og:image" content="${SITE}/assets/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="The C2O logo: two overlapping hexagons with a white C">
+<meta property="og:image:alt" content="The C2O mark: two overlapping hexagons, steel and blue, spelling C, 2 and O">
 <meta name="twitter:card" content="summary_large_image">
-<link rel="icon" href="/assets/logo.svg" type="image/svg+xml">
+<link rel="icon" href="/assets/c2o-mark.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 64x64">
 <link rel="apple-touch-icon" href="/assets/apple-touch-icon.png">
 <link rel="stylesheet" href="/assets/style.css">
 <script src="/assets/site.js"></script>
@@ -62,7 +63,7 @@ ${where}
 <a class="skip" href="#_main">Skip to content</a>
 <header class="site-header">
 <div class="bar">
-<a class="brand" href="/"><img src="/assets/logo.svg" alt="" width="28" height="28"><span>C2O</span></a>
+<a class="brand" href="/"><img src="/assets/c2o-mark.svg" alt="" width="45" height="36"><span>C2O</span></a>
 <nav class="site-nav" aria-label="Main">
 <ul>
 ${NAV.map(link).join("\n")}
@@ -298,11 +299,12 @@ function collectDocs(docsDir) {
 		if (files.length === 0) continue;
 		const guide = folderGuide(join(docsDir, dir, "README.md"));
 		const title = GROUPS[dir] ?? dir[0].toUpperCase() + dir.slice(1);
+		// A folder of numbered files (decisions/001-x.md) keeps its numbers' order;
+		// otherwise pages go by the milestone in their title, "(K1)" first.
 		const milestone = (p) => Number(p.heading.match(/\(K(\d+)/)?.[1] ?? Number.POSITIVE_INFINITY);
-		const pages = files
-			.filter((f) => f !== "README.md")
-			.map((file) => docPage(docsDir, dir, file, guide))
-			.sort((a, b) => milestone(a) - milestone(b) || a.file.localeCompare(b.file));
+		const pages = files.filter((f) => f !== "README.md").map((file) => docPage(docsDir, dir, file, guide));
+		const numbered = pages.every((p) => /^\d+-/.test(p.file.slice(dir.length + 1)));
+		pages.sort((a, b) => (numbered ? 0 : milestone(a) - milestone(b)) || a.file.localeCompare(b.file));
 		const readme = files.includes("README.md");
 		const intro = readme
 			? readFileSync(join(docsDir, dir, "README.md"), "utf8").split(/\n\s*\n/).find((p) => !p.startsWith("#") && !p.startsWith("|"))

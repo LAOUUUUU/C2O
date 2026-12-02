@@ -1,0 +1,9 @@
+; Our ntdll.dll (W1): the NT calls programs import, and the loader entry the
+; NT personality starts every process at. Our own code.
+LIBRARY ntdll.dll
+EXPORTS
+    NtTerminateProcess
+    NtWriteFile
+    NtClose
+    C2oAbiVersion
+    C2oLdrStart

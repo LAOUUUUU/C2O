@@ -28,17 +28,23 @@ static size_t len(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
 static int eq(const char *a, const char *b) { while (*a && *a == *b) a++, b++; return *a == *b; }
 
 static long carry_flag;
-static long k8(long nr, long a0, long a1, long a2, long a3) {
+static long k8x(long nr, long a0, long a1, long a2, long a3, long a4, long a5) {
     register long x16 __asm__("x16") = nr;
     register long x0 __asm__("x0") = a0;
     register long x1 __asm__("x1") = a1;
     register long x2 __asm__("x2") = a2;
     register long x3 __asm__("x3") = a3;
+    register long x4 __asm__("x4") = a4;
+    register long x5 __asm__("x5") = a5;
     long c;
-    __asm__ volatile("svc #0x7C\n cset %4, cs" : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "=r"(c) : "r"(x16) : "memory", "cc");
+    __asm__ volatile("svc #0x7C\n cset %6, cs"
+                     : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4), "+r"(x5), "=r"(c)
+                     : "r"(x16)
+                     : "memory", "cc");
     carry_flag = c;
     return x0;
 }
+static long k8(long nr, long a0, long a1, long a2, long a3) { return k8x(nr, a0, a1, a2, a3, 0, 0); }
 
 static void out(const char *s) { k8(100 + SYS_WRITE, 1, (long)s, (long)len(s), 0); }
 static void num(long v) {
@@ -110,6 +116,31 @@ static void basic(int argc, char **argv) {
     long t0 = k8(100 + SYS_CLOCK_MS, 0, 0, 0, 0);
     while (k8(100 + SYS_CLOCK_MS, 0, 0, 0, 0) - t0 < 50) k8(100 + SYS_YIELD, 0, 0, 0, 0);
     out("c2o: user: k8main: count, tpidrro = cpu, x18 and the spsr rule ok\n");
+
+    /* Part b through the service table, Windows-style: reserve 1 MiB at 64
+     * KiB granularity, commit 64 KiB of it with a guard page under it,
+     * query, decommit. */
+    long r = k8x(11, 0, 0x100000, 0, C2O_MAP_RESERVE, -1, 0);
+    if (carry_flag || (r & 0xffff)) fail("reserve", r);
+    struct c2o_vminfo q;
+    if (k8(12, r + 0x1000, (long)&q, 0, 0) || q.kind != C2O_VM_RESERVED || q.start != (uint64_t)r || q.end != (uint64_t)r + 0x100000)
+        fail("query reserved", (long)q.kind);
+    long top = r + 0xf0000;
+    if (k8x(11, top, 0x10000, C2O_PROT_READ | C2O_PROT_WRITE, C2O_MAP_ANON | C2O_MAP_FIXED, -1, 0) != top) fail("commit", 0);
+    if (k8x(11, top - 0x1000, 0x1000, C2O_PROT_READ | C2O_PROT_WRITE, C2O_MAP_ANON | C2O_MAP_FIXED | C2O_MAP_GUARD, -1, 0) != top - 0x1000)
+        fail("guard page", 0);
+    *(volatile long *)(top + 8) = 5;
+    /* Touch the guard: it clears and moves down a page (a stack growing). */
+    *(volatile long *)(top - 0x1000) = 6;
+    if (k8(12, top - 0x2000, (long)&q, 0, 0) || q.kind != C2O_VM_ANON || !q.guard || q.start != (uint64_t)top - 0x2000)
+        fail("guard moved down", (long)q.start);
+    if (k8(12, top - 0x1000, (long)&q, 0, 0) || q.guard) fail("touched guard cleared", 0);
+    if (k8(13, top, 0x10000, C2O_PROT_READ | C2O_PROT_WRITE | C2O_PROT_EXEC, 0) != 104 || !carry_flag)
+        fail("W+X refused (EINVAL: carry + 104)", carry_flag);
+    if (k8x(11, top, 0x10000, 0, C2O_MAP_FIXED | C2O_MAP_RESERVE, -1, 0) != top) fail("decommit", 0);
+    if (k8(12, top, (long)&q, 0, 0) || q.kind != C2O_VM_RESERVED) fail("decommitted", (long)q.kind);
+    if (k8(14, r, 0x100000, 0, 0) || k8(12, r, (long)&q, 0, 0) || q.kind != C2O_VM_FREE) fail("release", 0);
+    out("c2o: user: k8main: reserve, commit, guard page growth, query, decommit through the services\n");
 }
 
 long k8main(void) {

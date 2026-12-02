@@ -11,8 +11,8 @@ and the window server, G9).
   from outside, memory from a caller's allocator) for paths, fills, strokes,
   clips, images, gradients and blending in 16-bit linear light.
 - **`mk/gfx.mk`**: its host tests, a benchmark and a freestanding check.
-  `make -f mk/gfx.mk test-gfx` runs on its own; once the root Makefile has
-  `include mk/gfx.mk` after `HOST_TESTS`, the tests join `make test-host`.
+  `make -f mk/gfx.mk test-gfx` runs on its own; the root Makefile includes
+  it after `HOST_TESTS`, so the tests also run in `make test-host`.
 - **`tests/host/gfx/`**: five test programs (1,047 checks, a 300,000-path
   rasteriser fuzz and a 20,000-target canvas fuzz under ASan/UBSan with
   float-cast checks, any sanitizer report fatal), three golden scenes, the

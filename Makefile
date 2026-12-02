@@ -8,6 +8,7 @@ HOSTCC  := clang
 TARGET  := --target=aarch64-none-elf
 KFLAGS  := $(TARGET) -ffreestanding -fno-builtin -nostdlib -mgeneral-regs-only \
            -fno-stack-protector -fno-pic -mcmodel=small -mno-outline-atomics -DC2O_KERNEL \
+           -mbranch-protection=pac-ret \
            -O2 -g -Wall -Wextra -Werror -MMD -MP -Ikernel/include \
            -DC2O_EARLY_UART=0x09000000
 # Stack safety (K4): no frame can jump the 16 KiB stack guard (clang has no
@@ -37,6 +38,8 @@ HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/hos
               $(B)/host/test_kmalloc $(B)/host/test_path $(B)/host/test_ldisc $(B)/host/test_initfs \
               $(B)/host/test_vfs $(B)/host/test_registry $(B)/host/test_uvm
 include mk/win.mk
+include mk/panic.mk
+include mk/gfx.mk
 
 # User programs: freestanding static ELF64, our own sources. They go into
 # /bin of the initial file system (build/initfs.img, embedded in the kernel
@@ -45,7 +48,7 @@ include mk/win.mk
 UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmodel=small \
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
-          hub pktest packcalls envtest pie k8main k8interp
+          hub pktest packcalls envtest pie k8main k8interp vmtest bigprog pacuser
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
@@ -240,7 +243,7 @@ $(B)/host/test_vfs: tests/host/test_vfs.c kernel/fs/vfs.c kernel/fs/ramfs.c kern
 	$(HOSTCC) $(HOSTFLAGS) -DINITFS_IMG='"$(B)/initfs.img"' $(filter %.c,$^) -o $@
 $(B)/host/virt.dtb:
 	@mkdir -p $(dir $@)
-	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic >/dev/null
+	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic -nic none >/dev/null
 
 test-host: $(HOST_TESTS)
 	@for t in $(HOST_TESTS); do $$t || exit 1; done
@@ -260,3 +263,5 @@ $(KOBJ): Makefile
 
 # K7: module, pack and signature tests (tools/box.sh test-k7).
 include mk/k7.mk
+# Mac track (M1): the darwin pack (mk/mac.mk).
+include mk/mac.mk
