@@ -9,3 +9,5 @@ tables: node c
 tables: the addend bind is 8 bytes past __stderrp
 tables: [guarded buffer] 14, isalpha 1, isdigit 0, toupper Q
 tables: big frame 6
+tables: atexit handler ran, unflushed tail follows
+tables: tail

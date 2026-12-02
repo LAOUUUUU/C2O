@@ -408,6 +408,29 @@
   cases under HVF too. Mutation checks: 69, 68 caught, 1 equivalent (a fat slice placed on
   its own table can only fail the header check first). See
   docs/modules/mac-darwin.md, decision 012.
+- **M2, Mac track** (2026-12-01, branch `claude/mac-m2`, dev 3d25b06 merged
+  in): ordinary Mac programs run. The `mac` pack (0.2) maps an Xcode-built
+  `LC_MAIN` program at a fixed 64 MiB slide and **our own dyld** in place of
+  `/usr/lib/dyld` (one of 16 places, a new one per program), with XNU's
+  start-up stack and `apple[]`. dyld v0 (`packs/mac/dyld/`) rebases itself,
+  maps `/usr/lib/<name>` from the pack with mmap, applies chained fixups
+  (formats 2 and 6) through export tries, binds missing functions to named
+  stubs and refuses missing data. **libSystem v0** (`packs/mac/libsystem/`,
+  clean-room, freestanding clang + ld64.lld, Apple's install name and
+  symbols, 202 exports, our own `libSystem.tbd`): strings and fortify,
+  ctype, printf with exact floats, stdio, malloc, stdlib, start-up. New
+  Darwin calls: read, open, close, lseek, pread, mmap/munmap/mprotect,
+  fstat64, sysctlbyname, issetugid, getentropy (RNDR only until K10), the
+  TSD platform call, Mach traps -3/-89. Tests: ~16M host checks (test_dyld
+  against llvm-objdump at five slides + fuzz; test_ls_* against the host
+  libc; the parser and call layer with the M2 rules), 14 new boot cases
+  (eight **differential**: Xcode-built fixtures print exactly what they
+  printed on macOS 27.2), 155/155 boot cases on the merged tree (with
+  `make test-display-boot` for G4's), Mac cases 5x under HVF. Reviews:
+  Sonnet (high) on the loader and module, Opus on the Sonnet-written
+  libSystem parts; all warnings fixed. Mutation checks: 164, 159 caught, 5
+  documented (3 equivalent, 1 not reachable with our files, 1 is the check
+  itself). See docs/modules/mac-dyld.md, mac-darwin.md, decision 019.
 - **G6** (2026-12-01, branch `claude/gui-gfx`, not merged): the first
   desktop milestone ([plan](../research/desktop/RESEARCH.md)). c2o-gfx,
   `user/lib/gfx/`: a freestanding, deterministic C library for 2D drawing

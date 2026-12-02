@@ -443,6 +443,13 @@ static void test_dynamic(void) {
     c = dup_blob(m); wr32(c.p + uuid, LC_LOAD_DYLINKER); CHECK(err(c) == -MACHO_E_CMD_DUP);
     c = dup_blob(m); wr32(c.p + mc, 0x7f); CHECK(err(c) == -MACHO_E_NO_ENTRY);              /* no LC_MAIN */
     c = dup_blob(m); wr32(c.p + dl, 0x7f); CHECK(err(c) == -MACHO_E_NEEDS_DYLD);            /* no dyld named */
+    {
+        /* LC_MAIN alone (no dyld, no libraries, no fixups): still "needs dyld" */
+        size_t fx = find_cmd(m.p, 0x80000034u, 0), ex = find_cmd(m.p, 0x80000033u, 0);
+        CHECK(fx && ex);
+        c = dup_blob(m); wr32(c.p + dl, 0x7f); wr32(c.p + lib, 0x7f); wr32(c.p + fx, 0x7f); wr32(c.p + ex, 0x7f);
+        CHECK(err(c) == -MACHO_E_NEEDS_DYLD);
+    }
     c = dup_blob(m); wr32(c.p + uuid, LC_MAIN); CHECK(err(c) == -MACHO_E_CMD_DUP);
     c = dup_blob(m); wr32(c.p + uuid, LC_ID_DYLINKER); CHECK(err(c) == -MACHO_E_FILETYPE);  /* a program claiming to be dyld */
     c = dup_blob(m); wr32(c.p + uuid, 0xd); CHECK(err(c) == -MACHO_E_FILETYPE);             /* LC_ID_DYLIB */

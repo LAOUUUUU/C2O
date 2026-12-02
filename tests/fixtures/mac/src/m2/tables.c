@@ -3,6 +3,7 @@
  * string calls, ctype macros and a big stack frame (___chkstk_darwin). Our own code. */
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static int twice(int x) { return 2 * x; }
@@ -15,6 +16,10 @@ static const struct node c = { "c", 0 }, b = { "b", &c }, a = { "a", &b };
 static char *const past_stderr = (char *)&__stderrp + 8;
 /* Read through a volatile pointer, so clang can't fold the difference. */
 static char *const *volatile past_ref = &past_stderr;
+
+/* main's return goes through libSystem's exit: atexit handlers run, then
+ * stdio is flushed (the last line has no newline). */
+static void bye(void) { printf("tables: atexit handler ran, unflushed tail follows\ntables: tail"); }
 
 static int big_frame(int k) {
     volatile char big[100000];
@@ -34,5 +39,6 @@ int main(int argc, char **argv) {
     printf("tables: [%s] %zu, isalpha %d, isdigit %d, toupper %c\n", buf, strlen(buf), !!isalpha('q'), !!isdigit('q'),
            toupper('q'));
     printf("tables: big frame %d\n", big_frame(3));
+    atexit(bye);
     return 0;
 }

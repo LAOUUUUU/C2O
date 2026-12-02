@@ -169,8 +169,12 @@ API 2 (`--api 2`).
   unregister).
   `HVF=1 sh tools/mac/boot.sh build/c2o.img` runs them under Apple's
   hypervisor.
-- `tools/mac/mutate.py SCRATCH`: 69 mutants (parser, call layer, module),
-  68 caught, 1 equivalent; it refuses a live checkout and deletes the test
+- `tools/mac/mutate.py SCRATCH` (run it from the checkout, pointing at the
+  scratch copy): 164 mutants (M1's parser, call layer and module; M2's
+  parser rules, translations, dyld's walker and trie reader, and module,
+  dyld and libSystem changes checked on boots), 159 caught, 5 documented
+  in the file (3 equivalent, 1 not reachable with our files, 1 is itself
+  the check that catches another); it refuses a live checkout and deletes the test
   binaries and module objects before each mutant (make 3.81 compares
   times to the second, so a mutant written in the same second as the last
   build would otherwise run the old binary).

@@ -176,6 +176,8 @@ static void test_hand(void) {
         { 6, 0x10, 0x10, rebase(0xfffffffffull, 0, 0), CF_E_TARGET, 1 },
         { 2, 0x10, 0x10, rebase(BASE, 0, 0) | 1ull << 44, CF_E_RESERVED, 1 },
         { 2, 0x10, 0x10, bind(0, 0, 0) | 1ull << 40, CF_E_RESERVED, 1 },
+        { 2, 0x10, 0x10, bind(0, 0, 0) | 1ull << 32, CF_E_RESERVED, 1 },     /* the lowest reserved bit */
+        { 2, 0x10, 0x10, bind(0, 0, 0) | 1ull << 50, CF_E_RESERVED, 1 },     /* the highest */
         { 2, 0x10, 0x10, bind(3, 0, 0), CF_E_ORDINAL, 1 },
         { 2, 0x10, 0x10, bind(0xffffff, 0, 0), CF_E_ORDINAL, 1 },
         { 2, 0x3ffc, 0x3ffc, rebase(BASE, 0, 0), CF_E_LOCATION, 1 },        /* straddles the page */
@@ -344,10 +346,36 @@ static void test_trie_hand(void) {
     memcpy(tt, "\x00\x01_a\x01", 5);             /* label NUL missing inside the trie */
     CHECK(trie_find(tt, 4, "_a", &e) == -1);
     free(tt);
-    uint8_t huge[12] = { 0x0b, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f, 0 };
+    /* flags as a uleb whose 10th byte carries a bit past 64 (the low 63
+     * bits 0, so it would read as a plain export if accepted) */
+    uint8_t huge[12] = { 0x0b, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x02, 0 };
     tt = malloc(12);
     memcpy(tt, huge, 12);
-    CHECK(trie_find(tt, 12, "", &e) == -1);       /* flags uleb over 64 bits */
+    CHECK(trie_find(tt, 12, "", &e) == -1);
+    huge[10] = 0x01;                              /* bit 63 itself is fine */
+    memcpy(tt, huge, 12);
+    CHECK(trie_find(tt, 12, "", &e) == 1 && e.flags == 1ull << 63);
+    free(tt);
+    /* an empty label is never followed (it would make no progress): the
+     * root's only edge is empty and leads to a node with "_q" under it */
+    uint8_t el[] = { 0x00, 0x01, 0x00, 0x04,                  /* root: one child, label "" -> 4 */
+                     0x00, 0x01, '_', 'q', 0x00, 0x0a,        /* 4: one child, "_q" -> 10 */
+                     0x02, 0x00, 0x10, 0x00 };                /* 10: export, value 0x10 */
+    tt = malloc(sizeof el);
+    memcpy(tt, el, sizeof el);
+    CHECK(trie_find(tt, sizeof el, "_q", &e) == 0);
+    CHECK(trie_find(tt, sizeof el, "", &e) == 0);
+    free(tt);
+    /* a re-export whose name has no NUL inside its terminal */
+    /* root: no export, one child "_r" at 6; node 6: a 4-byte terminal
+     * (flags, ordinal 1, "ab"), the NUL just after it */
+    uint8_t rx[] = { 0x00, 0x01, '_', 'r', 0x00, 0x06, 0x04, TRIE_REEXPORT, 0x01, 'a', 'b', 0x00 };
+    tt = malloc(sizeof rx);
+    memcpy(tt, rx, sizeof rx);
+    CHECK(trie_find(tt, sizeof rx, "_r", &e) == -1);
+    rx[6] = 0x05;                                 /* terminal now covers the NUL */
+    memcpy(tt, rx, sizeof rx);
+    CHECK(trie_find(tt, sizeof rx, "_r", &e) == 1 && !strcmp(e.reexport_name, "ab"));
     free(tt);
 }
 

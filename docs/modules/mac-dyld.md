@@ -77,7 +77,7 @@ headers or libraries: `-target arm64-apple-macos13.0 -ffreestanding
   empties `__PAGEZERO` (lld can't move `__TEXT` off address 0 without it:
   `-image_base` isn't implemented). Built with `-fno-jump-tables`.
 - **libSystem.B.dylib** is one dylib with Apple's install name and the
-  plain arm64 names programs bind to (155+ exports). `libSystem.tbd` lists
+  plain arm64 names programs bind to (202 exports). `libSystem.tbd` lists
   them for linking without the SDK (`tests/fixtures/mac/src/m2/tbdhello.c`
   is built that way and runs on macOS and C2O alike).
 
@@ -101,6 +101,11 @@ headers or libraries: `-target arm64-apple-macos13.0 -ffreestanding
   function, a missing weak import).
 - Fixtures: `sh tools/mac/mkfixtures.sh m2` on a Mac rebuilds them with
   Xcode clang and records macOS's output.
+- Mutation checks: `tools/mac/mutate.py` (see mac-darwin.md), 159 of 164
+  caught. Found by them: an `atexit` fixture (dyld must exit through
+  libSystem), a one-call read/write over 64 KiB, empty trie labels, a
+  re-export name without its NUL, the uleb overflow, bind bit 32, `LC_MAIN`
+  in a static file.
 
 ## Limits (M3 and later)
 - Install names: `/usr/lib/<name>` only; no `@rpath`, `@executable_path`,

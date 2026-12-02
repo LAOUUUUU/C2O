@@ -99,7 +99,7 @@ mac_oracle() {
   n="$1"; cmd="${2:-$MAC_BIN/m2-$n}"
   st=$(cat "$MAC_EXP/m2-$n.status")
   set --
-  while IFS= read -r line; do [ -n "$line" ] && set -- "$@" "$line"; done < "$MAC_EXP/m2-$n.out"
+  while IFS= read -r line || [ -n "$line" ]; do [ -n "$line" ] && set -- "$@" "$line"; done < "$MAC_EXP/m2-$n.out"
   case "$cmd" in
   *macrun*) set -- "$@" "macrun: status $st" ;;
   *) if [ "$st" != 0 ]; then set -- "$@" "exited with $st"; fi ;;

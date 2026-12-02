@@ -35,6 +35,17 @@ int main(void) {
     printf("file: read %zd bytes [%.4s]\n", n, buf);
     close(fd);
     printf("file: opening a missing file gives %s\n", fopen("/tmp/m2-no/such", "r") ? "a file" : "NULL");
+    /* one write and one read of more than 64 KiB (C2O's native calls move
+     * at most 64 KiB each: the Darwin call must loop) */
+    static char big[100000], back[100000];
+    for (int i = 0; i < (int)sizeof big; i++) big[i] = (char)('a' + i % 26);
+    fd = open("/tmp/m2-big.bin", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    ssize_t w = write(fd, big, sizeof big);
+    close(fd);
+    fd = open("/tmp/m2-big.bin", O_RDONLY);
+    ssize_t rd = read(fd, back, sizeof back);
+    close(fd);
+    printf("file: one write of %zd bytes, one read of %zd, %s\n", w, rd, memcmp(big, back, sizeof big) ? "different" : "the same");
     long long page = 0;
     size_t plen = sizeof page;
     int r = sysctlbyname("hw.pagesize", &page, &plen, 0, 0);
