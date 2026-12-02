@@ -85,6 +85,7 @@ static void test_signals(void) {
     run("sigtest", "overflow", 77);
     run("sigtest", "overflow-noalt", C2O_STATUS_FAULT);
     run("sigtest", "badpc", 99);
+    run("sigtest", "exec-handler", C2O_STATUS_SIGNAL(C2O_SIGUSR1));   /* exec: caught back to default, ignored stays */
     kprintf("c2o: test: stack overflow handled on the alternate stack; bad frames refused\n");
     end("signals");
 }

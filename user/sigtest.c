@@ -4,7 +4,9 @@
  *   sigtest overflow-noalt  the same without an alternate stack: no room for the frame (-128)
  *   sigtest badpc        a handler points the context at the kernel: sigreturn fails (exit 99)
  *   sigtest pipe         write to a pipe nobody reads: killed by SIGPIPE
- *   sigtest wait         sleep for good (the parent ends it with SIGTERM) */
+ *   sigtest wait         sleep for good (the parent ends it with SIGTERM)
+ *   sigtest exec-handler catch USR1, ignore USR2, exec into "after-exec"
+ *   sigtest after-exec   USR2 stays ignored, USR1 is back to its default: ended by signal 10 */
 #include "c2o.h"
 
 #define N "sigtest"
@@ -244,6 +246,14 @@ static int sleeper(void *arg) {
     for (;;) sys_sleep_ms(3600 * 1000);   /* until the process ends (signals cut each sleep short) */
 }
 
+static volatile long nb_ready;
+static int blocks_usr2(void *arg) {
+    (void)arg;
+    sys_sigmask(C2O_SIG_BLOCK, BIT(C2O_SIGUSR2), 0);
+    nb_ready = 1;
+    for (;;) sys_sleep_ms(3600 * 1000);
+}
+
 static void interrupts(uint8_t *st) {
     on(C2O_SIGUSR1, count, 0, 0);
     main_tid = sys_gettid();
@@ -280,6 +290,9 @@ static void interrupts(uint8_t *st) {
     for (int i = 0; i < 200 && last_tid != s; i++) sys_sleep_ms(1);
     if (last_tid != s) fail(N, "tkill reached its thread", last_tid);
     sys_sigmask(C2O_SIG_BLOCK, BIT(C2O_SIGUSR2), 0);   /* main blocks it: the sleeper takes it */
+    long nb = thread_start(blocks_usr2, 0, st + 2 * STK, STK, 0, 0, 0);   /* newer, and blocking it too */
+    if (nb <= 0) fail(N, "thread blocking USR2", nb);
+    while (!nb_ready) sys_sleep_ms(1);
     last_tid = 0;
     sys_kill(sys_getpid(), C2O_SIGUSR2);
     for (int i = 0; i < 200 && last_tid != s; i++) sys_sleep_ms(1);
@@ -327,6 +340,19 @@ int main(int argc, char **argv) {
         return 1;   /* not reached */
     }
     if (is(mode, "wait")) for (;;) sys_sleep_ms(1000);
+    if (is(mode, "exec-handler")) {
+        struct c2o_sigaction ign = { C2O_SIG_IGN, 0, 0, 0 };
+        on(C2O_SIGUSR1, count, 0, 0);
+        sys_sigaction(C2O_SIGUSR2, &ign, 0);
+        static const char *const next[] = { "sigtest", "after-exec", 0 };
+        execv("/bin/sigtest", next);
+        return 2;
+    }
+    if (is(mode, "after-exec")) {
+        sys_kill(sys_getpid(), C2O_SIGUSR2);   /* still ignored */
+        sys_kill(sys_getpid(), C2O_SIGUSR1);   /* default now: the process ends here */
+        return 3;
+    }
     if (sys_sigaltstack(0x10000, 100) != C2O_EINVAL) fail(N, "small alternate stack", 0);
     long sr = sys_mmap(0, 4 * STK, RW, C2O_MAP_ANON, -1, 0);
     if (sr < 0) fail(N, "mmap", sr);
