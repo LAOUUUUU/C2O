@@ -22,7 +22,7 @@ mac_case() {
     "c2o: init: ended with status 0" "c2o: powering off"
   if [ -z "$ONLY" ] || echo "$name" | grep -qE "$ONLY"; then
     pat="$NOT_ALWAYS${NOT:+|$NOT}"
-    if [ $fails = $before ] && grep -E "$pat" "$OUT/$name.log" | grep -v '^c2o:/.*\$ ' | grep -qE "$pat"; then
+    if [ $fails = $before ] && [ -f "$OUT/$name.log" ] && grep -E "$pat" "$OUT/$name.log" | grep -v '^c2o:/.*\$ ' | grep -qE "$pat"; then
       echo "FAIL $name: the log shows /$pat/:"
       grep -E "$pat" "$OUT/$name.log" | sed 's/^/     | /'
       fails=$((fails + 1))

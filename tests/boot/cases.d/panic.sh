@@ -10,6 +10,7 @@ panic_qr_check() {  # name, extra checker arguments...
   name="$1"; shift
   if [ -n "$ONLY" ] && ! echo "$name" | grep -qE "$ONLY"; then return; fi
   log="$OUT/$name.log"
+  [ -f "$log" ] || return 0   # the case ran in another shard (SHARD=i/n)
   if [ -x "$QR_ORACLE" ]; then
     url=$("$QR_ORACLE" serial "$log" | sed -n 's/^ok .* text=//p' | head -1)
   else
@@ -25,6 +26,7 @@ panic_qr_check() {  # name, extra checker arguments...
 }
 no_line() {  # name, text that must not be in the log
   if [ -n "$ONLY" ] && ! echo "$1" | grep -qE "$ONLY"; then return; fi
+  [ -f "$OUT/$1.log" ] || return 0   # another shard
   if grep -qF -- "$2" "$OUT/$1.log"; then echo "FAIL $1: has \"$2\""; fails=$((fails + 1)); fi
 }
 EXPECT_FAULT=1 INPUT=""
