@@ -223,8 +223,19 @@ A directory's entries are a B+tree keyed by **(hash, seq)**:
 - **hash** = the first 8 bytes, read as a u64 little-endian, of
   **SHA-512(name-hash key ‖ name key)**, the 16-byte key from the
   superblock first.
-- **seq** tells apart names with the same hash: the first such name gets
-  0, the next 1, and so on.
+- **seq** tells apart names with the same hash. A new name takes **the
+  smallest seq not in use for its hash** (0 if no other name has it), so
+  keys stay unique and small after deletes; a name keeps its seq while it
+  exists (a rename gives the new name a new key). When every seq up to
+  2^32-1 is taken for one hash, creating another such name fails with
+  `C2O_ENOSPC` (it cannot happen by chance: it needs 2^32 names with one
+  64-bit hash).
+- **A listing position is a key.** Resuming a listing from (hash, seq)
+  (a 9P or Windows enumeration cookie) means "the first entry whose key is
+  greater": it stays valid across creates and deletes. Entries removed
+  since are not returned; entries created since appear if their keys are
+  greater than the position, and not otherwise. No entry is returned twice
+  in one pass.
 - Names are stored exactly as created. `.` and `..` are not stored.
 - In a `FOLD` directory, two names whose folded forms are equal are the
   same name.
