@@ -75,6 +75,8 @@ static uint64_t writable_prefix(struct process *p, uint64_t buf, uint64_t len) {
     return ok;
 }
 
+#define POSITIONED_PIECE (28u * 1024)
+
 long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, int to_user) {
     if (len > C2O_IO_MAX) len = C2O_IO_MAX;
     if (!len) {
@@ -88,8 +90,12 @@ long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, i
     /* Devices and pipes may block for as long as they like: their buffer
      * is one 4 KiB piece (a read returns at most that, a write goes out
      * piece by piece; 4 KiB keeps pipe writes of that size whole), so a
-     * blocked thread pins little memory. */
-    uint64_t piece = (fl->v->ops->flags & VOPS_UNLOCKED_IO) ? C2O_PIPE_ATOMIC : len;
+     * blocked thread pins little memory. Block devices (VOPS_POSITIONED)
+     * only wait for the disk: 28 KiB pieces (whole 4 KiB blocks, and with
+     * kmalloc's header still one 32 KiB block, never 128 KiB). */
+    unsigned fl_flags = fl->v->ops->flags;
+    uint64_t piece = !(fl_flags & VOPS_UNLOCKED_IO) ? len
+                     : (fl_flags & VOPS_POSITIONED) ? POSITIONED_PIECE : C2O_PIPE_ATOMIC;
     if (to_user && len > piece) len = piece;
     void *k = kmalloc(len < piece ? len : piece);
     if (!k) return C2O_ENOMEM;

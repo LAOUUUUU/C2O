@@ -5,6 +5,7 @@ The C2O kernel for ARM64: a C core, C++ drivers and a small amount of assembly. 
 ## Subfolders
 - [arch/](arch/README.md): architecture-specific code (only `arm64`).
 - [core/](core/README.md): C code for boot, traps, interrupts, threads, wait queues, SMP, locks, console and terminal, processes, system calls, ELF and the format and personality registries.
+- [blk/](blk/README.md): block devices: the virtio-blk protocol, `/dev/vdN`, kernel block I/O (disk lane).
 - [fs/](fs/README.md): the VFS, ramfs, devfs, path names and the initial archive.
 - [drivers/](drivers/README.md): C++ drivers (PL011, GICv3, generic timer) and the driver registry.
 - [include/](include/README.md): headers shared by C and C++.

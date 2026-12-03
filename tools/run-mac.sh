@@ -7,12 +7,16 @@
 #   --smp N number of CPUs (default 4)
 #   --mem M RAM size (default 512M)
 #   --append ARGS kernel command line (e.g. "c2o.test=threads")
+#   --disk FILE   a raw disk image as /dev/vdN (repeat for more; made with
+#           `qemu-img create -f raw FILE 1G`; the first --disk is the last vdN)
 set -e
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ACCEL="-accel tcg -cpu cortex-a76"
 MACHINE="virt,gic-version=3"
 SMP=4
 MEM=512M
+DISKS=""
+NDISK=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --hvf) ACCEL="-accel hvf -cpu host" ;;
@@ -20,6 +24,7 @@ while [ $# -gt 0 ]; do
     --smp) shift; SMP="$1" ;;
     --mem) shift; MEM="$1" ;;
     --append) shift; APPEND="$1" ;;
+    --disk) shift; DISKS="$DISKS -drive file=$1,if=none,format=raw,id=disk$NDISK -device virtio-blk-device,drive=disk$NDISK"; NDISK=$((NDISK + 1)) ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -27,4 +32,4 @@ done
 if [ -n "$EL2" ]; then MACHINE="$MACHINE,virtualization=on"; fi
 exec qemu-system-aarch64 -machine "$MACHINE" $ACCEL -smp "$SMP" -m "$MEM" \
   -nographic -monitor none -serial stdio -nic none \
-  -kernel "$ROOT/build/c2o.img" ${APPEND:+-append "$APPEND"}
+  -kernel "$ROOT/build/c2o.img" ${APPEND:+-append "$APPEND"} $DISKS

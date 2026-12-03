@@ -565,13 +565,36 @@ static uint64_t size_of(struct vnode *v) {
     return st.size;
 }
 
+/* Device I/O without vfs_lock; positioned devices (VOPS_POSITIONED) use
+ * and move the file's offset. The range is reserved first (the offset
+ * moves by n under the lock), so threads or processes sharing the open
+ * file never read or write the same bytes; after a short or failed call
+ * the offset is wound back to where the call stopped, unless someone else
+ * moved it meanwhile. */
+static long unlocked_io(struct file *f, int write, const struct iobuf *io, size_t n) {
+    struct vnode *v = f->v;
+    if (!(v->ops->flags & VOPS_POSITIONED)) return write ? v->ops->write(v, 0, io, n) : v->ops->read(v, 0, io, n);
+    LOCK();
+    uint64_t off = f->off;
+    f->off = off + n;
+    UNLOCK();
+    long r = write ? v->ops->write(v, off, io, n) : v->ops->read(v, off, io, n);
+    uint64_t moved = r > 0 ? (uint64_t)r : 0;
+    if (moved != n) {
+        LOCK();
+        if (f->off == off + n) f->off = off + moved;
+        UNLOCK();
+    }
+    return r;
+}
+
 long vfs_read(struct file *f, const struct iobuf *io, size_t n) {
     struct vnode *v = f->v;
     if (!(f->flags & C2O_O_READ)) return C2O_EBADF;
     if (v->type == C2O_T_DIR) return C2O_EISDIR;
     if (!v->ops->read) return C2O_EINVAL;
     if (n > C2O_IO_MAX) n = C2O_IO_MAX;
-    if (v->ops->flags & VOPS_UNLOCKED_IO) return v->ops->read(v, 0, io, n);
+    if (v->ops->flags & VOPS_UNLOCKED_IO) return unlocked_io(f, 0, io, n);
     LOCK();
     long r = v->ops->read(v, f->off, io, n);
     if (r > 0) f->off += (uint64_t)r;
@@ -599,7 +622,7 @@ long vfs_write(struct file *f, const struct iobuf *io, size_t n) {
     if (v->type == C2O_T_DIR) return C2O_EISDIR;
     if (!v->ops->write) return C2O_EROFS;
     if (n > C2O_IO_MAX) n = C2O_IO_MAX;
-    if (v->ops->flags & VOPS_UNLOCKED_IO) return v->ops->write(v, 0, io, n);
+    if (v->ops->flags & VOPS_UNLOCKED_IO) return unlocked_io(f, 1, io, n);
     LOCK();
     if (f->flags & C2O_O_APPEND) f->off = size_of(v);
     long r = v->ops->write(v, f->off, io, n);
@@ -614,7 +637,8 @@ long vfs_write(struct file *f, const struct iobuf *io, size_t n) {
 
 long vfs_seek(struct file *f, int64_t off, int whence) {
     struct vnode *v = f->v;
-    if (v->type == C2O_T_DEV || v->type == C2O_T_PIPE) return C2O_EINVAL;   /* devices and pipes are streams */
+    if ((v->type == C2O_T_DEV && !(v->ops->flags & VOPS_POSITIONED)) || v->type == C2O_T_PIPE)
+        return C2O_EINVAL;   /* devices and pipes are streams (block devices aren't) */
     long r;
     LOCK();
     uint64_t base = whence == C2O_SEEK_SET ? 0 : whence == C2O_SEEK_CUR ? f->off : size_of(v);

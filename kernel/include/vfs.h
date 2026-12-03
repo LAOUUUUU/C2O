@@ -41,6 +41,13 @@ struct file;
 struct waitq;
 
 #define VOPS_UNLOCKED_IO 1       /* read/write are called without vfs_lock */
+/* Disk lane D1 (decision 027): with VOPS_UNLOCKED_IO, read and write get
+ * the open file's offset (the range reserved under vfs_lock, so sharers
+ * never touch the same bytes; the call made without it; the offset wound
+ * back after a short call unless someone moved it meanwhile), and seek
+ * works (SEEK_END from the size stat gives). Block devices; c2fs's data
+ * path later. */
+#define VOPS_POSITIONED 2
 
 /* What a new node starts with (K10). */
 struct vnode_new {

@@ -117,9 +117,13 @@ int virtio_begin(struct virtio_dev *d, uint64_t want);
 int virtio_queue_setup(struct virtio_dev *d, int qi, unsigned max);
 /* Register the interrupt handlers and set DRIVER_OK: 0 or -1. */
 int virtio_ready(struct virtio_dev *d, virtio_handler on_used, virtio_handler on_config);
-/* Give a device up after a failed start: handlers off, reset, FAILED,
- * queue memory back. It stays claimed. */
-void virtio_abandon(struct virtio_dev *d);
+/* Give a device up (after a failed start, or one that broke the protocol
+ * while in use): handlers and queues off under the device lock (later
+ * virtio_add/get_used fail), reset, FAILED, queue memory back once the
+ * reset finished. 0, or -1 if the reset never finished (the device may
+ * still write to memory it was given: the queue memory is kept). It stays
+ * claimed. Thread context. */
+int virtio_abandon(struct virtio_dev *d);
 /* Locked queue calls (any context; the device's spinlock, rank
  * LOCK_RANK_VIRTIO). virtio_add notifies the device unless kick is 0. */
 int virtio_add(struct virtio_dev *d, int qi, const struct vbuf *b, int n, void *cookie, int kick);

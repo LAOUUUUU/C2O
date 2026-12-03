@@ -29,7 +29,7 @@ CFLAGS_K += -I$(B)/gen -DC2O_DEV_KEYS=$(C2O_DEV_KEYS)
 
 KSRC_S   := $(wildcard kernel/arch/arm64/*.S kernel/core/*.S)
 KSRC_C   := $(wildcard kernel/core/*.c kernel/mm/*.c kernel/lib/*.c kernel/fs/*.c kernel/lib/crypto/*.c \
-                       kernel/module/*.c)
+                       kernel/module/*.c kernel/blk/*.c)
 KSRC_CXX := $(wildcard kernel/drivers/*.cpp)
 KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 
@@ -46,6 +46,7 @@ include mk/display.mk
 include mk/k11a.mk
 include mk/k11b.mk
 include mk/g5.mk
+include mk/disk.mk
 
 # User programs: freestanding static ELF64, our own sources. They go into
 # /bin of the initial file system (build/initfs.img, embedded in the kernel
@@ -55,7 +56,7 @@ UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmo
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
           hub pktest packcalls envtest pie k8main k8interp vmtest bigprog pacuser \
-          thrtest futextest sigtest pipetest k9stress shmtest k10test timertest waittest chantest
+          thrtest futextest sigtest pipetest k9stress shmtest k10test timertest waittest chantest disktest
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o $(B)/user/lib/thr.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o

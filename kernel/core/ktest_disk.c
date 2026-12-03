@@ -1,0 +1,346 @@
+/* Boot-time tests for the disk lane's D1 (decision 027): c2o.test=
+ *   disk-write   a pattern over the first MiB and the last 64 KiB, flushed
+ *   disk-read    that pattern, written by the previous boot, is intact
+ *   disk-rw      round trips of many sizes and alignments, the bounds,
+ *                8 threads at once, then user/disktest on /dev/vd0
+ *   disk-ro      a read-only disk: EROFS, reads work, disktest ro
+ *   disk-pressure 40 threads on a disk with an 8-entry queue: every slot
+ *                and the queue full, nothing lost
+ *   disk-dead    the device killed while 8 threads use it: every caller
+ *                gets C2O_EIO, nobody hangs, the queue memory comes back
+ *   disk-ioerr   QEMU fails one sector's reads and another's writes
+ *                (blkdebug): those requests get C2O_EIO, the rest work
+ *   disk-two     two disks: each keeps its own data
+ *   disk-none    no disk: no /dev/vd0
+ * Each prints "c2o: test: ..." lines for tests/boot/cases.d/disk.sh (or
+ * panics) and checks that every page comes back. Our own code. */
+#include "blk.h"
+#include "c2o_abi.h"
+#include "kernel.h"
+#include "ktest.h"
+#include "pmm.h"
+#include "process.h"
+#include "thread.h"
+#include "vfs.h"
+#include "vm.h"
+
+#define FAIL(...) panic("disk test: " __VA_ARGS__)
+
+static uint64_t word(uint64_t seed, uint64_t sector, uint64_t i) {
+    uint64_t x = seed * 0x9e3779b97f4a7c15ull ^ sector * 0xbf58476d1ce4e5b9ull ^ i * 0x94d049bb133111ebull;
+    x ^= x >> 31;
+    return x * 0x2545f4914f6cdd1dull;
+}
+
+static void fill(void *buf, uint64_t seed, uint64_t sector, uint64_t nsect) {
+    uint64_t *w = buf;
+    for (uint64_t s = 0; s < nsect; s++)
+        for (uint64_t i = 0; i < 64; i++) w[s * 64 + i] = word(seed, sector + s, i);
+}
+
+/* The first sector that differs, or -1. */
+static long differs(const void *buf, uint64_t seed, uint64_t sector, uint64_t nsect) {
+    const uint64_t *w = buf;
+    for (uint64_t s = 0; s < nsect; s++)
+        for (uint64_t i = 0; i < 64; i++)
+            if (w[s * 64 + i] != word(seed, sector + s, i)) return (long)s;
+    return -1;
+}
+
+/* order-n pages in the linear map, released by put(). */
+static void *get(unsigned order) {
+    uint64_t pa = pmm_alloc(order);
+    if (!pa) FAIL("no pages");
+    return (void *)(uintptr_t)phys_to_virt(pa);
+}
+static void put(void *p, unsigned order) { pmm_free(virt_to_phys((uint64_t)(uintptr_t)p), order); }
+
+static struct blkdev *disk(int i) {
+    struct blkdev *d = blk_get(i);
+    if (!d) FAIL("no disk %d (%d found)", i, blk_count());
+    return d;
+}
+
+#define MIB_SECT 2048ull
+#define TAIL_SECT 128ull
+#define SEED 0xc2d15c
+
+static void write_pattern(struct blkdev *d, uint64_t seed) {
+    void *b = get(8);                         /* 1 MiB */
+    fill(b, seed, 0, MIB_SECT);
+    int r = blk_write(d, 0, b, MIB_SECT);
+    if (r) FAIL("write the first MiB: %d", r);
+    fill(b, seed, d->sectors - TAIL_SECT, TAIL_SECT);
+    if ((r = blk_write(d, d->sectors - TAIL_SECT, b, TAIL_SECT))) FAIL("write the tail: %d", r);
+    if ((r = blk_flush(d))) FAIL("flush: %d", r);
+    put(b, 8);
+}
+
+static void check_pattern(struct blkdev *d, uint64_t seed, const char *what) {
+    void *b = get(8);
+    memset(b, 0, MIB_SECT * 512);
+    int r = blk_read(d, 0, b, MIB_SECT);
+    long at;
+    if (r) FAIL("read the first MiB: %d", r);
+    if ((at = differs(b, seed, 0, MIB_SECT)) >= 0) FAIL("%s: sector %ld differs", what, at);
+    if ((r = blk_read(d, d->sectors - TAIL_SECT, b, TAIL_SECT))) FAIL("read the tail: %d", r);
+    if ((at = differs(b, seed, d->sectors - TAIL_SECT, TAIL_SECT)) >= 0) FAIL("%s: tail sector %ld differs", what, at);
+    put(b, 8);
+}
+
+/* Round trips: sizes around the request limit, buffers starting inside
+ * a page (segments split at page ends). */
+static void round_trips(struct blkdev *d) {
+    static const uint64_t n[] = { 1, 7, 8, 9, 127, 128, 129, 255, 256, 257, 1000 };
+    static const uint64_t skew[] = { 0, 512, 3584 };
+    void *b = get(10);                        /* 4 MiB */
+    uint64_t sector = 4096;                   /* 2 MiB in: clear of the pattern */
+    int count = 0;
+    for (unsigned i = 0; i < sizeof n / sizeof n[0]; i++)
+        for (unsigned k = 0; k < sizeof skew / sizeof skew[0]; k++) {
+            uint8_t *p = (uint8_t *)b + skew[k];
+            uint64_t seed = 100 + i * 7 + k;
+            fill(p, seed, sector, n[i]);
+            int r = blk_write(d, sector, p, n[i]);
+            if (r) FAIL("round trip write %lu at +%lu: %d", (unsigned long)n[i], (unsigned long)skew[k], r);
+            memset(p, 0xa5, n[i] * 512);
+            if ((r = blk_read(d, sector, p, n[i]))) FAIL("round trip read: %d", r);
+            if (differs(p, seed, sector, n[i]) >= 0) FAIL("round trip %lu at +%lu differs", (unsigned long)n[i], (unsigned long)skew[k]);
+            sector += n[i];
+            count++;
+        }
+    /* Bounds. */
+    if (blk_read(d, d->sectors - 1, b, 1)) FAIL("the last sector");
+    if (blk_read(d, d->sectors, b, 1) != C2O_EINVAL) FAIL("a read at the end");
+    if (blk_read(d, d->sectors - 1, b, 2) != C2O_EINVAL) FAIL("a read across the end");
+    if (blk_read(d, UINT64_MAX, b, 1) != C2O_EINVAL) FAIL("a huge sector");
+    if (blk_read(d, 0, b, 0)) FAIL("an empty read");
+    put(b, 10);
+    kprintf("c2o: test: disk-rw: %d round trips (1-1000 sectors, 3 alignments), bounds ok\n", count);
+}
+
+/* Threads, each on its own 512 KiB, writing and reading back at once. */
+#define WORKERS 8
+#define WORKERS_MAX 40
+#define ROUNDS 40
+static volatile int worker_bad;
+static int worker(void *arg) {
+    struct blkdev *d = blk_get(0);
+    uint64_t id = (uint64_t)(uintptr_t)arg, base = 16384 + id * 1024;
+    void *b = get(4);                         /* 64 KiB */
+    uint64_t x = id + 1;
+    for (int i = 0; i < ROUNDS; i++) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        uint64_t n = 1 + x % 128, s = base + (x >> 8) % (1024 - n);
+        fill(b, x, s, n);
+        if (blk_write(d, s, b, n) || (i % 8 == 0 && blk_flush(d))) { worker_bad = 1; break; }
+        memset(b, 0, n * 512);
+        if (blk_read(d, s, b, n) || differs(b, x, s, n) >= 0) { worker_bad = 1; break; }
+    }
+    put(b, 4);
+    return 0;
+}
+
+static void stress(const char *name, int n) {
+    struct thread *t[WORKERS_MAX];
+    for (int i = 0; i < n; i++)
+        if (!(t[i] = thread_create("disk", worker, (void *)(uintptr_t)i, THREAD_ANY_CPU))) FAIL("thread %d", i);
+    for (int i = 0; i < n; i++) thread_join(t[i], 0);
+    if (worker_bad) FAIL("a worker's data came back wrong");
+    kprintf("c2o: test: %s: %d threads x %d rounds, every block back\n", name, n, ROUNDS);
+}
+
+/* Two threads writing through one open file of /dev/vd0: the offset is
+ * shared, so every block lands somewhere of its own (none overwritten). */
+#define SHARED_N 150
+#define SHARED_AT (24ull << 20)
+static struct file *shared_f;
+static int shared_writer(void *arg) {
+    uint64_t id = (uint64_t)(uintptr_t)arg;
+    uint64_t *b = get(0);
+    for (uint64_t i = 0; i < SHARED_N; i++) {
+        memset(b, 0, 512);
+        b[0] = 0x5aa5d15c00000000ull | id << 16 | i;
+        struct iobuf io = IOBUF_KERNEL(b);
+        if (vfs_write(shared_f, &io, 512) != 512) { worker_bad = 1; break; }
+    }
+    put(b, 0);
+    return 0;
+}
+
+static void shared_offset(void) {
+    if (vfs_open("/", "/dev/vd0", 8, C2O_O_READ | C2O_O_WRITE, &shared_f)) FAIL("open /dev/vd0");
+    if (vfs_seek(shared_f, (int64_t)SHARED_AT, C2O_SEEK_SET) != (long)SHARED_AT) FAIL("seek");
+    struct thread *t[2];
+    for (int i = 0; i < 2; i++)
+        if (!(t[i] = thread_create("shared", shared_writer, (void *)(uintptr_t)i, THREAD_ANY_CPU))) FAIL("thread");
+    for (int i = 0; i < 2; i++) thread_join(t[i], 0);
+    if (worker_bad) FAIL("a shared-offset write failed");
+    if (vfs_seek(shared_f, 0, C2O_SEEK_CUR) != (long)(SHARED_AT + 2 * SHARED_N * 512)) FAIL("the shared offset");
+    vfs_close(shared_f);
+    uint64_t *b = get(8);
+    if (blk_read(blk_get(0), SHARED_AT / 512, b, 2 * SHARED_N)) FAIL("read back");
+    static uint8_t seen[2][SHARED_N];
+    memset(seen, 0, sizeof seen);
+    for (int k = 0; k < 2 * SHARED_N; k++) {
+        uint64_t w = b[k * 64], id = (w >> 16) & 0xffff, i = w & 0xffff;
+        if ((w >> 32) != 0x5aa5d15cull || id > 1 || i >= SHARED_N || seen[id][i]++) FAIL("block %d: %lx", k, (unsigned long)w);
+    }
+    put(b, 8);
+    kprintf("c2o: test: disk-rw: two threads on one open file: %d blocks, each in a place of its own\n", 2 * SHARED_N);
+}
+
+/* devctl FLUSH on /dev/vd0 sends a FLUSH request. */
+static void devctl_flush(void) {
+    struct file *f;
+    struct blkdev *d = blk_get(0);
+    if (vfs_open("/", "/dev/vd0", 8, C2O_O_READ, &f)) FAIL("open /dev/vd0");
+    uint64_t before = d->flushes;
+    struct iobuf io = IOBUF_KERNEL(0);
+    long r = vfs_devctl(f, C2O_DEVCTL_BLK_FLUSH, &io, 0);
+    if (r || d->flushes != before + 1) FAIL("devctl FLUSH: %ld, %lu flushes", r, (unsigned long)(d->flushes - before));
+    vfs_close(f);
+    kprintf("c2o: test: disk-rw: devctl FLUSH sent a flush\n");
+}
+
+/* QEMU's blkdebug fails reads of sector 4096 and writes of sector 8192
+ * (tests/boot/cases.d/disk.sh): the device answers IOERR, the driver
+ * gives C2O_EIO, and the disk keeps working. */
+static void ioerr(void) {
+    struct blkdev *d = disk(0);
+    void *b = get(0);
+    memset(b, 0x3c, 4096);
+    if (blk_read(d, 4096, b, 1) != C2O_EIO) FAIL("a failing read wasn't EIO");
+    if (blk_write(d, 8192, b, 1) != C2O_EIO) FAIL("a failing write wasn't EIO");
+    if (blk_read(d, 4095, b, 1) || blk_write(d, 8191, b, 1) || blk_write(d, 4096, b, 1) || blk_read(d, 8192, b, 1))
+        FAIL("a neighbour of a failing sector failed");
+    if (blk_flush(d)) FAIL("flush after errors");
+    struct file *f;
+    if (vfs_open("/", "/dev/vd0", 8, C2O_O_READ, &f)) FAIL("open /dev/vd0");
+    if (vfs_seek(f, 4096 * 512, C2O_SEEK_SET) != 4096 * 512) FAIL("seek");
+    struct iobuf io = IOBUF_KERNEL(b);
+    if (vfs_read(f, &io, 512) != C2O_EIO) FAIL("/dev/vd0 read of the failing sector");
+    if (vfs_seek(f, 0, C2O_SEEK_CUR) != 4096 * 512) FAIL("the offset moved over a failed read");
+    vfs_close(f);
+    put(b, 0);
+    kprintf("c2o: test: disk-ioerr: failed sectors give EIO, their neighbours and the disk still work\n");
+}
+
+/* Workers that run until the device dies under them. */
+static volatile int dead_eio, dead_other;
+static int doomed(void *arg) {
+    struct blkdev *d = blk_get(0);
+    uint64_t id = (uint64_t)(uintptr_t)arg;
+    void *b = get(4);
+    for (int i = 0; i < 100000; i++) {
+        int r = (i & 1) ? blk_read(d, 16384 + id * 128, b, 128) : blk_write(d, 16384 + id * 128, b, 128);
+        if (r == C2O_EIO) { __atomic_add_fetch(&dead_eio, 1, __ATOMIC_RELAXED); break; }
+        if (r) { dead_other = r; break; }
+    }
+    put(b, 4);
+    return 0;
+}
+
+static void dead(void) {
+    struct thread *t[WORKERS];
+    for (int i = 0; i < WORKERS; i++)
+        if (!(t[i] = thread_create("doomed", doomed, (void *)(uintptr_t)i, THREAD_ANY_CPU))) FAIL("thread %d", i);
+    thread_sleep_ms(50);
+    if (virtio_blk_test_kill(0)) FAIL("kill");
+    for (int i = 0; i < WORKERS; i++) thread_join(t[i], 0);
+    if (dead_other || dead_eio != WORKERS) FAIL("after the kill: %d EIO, other error %d", dead_eio, dead_other);
+    void *b = get(0);
+    if (blk_read(blk_get(0), 0, b, 1) != C2O_EIO || blk_flush(blk_get(0)) != C2O_EIO) FAIL("a dead disk answered");
+    put(b, 0);
+    struct file *f;
+    if (vfs_open("/", "/dev/vd0", 8, C2O_O_READ, &f)) FAIL("open the dead disk");
+    uint64_t *k = get(0);
+    struct iobuf io = IOBUF_KERNEL(k);
+    if (vfs_read(f, &io, 512) != C2O_EIO) FAIL("a read of the dead /dev/vd0");
+    put(k, 0);
+    vfs_close(f);
+    kprintf("c2o: test: disk-dead: %d threads each got EIO, nobody hung, later requests fail\n", WORKERS);
+}
+
+static void run_user(const char *mode) {
+    char args[32] = "disktest";
+    size_t ml = mode ? strlen(mode) : 0;
+    if (mode) memcpy(args + 9, mode, ml + 1);
+    int pid = process_spawn("/bin/disktest", args, 9 + (mode ? ml + 1 : 0), 0);
+    if (pid <= 0) FAIL("can't start disktest (%d)", pid);
+    int st = 999;
+    if (process_wait(pid, &st, 0) != pid || st) FAIL("disktest %s ended with %d", mode ? mode : "", st);
+}
+
+/* Kernel stack tables are made the first time a range of stack slots is
+ * used and stay (see ktest_k11a.c): made here first, so the page count
+ * sees only what the test takes and gives back. */
+static int nap(void *arg) {
+    (void)arg;
+    thread_sleep_ms(20);
+    return 0;
+}
+
+void ktest_disk(const char *name) {
+    struct thread *warm[WORKERS_MAX + 4];
+    for (int i = 0; i < WORKERS_MAX + 4; i++)
+        if (!(warm[i] = thread_create("warm", nap, 0, THREAD_ANY_CPU))) FAIL("warm-up thread %d", i);
+    for (int i = 0; i < WORKERS_MAX + 4; i++) thread_join(warm[i], 0);
+    uint64_t free0 = pmm_free_pages();
+    if (!strcmp(name, "disk-none")) {
+        struct c2o_stat st;
+        if (blk_count() || vfs_stat("/", "/dev/vd0", 8, &st) != C2O_ENOENT) FAIL("a disk where none was given");
+        kprintf("c2o: test: disk-none: no block devices, no /dev/vd0\n");
+    } else if (!strcmp(name, "disk-write")) {
+        write_pattern(disk(0), SEED);
+        kprintf("c2o: test: disk-write: first MiB and last 64 KiB written and flushed\n");
+    } else if (!strcmp(name, "disk-read")) {
+        check_pattern(disk(0), SEED, "the last boot's pattern");
+        kprintf("c2o: test: disk-read: the last boot's pattern is intact\n");
+    } else if (!strcmp(name, "disk-rw")) {
+        struct blkdev *d = disk(0);
+        write_pattern(d, SEED + 1);
+        check_pattern(d, SEED + 1, "pattern");
+        round_trips(d);
+        stress("disk-stress", WORKERS);
+        shared_offset();
+        devctl_flush();
+        run_user(0);
+    } else if (!strcmp(name, "disk-ioerr")) {
+        ioerr();
+    } else if (!strcmp(name, "disk-pressure")) {
+        stress("disk-pressure", WORKERS_MAX);
+    } else if (!strcmp(name, "disk-dead")) {
+        dead();
+    } else if (!strcmp(name, "disk-ro")) {
+        struct blkdev *d = disk(0);
+        void *b = get(0);
+        if (!d->ro || blk_write(d, 0, b, 1) != C2O_EROFS) FAIL("a write on a read-only disk");
+        if (blk_read(d, 0, b, 8)) FAIL("a read on a read-only disk");
+        if (blk_flush(d)) FAIL("a flush on a read-only disk");
+        put(b, 0);
+        run_user("ro");
+        kprintf("c2o: test: disk-ro: writes refused, reads work\n");
+    } else if (!strcmp(name, "disk-two")) {
+        if (blk_count() != 2) FAIL("%d disks, want 2", blk_count());
+        write_pattern(disk(0), 1);
+        write_pattern(disk(1), 2);
+        check_pattern(disk(0), 1, "vd0");
+        check_pattern(disk(1), 2, "vd1");
+        if (disk(0)->sectors == disk(1)->sectors) FAIL("both disks report one size");
+        kprintf("c2o: test: disk-two: vd0 and vd1 keep their own data\n");
+    } else {
+        FAIL("unknown test %s", name);
+    }
+    process_reap_kernel_children();
+    if (process_count()) FAIL("%d processes left", process_count());
+    uint64_t now = pmm_free_pages();
+    if (!strcmp(name, "disk-dead")) {
+        /* The dead device's queue memory came back too (the reset finished). */
+        if (now <= free0) FAIL("disk-dead: the queue memory wasn't given back (%ld)", (long)(now - free0));
+        kprintf("c2o: test: disk-dead: all pages back, and the queue's\n");
+        return;
+    }
+    if (now != free0) FAIL("%s: %ld pages lost", name, (long)(free0 - now));
+    kprintf("c2o: test: %s: all pages back\n", name);
+}

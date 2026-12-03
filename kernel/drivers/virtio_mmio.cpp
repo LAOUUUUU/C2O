@@ -95,15 +95,19 @@ void interrupt(void *ctx) {
         uint32_t st = rd(d, INTERRUPT_STATUS) & (INT_USED | INT_CONFIG);
         if (!st) return;
         wr(d, INTERRUPT_ACK, st);
-        if ((st & INT_USED) && d->on_used) d->on_used(d);
+        virtio_handler used = __atomic_load_n(&d->on_used, __ATOMIC_ACQUIRE);   // abandon may clear it meanwhile
+        if ((st & INT_USED) && used) used(d);
         if (st & INT_CONFIG) {
             if ((rd(d, STATUS) & NEEDS_RESET) && !d->needs_reset) {
                 d->needs_reset = 1;
                 kprintf("c2o: virtio: device %u at %p needs a reset; its queues stop\n", d->device_id,
                         (void *)d->phys);
+                uint64_t fl = spin_lock_irqsave(&d->lock);
                 for (int q = 0; q < d->nq; q++) d->q[q].broken = 1;
+                spin_unlock_irqrestore(&d->lock, fl);
             }
-            if (d->on_config) d->on_config(d);
+            virtio_handler cfg = __atomic_load_n(&d->on_config, __ATOMIC_ACQUIRE);
+            if (cfg) cfg(d);
         }
     }
 }
@@ -238,17 +242,36 @@ extern "C" int virtio_ready(struct virtio_dev *d, virtio_handler on_used, virtio
     return 0;
 }
 
-extern "C" void virtio_abandon(struct virtio_dev *d) {
-    if (!d) return;
-    d->on_used = nullptr;
-    d->on_config = nullptr;
-    reset(d);
-    wr(d, STATUS, FAILED);
+// Disk lane D1: abandon may now run while the device is in use (a block
+// device that broke the protocol), so the queues are taken away under the
+// device lock first (virtio_add and virtio_get_used then refuse), and their
+// memory goes back only once the reset has finished (until then the device
+// may still write into it; if it never finishes, the memory is kept).
+extern "C" int virtio_abandon(struct virtio_dev *d) {
+    if (!d) return -1;
+    uint64_t mem[VIRTIO_MAX_QUEUES] = {};
+    unsigned order[VIRTIO_MAX_QUEUES] = {};
+    uint64_t fl = spin_lock_irqsave(&d->lock);
+    __atomic_store_n(&d->on_used, nullptr, __ATOMIC_RELEASE);
+    __atomic_store_n(&d->on_config, nullptr, __ATOMIC_RELEASE);
     for (int q = 0; q < d->nq; q++) {
-        if (d->qmem[q]) pmm_free(d->qmem[q], d->qorder[q]);
+        d->q[q].broken = 1;
+        mem[q] = d->qmem[q];
+        order[q] = d->qorder[q];
         d->qmem[q] = 0;
     }
     d->nq = 0;
+    spin_unlock_irqrestore(&d->lock, fl);
+    int r = reset(d);
+    wr(d, STATUS, FAILED);
+    if (r != 0) {
+        kprintf("c2o: virtio: device %u at %p never finished its reset; its queue memory is kept\n", d->device_id,
+                (void *)d->phys);
+        return -1;
+    }
+    for (int q = 0; q < VIRTIO_MAX_QUEUES; q++)
+        if (mem[q]) pmm_free(mem[q], order[q]);
+    return 0;
 }
 
 extern "C" void virtio_kick(struct virtio_dev *d, int qi) {
@@ -257,18 +280,18 @@ extern "C" void virtio_kick(struct virtio_dev *d, int qi) {
 }
 
 extern "C" int virtio_add(struct virtio_dev *d, int qi, const struct vbuf *b, int n, void *cookie, int kick) {
-    if (!d || qi < 0 || qi >= d->nq) return -1;
+    if (!d || qi < 0 || qi >= VIRTIO_MAX_QUEUES) return -1;
     uint64_t fl = spin_lock_irqsave(&d->lock);
-    int h = virtq_add(&d->q[qi], b, n, cookie);
+    int h = qi < d->nq ? virtq_add(&d->q[qi], b, n, cookie) : -1;   // nq is 0 once abandoned
     spin_unlock_irqrestore(&d->lock, fl);
     if (h >= 0 && kick) virtio_kick(d, qi);
     return h;
 }
 
 extern "C" int virtio_get_used(struct virtio_dev *d, int qi, void **cookie, uint32_t *len) {
-    if (!d || qi < 0 || qi >= d->nq) return -1;
+    if (!d || qi < 0 || qi >= VIRTIO_MAX_QUEUES) return -1;
     uint64_t fl = spin_lock_irqsave(&d->lock);
-    int r = virtq_get_used(&d->q[qi], cookie, len);
+    int r = qi < d->nq ? virtq_get_used(&d->q[qi], cookie, len) : -1;
     spin_unlock_irqrestore(&d->lock, fl);
     return r;
 }

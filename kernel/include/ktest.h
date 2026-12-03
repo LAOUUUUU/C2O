@@ -12,5 +12,6 @@ void ktest_k11a(const char *name);   /* K11a: shm-objects, shm-stress, k11a-all 
 void ktest_k10(const char *name);    /* K10: k10-fs, k10-time, k10-random, k10-place, k10-unseeded, k10-all */
 void ktest_k11b(const char *name);
 void ktest_k11b_strict(void);    /* c2o.timing=strict: timing limits fail the test */   /* K11b: deadlines, timer-fds */
+void ktest_disk(const char *name);  /* disk lane D1: disk-write, disk-read, disk-rw, disk-ro, disk-two, disk-none, disk-pressure, disk-dead, disk-ioerr */
 void run_init(void);   /* main.c: /bin/sh as init, until it ends */
 #endif

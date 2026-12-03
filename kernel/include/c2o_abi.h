@@ -516,6 +516,7 @@ struct c2o_dirent {
 #define C2O_EXDEV   (-29) /* K10: rename across file systems */
 #define C2O_EILSEQ  (-30) /* K10: a name that isn't WTF-8 on a case-insensitive file system */
 #define C2O_EMSGSIZE (-31) /* K11b: the message needs a bigger buffer or more fds */
+#define C2O_EIO     (-32) /* disk lane D1: the device failed the request, or broke the protocol */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */
@@ -553,6 +554,13 @@ struct c2o_dirent {
 #define C2O_DEVCTL_DISPLAY_TEST_PANIC 0x01ff /* only when booted with c2o.g5=panic (a test): panics */
 #define C2O_DEVCTL_INPUT_INFO     0x0201  /* out: struct c2o_input_info; 0 */
 #define C2O_DEVCTL_INPUT_SET_FLAGS 0x0202 /* in: uint32_t flags (C2O_INPUT_NONBLOCK); 0 */
+/* Disk lane D1 (decision 027): block devices /dev/vdN. Reads and writes
+ * take whole blocks (offset and length multiples of block_size, else
+ * C2O_EINVAL); reads stop at the end, a write starting there is
+ * C2O_ENOSPC, writes on a read-only device C2O_EROFS, a failed request
+ * C2O_EIO. A completed write is durable only after BLK_FLUSH. */
+#define C2O_DEVCTL_BLK_INFO       0x0301  /* out: struct c2o_blk_info; 0 */
+#define C2O_DEVCTL_BLK_FLUSH      0x0302  /* no argument (len 0); 0 once earlier writes are durable */
 
 #define C2O_DISPLAY_XRGB8888 1     /* 32-bit words 0x00RRGGBB (bytes B, G, R, X) */
 #define C2O_DISPLAY_FLUSH_MAX 64   /* rectangles per flush */
@@ -625,6 +633,16 @@ struct c2o_input_event {
 #define C2O_INPUT_TABLET   4u      /* absolute pointer */
 #define C2O_INPUT_NONBLOCK 1u      /* SET_FLAGS */
 #ifndef __ASSEMBLER__
+struct c2o_blk_info {
+    uint64_t bytes;               /* the device's size */
+    uint32_t block_size;          /* reads and writes are whole blocks */
+    uint32_t max_io;              /* bytes the driver sends in one request */
+    uint32_t flags;               /* C2O_BLK_* */
+    uint32_t index;               /* N in /dev/vdN */
+    char name[16];                /* "virtio-blk" */
+};
+#define C2O_BLK_RDONLY    1
+#define C2O_BLK_WRITEBACK 2       /* writes sit in a cache until BLK_FLUSH */
 struct c2o_input_info {
     char name[64];
     uint32_t kinds;               /* C2O_INPUT_KEYBOARD | _MOUSE | _TABLET */
