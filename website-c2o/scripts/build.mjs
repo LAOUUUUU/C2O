@@ -92,7 +92,7 @@ ${body.trim()}
 <li><a href="${REPO}">Source on GitHub</a></li>
 </ul>
 </nav>
-<p class="foot-fine">No licence has been chosen yet. The docs pages are built from the <code>docs/</code> folder of the source tree.</p>
+<p class="foot-fine">Source-available under the <a href="https://github.com/LAOUUUUU/C2O/blob/main/LICENSE.md">PolyForm Noncommercial License 1.0.0</a>: free for noncommercial use. The docs pages are built from the <code>docs/</code> folder of the source tree.</p>
 </div>
 </footer>
 <dialog id="_search" class="search" aria-label="Search the site">

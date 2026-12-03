@@ -6,7 +6,7 @@ description: How C2O support packs work: signed with Ed25519, chosen per device 
 <p><span class="tag now">Partly built</span></p>
 <h1>The Hub adds what your machine needs</h1>
 <p class="lead">The base system is meant to stay tiny. Support for other programs and hardware arrives as signed packs, installed by the Hub from getc2o.com.</p>
-<p class="measure">The kernel side is built (K7): it checks a pack's Ed25519 signature, loads its module and installs it with the <code>hub</code> command, tested with packs signed by a development key. No real support pack, download, graphical Hub or installer exists yet.</p>
+<p class="measure">The kernel side is built (K7): it checks a pack's Ed25519 signature, loads its module and installs it with the <code>hub</code> command, tested with packs signed by a development key. The first parts of the Windows and Mac packs run as modules on it, but no released support pack, download, graphical Hub or installer exists yet.</p>
 </div>
 
 <section class="band">
@@ -34,12 +34,12 @@ description: How C2O support packs work: signed with Ed25519, chosen per device 
 
 <section class="band">
 <div class="wrap">
-<h2>Planned packs</h2>
+<h2>Packs</h2>
 <table class="stack">
 <thead><tr><th scope="col">Pack</th><th scope="col">Adds</th><th scope="col">Status</th></tr></thead>
 <tbody>
-<tr><th scope="row">Windows Support</th><td data-label="Adds">Windows <code>.exe</code> and <code>.msi</code></td><td data-label="Status">Planned</td></tr>
-<tr><th scope="row">Mac Support</th><td data-label="Adds">Mac <code>.app</code> programs</td><td data-label="Status">Planned</td></tr>
+<tr><th scope="row">Windows Support</th><td data-label="Adds">Windows <code>.exe</code> and <code>.msi</code></td><td data-label="Status">Console programs and DLLs run (W1, W2)</td></tr>
+<tr><th scope="row">Mac Support</th><td data-label="Adds">Mac <code>.app</code> programs</td><td data-label="Status">Command-line programs run (M1, M2)</td></tr>
 <tr><th scope="row">Linux Support</th><td data-label="Adds">Linux programs and packages</td><td data-label="Status">Planned</td></tr>
 <tr><th scope="row">x86-64 translator</th><td data-label="Adds">Intel programs on ARM64; Windows and Mac packs use it</td><td data-label="Status">Planned</td></tr>
 <tr><th scope="row">Drivers and firmware</th><td data-label="Adds">Hardware support, chosen per device</td><td data-label="Status">Planned</td></tr>
