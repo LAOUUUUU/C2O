@@ -69,7 +69,10 @@ GPT partitions appear as `/dev/vd0p1`... (`tools/mkdisk.py` makes images)
 (read-write, through virtio-9p: `tools/run-mac.sh --host DIR`,
 [docs/modules/host-folder.md](docs/modules/host-folder.md)), the way to
 get files in and out of a running C2O. Partitions, a file system that
-survives a reboot and an exchange partition follow. The kernel is
+survives a reboot and an exchange partition follow: C2O's own file
+system, c2fs, already reads volumes `tools/c2fs.py` makes from a folder
+([docs/modules/c2fs-format.md](docs/modules/c2fs-format.md)); writing to
+it comes next. The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where
 the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).

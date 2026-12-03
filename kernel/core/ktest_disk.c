@@ -30,11 +30,15 @@
  *                as new as its writer's last sync
  *   disk-timeout D3: a request the device never sees times out: EIO, the
  *                disk given up
+ *   disk-c2fs-ro D4: the c2o-data partition's c2fs volume (tools/c2fs.py)
+ *                mounted read-only at /data; user/c2fstest reads it all
+ *   disk-c2fs-fold the same made with --fold: other spellings
  *   disk-two     two disks: each keeps its own data
  *   disk-none    no disk: no /dev/vd0
  * Each prints "c2o: test: ..." lines for tests/boot/cases.d/disk.sh (or
  * panics) and checks that every page comes back. Our own code. */
 #include "bcache.h"
+#include "c2fs.h"
 #include "blk.h"
 #include "timer.h"
 #include "gpt.h"
@@ -671,6 +675,28 @@ static void timeout_test(void) {
             (unsigned long)ms);
 }
 
+/* ---- D4: c2fs, read-only ---- */
+/* The first partition of type c2o-data, else the first whole disk. */
+static struct blkdev *data_dev(void) {
+    uint8_t want[16];
+    gpt_guid_parse(GPT_TYPE_C2O_DATA, want);
+    for (int i = 0; i < blk_count(); i++) {
+        struct blkdev *b = blk_get(i);
+        if (b->parent && !memcmp(b->type, want, 16)) return b;
+    }
+    return disk(0);
+}
+
+static void run_c2fstest(const char *mode) {
+    char args[32] = "c2fstest";
+    size_t ml = mode ? strlen(mode) : 0;
+    if (mode) memcpy(args + 9, mode, ml + 1);
+    int pid = process_spawn("/bin/c2fstest", args, 9 + (mode ? ml + 1 : 0), 0);
+    if (pid <= 0) FAIL("can't start c2fstest (%d)", pid);
+    int st = 999;
+    if (process_wait(pid, &st, 0) != pid || st) FAIL("c2fstest %s ended with %d", mode ? mode : "", st);
+}
+
 /* Kernel stack tables are made the first time a range of stack slots is
  * used and stay (see ktest_k11a.c): made here first, so the page count
  * sees only what the test takes and gives back. */
@@ -685,6 +711,11 @@ void ktest_disk(const char *name) {
     for (int i = 0; i < WORKERS_MAX + 4; i++)
         if (!(warm[i] = thread_create("warm", nap, 0, THREAD_ANY_CPU))) FAIL("warm-up thread %d", i);
     for (int i = 0; i < WORKERS_MAX + 4; i++) thread_join(warm[i], 0);
+    /* A mount stays (its cache too): made before the pages are counted. */
+    if (!strncmp(name, "disk-c2fs-", 10)) {
+        int r = c2fs_mount_ro(data_dev(), "/data");
+        if (r) FAIL("mount /data: %d", r);
+    }
     uint64_t free0 = pmm_free_pages();
     if (!strcmp(name, "disk-none")) {
         struct c2o_stat st;
@@ -727,6 +758,10 @@ void ktest_disk(const char *name) {
         crash_test();
     } else if (!strcmp(name, "disk-timeout")) {
         timeout_test();
+    } else if (!strcmp(name, "disk-c2fs-ro")) {
+        run_c2fstest(0);
+    } else if (!strcmp(name, "disk-c2fs-fold")) {
+        run_c2fstest("fold");
     } else if (!strcmp(name, "disk-gpt-backup")) {
         gpt_parts();
     } else if (!strcmp(name, "disk-gpt-gap")) {

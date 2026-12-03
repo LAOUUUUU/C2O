@@ -4,9 +4,11 @@ See [decision 027](../decisions/027-persistent-disk.md) for the why and the
 plan in [research/persistent-disk/RESEARCH.md](../../research/persistent-disk/RESEARCH.md)
 (milestones D0-D9). This page covers **D1**, the virtio-blk driver and
 raw block devices, **D2**, GPT partitions and `tools/mkdisk.py`, and
-**D3**, the buffer cache, the crash disk and request timeouts. The shared
-folder `/host` (D7) has its own page, [host-folder.md](host-folder.md).
-Later milestones add c2fs (D4-D6) and the exFAT exchange partition (D8).
+**D3**, the buffer cache, the crash disk and request timeouts, and **D4**,
+c2fs read-only. The shared folder `/host` (D7) has its own page,
+[host-folder.md](host-folder.md); c2fs's on-disk format is
+[c2fs-format.md](c2fs-format.md). Later milestones add c2fs writing and the
+journal (D5), `/data` at boot (D6) and the exFAT exchange partition (D8).
 
 ## What D1 gives
 - Every virtio block device QEMU (or Apple's hypervisor through QEMU)
@@ -126,6 +128,37 @@ Later milestones add c2fs (D4-D6) and the exFAT exchange partition (D8).
   transport already had one.) A host paused for longer (a sleeping Mac,
   a stopped QEMU) loses the disk until the next boot.
 
+## What D4 gives
+- **c2fs, read-only**: C2O's own file system, specified in
+  [c2fs-format.md](c2fs-format.md) and implemented twice from that page
+  alone: the kernel's reader (`kernel/fs/c2fs_read.c`, pure) and
+  `tools/c2fs.py` (`mkfs` from a folder, `ls`, `get`, `info`, `fsck`). The
+  kernel mounts a volume read-only at a path (`c2fs_mount_ro`, through a
+  buffer cache); the boot tests mount the `c2o-data` partition at
+  `/data`. Mounting at boot and writing come with D6 and D5.
+- **Everything is checked before it is followed** (format section 9):
+  the superblock (else the backup), every group descriptor, inode, tree
+  node, record and extent. A bad one is `C2O_EIO` for the operation that
+  needed it; the rest of the volume still reads. A volume whose journal
+  has records to replay is refused (`C2O_EBUSY`) until D5 can replay it.
+  A valid superblock asking for features we lack is refused
+  (`C2O_ENOSYS`), never passed over for an older backup. A volume fills
+  its partition exactly. Directory keys must keep increasing from one
+  leaf to the next, so a damaged `next` chain can't loop.
+- **Checked once, not on every read:** a block in the cache carries a mark
+  that is cleared whenever its bytes are loaded or change; the reader
+  notes there that a node's checksum and a leaf's layout were checked, so
+  a cached block isn't checksummed again on every lookup.
+- **Folding** is per directory (`FOLD`, inherited by new directories):
+  names are stored as typed, hashed and compared in decision 024's folded
+  form. `c2fs.py mkfs --fold` makes a volume whose root folds.
+- `statfs` says kind `C2O_FSK_C2FS` (3), `C2O_FS_RDONLY`, and
+  `C2O_FS_FOLD` when the root folds.
+- Getting files in: `tools/mkdisk.py IMG --size 1G` then `tools/c2fs.py
+  mkfs IMG --part 4 --from FOLDER`; out: `tools/c2fs.py get IMG --part 4
+  PATH OUT` (with C2O stopped). Writing into an existing volume (`put`)
+  comes with D5.
+
 ## Files
 | File | What |
 |---|---|
@@ -147,6 +180,10 @@ Later milestones add c2fs (D4-D6) and the exFAT exchange partition (D8).
 | `kernel/blk/bcache_k.c` | D3: the kernel's caches over block devices (pages, the rank-38 spinlock, a wait queue). |
 | `kernel/blk/crashdisk.c`, `include/crashdisk.h` | D3, pure: the crash disk. |
 | `kernel/blk/crashdev.c` | D3: the crash disk as a block device, for boot tests. |
+| `kernel/fs/c2fs_read.c`, `include/c2fs.h` | D4, pure: the c2fs reader. |
+| `kernel/fs/c2fs_vfs.c` | D4: c2fs under the VFS, read-only, over a buffer cache. |
+| `tools/c2fs.py` | D4: make, read and check c2fs volumes on the host. |
+| `docs/modules/c2fs-format.md` | D4: the on-disk format, the specification both sides follow. |
 
 ## How a request goes
 1. `blk_read(d, sector, buf, n)` checks the range and alignment, then
@@ -220,6 +257,30 @@ Later milestones add c2fs (D4-D6) and the exFAT exchange partition (D8).
   keep or tear the unflushed writes: every sector is at least as new as
   its writer's last sync), `disk-timeout` (a request the device never saw
   ends in `C2O_EIO` after 1 s, the disk given up). HVF by hand.
+- D4: host `test_c2fs` on volumes `tools/c2fs.py` makes
+  (`tests/host/c2fs_fixture.py`): a manifest of every file's bytes,
+  directory sizes, links and lookups (`a` and `A` in a case-sensitive
+  directory; other spellings in a folding one, and the ones that must not
+  match), a 100,000-entry directory, a file in 2,000 pieces (a two-level
+  extent tree), a 4 GiB sparse file, a 255-byte name; damage (the backup
+  superblock, a bad inode, descriptor or directory node, a journal with
+  records, an unknown feature); targeted damage sealed again with good
+  checksums so the deeper checks are what catch it (extents into the
+  bitmaps, inode table, journal or backup superblock, a wrapping extent,
+  index keys out of order, node counts, owners and depths, leaf records
+  outside the block, names too long, a `next` chain looping back with the
+  directory claiming 2^63 blocks, a separator pointing nowhere, names
+  that aren't WTF-8); 5,000 mutated volumes (most changes sealed again)
+  read whole without a crash or a read off the volume, every block a
+  separate allocation so ASan sees an overread; and the layout of 454
+  sizes (512 blocks up to 2^44, every group-count and descriptor-block
+  boundary) computed by `tools/c2fs.py` and matched by `c2fs_layout`.
+  Host `test_c2fs_tool` checks the tool's own reader and `fsck` (each
+  planted problem found). `c2fs.py fsck` checks the fixture and every
+  image the boot cases make. Boot: `disk-c2fs-ro`, `-fold`, `-4k`
+  (4 KiB logical blocks), `-backup` (the primary superblock wiped): a
+  volume made from a host folder, mounted at `/data`, read whole by
+  `c2fstest`, every change `C2O_EROFS`. HVF by hand.
 - Mutation checks: `tests/boot/disk_mutate.py`, 55 mutants: 46 caught, 5 equivalent (a second guard refuses the same thing), 3 not reachable with QEMU or today's callers, 1 timing (details in docs/state.md).
 
 ## Traps

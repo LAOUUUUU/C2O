@@ -163,6 +163,7 @@ int bc_get(struct bcache *c, uint64_t blk, int fill, struct bbuf **out) {
         v->blk = blk;
         v->refs = 1;
         v->err = 0;
+        v->mark = 0;                                      /* new bytes: nothing about them is known */
         if (!fill) {
             v->flags = BB_VALID;                          /* the caller writes all of it */
             hash_in(c, v);
@@ -214,6 +215,7 @@ void bc_put(struct bcache *c, struct bbuf *b) {
 void bc_dirty(struct bcache *c, struct bbuf *b) {
     c->ops.lock(c->ops.env);
     b->flags |= BB_DIRTY;
+    b->mark = 0;                                          /* changed: what was checked no longer holds */
     c->ops.unlock(c->ops.env);
 }
 

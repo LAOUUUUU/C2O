@@ -22,13 +22,65 @@ BOOTG = "ONLY='^disk-(gpt|rw$|persist)' nice -n 15 sh tests/boot/run.sh build/c2
 HC = "rm -f build/host/test_crashdisk && nice -n 15 make build/host/test_crashdisk >/dev/null 2>&1 && build/host/test_crashdisk"
 HB = "rm -f build/host/test_bcache && nice -n 15 make build/host/test_bcache >/dev/null 2>&1 && build/host/test_bcache"
 BOOT3 = "ONLY='^disk-(cache|crash|timeout)' nice -n 15 sh tests/boot/run.sh build/c2o.img"
+HF = "rm -f build/host/test_c2fs && nice -n 15 make build/host/test_c2fs >/dev/null 2>&1 && build/host/test_c2fs"
+BOOT4 = "ONLY='^disk-c2fs' nice -n 15 sh tests/boot/run.sh build/c2o.img"
 P, C, D, V, F, M = ("kernel/blk/vblk_proto.c", "kernel/blk/blk_core.c", "kernel/blk/blkdev.c",
                     "kernel/drivers/virtio_blk.cpp", "kernel/fs/vfs.c", "kernel/core/vmcall.c")
 MM = "kernel/drivers/virtio_mmio.cpp"
 PM, PF, PT = "kernel/fs/p9_msg.c", "kernel/fs/p9fs.c", "kernel/drivers/virtio_9p.cpp"
 G, CR = "kernel/blk/gpt.c", "kernel/lib/crc32.c"
 CDK, BC, BCK, CDV = "kernel/blk/crashdisk.c", "kernel/blk/bcache.c", "kernel/blk/bcache_k.c", "kernel/blk/crashdev.c"
+CR4, CV4 = "kernel/fs/c2fs_read.c", "kernel/fs/c2fs_vfs.c"
 MUT = [
+    # ---- D4: the c2fs reader (host) ----
+    ("c4-sb-crc", CR4, "    if (c2fs_crc(seed, at, d, 512, 508) != le32(d + 508)) return SB_BAD;\n", "", HF),
+    ("c4-sb-layout", CR4, "        s->jlen != l.jlen || s->group0 != l.group0 || s->inodes != l.groups * l.ipg || s->root != C2FS_ROOT)\n        return SB_BAD;", "        s->root != C2FS_ROOT)\n        return SB_BAD;", HF),
+    ("c4-sb-jstart", CR4, " || s->jstart != 2 + l.G ||", " ||", HF),
+    ("c4-sb-fills", CR4, "    if (s->blocks != fs->nblocks || c2fs_layout(s->blocks, &l)) return SB_BAD;", "    if (s->blocks > fs->nblocks || c2fs_layout(s->blocks, &l)) return SB_BAD;", HF),
+    ("c4-sb-backup", CR4, "        r = try_sb(fs, nblocks - 1);", "        r = SB_BAD;", HF),
+    ("c4-sb-busy", CR4, "    if (fs->sb.jtail != fs->sb.jhead) return C2O_EBUSY;   /* records to replay: D5 */\n", "", HF),
+    ("c4-sb-incompat", CR4, "    if ((s->incompat & ~INCOMPAT_JOURNAL) || s->fold_version != 1) return C2O_ENOSYS;", "    if (s->fold_version != 1) return C2O_ENOSYS;", HF),
+    ("c4-sb-nosys-backup", CR4, "    if (r == C2O_ENOSYS) return r;             /* valid but asks for more than we have: never an older backup */\n", "", HF),
+    ("c4-sb-nosys-is-bad", CR4, "#define SB_BAD 1 ", "#define SB_BAD C2O_ENOSYS ", HF),
+    ("c4-gd-crc", CR4, "    int ok = c2fs_crc(fs->seed, g, d, 64, 60) == le32(d + 60) && le64(d) == gs", "    int ok = le64(d) == gs", HF),
+    ("c4-gd-place", CR4, " && le64(d + 8) == gs + 1 &&\n             le64(d + 16) == gs + 2 &&", " && le64(d + 8) == gs + 1 &&", HF),
+    ("c4-in-crc", CR4, " || c2fs_crc(fs->seed, ino, p, 256, 4) != le32(p + 4) || le64(p + 8) != ino) {", " || le64(p + 8) != ino) {", HF),
+    ("c4-in-free", CR4, "        r = C2O_ENOENT;                                          /* a free slot */", "        r = 0;", HF),
+    ("c4-node-crc", CR4, "        ok = c2fs_crc(fs->seed, blk, d, C2FS_BS, 4) == le32(d + 4);\n", "        ok = 1;\n", HF),
+    ("c4-node-owner", CR4, "    ok = ok && le64(d + 16) == owner && le16(d + 24) == depth && count >= 1;", "    ok = ok && le16(d + 24) == depth && count >= 1;", HF),
+    ("c4-node-depth", CR4, "    ok = ok && le64(d + 16) == owner && le16(d + 24) == depth && count >= 1;", "    ok = ok && le64(d + 16) == owner && count >= 1;", HF),
+    ("c4-node-max", CR4, " && count <= le16(d + 28);\n    if (ok && magic == DIRN_MAGIC && depth)", ";\n    if (ok && magic == DIRN_MAGIC && depth)", HF),
+    ("c4-data-block", CR4, "    return g < fs->sb.groups && off >= 2 + fs->sb.itable && off < group_blocks(fs, g);", "    return g < fs->sb.groups && off < group_blocks(fs, g);", HF),
+    ("c4-data-run-group", CR4, "    return (blk - fs->sb.group0) / fs->sb.bpg == (blk + len - 1 - fs->sb.group0) / fs->sb.bpg;", "    return 1;", HF),
+    ("c4-ext-wrap", CR4, "        if (!len || len > (1u << 31) || first + len < first ||", "        if (!len || len > (1u << 31) ||", HF),
+    ("c4-ext-order", CR4, " || (k && first < prev_end) || !data_run(fs, phys, len))", " || !data_run(fs, phys, len))", HF),
+    ("c4-index-order", CR4, "        if (k && first <= le64(e + 16 * (k - 1))) return -2;\n", "", HF),
+    ("c4-read-holes", CR4, "            r = copy(cctx, done, zeros, take);", "            r = 0;", HF),
+    ("c4-leaf-keys", CR4, "        if (k && !key_lt(prev, kk)) return 0;\n        prev = kk;", "        prev = kk;", HF),
+    ("c4-leaf-bounds", CR4, "        if (o < start || o + 24 > C2FS_BS) return 0;", "        if (o + 24 > C2FS_BS) return 0;", HF),
+    ("c4-leaf-namelen", CR4, "        if (!nl || nl > C2FS_NAME_MAX || o + 24 + nl > C2FS_BS) return 0;", "        if (!nl || o + 24 + nl > C2FS_BS) return 0;", HF),
+    ("c4-leaf-type", CR4, "        if (t != C2O_T_FILE && t != C2O_T_DIR && t != C2O_T_LINK) return 0;\n        struct key kk", "        struct key kk", HF),
+    ("c4-leaf-count", CR4, "    if (40 + 2 * count > start || start > C2FS_BS) return 0;", "    if (start > C2FS_BS) return 0;", HF),
+    ("c4-fold-compare", CR4, "                same = fold_equal(rn, nl, name, len) == 1;", "                same = nl == len;\n                for (size_t b = 0; same && b < len; b++) same = rn[b] == name[b];", HF),
+    ("c4-fold-hash", CR4, "    if (fold) {\n        int f = fold_name(name, len, keybuf, sizeof keybuf);", "    if (0) {\n        int f = fold_name(name, len, keybuf, sizeof keybuf);", HF),
+    ("c4-next-leaf", CR4, "        if (past) return C2O_ENOENT;\n        leaf = next;", "        (void)next;\n        return C2O_ENOENT;", HF),
+    ("c4-loop-guard", CR4, "        if (++c->seen > leaf_bound(fs, dir)) return C2O_EIO;   /* more leaves than the directory holds */\n", "", HF),
+    ("c4-lookup-chain-keys", CR4, "        if (have_last && !key_lt(last, fk)) {\n            put(fs, &h);\n            return C2O_EIO;\n        }", "        (void)fk;", HF),
+    ("c4-next-chain-keys", CR4, "            if (c->have_last && !key_lt(prev, k)) {             /* keys must keep increasing, leaf to leaf too */", "            if (0 && !key_lt(prev, k)) {", HF),
+    ("c4-next-ino", CR4, "            if (i < 2 || i > fs->sb.inodes) {", "            if (0) {", HF),
+    ("c4-index-child0", CR4, "        if (at >= 0 && !blk) return C2O_EIO;                    /* an index entry pointing nowhere */\n", "", HF),
+    ("c4-leftmost-child0", CR4, "        blk = le64(h.d + 40 + 16);\n        put(fs, &h);\n        if (!blk) return C2O_EIO;", "        blk = le64(h.d + 40 + 16);\n        put(fs, &h);", HF),
+    ("c4-dir-keys", CR4, "            if (i && !key_lt(prev, ek)) r = C2O_EIO;", "            (void)prev;", HF),
+    ("c4-mark-ignored", CR4, "    if (__atomic_load_n(h->mark, __ATOMIC_ACQUIRE) & MARK_LEAF) return 0;\n", "    if (1) return 0;\n", HF),
+    ("c4-readlink-cap", CR4, "        mcopy(buf, n->area, n->size < cap ? n->size : cap);", "        mcopy(buf, n->area, n->size);", HF),
+    # ---- D4: the VFS glue and the cache's mark (boot / host) ----
+    ("c4-vfs-ro", CV4, "    st->flags = C2O_FS_RDONLY;", "    st->flags = 0;", BOOT4),
+    ("c4-vfs-fold", CV4, " && (root.flags & C2FS_F_FOLD)) st->flags |= C2O_FS_FOLD;", ") st->flags |= 0;", BOOT4),
+    ("c4-vfs-kind", CV4, "    st->kind = C2O_FSK_C2FS;", "    st->kind = C2O_FSK_RAM;", BOOT4),
+    ("c4-vfs-readdir", CV4, "    if (index == 0 || index != d->next_index) {", "    if (index == 0) {", BOOT4),
+    ("c4-vfs-mode", CV4, "    st->mode = in->mode;", "    st->mode = 0644;", BOOT4),
+    ("c4-mark-dirty", BC, "    b->mark = 0;                                          /* changed: what was checked no longer holds */\n", "", HB),
+    ("c4-mark-load", BC, "        v->mark = 0;                                      /* new bytes: nothing about them is known */\n", "", HB),
     # ---- D3: the crash disk (host) ----
     ("cd-flush", CDK, "    for (uint32_t i = 0; i < d->nlog; i++) copy(d->durable + d->log[i].blk * d->bs, d->log[i].data, d->bs);\n    drop_log(d);\n    d->flushes++;", "    drop_log(d);\n    d->flushes++;", HC),
     ("cd-fate", CDK, "        if (!fate || fate[i] == CD_LOST) continue;", "        if (!fate) continue;", HC),
@@ -232,7 +284,7 @@ for mid, path, old, new, test in MUT:
     else:
         try:
             open(path, "w").write(src.replace(old, new))
-            if test in (BOOT, BOOT9, BOOTG, BOOT3) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
+            if test in (BOOT, BOOT9, BOOTG, BOOT3, BOOT4) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
                                                env=env, timeout=900).returncode:
                 res = "NOBUILD"
             else:

@@ -268,3 +268,46 @@ run_case disk-9p-none "virt,gic-version=3" 2 \
   "c2o: test: disk-9p-none: no share, no /host" \
   "c2o: test: disk-9p-none: all pages back"
 APPEND="" QEMU_EXTRA=""
+
+# D4: c2fs, read-only. A host folder (the /host one's contents, a link,
+# a mode) made into the c2o-data partition's volume with tools/c2fs.py,
+# mounted at /data; user/c2fstest reads it all and is refused every change.
+c2fs_img() {  # name [c2fs.py mkfs options...] (mkdisk.py options after --block if any): the image's path
+  n=$1; shift
+  blk=512; [ "$1" = "--block" ] && { blk=$2; shift 2; }
+  CD=$(host_dir "c2fs-$n") && ln -s hello.txt "$CD/ln" && chmod 0640 "$CD/hello.txt" &&
+  python3 "$(dirname "$0")/../../tools/mkdisk.py" "$OUT/c2fs-$n.img" --size 64M --layout test --seed 6 --block "$blk" &&
+  python3 "$(dirname "$0")/../../tools/c2fs.py" mkfs "$OUT/c2fs-$n.img" --part 4 --block "$blk" --from "$CD" \
+    --label "c2fs-$n" --seed 7 "$@" >/dev/null 2>&1 &&
+  python3 "$(dirname "$0")/../../tools/c2fs.py" fsck "$OUT/c2fs-$n.img" --part 4 --block "$blk" >/dev/null 2>&1 &&
+  echo "$OUT/c2fs-$n.img"
+}
+I=$(c2fs_img ro)
+APPEND="c2o.test=disk-c2fs-ro" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-c2fs-ro "virt,gic-version=3" 4 \
+  "c2o: c2fs: /data is /dev/vd0p4, read-only (\"c2fs-ro\", 16 MiB, 1 group)" \
+  "c2o: user: c2fstest: read the volume: hello.txt, 1 MiB, 300 names, a 255-byte name, a link, statx, statfs; changes are EROFS ok" \
+  "c2o: test: disk-c2fs-ro: all pages back"
+I=$(c2fs_img fold --fold)
+APPEND="c2o.test=disk-c2fs-fold" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-c2fs-fold "virt,gic-version=3" 2 \
+  "c2o: user: c2fstest: a folding volume: other spellings find the names ok" \
+  "c2o: user: c2fstest: read the volume" \
+  "c2o: test: disk-c2fs-fold: all pages back"
+# On a disk of 4 KiB blocks.
+I=$(c2fs_img 4k --block 4096)
+APPEND="c2o.test=disk-c2fs-ro"
+QEMU_EXTRA="-drive file=$I,if=none,format=raw,id=d0 -device virtio-blk-device,drive=d0,logical_block_size=4096,physical_block_size=4096"
+run_case disk-c2fs-4k "virt,gic-version=3" 2 \
+  "c2o: c2fs: /data is /dev/vd0p4, read-only" \
+  "c2o: user: c2fstest: read the volume" \
+  "c2o: test: disk-c2fs-ro: all pages back"
+# The primary superblock wiped: the backup is used.
+I=$(c2fs_img backup)
+dd if=/dev/zero of="$I" bs=512 seek=$((36864 + 8)) count=8 conv=notrunc 2>/dev/null   # partition 4 starts at LBA 36864; its block 1
+APPEND="c2o.test=disk-c2fs-ro" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-c2fs-backup "virt,gic-version=3" 2 \
+  "c2o: c2fs: /data is /dev/vd0p4, read-only (\"c2fs-backup\", 16 MiB, 1 group, from the backup superblock)" \
+  "c2o: user: c2fstest: read the volume" \
+  "c2o: test: disk-c2fs-ro: all pages back"
+APPEND="" QEMU_EXTRA=""

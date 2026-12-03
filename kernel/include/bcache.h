@@ -45,6 +45,7 @@ struct bbuf {
     uint32_t pins;      /* while > 0, never written by eviction or sync */
     uint32_t flags;
     int err;            /* the last read failed: the buffer holds nothing */
+    uint32_t mark;      /* the user's: zeroed whenever data is loaded or marked dirty (c2fs notes what it checked) */
     struct bbuf *hnext; /* hash chain */
     struct bbuf *prev, *next;   /* LRU: least recently released first */
     int hashed;

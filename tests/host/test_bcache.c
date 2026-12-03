@@ -101,8 +101,27 @@ static void test_basics(void) {
     bc_put(&cache, b);
     CHECK(bc_dirty_count(&cache) == 1 && writes == 0);
     CHECK(bc_sync(&cache) == 0 && writes == 1 && flushes == 1 && on_disk(9) == 0x22);
+    /* The mark: kept while the bytes stay, zeroed when they change or are reloaded. */
+    b = get(9, 1);
+    b->mark = 7;
+    bc_put(&cache, b);
+    b = get(9, 1);
+    CHECK(b->mark == 7);
+    bc_dirty(&cache, b);
+    CHECK(b->mark == 0);
+    b->mark = 5;
+    bc_put(&cache, b);
+    CHECK(bc_sync(&cache) == 0 && writes == 2);
+    for (int k = 20; k < 24; k++) {                  /* push 9 out; every buffer left with a mark */
+        b = get((uint64_t)k, 1);
+        b->mark = 3;
+        bc_put(&cache, b);
+    }
+    b = get(9, 1);
+    CHECK(b->mark == 0);
+    bc_put(&cache, b);
     CHECK(bc_dirty_count(&cache) == 0);
-    CHECK(bc_sync(&cache) == 0 && writes == 1);       /* nothing dirty: no writes (a flush is fine) */
+    CHECK(bc_sync(&cache) == 0 && writes == 2);       /* nothing dirty: no more writes (a flush is fine) */
     CHECK(!locked);
 }
 

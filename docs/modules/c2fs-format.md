@@ -17,9 +17,11 @@ fields are written as zero and ignored on read.
 
 - The **block size is 4096 bytes**. Block `n` starts at byte `n x 4096` of
   the partition (or of the image, for a volume without a partition table).
-- `L` = the number of whole blocks. The smallest volume is 512 blocks
-  (2 MiB); the largest 2^44 blocks (64 PiB: block numbers use 48 bits in
-  extents, which is plenty).
+- `L` = the number of whole blocks. **A volume fills its partition** (or
+  image): L is the partition's whole 4096-byte blocks, so the backup
+  superblock is always in the partition's last block. The smallest volume
+  is 512 blocks (2 MiB); the largest 2^44 blocks (64 PiB: block numbers
+  use 48 bits in extents, which is plenty).
 
 | Blocks | What |
 |---|---|
@@ -30,8 +32,31 @@ fields are written as zero and ignored on read.
 | groups | From `group0_start` = J+jlen to L-2: the groups (section 4). |
 | L-1 | The backup superblock. |
 
-`jlen` = L/64 clamped to 256 .. 8192 blocks (1 MiB .. 32 MiB), but never
-more than L/4.
+**The layout follows from L alone**, by this procedure (integer
+division; both implementations do exactly this, and a reader recomputes it
+and refuses a superblock that says otherwise):
+
+```
+jlen   = min(max(L / 64, 256), 8192, L / 4)
+for G = 1, 2, 3, ...:                      (the smallest G that fits)
+    group0 = 2 + G + jlen
+    n      = L - 1 - group0                 (blocks group0 .. L-2)
+    bpg    = min(n, 32768)                  (blocks per group)
+    ipg    = min(max(bpg / 4 / 16 x 16, 16), 32768)
+    T      = ipg / 16                       (inode table blocks per group)
+    groups = n / bpg
+    if n % bpg >= 2 + T + 1: groups += 1    (a shorter last group, if its metadata and one data block fit)
+    if (groups + 63) / 64 <= G: stop
+```
+
+A volume is valid only if the procedure stops with `group0 + 1 < L` and
+`bpg >= 2 + T + 1`. Whether a G fits only turns from no to yes as G grows
+(more descriptor blocks leave fewer groups), so an implementation may
+binary-search G instead of counting up: the answer is the same (2^44
+blocks need about 8.4 million descriptor blocks).
+
+Blocks of the data area past the last group (a remainder too short to be
+a group) are never used.
 
 ## 2. Checksums
 
@@ -92,15 +117,18 @@ bytes, number = the block it is in (1 or L-1).
 Features in version 1: incompat bit 0 `JOURNAL` (always set: the journal
 area exists). No others.
 
-**Which superblock:** the primary if its magic, version, checksum and
-sizes are right; else the backup. A reader that used the backup says so.
+**Which superblock:** the primary if its magic, version and checksum are
+right and its sizes are the layout's; else the backup (in the partition's
+last block). A primary that is valid but asks for features the reader
+lacks (unknown incompat bits, another fold version) is **refused**, never
+passed over for an older backup. A reader that used the backup says so.
 
 ## 4. Groups
 
 The data area from `group0_start` to L-2 is cut into groups of *blocks
 per group* blocks (32,768 unless the volume is smaller); the last group
-takes the rest and is dropped if it would have fewer than 64 blocks.
-Group `g` starts at `group0_start + g x blocks_per_group`.
+takes the rest when that is at least 2+T+1 blocks (section 1's
+procedure). Group `g` starts at `group0_start + g x blocks_per_group`.
 
 Each group begins with its own metadata:
 
@@ -112,11 +140,12 @@ Each group begins with its own metadata:
 | the rest | data and tree blocks |
 
 The block bitmap marks the group's own metadata blocks as used, and every
-bit past the group's last block as used too. Blocks outside every group
+bit past the group's last block as used too. Inode bitmap bits past the
+group's last inode are zero. Blocks outside every group
 (0 .. group0_start-1 and L-1) are in no bitmap and never allocated.
 
-Inodes per group: by default one per 16 KiB (blocks per group / 4),
-rounded down to a multiple of 16, at most 32,768.
+Inodes per group: one per 16 KiB (blocks per group / 4), rounded down to
+a multiple of 16, at least 16 and at most 32,768 (section 1).
 
 **Group descriptor** (64 bytes; 64 per block; descriptor g at byte
 `(g % 64) x 64` of table block `g / 64`). Checksum over the 64 bytes,
@@ -254,6 +283,9 @@ A directory's entries are a B+tree keyed by **(hash, seq)**:
 | 30 | u16 | reserved |
 | 32 | u64 | leaf: the next leaf in key order (0: the last) |
 | 40 | | leaf: `count` u16 record offsets, in key order; internal: entries |
+
+A leaf is never empty: a directory with no entries has root 0, and a
+delete that empties a leaf takes the leaf out of the tree (D5).
 
 **A leaf record** (at its offset; records may be in any order in the
 record area, the offset array gives the key order):

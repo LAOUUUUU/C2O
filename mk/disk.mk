@@ -41,3 +41,28 @@ $(B)/host/test_bcache: tests/host/test_bcache.c kernel/blk/bcache.c kernel/blk/c
                        kernel/include/crashdisk.h kernel/include/c2o_abi.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -pthread $(filter %.c,$^) -o $@
+
+# D4: c2fs, the reader, on volumes tools/c2fs.py makes.
+C2FS_FIX := $(B)/host/c2fs
+HOST_TESTS += $(B)/host/test_c2fs
+$(B)/host/test_c2fs: tests/host/test_c2fs.c kernel/fs/c2fs_read.c kernel/lib/crc32.c kernel/lib/fold.c \
+                     kernel/lib/crypto/sha512.c kernel/include/c2fs.h kernel/include/c2o_abi.h \
+                     kernel/lib/fold_table.h $(C2FS_FIX)/fixture.img $(C2FS_FIX)/small.img $(C2FS_FIX)/layouts.txt
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@
+$(C2FS_FIX)/fixture.img: tests/host/c2fs_fixture.py tools/c2fs.py
+	@mkdir -p $(dir $@)
+	python3 tests/host/c2fs_fixture.py $@ $(C2FS_FIX)/fixture.manifest
+	python3 tools/c2fs.py fsck $@
+$(C2FS_FIX)/small.img: tests/host/c2fs_fixture.py tools/c2fs.py
+	@mkdir -p $(dir $@)
+	python3 tests/host/c2fs_fixture.py small $@
+	python3 tools/c2fs.py fsck $@
+# tools/c2fs.py's own reader and fsck (a Python test, run by a small script like the others).
+HOST_TESTS += $(B)/host/test_c2fs_tool
+$(B)/host/test_c2fs_tool: tests/host/test_c2fs_tool.py tools/c2fs.py $(C2FS_FIX)/small.img
+	@mkdir -p $(dir $@)
+	printf '#!/bin/sh\nexec python3 tests/host/test_c2fs_tool.py %s\n' $(C2FS_FIX)/small.img > $@ && chmod +x $@
+$(C2FS_FIX)/layouts.txt: tests/host/c2fs_fixture.py tools/c2fs.py
+	@mkdir -p $(dir $@)
+	python3 tests/host/c2fs_fixture.py layouts $@

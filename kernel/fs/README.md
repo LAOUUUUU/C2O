@@ -18,7 +18,9 @@ tests: [../../docs/modules/files.md](../../docs/modules/files.md) and
 | [path.c](path.c) | `path_resolve` (working directory + path → canonical absolute path, length limits: K10 255-byte names, 4,095-byte paths), `path_split`, `path_get`/`path_put` (a page per path: never on the 16 KiB kernel stack). Host-tested and fuzzed. |
 | [p9_msg.c](p9_msg.c) | Disk lane D7: the 9P2000.L codec: T-messages built, R-messages checked field by field. Pure, host-tested (`test_p9`) and fuzzed. |
 | [p9fs.c](p9fs.c) | Disk lane D7: the host's folder through 9P2000.L (fids per vnode, lazily opened I/O fids, listings over Treaddir cookies, file I/O without the VFS lock). See docs/modules/host-folder.md. |
+| [c2fs_read.c](c2fs_read.c) | Disk lane D4, pure: the c2fs reader (superblock and backup, groups, inodes, extent trees, directory B+trees with folding, links), checking everything before following it. Host-tested (`test_c2fs`) and fuzzed. Format: docs/modules/c2fs-format.md. |
+| [c2fs_vfs.c](c2fs_vfs.c) | Disk lane D4: c2fs under the VFS, read-only, over a buffer cache (`c2fs_mount_ro`). |
 | [initfs.c](initfs.c) | The `C2OINIT1` archive parser: bounds-checked little-endian reads, name rules (no ".", "..", empty or absolute components). Host-tested and fuzzed. |
 
-Everything here except `pipe.c` and `p9fs.c` also builds on the host (`devfs.c` since G5, in `test_vfs_dev`) (with stub
+Everything here except `pipe.c`, `p9fs.c` and `c2fs_vfs.c` also builds on the host (`devfs.c` since G5, in `test_vfs_dev`) (with stub
 locks) for the tests in [../../tests/host/](../../tests/host/README.md).
