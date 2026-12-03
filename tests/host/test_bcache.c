@@ -14,7 +14,6 @@
 #include "c2o_abi.h"
 #include "check.h"
 #include "crashdisk.h"
-#include <signal.h>
 #include <stdio.h>
 
 #define BS 512
@@ -420,12 +419,10 @@ static void *tworker(void *arg) {
     return 0;
 }
 
-static void watchdog(int sig) {
-    (void)sig;
-    static const char m[] = "test_bcache: threads hung (a lost wakeup?)\n";
-    (void)!write(2, m, sizeof m - 1);
-    _exit(1);
-}
+/* A hung thread test ends by SIGALRM's default action (the process dies,
+ * so the run fails). No handler: kernel/include/signal.h shadows the
+ * system <signal.h> under -Ikernel/include, and only macOS pulls the real
+ * one in through other headers. */
 
 /* One thread holds every buffer; another's bc_get must wait for, and be
  * woken by, a put (nothing else happens meanwhile). */
@@ -447,7 +444,6 @@ static void test_put_wakes(void) {
     cache.ops.lock = t_lock, cache.ops.unlock = t_unlock, cache.ops.seq = t_seq, cache.ops.wait = t_wait, cache.ops.wake = t_wake;
     bc_get(&cache, 1, 1, &pw_held[0]);
     bc_get(&cache, 2, 1, &pw_held[1]);
-    signal(SIGALRM, watchdog);
     alarm(30);
     pthread_t th;
     pthread_create(&th, 0, pw_waiter, 0);
@@ -465,7 +461,6 @@ static void test_threads(void) {
     cache.ops.read = t_read, cache.ops.write = t_write, cache.ops.flush = t_flush;
     cache.ops.lock = t_lock, cache.ops.unlock = t_unlock, cache.ops.seq = t_seq, cache.ops.wait = t_wait, cache.ops.wake = t_wake;
     for (int k = 0; k < TB; k++) pthread_rwlock_init(&blkmu[k], 0);
-    signal(SIGALRM, watchdog);
     alarm(120);
     pthread_t th[TT];
     for (int i = 0; i < TT; i++) pthread_create(&th[i], 0, tworker, (void *)(uintptr_t)i);
