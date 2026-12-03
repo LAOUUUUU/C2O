@@ -10,7 +10,7 @@ GitHub configuration for the public repository. Nothing here is a secret and not
 | [workflows/website.yml](workflows/website.yml) | The Worker's config check, types, tests and `npm audit`; no deploy. |
 | [workflows/codeql.yml](workflows/codeql.yml) | CodeQL for C/C++ (manual build) and JavaScript/TypeScript. |
 | [workflows/scorecard.yml](workflows/scorecard.yml) | OpenSSF Scorecard. |
-| [actions/setup-toolchain/action.yml](actions/setup-toolchain/action.yml) | Installs clang 18, lld, llvm tools and QEMU (cached downloads) for the build and CodeQL jobs. |
+| [actions/setup-toolchain/action.yml](actions/setup-toolchain/action.yml) | Installs clang 21, lld, llvm tools and QEMU (cached downloads) for the build and CodeQL jobs. |
 | [dependabot.yml](dependabot.yml) | Weekly npm (`website-c2o`) and github-actions updates. |
 
 Rules for every workflow (checked by `tools/ci/lint-workflows.py`): `permissions: contents: read` at the top, no `pull_request_target`, no secrets, `persist-credentials: false`, outside actions pinned to a full commit SHA with the version in a comment, timeouts and concurrency, no `${{ }}` inside `run:` (use `env:`).

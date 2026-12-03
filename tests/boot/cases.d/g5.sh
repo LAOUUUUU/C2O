@@ -21,11 +21,13 @@ fi
 g5_case() {  # name machine smp [harness options...]
   g5name="$1"; g5machine="$2"; g5smp="$3"; shift 3
   if [ -n "$ONLY" ] && ! echo "$g5name" | grep -qE "$ONLY"; then return; fi
+  if command -v shard_take >/dev/null 2>&1 && ! shard_take; then return; fi
   cases=$((cases + 1))
   if [ -n "$DISPLAY_ACCEL" ]; then
     set -- --accel "$DISPLAY_ACCEL" --cpu host "$@"
   fi
-  if ! python3 "$G5HARNESS" --name "$g5name" --img "$G5IMG" --machine "$g5machine" --smp "$g5smp" \
+  # timeout: a harness stuck outside its own --timeout still ends (FAIL).
+  if ! timeout 180 python3 -u "$G5HARNESS" --name "$g5name" --img "$G5IMG" --machine "$g5machine" --smp "$g5smp" \
        --goldens "$G5DIR/goldens" "$@"; then
     fails=$((fails + 1))
   fi

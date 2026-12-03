@@ -9,12 +9,15 @@
  * Mask choice is checked against a separate, naive penalty scorer and
  * hand-scored patterns. Every version 1-40 at L and M is filled to its
  * exact capacity, rotating numeric, alphanumeric, byte and byte+numeric. */
+/* popen, pclose: POSIX, hidden by glibc under -std=c11 without this. */
+#define _POSIX_C_SOURCE 200809L
 #include "check.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include "qr.h"
 #include "qr_golden.h"

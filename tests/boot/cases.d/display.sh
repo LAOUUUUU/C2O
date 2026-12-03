@@ -25,11 +25,13 @@ done
 display_case() {  # name machine smp [harness options...]
   dname="$1"; dmachine="$2"; dsmp="$3"; shift 3
   if [ -n "$ONLY" ] && ! echo "$dname" | grep -qE "$ONLY"; then return; fi
+  if command -v shard_take >/dev/null 2>&1 && ! shard_take; then return; fi
   cases=$((cases + 1))
   if [ -n "$DISPLAY_ACCEL" ]; then
     set -- --accel "$DISPLAY_ACCEL" --cpu host "$@"
   fi
-  if ! python3 "$DHARNESS" --name "$dname" --img "$DIMG" --machine "$dmachine" --smp "$dsmp" "$@"; then
+  # timeout: a harness stuck outside its own --timeout still ends (FAIL).
+  if ! timeout 180 python3 -u "$DHARNESS" --name "$dname" --img "$DIMG" --machine "$dmachine" --smp "$dsmp" "$@"; then
     fails=$((fails + 1))
   fi
 }

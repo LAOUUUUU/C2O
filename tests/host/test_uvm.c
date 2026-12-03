@@ -4,6 +4,8 @@
  * addresses are real pointers (va_offset 0). Our own code. */
 #include "check.h"
 #include <stdint.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include "binfmt.h"
 #include "c2o_abi.h"
@@ -11,6 +13,18 @@
 #include "pmm.h"
 #include "shm.h"
 #include "uvm.h"
+
+/* kmalloc.c reports misuse through panic(); in this test any panic is a bug. */
+void panic(const char *fmt, ...);
+void panic(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fputs("panic: ", stderr);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+    abort();
+}
 
 #define MiB (1024ull * 1024)
 #define PAGE 0x1000ull

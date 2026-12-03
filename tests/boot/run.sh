@@ -1,6 +1,8 @@
 #!/bin/sh
 # Boot tests: boot c2o.img in QEMU (emulated) and check the serial output.
-# Usage: tests/boot/run.sh build/c2o.img   (ONLY=regex: only matching cases)
+# Usage: tests/boot/run.sh build/c2o.img   (ONLY=regex: only matching cases;
+# SHARD=i/n: only every n-th case starting at case i, counting from 0, so
+# CI can split the suite over n machines)
 # Each case must print every expected line, power off by itself (QEMU exits
 # 0 before the timeout) and never print PANIC or EXCEPTION.
 IMG="$1"
@@ -8,6 +10,14 @@ IMG="$1"
 OUT=$(mktemp -d)
 fails=0
 cases=0
+seen=0
+case "${SHARD:-0/1}" in
+  */*) shard_i=${SHARD%/*}; shard_n=${SHARD#*/} ;;
+  *) echo "SHARD must look like i/n"; exit 2 ;;
+esac
+# shard_take: true when the next case belongs to this shard (SHARD=i/n).
+# The case scripts in cases.d use it too.
+shard_take() { seen=$((seen + 1)); [ $(((seen - 1) % shard_n)) = "$shard_i" ]; }
 
 CPU=cortex-a76
 APPEND=""
@@ -23,6 +33,7 @@ run_case() {  # name, machine options, smp, expected lines...
   name="$1"; machine="$2"; smp="$3"; shift 3
   # ONLY=regex runs just the matching cases (mutation checks).
   if [ -n "$ONLY" ] && ! echo "$name" | grep -qE "$ONLY"; then return; fi
+  shard_take || return 0
   cases=$((cases + 1))
   log="$OUT/$name.log"
   limit=20; [ $EXPECT_FAULT = 1 ] && limit=6
@@ -541,5 +552,5 @@ for extra in "$(dirname "$0")"/cases.d/*.sh; do
 done
 rm -rf "$OUT"   # after the extra cases: they write their logs there too
 
-echo "boot tests: $cases cases, $fails failed"
+echo "boot tests: $cases cases, $fails failed${SHARD:+ (shard $SHARD of $seen)}"
 [ $fails = 0 ]

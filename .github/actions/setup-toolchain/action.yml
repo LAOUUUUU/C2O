@@ -1,7 +1,7 @@
 name: Set up the C2O toolchain
 description: >-
-  Installs clang 18, lld, the llvm tools and (optionally) QEMU from Ubuntu
-  24.04 packages and puts the unversioned llvm tools on PATH. The downloaded
+  Installs clang 21, lld, the llvm tools and (optionally) QEMU from Ubuntu
+  26.04 packages (the same clang as the build box) and puts the unversioned llvm tools on PATH. The downloaded
   packages are cached. Uses no secrets and needs no token.
 inputs:
   qemu:
@@ -22,7 +22,7 @@ runs:
       env:
         WITH_QEMU: ${{ inputs.qemu }}
       run: |
-        pkgs="clang-18 lld-18 llvm-18 libclang-rt-18-dev make"
+        pkgs="clang-21 lld-21 llvm-21 libclang-rt-21-dev make"
         if [ "$WITH_QEMU" = "true" ]; then pkgs="$pkgs qemu-system-arm"; fi
         mkdir -p "$RUNNER_TEMP/apt-archives/partial"
         sudo apt-get update -qq
@@ -30,9 +30,9 @@ runs:
         sudo apt-get install -y -qq --no-install-recommends \
           -o Dir::Cache::archives="$RUNNER_TEMP/apt-archives" $pkgs
         sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/apt-archives"
-        # clang-18's own folder has every tool under its plain name
+        # clang-21's own folder has every tool under its plain name
         # (ld.lld, lld-link, llvm-objcopy, llvm-dlltool, ...).
-        echo "/usr/lib/llvm-18/bin" >> "$GITHUB_PATH"
+        echo "/usr/lib/llvm-21/bin" >> "$GITHUB_PATH"
 
     - name: Check that every tool the build needs is there
       shell: bash
