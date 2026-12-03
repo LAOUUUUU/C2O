@@ -38,12 +38,14 @@ import argparse
 import hashlib
 import json
 import os
+import queue
 import re
 import shutil
 import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -80,6 +82,7 @@ def load_script(path):
 class Qmp:
     def __init__(self, path, deadline):
         self.s = None
+        self.deadline = deadline
         while time.time() < deadline:
             try:
                 self.s = socket.socket(socket.AF_UNIX)
@@ -91,6 +94,7 @@ class Qmp:
                 time.sleep(0.05)
         if not self.s:
             raise RuntimeError("no QMP socket")
+        self.s.settimeout(max(0.1, deadline - time.time()))
         self.f = self.s.makefile("rwb", buffering=0)
         self._read()                      # greeting
         self.cmd("qmp_capabilities")
@@ -107,6 +111,7 @@ class Qmp:
 
     def cmd(self, name, **args):
         req = {"execute": name}
+        self.s.settimeout(max(0.1, self.deadline - time.time()))
         if args:
             req["arguments"] = args
         self.f.write((json.dumps(req) + "\n").encode())
@@ -276,17 +281,29 @@ def main():
                 time.sleep(0.05)
         if not ser:
             raise RuntimeError("no serial socket")
+        serq = queue.Queue()               # serial bytes; None at the end
+
+        def pump():
+            try:
+                while True:
+                    d = ser.recv(65536)
+                    if not d:
+                        break
+                    serq.put(d)
+            except OSError:
+                pass
+            serq.put(None)
+        threading.Thread(target=pump, daemon=True).start()
         qmp = Qmp(qmp_path, deadline)
-        ser.settimeout(0.2)
         buf = b""
         while time.time() < deadline:
             try:
-                data = ser.recv(4096)
-                if not data:
+                data = serq.get(timeout=0.2)
+                if data is None:
                     break
                 buf += data
                 stream += data
-            except socket.timeout:
+            except queue.Empty:
                 if proc.poll() is not None:
                     break
                 if a.fault and actions and all(x["done"] for x in actions):
@@ -315,17 +332,16 @@ def main():
                     log.append("[harness] keys step %s sent" % act["arg"])
                 elif act["action"] in ("dump", "panic"):
                     time.sleep(0.6)            # the console's flusher (20 ms) and the panic screen
-                    ser.settimeout(0.05)
-                    try:
-                        while True:            # everything printed so far, before the dump
-                            more = ser.recv(65536)
-                            if not more:
-                                break
-                            buf += more
-                            stream += more
-                    except socket.timeout:
-                        pass
-                    ser.settimeout(0.2)
+                    while True:                # everything printed so far, before the dump
+                        try:
+                            more = serq.get(timeout=0.05)
+                        except queue.Empty:
+                            break
+                        if more is None:
+                            serq.put(None)     # the main loop sees the end too
+                            break
+                        buf += more
+                        stream += more
                     tag = act["arg"]
                     path = os.path.join(out, tag + ".ppm")
                     if os.path.exists(path):

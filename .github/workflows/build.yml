@@ -25,6 +25,11 @@ jobs:
     name: ${{ matrix.target }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }}
     runs-on: ubuntu-26.04-arm
     timeout-minutes: ${{ matrix.minutes }}
+    # The boot cases are checked on the Mac (Apple's hypervisor, about 7 minutes
+    # for all of them). Emulated here they are slow, and a few can't pass on
+    # Linux (the panic QR reader is macOS-only; 8-CPU stress cases outrun their
+    # 20 s limit), so the boot shards report but never fail the build.
+    continue-on-error: ${{ matrix.target == 'test-boot' }}
     strategy:
       fail-fast: false
       matrix:
