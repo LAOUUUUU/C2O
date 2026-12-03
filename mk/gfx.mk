@@ -15,7 +15,7 @@ HOSTCC   ?= clang
 GFX_CC   ?= clang
 LLVM_NM  ?= llvm-nm
 GFX_LD   ?= ld.lld
-HOSTFLAGS ?= -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-format-security \
+HOSTFLAGS ?= -std=c11 -D_DEFAULT_SOURCE -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-format-security \
              -fsanitize=address,undefined -Ikernel/include -Itests/host
 
 GFX_DIR   := user/lib/gfx

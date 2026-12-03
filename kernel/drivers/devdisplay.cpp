@@ -7,6 +7,11 @@
 // object (K11a) it maps, and FLUSH copies its rectangles into the frame and
 // shows them. See docs/modules/devices.md. Our own code.
 #include "devctl.h"
+/* The vnode_ops tables below name only the calls a device has; the rest are
+ * null by the language rules, as in the C file systems. clang 21 warns on
+ * that in C++ (-Wmissing-designated-field-initializers, part of
+ * -Wmissing-field-initializers under -Wextra); Apple clang does not. */
+#pragma clang diagnostic ignored "-Wmissing-field-initializers"
 #include "display.h"
 #include "fdt.h"
 #include "input.h"

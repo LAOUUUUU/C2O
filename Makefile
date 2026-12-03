@@ -18,7 +18,7 @@ KSTACK     := -Wframe-larger-than=4096 -Wvla -ffixed-x18
 CFLAGS_K   := $(KFLAGS) $(KSTACK) -std=c11
 CXXFLAGS_K := $(KFLAGS) $(KSTACK) -std=c++20 -fno-exceptions -fno-rtti -fno-threadsafe-statics \
               -fno-use-cxa-atexit
-HOSTFLAGS  := -std=c11 -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-format-security -fsanitize=address,undefined \
+HOSTFLAGS  := -std=c11 -D_DEFAULT_SOURCE -O1 -g -Wall -Wextra -Werror -Wno-format-nonliteral -Wno-format-security -fsanitize=address,undefined \
               -Ikernel/include -Itests/host
 
 B := build
