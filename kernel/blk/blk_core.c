@@ -43,6 +43,11 @@ long blk_devctl_check(const struct blkdev *d, uint32_t op, uint64_t len, struct 
         i.max_io = d->max_sectors * 512;
         i.flags = (d->ro ? C2O_BLK_RDONLY : 0) | (d->writeback ? C2O_BLK_WRITEBACK : 0);
         i.index = d->index;
+        if (d->parent) {
+            i.part = d->part;
+            i.start = d->start;
+            for (int k = 0; k < 16; k++) i.type[k] = d->type[k];
+        }
         static const char nm[] = "virtio-blk";
         for (unsigned k = 0; k < sizeof nm; k++) i.name[k] = nm[k];
         *info = i;

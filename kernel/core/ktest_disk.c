@@ -14,11 +14,18 @@
  *                reading 1 MiB and 2 writing 256 KiB at once
  *   disk-9p-ro   a read-only share: hosttest ro
  *   disk-9p-none no share: no /host
+ *   disk-gpt-ok  tools/mkdisk.py --layout test: five partitions as
+ *                /dev/vd0p1-p5 with the right sizes, types and starts;
+ *                a partition's blocks are its disk's, shifted; nothing
+ *                past its end
+ *   disk-gpt-backup  the same with the primary table wiped: the backup
+ *   disk-gpt-bad both copies damaged: the whole disk only
  *   disk-two     two disks: each keeps its own data
  *   disk-none    no disk: no /dev/vd0
  * Each prints "c2o: test: ..." lines for tests/boot/cases.d/disk.sh (or
  * panics) and checks that every page comes back. Our own code. */
 #include "blk.h"
+#include "gpt.h"
 #include "c2o_abi.h"
 #include "kernel.h"
 #include "ktest.h"
@@ -398,6 +405,64 @@ static void host_threads(void) {
     kprintf("c2o: test: disk-9p-rw: 4 threads reading 1 MiB and 2 writing 256 KiB at once, all data right\n");
 }
 
+/* ---- D2: GPT partitions ---- */
+static struct blkdev *by_name(const char *n) {
+    for (int i = 0; i < blk_count(); i++)
+        if (!strcmp(blk_get(i)->name, n)) return blk_get(i);
+    FAIL("no %s", n);
+}
+
+static void gpt_parts(void) {
+    if (blk_count() != 6) FAIL("%d block devices, want vd0 and 5 partitions", blk_count());
+    struct blkdev *d = by_name("vd0");
+    static const struct { const char *name, *type; uint64_t start, sectors; } want[5] = {
+        { "vd0p1", "c2o-bootctl", 2048, 128 },     { "vd0p2", "c2o-sys", 4096, 16384 },
+        { "vd0p3", "c2o-sys", 20480, 16384 },      { "vd0p4", "c2o-data", 36864, 32768 },
+        { "vd0p5", "basic-data", 69632, 0 },     /* the rest: depends on the block size */
+    };
+    uint64_t per = d->block_size / 512;
+    for (int i = 0; i < 5; i++) {
+        struct blkdev *p = by_name(want[i].name);
+        uint64_t sectors = want[i].sectors;
+        if (!sectors) {
+            /* Up to the last usable block: before the backup's array and header. */
+            uint64_t array_blocks = 128 * 128 / d->block_size;
+            sectors = d->sectors - (array_blocks + 1) * per - p->start;
+        }
+        if (p->parent != d || p->part != (uint32_t)i + 1 || p->start != want[i].start || p->sectors != sectors ||
+            p->index != d->index || p->block_size != d->block_size || strcmp(gpt_type_name(p->type), want[i].type))
+            FAIL("%s: part %u start %lu sectors %lu type %s", want[i].name, p->part, (unsigned long)p->start,
+                 (unsigned long)p->sectors, gpt_type_name(p->type));
+    }
+    /* A partition's last blocks are its disk's, shifted by its start. */
+    struct blkdev *p4 = by_name("vd0p4");
+    uint8_t *b = get(1), *c = get(1);
+    fill(b, 77, p4->sectors - 8, 8);
+    if (blk_write(p4, p4->sectors - 8, b, 8) || blk_flush(p4)) FAIL("write the end of vd0p4");
+    if (blk_read(d, p4->start + p4->sectors - 8, c, 8) || memcmp(b, c, 4096)) FAIL("vd0p4's end isn't the disk's");
+    if (blk_write(p4, p4->sectors - per, b, 2 * per) != C2O_EINVAL || blk_read(p4, p4->sectors, c, per) != C2O_EINVAL)
+        FAIL("vd0p4 let a request past its end");
+    /* Its neighbour is untouched: write vd0p5's first block, read vd0p4's last. */
+    fill(c, 78, 0, per);
+    if (blk_write(by_name("vd0p5"), 0, c, per) || blk_read(p4, p4->sectors - per, c, per) ||
+        memcmp(b + (8 - per) * 512, c, per * 512))
+        FAIL("vd0p5's first block landed in vd0p4");
+    put(b, 1);
+    put(c, 1);
+    /* The device file says what it is. */
+    struct file *f;
+    if (vfs_open("/", "/dev/vd0p4", 10, C2O_O_READ, &f)) FAIL("open /dev/vd0p4");
+    struct c2o_blk_info info;
+    struct iobuf io = IOBUF_KERNEL(&info);
+    long r = vfs_devctl(f, C2O_DEVCTL_BLK_INFO, &io, sizeof info);
+    vfs_close(f);
+    uint8_t data[16];
+    gpt_guid_parse(GPT_TYPE_C2O_DATA, data);
+    if (r || info.part != 4 || info.start != 36864 || info.bytes != 32768ull * 512 || memcmp(info.type, data, 16))
+        FAIL("vd0p4's info: %ld", r);
+    kprintf("c2o: test: disk-gpt: 5 partitions with the right places, sizes and types; each keeps to its own blocks\n");
+}
+
 /* Kernel stack tables are made the first time a range of stack slots is
  * used and stay (see ktest_k11a.c): made here first, so the page count
  * sees only what the test takes and gives back. */
@@ -448,6 +513,25 @@ void ktest_disk(const char *name) {
         struct c2o_stat st;
         if (vfs_stat("/", "/host", 5, &st) != C2O_ENOENT) FAIL("/host without a share");
         kprintf("c2o: test: disk-9p-none: no share, no /host\n");
+    } else if (!strcmp(name, "disk-gpt-backup")) {
+        gpt_parts();
+    } else if (!strcmp(name, "disk-gpt-gap")) {
+        struct blkdev *p3 = blk_count() == 3 ? by_name("vd0p3") : 0;
+        for (int i = 0; i < blk_count(); i++)
+            if (!strcmp(blk_get(i)->name, "vd0p2")) FAIL("an empty slot became a device");
+        if (!p3 || p3->part != 3) FAIL("slot 3 after an empty slot 2");
+        kprintf("c2o: test: disk-gpt-gap: an empty slot keeps the numbers after it\n");
+    } else if (!strcmp(name, "disk-gpt-ro")) {
+        void *b = get(0);
+        struct blkdev *p4 = blk_count() == 6 ? by_name("vd0p4") : 0;
+        if (!p4 || !p4->ro || blk_write(p4, 0, b, 1) != C2O_EROFS || blk_read(p4, 0, b, 1)) FAIL("a read-only disk's partition");
+        put(b, 0);
+        kprintf("c2o: test: disk-gpt-ro: partitions of a read-only disk are read-only\n");
+    } else if (!strcmp(name, "disk-gpt-bad")) {
+        if (blk_count() != 1) FAIL("%d block devices from a damaged table", blk_count());
+        kprintf("c2o: test: disk-gpt-bad: a damaged table gives the whole disk only\n");
+    } else if (!strcmp(name, "disk-gpt-ok")) {
+        gpt_parts();
     } else if (!strcmp(name, "disk-ioerr")) {
         ioerr();
     } else if (!strcmp(name, "disk-pressure")) {

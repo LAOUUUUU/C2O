@@ -234,6 +234,19 @@ static void test_devctl(void) {
     CHECK(info.bytes == 1 << 20 && info.block_size == 4096 && info.max_io == 65536);
     CHECK(info.flags == C2O_BLK_WRITEBACK && info.index == 3);
     CHECK_STR(info.name, "virtio-blk");
+    CHECK(info.part == 0 && info.start == 0);              /* a whole disk */
+    for (int k = 0; k < 16; k++) CHECK(info.type[k] == 0);
+    /* D2: a partition says which slot, where it starts on its disk, its type. */
+    struct blkdev whole = d;
+    d.parent = &whole;
+    d.part = 4;
+    d.start = 36864;
+    for (int k = 0; k < 16; k++) d.type[k] = (uint8_t)(0xa0 + k);
+    CHECK(blk_devctl_check(&d, C2O_DEVCTL_BLK_INFO, sizeof info, &info, &out) == 0);
+    CHECK(info.part == 4 && info.start == 36864 && info.type[0] == 0xa0 && info.type[15] == 0xaf);
+    d.parent = 0;
+    d.part = 0;
+    d.start = 0;
     d.ro = 1;
     d.writeback = 0;
     CHECK(blk_devctl_check(&d, C2O_DEVCTL_BLK_INFO, sizeof info, &info, &out) == 0 && info.flags == C2O_BLK_RDONLY);

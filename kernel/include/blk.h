@@ -79,6 +79,12 @@ struct blkdev {
     int ro, writeback;
     uint32_t index;               /* among block devices, in the order found */
     volatile uint64_t flushes;    /* FLUSH requests sent (tests) */
+    /* D2: a GPT partition of parent: sectors start.. of it, slot part
+     * (1-based), its type GUID. parent 0 for a whole disk. */
+    struct blkdev *parent;
+    uint64_t start;
+    uint32_t part;
+    uint8_t type[16];
     /* One request, synchronous: op BLK_READ/WRITE (nseg segments, whole
      * blocks, inside the device) or BLK_FLUSH (none). 0 or a negative error. */
     int (*submit)(struct blkdev *d, int op, uint64_t sector, const struct blkseg *s, int nseg);
@@ -113,6 +119,10 @@ struct blkdev *blk_get(int i);
 int blk_read(struct blkdev *d, uint64_t sector, void *buf, uint64_t nsect);
 int blk_write(struct blkdev *d, uint64_t sector, const void *buf, uint64_t nsect);
 int blk_flush(struct blkdev *d);
+/* D2: read disk d's GPT and add its partitions as /dev/<d>p<slot>: how
+ * many (0 with no table), or an error (a damaged table: said on the
+ * console; the whole disk stays usable). */
+int blk_scan_partitions(struct blkdev *d);
 /* Start every virtio-blk device (drivers/virtio_blk.cpp): how many. */
 int virtio_blk_start_all(void);
 /* Boot tests: make disk i fail as a broken device would. 0 or -1. */

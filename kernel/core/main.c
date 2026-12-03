@@ -204,7 +204,8 @@ static int run_test_hooks(const struct fdt *f) {
     if (contains(args, len, "c2o.test=urgent")) ktest_k11b("urgent");
     static const char *const disk_tests[] = { "disk-write", "disk-read", "disk-rw", "disk-ro", "disk-two", "disk-none",
                                                  "disk-pressure", "disk-dead", "disk-ioerr", "disk-9p-rw", "disk-9p-ro",
-                                                 "disk-9p-none", "disk-9p-two" };
+                                                 "disk-9p-none", "disk-9p-two", "disk-gpt-backup", "disk-gpt-bad", "disk-gpt-ro", "disk-gpt-gap",
+                                                 "disk-gpt-ok" };
     for (unsigned i = 0; i < sizeof disk_tests / sizeof disk_tests[0]; i++) {
         char want[40] = "c2o.test=";
         size_t n = strlen(want), m = strlen(disk_tests[i]);

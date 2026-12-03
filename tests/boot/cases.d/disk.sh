@@ -116,6 +116,60 @@ run_case disk-small-ram "virt,gic-version=3" 1 \
   "c2o: powering off"
 MEM=512M INPUT="" APPEND="" QEMU_EXTRA=""
 
+# D2: GPT partitions from tools/mkdisk.py --layout test (bootctl, sys-a,
+# sys-b, data, xfer). The table's own copies are damaged with dd.
+mkdisk() {  # name [--block 4096]: a fresh 64 MiB test-layout image, its path on stdout
+  n=$1; shift
+  python3 "$(dirname "$0")/../../tools/mkdisk.py" "$OUT/$n.img" --size 64M --layout test --seed 2 "$@" && echo "$OUT/$n.img"
+}
+wipe_block() {  # image lba: zero one 512-byte block
+  dd if=/dev/zero of="$1" bs=512 seek="$2" count=1 conv=notrunc 2>/dev/null
+}
+G=$(mkdisk gpt)
+APPEND="c2o.test=disk-gpt-ok" QEMU_EXTRA=$(disk_dev "$G" d0)
+run_case disk-gpt-ok "virt,gic-version=3" 4 \
+  "c2o: disk: vd0: GPT, 5 partitions" \
+  "c2o: disk: /dev/vd0p4: c2o-data \"c2o-data\", 16 MiB" \
+  "c2o: disk: /dev/vd0p5: basic-data \"c2o-xfer\"" \
+  "c2o: test: disk-gpt: 5 partitions with the right places, sizes and types; each keeps to its own blocks" \
+  "c2o: test: disk-gpt-ok: all pages back"
+# The same on a disk of 4 KiB logical blocks (the table counts in them).
+G=$(mkdisk gpt-4k --block 4096)
+APPEND="c2o.test=disk-gpt-ok"
+QEMU_EXTRA="-drive file=$G,if=none,format=raw,id=d0 -device virtio-blk-device,drive=d0,logical_block_size=4096,physical_block_size=4096"
+run_case disk-gpt-4k "virt,gic-version=3" 2 \
+  "c2o: disk: /dev/vd0: virtio-blk (legacy), 64 MiB, 4096-byte blocks" \
+  "c2o: disk: /dev/vd0p4: c2o-data \"c2o-data\", 16 MiB" \
+  "c2o: test: disk-gpt: 5 partitions with the right places, sizes and types; each keeps to its own blocks" \
+  "c2o: test: disk-gpt-ok: all pages back"
+G=$(mkdisk gpt-backup)
+wipe_block "$G" 1
+APPEND="c2o.test=disk-gpt-backup" QEMU_EXTRA=$(disk_dev "$G" d0)
+run_case disk-gpt-backup "virt,gic-version=3" 2 \
+  "c2o: disk: vd0: GPT, 5 partitions, from the backup copy (the primary is damaged)" \
+  "c2o: test: disk-gpt: 5 partitions with the right places, sizes and types; each keeps to its own blocks" \
+  "c2o: test: disk-gpt-backup: all pages back"
+python3 "$(dirname "$0")/../../tools/mkdisk.py" "$OUT/gpt-gap.img" --size 32M --seed 4 \
+  --part one:c2o-data:4M --part gap:empty:0 --part three:basic-data:4M
+APPEND="c2o.test=disk-gpt-gap" QEMU_EXTRA=$(disk_dev "$OUT/gpt-gap.img" d0)
+run_case disk-gpt-gap "virt,gic-version=3" 2 \
+  "c2o: disk: vd0: GPT, 2 partitions" \
+  "c2o: test: disk-gpt-gap: an empty slot keeps the numbers after it" \
+  "c2o: test: disk-gpt-gap: all pages back"
+G=$(mkdisk gpt-ro)
+APPEND="c2o.test=disk-gpt-ro" QEMU_EXTRA=$(disk_dev "$G" d0 readonly=on)
+run_case disk-gpt-ro "virt,gic-version=3" 2 \
+  "c2o: test: disk-gpt-ro: partitions of a read-only disk are read-only" \
+  "c2o: test: disk-gpt-ro: all pages back"
+G=$(mkdisk gpt-bad)
+wipe_block "$G" 1; wipe_block "$G" $((64 * 2048 - 1))
+printf 'EFI PART' | dd of="$G" bs=1 seek=512 conv=notrunc 2>/dev/null   # a signature, nothing valid behind it
+APPEND="c2o.test=disk-gpt-bad" QEMU_EXTRA=$(disk_dev "$G" d0)
+run_case disk-gpt-bad "virt,gic-version=3" 2 \
+  "c2o: disk: vd0: its partition table is damaged (both copies" \
+  "c2o: test: disk-gpt-bad: a damaged table gives the whole disk only" \
+  "c2o: test: disk-gpt-bad: all pages back"
+
 # D7: the host's folder at /host through virtio-9p (QEMU's 9P server,
 # security_model=mapped-xattr: owners and modes live in extended
 # attributes, so the Mac user running QEMU owns every file). Each case gets

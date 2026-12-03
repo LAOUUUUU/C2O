@@ -3,10 +3,10 @@
 See [decision 027](../decisions/027-persistent-disk.md) for the why and the
 plan in [research/persistent-disk/RESEARCH.md](../../research/persistent-disk/RESEARCH.md)
 (milestones D0-D9). This page covers **D1**, the virtio-blk driver and
-raw block devices. The shared folder `/host` (D7) has its own page,
-[host-folder.md](host-folder.md). Later milestones add GPT partitions
-(D2), the buffer cache (D3), c2fs (D4-D6) and the exFAT exchange
-partition (D8).
+raw block devices, and **D2**, GPT partitions and `tools/mkdisk.py`. The
+shared folder `/host` (D7) has its own page,
+[host-folder.md](host-folder.md). Later milestones add the buffer cache
+(D3), c2fs (D4-D6) and the exFAT exchange partition (D8).
 
 ## What D1 gives
 - Every virtio block device QEMU (or Apple's hypervisor through QEMU)
@@ -37,6 +37,53 @@ partition (D8).
 - **Durability:** a completed write may sit in QEMU's (the host's) cache;
   only a completed flush makes it durable. Nothing in D1 flushes for you.
 
+## What D2 gives
+- Every disk's GPT is read at boot; each used entry becomes
+  `/dev/vd0p<slot>` (the slot is the entry's number, so an empty slot
+  leaves a gap), with the same file rules and `devctl` as a whole disk.
+  `C2O_DEVCTL_BLK_INFO` says `part` (the slot), `start` (its first sector
+  on the disk) and `type` (its type GUID); all 0 for a whole disk.
+  ```
+  c2o: disk: vd0: GPT, 5 partitions
+  c2o: disk: /dev/vd0p4: c2o-data "c2o-data", 16 MiB
+  ```
+- **Which copy:** the primary (LBA 1) if it is valid, else the backup (the
+  last LBA), and the boot line says so. Valid means: the signature,
+  revision 1.x, a header of 92 bytes up to a block, its CRC-32 (with the
+  CRC field counted as zero), MyLBA where it was found, AlternateLBA on
+  the disk, the usable range between the headers, entries of 128 x 2^n
+  bytes (at most 4 KiB, the array at most 64 KiB) placed after LBA 1 and
+  clear of the usable range and of the header, the array's CRC, and every
+  used entry inside the usable range, not reversed and not overlapping
+  another. A copy that can't be read counts as a bad copy (a bad sector at
+  LBA 1 doesn't lose the partitions); when both copies are valid but
+  differ, the primary's table is used, all of it. A table with both
+  copies bad is reported and ignored (the whole disk stays usable); a
+  disk with no "EFI PART" anywhere is just a disk. Nothing is ever
+  written to a table.
+- At most **16 partitions per disk** become devices (`/dev` has room for
+  32 nodes in all); the boot line says how many more there were. Names
+  are shown with control characters as `?`, so a table can't write its
+  own lines on the console.
+- **Partitions are windows** on their disk: requests are checked against
+  the partition's own size and then moved by its start. A read-only disk's
+  partitions are read-only.
+- **`tools/mkdisk.py`** makes images (sparse: only the tables take space):
+  `--size 4G` gives C2O's layout (`c2o-bootctl` 64 KiB, `c2o-sys-a` and
+  `-b` 1 GiB each, `c2o-data` the rest), `--layout test` a small one
+  (also `c2o-xfer`, a basic-data partition the Mac can mount), `--part
+  NAME:TYPE:SIZE` anything else, `--seed N` repeatable GUIDs, and
+  `--list IMG` prints a table (its own reader, checking both copies),
+  `--block 4096` for disks of 4 KiB logical blocks. Partitions start on
+  1 MiB boundaries.
+- C2O's type GUIDs are in decision 027 and `gpt.h`.
+- **The layout is checked by observation both ways** (uefi.org refuses
+  automated readers): `test_gpt` reads an image macOS's `diskutil image
+  create` makes, and macOS's `diskutil list` reads an image `mkdisk.py`
+  makes (`hdiutil attach -imagekey diskimage-class=CRawDiskImage -nomount
+  IMG`, done by hand on 2026-12-03: all five partitions with their type
+  GUIDs).
+
 ## Files
 | File | What |
 |---|---|
@@ -50,6 +97,10 @@ partition (D8).
 | `kernel/drivers/virtio_mmio.cpp` | `virtio_abandon` now works on a device in use: queues taken away under the device lock, memory back only after the reset finished; the interrupt reads its handlers once. |
 | `kernel/core/ktest_disk.c`, `user/disktest.c` | Boot tests. |
 | `tools/run-mac.sh --disk FILE` | Boot with a raw image as a disk (repeat for more). |
+| `kernel/blk/gpt.c`, `include/gpt.h` | D2, pure: the GPT reader, GUID text, type names. |
+| `kernel/lib/crc32.c` | D2: CRC-32 (GPT's) and CRC-32C (for c2fs). |
+| `kernel/blk/blkdev.c` | D2: `blk_scan_partitions` (partitions as devices), the bounce buffer made on first use (64 KiB, or one page when memory is short: calls come back short) and freed at the last close. |
+| `tools/mkdisk.py` | D2: make and list images. |
 
 ## How a request goes
 1. `blk_read(d, sector, buf, n)` checks the range and alignment, then
@@ -92,9 +143,28 @@ partition (D8).
 - Under Apple's hypervisor on the M3 by hand: `tools/run-mac.sh --hvf
   --disk IMG` with `disk-rw`, then `disk-write` and `disk-read` across a
   reboot.
+- D2: host `test_gpt`: the CRCs against a bit-by-bit reference and the
+  standard check values; GUID text both ways (and macOS's bytes); good
+  tables at 512 and 4096-byte blocks, gaps, 256-byte entries; each copy
+  damaged alone, both damaged, 15 header fields out of range (CRC
+  recomputed so only the rule can catch them), reversed / out-of-range /
+  overlapping partitions, 129 used entries; UTF-16 names with surrogates;
+  the `mkdisk.py` image and the macOS image; 300,000 mutated tables that
+  must never read off the disk or yield a partition outside the rules.
+  Also: both copies valid but different, unreadable blocks in either
+  copy, control characters and a lone surrogate in names, a fuzz at
+  4096-byte blocks.
+  Boot: `disk-gpt-ok` (sizes, starts, types; a partition's blocks are its
+  disk's; nothing past its end; its neighbour untouched; devctl INFO),
+  `disk-gpt-4k` (the same on 4 KiB logical blocks), `disk-gpt-backup`
+  (primary wiped), `disk-gpt-ro`, `disk-gpt-bad`. Under Apple's hypervisor
+  by hand.
 - Mutation checks: `tests/boot/disk_mutate.py`, 55 mutants: 46 caught, 5 equivalent (a second guard refuses the same thing), 3 not reachable with QEMU or today's callers, 1 timing (details in docs/state.md).
 
 ## Traps
+- **Test names are matched as substrings** of the command line
+  (`c2o.test=disk-gpt` would also start for `disk-gpt-bad`): no test
+  name may begin another (`disk-gpt-ok`, `disk-9p-rw`).
 - QEMU's `virt` lists the **last** `-device` first in the device tree, so
   with two disks the first one on the command line is `/dev/vd1`.
 - `cache=unsafe` makes QEMU drop flushes: never in tests about

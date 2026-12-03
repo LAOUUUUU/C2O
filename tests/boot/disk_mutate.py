@@ -17,11 +17,57 @@ H = "rm -f build/host/test_vblk && nice -n 15 make build/host/test_vblk >/dev/nu
 BOOT = "ONLY='^disk' nice -n 15 sh tests/boot/run.sh build/c2o.img"
 H9 = "rm -f build/host/test_p9 && nice -n 15 make build/host/test_p9 >/dev/null 2>&1 && build/host/test_p9"
 BOOT9 = "ONLY='^disk-9p' nice -n 15 sh tests/boot/run.sh build/c2o.img"
+HG = "rm -f build/host/test_gpt && nice -n 15 make build/host/test_gpt >/dev/null 2>&1 && build/host/test_gpt"
+BOOTG = "ONLY='^disk-(gpt|rw$|persist)' nice -n 15 sh tests/boot/run.sh build/c2o.img"
+D2IDS = None
 P, C, D, V, F, M = ("kernel/blk/vblk_proto.c", "kernel/blk/blk_core.c", "kernel/blk/blkdev.c",
                     "kernel/drivers/virtio_blk.cpp", "kernel/fs/vfs.c", "kernel/core/vmcall.c")
 MM = "kernel/drivers/virtio_mmio.cpp"
 PM, PF, PT = "kernel/fs/p9_msg.c", "kernel/fs/p9fs.c", "kernel/drivers/virtio_9p.cpp"
+G, CR = "kernel/blk/gpt.c", "kernel/lib/crc32.c"
 MUT = [
+    # ---- D2: GPT (host) ----
+    ("gpt-sig", G, "        if (h[i] != sig[i]) return -1;\n    if (le32(h + 8)", "        (void)sig;\n    if (le32(h + 8)", HG),
+    ("gpt-rev", G, "    if (le32(h + 8) >> 16 != 1) return -1;                 /* revision 1.x */\n", "", HG),
+    ("gpt-hs-min", G, "    if (hs < 92 || hs > bs) return -1;", "    if (hs > bs) return -1;", HG),
+    ("gpt-hs-max", G, "    if (hs < 92 || hs > bs) return -1;", "    if (hs < 92) return -1;", HG),
+    ("gpt-crc", G, "    if (c != le32(h + 16)) return -1;\n", "", HG),
+    ("gpt-crc-field", G, "    c = crc32_ieee(c, zero4, 4);", "    c = crc32_ieee(c, h + 16, 4);", HG),
+    ("gpt-mylba", G, "    if (le64(h + 24) != at || le64(h + 32) >= nblocks) return -1;", "    if (le64(h + 32) >= nblocks) return -1;", HG),
+    ("gpt-alt", G, "    if (le64(h + 24) != at || le64(h + 32) >= nblocks) return -1;", "    if (le64(h + 24) != at) return -1;", HG),
+    ("gpt-usable", G, "    if (o->first_usable < 2 || o->last_usable >= nblocks - 1 || o->first_usable > o->last_usable) return -1;", "    if (o->first_usable > o->last_usable) return -1;", HG),
+    ("gpt-esize", G, " || (o->esize & (o->esize - 1)) || !o->n) return -1;", " || !o->n) return -1;", HG),
+    ("gpt-esize-min", G, "    if (o->esize < 128 || o->esize > 4096", "    if (o->esize > 4096", HG),
+    ("gpt-array-max", G, "    if (bytes > GPT_ARRAY_MAX) return -1;\n", "", HG),
+    ("gpt-array-place", G, "    if (e0 < 2 || e1 >= nblocks - 1 || e1 < e0) return -1;\n", "", HG),
+    ("gpt-array-usable", G, "    if (!(e1 < o->first_usable || e0 > o->last_usable)) return -1;\n", "", HG),
+    ("gpt-array-crc", G, "    if (crc32_ieee(0, arr, (size_t)h.n * h.esize) != h.array_crc) return COPY_BAD;\n", "", HG),
+    ("gpt-part-range", G, " || p->first < h.first_usable || p->last > h.last_usable) return COPY_BAD;", ") return COPY_BAD;", HG),
+    ("gpt-overlap", G, "            if (!(out->part[a].last < out->part[b].first || out->part[b].last < out->part[a].first)) return COPY_BAD;", "            (void)b;", HG),
+    ("gpt-max-parts", G, "        if (out->nparts == GPT_MAX_PARTS) return COPY_BAD;   /* more partitions than we can show */", "        if (out->nparts == GPT_MAX_PARTS) continue;", HG),
+    ("gpt-backup-first", G, "    if (out->primary_ok) {\n        out->from = GPT_FROM_PRIMARY;", "    if (out->primary_ok && !b_ok) {\n        out->from = GPT_FROM_PRIMARY;", HG),
+    ("gpt-noent", G, "    if (signed_) return C2O_EINVAL;\n", "", HG),
+    ("gpt-readerr-fatal", G, "    int rb = try_copy(rd, ctx, bs, nblocks, nblocks - 1, scratch, out, &signed_);\n    int b_ok = rb == 0;", "    int rb = try_copy(rd, ctx, bs, nblocks, nblocks - 1, scratch, out, &signed_);\n    if (rb < 0) return rb;\n    int b_ok = rb == 0;", HG),
+    ("gpt-readerr-lost", G, "    if (rp < 0) return rp;                 /* nothing readable to say there is or isn't a table */\n", "", HG),
+    ("gpt-reread", G, "        int r = try_copy(rd, ctx, bs, nblocks, nblocks - 1, scratch, out, &signed_);\n        if (r) return r < 0 ? r : C2O_EINVAL;", "        int r = 0;\n        if (r) return r < 0 ? r : C2O_EINVAL;", HG),
+    ("gpt-name-ctl", G, "        if (c < 0x20 || c == 0x7f || (c >= 0x80 && c < 0xa0)) c = '?';   /* no control characters on the console */\n", "", HG),
+    ("gpt-name-last-hi", G, "        if (c >= 0xd800 && c <= 0xdbff && i + 1 < 36) {", "        if (c >= 0xd800 && c <= 0xdbff) {", HG),
+    ("gpt-surrogate", G, "                c = 0x10000 + ((c - 0xd800) << 10) + (d - 0xdc00);", "                c = 0x10000 + ((c - 0xd800) << 10);", HG),
+    ("gpt-name-nul", G, "        if (!c) break;\n        if (c >= 0xd800", "        if (c >= 0xd800", HG),
+    ("guid-order", G, "static const uint8_t order[16] = { 3, 2, 1, 0, 5, 4, 7, 6,", "static const uint8_t order[16] = { 0, 1, 2, 3, 4, 5, 6, 7,", HG),
+    ("guid-tail", G, "    return s[36] ? -1 : 0;", "    return 0;", HG),
+    ("crc-poly", CR, "0xedb88320u, 0xf00f9344u", "0xedb88321u, 0xf00f9344u", HG),
+    # ---- D2: partitions (boot) ----
+    ("part-offset", D, "op == BLK_FLUSH ? 0 : sector + d->start", "op == BLK_FLUSH ? 0 : sector", BOOTG),
+    ("part-size", D, "        q->sectors = (p->last - p->first + 1) * per;", "        q->sectors = (p->last - p->first + 2) * per;", BOOTG),
+    ("part-ro", D, "        q->ro = d->ro;", "        q->ro = 0;", BOOTG),
+    ("part-slot", D, "        q->part = p->slot;", "        q->part = i + 1;", BOOTG),
+    ("scan-none", V, "    for (int i = 0; i < ndisks; i++) blk_scan_partitions(&disks[i].bd);   // D2: /dev/vdNpM", "", BOOTG),
+    ("bounce-kept", D, "    if (b->opens && !--b->opens && b->bounce) {", "    if (b->opens && !--b->opens && 0) {", BOOT),
+    ("part-index", D, "    d->index = d->parent ? d->parent->index : (uint32_t)nblk;", "    d->index = (uint32_t)nblk;", BOOTG),
+    ("part-per", D, "        q->start = p->first * per;", "        q->start = p->first;", BOOTG),
+    ("part-per-size", D, "        q->sectors = (p->last - p->first + 1) * per;", "        q->sectors = p->last - p->first + 1;", BOOTG),
+    ("scan-per", D, "    return blk_read(d, lba * per, buf, (uint64_t)count * per);", "    return blk_read(d, lba + 0 * per, buf, (uint64_t)count * per);", BOOTG),
     # ---- protocol (host) ----
     ("want-no-flush", P, " | VBLK_F_FLUSH | ", " | ", H),
     ("blk-size-ignored", P, "        bs = blk;\n", "", H),
@@ -145,7 +191,7 @@ for mid, path, old, new, test in MUT:
     else:
         try:
             open(path, "w").write(src.replace(old, new))
-            if test in (BOOT, BOOT9) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
+            if test in (BOOT, BOOT9, BOOTG) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
                                                env=env, timeout=900).returncode:
                 res = "NOBUILD"
             else:

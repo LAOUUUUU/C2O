@@ -6,21 +6,26 @@
  * blk_core.c (host-tested). Our own code. */
 #include "blk.h"
 #include "c2o_abi.h"
+#include "gpt.h"
 #include "kernel.h"
+#include "kfmt.h"
+#include "kmalloc.h"
 #include "kmutex.h"
 #include "pmm.h"
 #include "vfs.h"
 #include "vm.h"
 
-#define BLK_MAX 8
+#define BLK_MAX 32                       /* disks and partitions */
 #define BOUNCE_ORDER 4                   /* 64 KiB = C2O_IO_MAX */
 #define BOUNCE_BYTES (PAGE_SIZE << BOUNCE_ORDER)
 
 struct bnode {
     struct vnode v;                      /* first: the vnode's address is the node's */
     struct blkdev *d;
-    struct kmutex lock;                  /* the bounce buffer */
-    uint64_t bounce;                     /* physical */
+    struct kmutex lock;                  /* the bounce buffer, opens */
+    uint64_t bounce;                     /* physical, made on first use, freed at the last close */
+    unsigned bounce_order;
+    uint32_t opens;                      /* open files on it */
 };
 static struct bnode nodes[BLK_MAX];
 static int nblk;
@@ -76,8 +81,19 @@ static long dev_io(struct vnode *v, int write, uint64_t off, const struct iobuf 
     if (len > BOUNCE_BYTES) len = BOUNCE_BYTES;
     int r = blk_clamp(b->d, write, off, len, &n);
     if (r || !n) return r;
-    void *k = (void *)(uintptr_t)phys_to_virt(b->bounce);
     kmutex_lock(&b->lock);
+    if (!b->bounce) {
+        /* 64 KiB if memory allows, else one page (calls come back short). */
+        b->bounce_order = BOUNCE_ORDER;
+        if (!(b->bounce = pmm_alloc(BOUNCE_ORDER))) b->bounce = pmm_alloc(b->bounce_order = 0);
+        if (!b->bounce) {
+            kmutex_unlock(&b->lock);
+            return C2O_ENOMEM;
+        }
+    }
+    uint64_t cap = PAGE_SIZE << b->bounce_order;
+    if (n > cap) n = cap - cap % b->d->block_size;
+    void *k = (void *)(uintptr_t)phys_to_virt(b->bounce);
     if (write) {
         r = io_in(io, 0, k, n) ? C2O_EFAULT : blk_write(b->d, off / 512, k, n / 512);
     } else {
@@ -117,6 +133,27 @@ static long dev_devctl(struct vnode *v, uint32_t op, const struct iobuf *io, uin
     return 0;
 }
 
+/* The bounce buffer lives while files are open (32 devices x 64 KiB would
+ * otherwise sit there for nothing). */
+static int dev_open(struct vnode *v, unsigned flags) {
+    (void)flags;
+    struct bnode *b = node_of(v);
+    kmutex_lock(&b->lock);
+    b->opens++;
+    kmutex_unlock(&b->lock);
+    return 0;
+}
+
+static void dev_close(struct vnode *v) {
+    struct bnode *b = node_of(v);
+    kmutex_lock(&b->lock);
+    if (b->opens && !--b->opens && b->bounce) {
+        pmm_free(b->bounce, b->bounce_order);
+        b->bounce = 0;
+    }
+    kmutex_unlock(&b->lock);
+}
+
 static const struct vnode_ops blk_ops = {
     .flags = VOPS_UNLOCKED_IO | VOPS_POSITIONED,
     .read = dev_read,
@@ -124,25 +161,105 @@ static const struct vnode_ops blk_ops = {
     .stat = dev_stat,
     .statx = dev_statx,
     .devctl = dev_devctl,
+    .open = dev_open,
+    .close = dev_close,
 };
 
 int blk_register(struct blkdev *d) {
     if (nblk >= BLK_MAX) return C2O_ENOSPC;
     struct bnode *b = &nodes[nblk];
-    b->bounce = pmm_alloc(BOUNCE_ORDER);
-    if (!b->bounce) return C2O_ENOMEM;
+    b->bounce = 0;
     b->d = d;
     b->v.ops = &blk_ops;
     b->v.refs = 1;
     b->v.type = C2O_T_DEV;
     b->lock = (struct kmutex)KMUTEX_INIT("blkdev");
-    d->index = (uint32_t)nblk;
+    d->index = d->parent ? d->parent->index : (uint32_t)nblk;   /* N of /dev/vdN, for partitions too */
     int r = devfs_add(0, d->name, &b->v);
-    if (r) {
-        pmm_free(b->bounce, BOUNCE_ORDER);
-        b->bounce = 0;
-        return r;
-    }
+    if (r) return r;
     nblk++;
     return 0;
+}
+
+/* ---- D2: GPT partitions ---- */
+/* A partition's requests go to its disk, moved by its start. */
+static int part_submit(struct blkdev *d, int op, uint64_t sector, const struct blkseg *s, int nseg) {
+    return d->parent->submit(d->parent, op, op == BLK_FLUSH ? 0 : sector + d->start, s, nseg);
+}
+
+static int scan_read(void *ctx, uint64_t lba, uint32_t count, void *buf) {
+    struct blkdev *d = ctx;
+    uint64_t per = d->block_size / 512;
+    return blk_read(d, lba * per, buf, (uint64_t)count * per);
+}
+
+#define SCAN_ORDER 5                     /* 128 KiB: GPT_ARRAY_MAX and a block */
+#define PARTS_PER_DISK 16                /* devices made per disk: /dev has room for 32 nodes in all */
+
+int blk_scan_partitions(struct blkdev *d) {
+    if (d->parent) return 0;
+    uint64_t pa = pmm_alloc(SCAN_ORDER);
+    struct gpt_info *gi = kmalloc(sizeof *gi);
+    int r;
+    if (!pa || !gi) {
+        r = C2O_ENOMEM;
+        kprintf("c2o: disk: %s: no memory to read its partition table\n", d->name);
+        goto out;
+    }
+    r = gpt_read(scan_read, d, d->block_size, d->sectors / (d->block_size / 512),
+                 (uint8_t *)(uintptr_t)phys_to_virt(pa), gi);
+    if (r == C2O_ENOENT) {
+        r = 0;                           /* a blank disk, or not GPT: just the whole disk */
+        goto out;
+    }
+    if (r) {
+        kprintf("c2o: disk: %s: its partition table is damaged (both copies; %d): only the whole disk is used\n",
+                d->name, r);
+        goto out;
+    }
+    kprintf("c2o: disk: %s: GPT, %u partition%s%s\n", d->name, gi->nparts, gi->nparts == 1 ? "" : "s",
+            gi->from == GPT_FROM_BACKUP ? ", from the backup copy (the primary is damaged)"
+            : !gi->backup_ok           ? " (the backup copy is damaged)"
+                                       : "");
+    uint64_t per = d->block_size / 512;
+    int added = 0;
+    for (uint32_t i = 0; i < gi->nparts; i++) {
+        const struct gpt_part *p = &gi->part[i];
+        if (added == PARTS_PER_DISK) {
+            kprintf("c2o: disk: %s: %u more partition%s not shown (at most %d per disk)\n", d->name,
+                    gi->nparts - i, gi->nparts - i == 1 ? "" : "s", PARTS_PER_DISK);
+            break;
+        }
+        struct blkdev *q = kmalloc(sizeof *q);
+        if (!q) break;
+        memset(q, 0, sizeof *q);
+        ksnprintf(q->name, sizeof q->name, "%sp%u", d->name, p->slot);
+        q->sectors = (p->last - p->first + 1) * per;
+        q->block_size = d->block_size;
+        q->max_sectors = d->max_sectors;
+        q->max_seg_bytes = d->max_seg_bytes;
+        q->max_segs = d->max_segs;
+        q->ro = d->ro;
+        q->writeback = d->writeback;
+        q->submit = part_submit;
+        q->parent = d;
+        q->start = p->first * per;
+        q->part = p->slot;
+        memcpy(q->type, p->type, 16);
+        if (blk_register(q)) {
+            kprintf("c2o: disk: no room for %s\n", q->name);
+            kfree(q);
+            break;
+        }
+        uint64_t kib = q->sectors / 2;
+        int mib = kib >= 10240 || (kib >= 1024 && kib % 1024 == 0);
+        kprintf("c2o: disk: /dev/%s: %s \"%s\", %lu %s\n", q->name, gpt_type_name(p->type), p->name,
+                (unsigned long)(mib ? kib >> 10 : kib), mib ? "MiB" : "KiB");
+        added++;
+    }
+    r = added;
+out:
+    if (pa) pmm_free(pa, SCAN_ORDER);
+    kfree(gi);
+    return r;
 }

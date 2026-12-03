@@ -62,7 +62,8 @@ carry open files and name their real sender (calls 65-70,
 [docs/modules/channels.md](docs/modules/channels.md)), and an urgent thread class
 for the window server (call 71). The disk lane (on its own branch) starts with
 virtio block devices: each disk QEMU gives is `/dev/vd0`, `/dev/vd1`...,
-read and written in whole blocks, with `devctl` for its size and a flush
+read and written in whole blocks, with `devctl` for its size and a flush;
+GPT partitions appear as `/dev/vd0p1`... (`tools/mkdisk.py` makes images)
 ([docs/modules/disk.md](docs/modules/disk.md), decision 027); `tools/run-mac.sh
 --disk FILE` boots with one. A folder on the Mac shows up as `/host`
 (read-write, through virtio-9p: `tools/run-mac.sh --host DIR`,

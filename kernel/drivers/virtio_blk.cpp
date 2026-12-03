@@ -245,5 +245,6 @@ extern "C" int virtio_blk_start_all(void) {
         if (start(v) == 0) started++;
         else kprintf("c2o: disk: virtio-blk at %p failed to start\n", reinterpret_cast<void *>(v->phys));
     }
+    for (int i = 0; i < ndisks; i++) blk_scan_partitions(&disks[i].bd);   // D2: /dev/vdNpM
     return started;
 }

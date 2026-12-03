@@ -641,6 +641,12 @@ struct c2o_blk_info {
     uint32_t flags;               /* C2O_BLK_* */
     uint32_t index;               /* N in /dev/vdN */
     char name[16];                /* "virtio-blk" */
+    /* D2: a GPT partition (/dev/vdNpM): its slot M, its first sector on the
+     * whole disk, its type GUID as stored; all 0 for a whole disk. */
+    uint32_t part;
+    uint32_t pad;
+    uint64_t start;
+    uint8_t type[16];
 };
 #define C2O_BLK_RDONLY    1
 #define C2O_BLK_WRITEBACK 2       /* writes sit in a cache until BLK_FLUSH */

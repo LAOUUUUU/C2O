@@ -55,3 +55,4 @@ Unit tests for kernel code that has no hardware dependency. Each test is one pro
 | [g5/](g5/) | G5: `paint_replay.c` (paint's frames on the host for the goldens: replays a session through `user/paint_core.c`, checks the damage covered every change) and `initfs_dev.S`. |
 | [test_vblk.c](test_vblk.c) | Disk lane D1: the virtio-blk protocol (features, config, headers, status) and the block-device rules (segments, sectors per request, raw-file clamping, devctl) against models on random inputs. |
 | [test_p9.c](test_p9.c) | Disk lane D7: the 9P2000.L codec: every message against hand-written frames, malformed replies, the errno table, directory entries, 300,000 mutated replies under ASan. |
+| [test_gpt.c](test_gpt.c) | Disk lane D2: the GPT reader and CRC-32/CRC-32C: good and damaged tables (its own writer), names, the images `tools/mkdisk.py` and macOS make, 300,000 mutated tables. |

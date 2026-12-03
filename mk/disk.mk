@@ -12,3 +12,19 @@ HOST_TESTS += $(B)/host/test_p9
 $(B)/host/test_p9: tests/host/test_p9.c kernel/fs/p9_msg.c kernel/include/p9.h kernel/include/c2o_abi.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@
+
+# D2: GPT. test_gpt reads an image tools/mkdisk.py makes and, on a Mac,
+# one macOS's diskutil makes (an independent writer: the layout checked by
+# observation both ways).
+HOST_TESTS += $(B)/host/test_gpt
+$(B)/host/test_gpt: tests/host/test_gpt.c kernel/blk/gpt.c kernel/lib/crc32.c kernel/include/gpt.h \
+                    kernel/include/c2o_abi.h $(B)/host/gpt/test.img $(B)/host/gpt/mac.img
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@
+$(B)/host/gpt/test.img: tools/mkdisk.py
+	@mkdir -p $(dir $@)
+	python3 tools/mkdisk.py $@ --size 64M --layout test --seed 1
+$(B)/host/gpt/mac.img:
+	@mkdir -p $(dir $@)
+	@rm -f $@
+	@diskutil image create blank --format RAW --size 16m --fs ExFAT --volumeName C2OTEST $@ >/dev/null 2>&1 || : >$@
