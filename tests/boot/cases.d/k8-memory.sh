@@ -10,8 +10,10 @@ if command -v dtc >/dev/null 2>&1; then
   dtc -q -I dtb -O dts "$OUT/k8-virt.dtb" -o "$dts"
   for kind in plain nomap; do
     extra=""; [ $kind = nomap ] && extra="no-map;"
-    # Insert the node before the root's closing brace (the file's last line).
-    sed '$d' "$dts" > "$OUT/k8-$kind.dts"
+    # Insert the node before the root's closing brace: the last "};" line
+    # (dtc versions differ in what follows it, e.g. a blank line).
+    last=$(grep -n '^};' "$dts" | tail -1 | cut -d: -f1)
+    head -n $((last - 1)) "$dts" > "$OUT/k8-$kind.dts"
     printf '\treserved-memory {\n\t\t#address-cells = <0x02>;\n\t\t#size-cells = <0x02>;\n\t\tresv@50000000 {\n\t\t\treg = <0x00 0x50000000 0x00 0x100000>;\n\t\t\t%s\n\t\t};\n\t};\n};\n' "$extra" >> "$OUT/k8-$kind.dts"
     dtc -q -I dts -O dtb "$OUT/k8-$kind.dts" -o "$OUT/k8-$kind.dtb"
   done

@@ -23,7 +23,7 @@ runs:
         WITH_QEMU: ${{ inputs.qemu }}
       run: |
         pkgs="clang-21 lld-21 llvm-21 libclang-rt-21-dev make"
-        if [ "$WITH_QEMU" = "true" ]; then pkgs="$pkgs qemu-system-arm"; fi
+        if [ "$WITH_QEMU" = "true" ]; then pkgs="$pkgs qemu-system-arm qemu-utils device-tree-compiler"; fi
         mkdir -p "$RUNNER_TEMP/apt-archives/partial"
         sudo apt-get update -qq
         # shellcheck disable=SC2086
@@ -40,7 +40,7 @@ runs:
         WITH_QEMU: ${{ inputs.qemu }}
       run: |
         need="clang clang++ ld.lld lld-link llvm-objcopy llvm-nm llvm-readelf llvm-readobj llvm-dlltool llvm-lib make python3 openssl"
-        if [ "$WITH_QEMU" = "true" ]; then need="$need qemu-system-aarch64"; fi
+        if [ "$WITH_QEMU" = "true" ]; then need="$need qemu-system-aarch64 qemu-img dtc"; fi
         missing=""
         for t in $need; do command -v "$t" >/dev/null 2>&1 || missing="$missing $t"; done
         if [ -n "$missing" ]; then echo "missing tools:$missing" >&2; exit 1; fi

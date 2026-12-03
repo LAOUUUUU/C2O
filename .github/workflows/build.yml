@@ -61,4 +61,5 @@ jobs:
         env:
           TARGET: ${{ matrix.target }}
           SHARD: ${{ matrix.shard }}
+          BOOT_SLOW: "4"
         run: make -j4 "$TARGET"

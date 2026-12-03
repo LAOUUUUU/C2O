@@ -37,7 +37,8 @@ run_case() {  # name, machine options, smp, expected lines...
   shard_take || return 0
   cases=$((cases + 1))
   log="$OUT/$name.log"
-  limit=20; [ $EXPECT_FAULT = 1 ] && limit=6
+  # BOOT_SLOW=N stretches every limit N times (CI: emulated CPUs, far slower than an M3).
+  limit=$((20 * ${BOOT_SLOW:-1})); [ $EXPECT_FAULT = 1 ] && limit=$((6 * ${BOOT_SLOW:-1}))
   # Input is typed repeatedly for a few seconds, so it can't be lost if
   # it arrives before the UART is set up.
   { [ -n "$INPUT" ] && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; printf '%s' "$INPUT" 2>/dev/null || break; done; } | \

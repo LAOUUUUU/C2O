@@ -71,7 +71,7 @@ disk_persist() {
   if ! shard_take; then seen=$((seen + 1)); return; fi
   P=$(disk_img persist 64M)
   log1="$OUT/$name-boot1.log"
-  timeout 20 qemu-system-aarch64 -machine "virt,gic-version=3" -cpu "$CPU" -smp 4 -m "$MEM" \
+  timeout $((20 * ${BOOT_SLOW:-1})) qemu-system-aarch64 -machine "virt,gic-version=3" -cpu "$CPU" -smp 4 -m "$MEM" \
     -nographic -monitor none -serial stdio -nic none -kernel "$IMG" -append "c2o.test=disk-write" \
     $(disk_dev "$P" d0) </dev/null >"$log1" 2>&1
   if [ $? -ne 0 ] || ! grep -qF "c2o: test: disk-write: first MiB and last 64 KiB written and flushed" "$log1" ||
