@@ -11,8 +11,9 @@ OUT=$(mktemp -d)
 fails=0
 cases=0
 seen=0
-case "${SHARD:-0/1}" in
-  */*) shard_i=${SHARD%/*}; shard_n=${SHARD#*/} ;;
+shard="${SHARD:-0/1}"   # unset or empty: one shard, every case
+case "$shard" in
+  */*) shard_i=${shard%/*}; shard_n=${shard#*/} ;;
   *) echo "SHARD must look like i/n"; exit 2 ;;
 esac
 # shard_take: true when the next case belongs to this shard (SHARD=i/n).
