@@ -129,6 +129,9 @@ int process_wait_full(int pid, int *status, uint32_t *value, int flags);
 /* Wait for every process whose parent is the kernel (orphans included);
  * returns how many. */
 int process_reap_kernel_children(void);
+/* K11b: 1 if process_wait(pid) would return one now, 0 if not yet,
+ * C2O_ECHILD if there is none. A queue to wait on: p->child_wq. */
+int process_child_ready(struct process *p, int pid);
 /* Make pid the init process: processes whose parent ends become its
  * children (the kernel's once it has ended too). */
 void process_set_init(int pid);

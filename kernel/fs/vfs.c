@@ -1032,6 +1032,23 @@ struct file *fd_get(struct fdtable *t, long fd) {
     return f;
 }
 
+int fd_install_n(struct fdtable *t, struct file *const *f, int n, int *fds) {
+    int i, e = 0;
+    FD_LOCK(t);
+    for (i = 0; i < n; i++) {
+        if ((e = lowest_free(t)) < 0) break;
+        fds[i] = e;
+        *slot_of(t, e) = f[i];
+    }
+    int failed = i < n;
+    for (int k = 0; k < i; k++) {
+        if (failed) *slot_of(t, fds[k]) = 0;
+        else vfs_dup(f[k]);              /* order: the table's lock, then vfs_lock */
+    }
+    FD_UNLOCK(t);
+    return failed ? e : 0;
+}
+
 int fd_close(struct fdtable *t, long fd) {
     if (!fd_ok(fd)) return C2O_EBADF;
     FD_LOCK(t);

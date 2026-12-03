@@ -50,6 +50,7 @@ int kmutex_held(const struct kmutex *m) { return m->locked; }
  * tests/host/g5/initfs_dev.S). */
 long tty_read(const struct iobuf *io, size_t n) { (void)io; (void)n; return 0; }
 long tty_write(const struct iobuf *io, size_t n) { (void)io; return (long)n; }
+unsigned tty_ready(struct waitq **q) { *q = 0; return C2O_WAIT_WRITE; }
 
 /* ---- An exclusive fake device ---- */
 static int opens, closes, busy, refuse_with, devctls, last_op;

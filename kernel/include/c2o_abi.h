@@ -77,7 +77,15 @@
 #define SYS_GETENTROPY  58  /* getentropy(buf, len, flags): 0; len at most C2O_ENTROPY_MAX */
 /* G5: devices a program drives itself (decision 025). 48-63 are K10's. */
 #define SYS_DEVCTL        64  /* devctl(fd, op, arg, len): the op's result (>= 0) */
-#define SYS_COUNT     65
+/* K11b (decision 026) */
+#define SYS_WAIT_MANY     65  /* wait_many(struct c2o_wait *, n, deadline_ns, flags 0): how many are ready, 0 at the deadline */
+#define SYS_TIMER_CREATE  66  /* timer_create(flags 0): a timer fd (disarmed) */
+#define SYS_TIMER_SET     67  /* timer_set(fd, deadline_ns, period_ns, flags): 0 */
+#define SYS_CHANNEL_CREATE 68 /* channel_create(int32_t fds[2]): 0 */
+#define SYS_CHANNEL_WRITE 69  /* channel_write(fd, const struct c2o_msg *, flags): 0 */
+#define SYS_CHANNEL_READ  70  /* channel_read(fd, struct c2o_msg *, flags 0): 0 */
+#define SYS_THREAD_CLASS 71   /* thread_class(tid 0, C2O_CLASS_*): the calling thread's old class */
+#define SYS_COUNT     72
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -293,6 +301,86 @@ struct c2o_sigframe {
 #define C2O_T_PIPE 4         /* K9 */
 #define C2O_T_SHM  5         /* K11a: a shared-memory object (size = its bytes, ino = its id) */
 
+#define C2O_T_TIMER 7        /* K11b */
+
+/* K11b: timer fds. A read (8 bytes) blocks until the timer has expired and
+ * gives a uint64_t: how many times since the last read or set. deadline is
+ * monotonic ns (with REL: from now), NEVER disarms; period 0: once. */
+#define C2O_TIMER_REL        1
+#define C2O_TIMER_NEVER      (~0ull)
+#define C2O_TIMER_PERIOD_MIN 100000ull   /* 100 us */
+#define C2O_TIMER_PROC       64          /* live timers one process made */
+#define C2O_TIMER_ALL        1024        /* and all of them */
+
+/* K11b: wait_many. Up to C2O_WAIT_MAX items; each says what it wants and
+ * gets in got what holds now (state, not edges; another reader may still
+ * be faster). deadline: monotonic ns, 0 = only look, ~0 = none. HUP is
+ * reported unasked. An fd closed during the wait stays waited on.
+ *   FD     id = fd; pipes, the console, /dev/input/N, timers; files and
+ *          directories are always ready; others C2O_EINVAL
+ *   FUTEX  id = address, size 1, 2, 4 or 8: READ when the value isn't
+ *          `value`. Not counted by futex_wake
+ *   CHILD  id = pid or -1: READ when one has ended (wait won't block) */
+#define C2O_WAIT_MAX   64
+#define C2O_WAIT_FD    1
+#define C2O_WAIT_FUTEX 2
+#define C2O_WAIT_CHILD 3
+#define C2O_WAIT_READ  1u
+#define C2O_WAIT_WRITE 2u
+#define C2O_WAIT_HUP   4u
+#ifndef __ASSEMBLER__
+struct c2o_wait {
+    uint32_t kind, want;      /* C2O_WAIT_FD..., events wanted */
+    uint64_t id, value;
+    uint32_t size;
+    uint32_t got;             /* out */
+};
+#endif
+
+/* K11b: urgent threads run before normal ones and preempt them when they
+ * wake, for at most half of each 16 ms on a CPU while normal threads wait
+ * there. Any thread may ask until users exist. New threads are normal. */
+#define C2O_CLASS_NORMAL 0
+#define C2O_CLASS_URGENT 1
+
+/* K11b: channels: two ends, messages both ways, each up to C2O_CHAN_BYTES
+ * and C2O_CHAN_FDS descriptors, whole and in order. Write copies the
+ * descriptors (C2O_CHAN_MOVE: and closes the sender's once queued); on an
+ * error nothing changed. C2O_EAGAIN: the queue is full, or the message
+ * carries channel ends and the other end is itself in a message nobody has
+ * received; C2O_EBUSY: it carries an end with channel ends in its own
+ * queue; C2O_EINVAL: it carries one of this channel's own ends; C2O_EPIPE:
+ * the other end is closed; C2O_ENOMEM: too much is queued in the machine
+ * (or charged to the process that made the channel): wait_many doesn't
+ * report that. Read takes a whole message or leaves it:
+ * C2O_EMSGSIZE (len and nfds then say what it needs), C2O_EMFILE,
+ * C2O_EAGAIN (none yet), C2O_EPIPE (none, and the other end is closed). It
+ * doesn't block: wait_many does (READ, WRITE, HUP). */
+#define C2O_T_CHANNEL   8
+#define C2O_CHAN_BYTES  65536
+#define C2O_CHAN_FDS    16
+#define C2O_CHAN_QUEUE_MSGS  256          /* waiting at one end */
+#define C2O_CHAN_QUEUE_BYTES (1u << 20)
+#define C2O_CHAN_PROC   256               /* live channels one process made, wherever their ends are */
+#define C2O_CHAN_ALL    4096              /* channels in the machine */
+#define C2O_CHAN_MOVE   1                 /* write flags */
+#ifndef __ASSEMBLER__
+/* Who wrote a message, filled in by the kernel. The fields after tid are 0
+ * until users exist; the structure may grow. */
+struct c2o_sender {
+    int32_t pid, tid;         /* never reused */
+    uint32_t uid, gid;
+    uint64_t session, app;
+};
+/* One message. In: where, and how much room (read) or data (write). Out,
+ * on read: len and nfds. sender may be 0. */
+struct c2o_msg {
+    uint64_t buf, len;
+    uint64_t fds, nfds;       /* int32_t fds[nfds] */
+    uint64_t sender, sender_len;
+};
+#endif
+
 /* K11a: shared-memory limits (decision 023). */
 #define C2O_SHM_SIZE_MAX     (256ull << 20)   /* one object */
 #define C2O_SHM_PROC_OBJECTS 256              /* live objects charged to one process */
@@ -427,6 +515,7 @@ struct c2o_dirent {
 #define C2O_ELOOP   (-28) /* K10: more than C2O_SYMLOOP_MAX symbolic links, or NOFOLLOW met one */
 #define C2O_EXDEV   (-29) /* K10: rename across file systems */
 #define C2O_EILSEQ  (-30) /* K10: a name that isn't WTF-8 on a case-insensitive file system */
+#define C2O_EMSGSIZE (-31) /* K11b: the message needs a bigger buffer or more fds */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */

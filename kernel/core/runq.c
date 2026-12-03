@@ -78,3 +78,44 @@ int sleepq_remove(struct sleepq *s, struct sleep_node *n) {
 }
 
 uint64_t sleepq_next_deadline(const struct sleepq *s) { return s->head ? s->head->deadline : ~0ull; }
+
+void wakearm_init(struct wakearm *w) {
+    w->at = ~0ull;
+    w->cpu = -1;
+}
+
+int wakearm_want(struct wakearm *w, uint64_t head, int cpu, uint64_t *mine) {
+    if (!head) head = 1;           /* 0 is "none" in *mine */
+    if (head >= w->at) return 0;   /* someone fires first (or nobody sleeps: ~0) */
+    w->at = head;
+    w->cpu = cpu;
+    *mine = head;
+    return 1;
+}
+
+int wakearm_fired(struct wakearm *w, uint64_t now, int cpu, uint64_t *mine) {
+    if (!*mine || *mine > now) return 0;
+    *mine = 0;
+    if (w->cpu != cpu) return 0;
+    wakearm_init(w);
+    return 1;
+}
+
+uint64_t ub_left(const struct urgent_budget *b, uint64_t w, uint64_t now) {
+    uint64_t used = now / w == b->window ? b->used : 0;
+    return used < w / 2 ? w / 2 - used : 0;
+}
+
+uint64_t ub_end(const struct urgent_budget *b, uint64_t w, uint64_t now) {
+    (void)b;
+    return (now / w + 1) * w;
+}
+
+void ub_charge(struct urgent_budget *b, uint64_t w, uint64_t from, uint64_t to) {
+    uint64_t win = to / w, start = win * w;
+    if (win != b->window) {
+        b->window = win;
+        b->used = 0;
+    }
+    b->used += to - (from > start ? from : start);
+}

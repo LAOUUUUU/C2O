@@ -54,7 +54,13 @@ case-insensitive mounts (one fixed rule: Unicode 17.0 upper case per
 UTF-16 unit), path overlays a personality's programs see first (read-only),
 the wall clock from the RTC, nanosecond clocks and a kernel random number
 generator with `getentropy` (calls 48-58,
-[docs/modules/vfs-time-random.md](docs/modules/vfs-time-random.md)). The kernel is
+[docs/modules/vfs-time-random.md](docs/modules/vfs-time-random.md)). K11b (on
+its own branch) wakes sleepers at their deadline instead of
+the next 10 ms tick and adds timer descriptors, `wait_many` and channels: messages between programs that
+carry open files and name their real sender (calls 65-70,
+[docs/modules/waiting.md](docs/modules/waiting.md),
+[docs/modules/channels.md](docs/modules/channels.md)), and an urgent thread class
+for the window server (call 71). The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where
 the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).

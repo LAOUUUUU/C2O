@@ -168,6 +168,14 @@ extern "C" int input_owner_read(int i, struct input_event *ev, int max, int nonb
     }
 }
 
+extern "C" int input_owner_ready(int i, struct waitq **q) {
+    *q = &owner_wq[i];
+    uint64_t fl = spin_lock_irqsave(&lock);
+    int r = owned[i] && owned[i]->head != owned[i]->tail;
+    spin_unlock_irqrestore(&lock, fl);
+    return r;
+}
+
 extern "C" int input_device_count(void) { return ndev; }
 
 extern "C" int input_device_get(int i, struct input_device_info *out) {

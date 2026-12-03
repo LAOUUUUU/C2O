@@ -78,6 +78,8 @@ int ldisc_input(struct ldisc *ld, char ch, char *echo, size_t *echo_len) {
     return ready;
 }
 
+int ldisc_ready(const struct ldisc *ld) { return ld->head != ld->tail; }
+
 long ldisc_read(struct ldisc *ld, char *out, size_t n) {
     if (!n) return 0;
     if (ld->head == ld->tail) return -1;

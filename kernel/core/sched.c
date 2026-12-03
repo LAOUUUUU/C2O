@@ -15,6 +15,8 @@
 #include "uthread.h"
 #include "vm.h"
 
+#define URGENT_WINDOW_MS 16
+
 #define container_of(p, type, member) ((type *)((char *)(p) - __builtin_offsetof(type, member)))
 
 void cpu_switch(struct context *from, struct context *to);
@@ -22,8 +24,9 @@ void thread_entry(void);
 __attribute__((noreturn)) void thread_start(struct thread *t);
 
 static struct spinlock sched_lock = SPINLOCK_INIT("sched", LOCK_RANK_SCHED);
-static struct runq rq;
+static struct runq rq[2];               /* by class: THREAD_NORMAL, THREAD_URGENT */
 static struct sleepq sq;
+static struct wakearm warm;             /* K11b: whose timer is armed for sq's first deadline */
 static volatile uint32_t idle_mask;    /* CPUs waiting in the idle loop */
 static int next_id = 1;
 static int running;
@@ -45,8 +48,54 @@ static void set_name(struct thread *t, const char *name) {
     t->name[i] = 0;
 }
 
-/* Tell an idle CPU there's work. Lock held. */
-static void kick(struct thread *t) {
+static uint64_t window(void) { return counter_freq() / 1000 * URGENT_WINDOW_MS; }
+
+static int can_run(const struct thread *t, unsigned cpu) { return t->rq.pin < 0 || (unsigned)t->rq.pin == cpu; }
+
+/* Urgent time c has left, counting the thread it runs. Lock held. */
+static uint64_t left_now(const struct cpu *c, uint64_t now, uint64_t w) {
+    struct urgent_budget b = c->ub;
+    if (c->urgent_since && c->urgent_since < now) ub_charge(&b, w, c->urgent_since, now);
+    return ub_left(&b, w, now);
+}
+
+static void make_look(struct cpu *c) {
+    c->need_resched = 1;
+    irq_send_ipi(c->id, SGI_WAKE);                     /* also to this CPU: taken once interrupts are on */
+}
+
+/* t is in its queue and no CPU was told. Urgent: make a CPU that runs a
+ * normal thread look again, best one with urgent time left. Normal: make
+ * one look whose urgent thread has had its share (or isn't being timed,
+ * as nobody was waiting). Lock held. */
+static void preempt_for(const struct thread *t) {
+    unsigned self = this_cpu()->id, idle = 0;
+    uint64_t now = counter_now(), w = window();
+    struct cpu *best = 0;
+    uint64_t best_left = 0;
+    for (unsigned i = 0; i < MAX_CPUS; i++) {
+        struct cpu *c = cpu_by_id(i);
+        if (!c->online || !c->current || !can_run(t, i)) continue;
+        if (c->current == c->idle) {                   /* about to look: this CPU, or one already told */
+            if (i == self) c->need_resched = 1;
+            idle++;
+            continue;
+        }
+        uint64_t left = left_now(c, now, w);
+        if (t->cls == THREAD_NORMAL) {
+            if (c->current->cls == THREAD_URGENT && (!left || !c->budget_at)) best = c;
+        } else if (c->current->cls == THREAD_NORMAL && (!best || (left && (!best_left || i == self)))) {
+            best = c;
+            best_left = left;
+        }
+    }
+    /* Each idle CPU takes one; there may be more of them than that. */
+    if (t->cls == THREAD_URGENT ? idle >= rq[THREAD_URGENT].count : idle != 0) return;
+    if (best) make_look(best);                         /* none: its turn comes */
+}
+
+/* Tell an idle CPU there's work: 1 if one was told. Lock held. */
+static int kick(struct thread *t) {
     unsigned self = this_cpu()->id;
     uint32_t idle = __atomic_load_n(&idle_mask, __ATOMIC_ACQUIRE);
     int target = -1;
@@ -56,15 +105,43 @@ static void kick(struct thread *t) {
         for (unsigned i = 0; i < MAX_CPUS; i++)
             if (i != self && (idle & (1u << i))) { target = (int)i; break; }
     }
-    if (target < 0) return;
+    if (target < 0) return 0;
     __atomic_and_fetch(&idle_mask, ~(1u << target), __ATOMIC_RELEASE);   /* one kick is enough */
     irq_send_ipi((unsigned)target, SGI_WAKE);
+    return 1;
+}
+
+/* Lock held, after adding to the sleep queue: if the first deadline is
+ * now earlier than any CPU's timer is armed for, arm this CPU's. */
+static void arm_head(void) {
+    struct cpu *c = this_cpu();
+    if (wakearm_want(&warm, sleepq_next_deadline(&sq), (int)c->id, &c->wake_at)) timer_program();
+}
+
+static int urgent_running(void) {
+    for (unsigned i = 0; i < MAX_CPUS; i++)
+        if (cpu_by_id(i)->urgent_since) return 1;
+    return 0;
 }
 
 static void make_ready(struct thread *t) {
     t->state = T_READY;
-    runq_push(&rq, &t->rq);
-    kick(t);
+    runq_push(&rq[t->cls], &t->rq);
+    if (!kick(t) && (t->cls == THREAD_URGENT || rq[THREAD_URGENT].count || urgent_running())) preempt_for(t);
+}
+
+/* Count the urgent thread running here up to now. Lock held. */
+static void charge(struct cpu *c, uint64_t now) {
+    if (!c->urgent_since) return;
+    ub_charge(&c->ub, window(), c->urgent_since, now);
+    c->urgent_since = now;
+}
+
+/* When this CPU, running t, must look at the queues between ticks: an
+ * urgent thread's time ends, or comes back while one waits. Lock held. */
+static void look_again(struct cpu *c, const struct thread *t, uint64_t now, uint64_t w, uint64_t left) {
+    if (t->cls == THREAD_URGENT) c->budget_at = left ? now + left : 0;
+    else c->budget_at = runq_has_for(&rq[THREAD_URGENT], (int)c->id) ? ub_end(&c->ub, w, now) : 0;
 }
 
 /* Pick the next thread for this CPU and switch to it. Lock held, IRQs
@@ -79,14 +156,24 @@ static void schedule_locked(void) {
               ((const struct spinlock *)c->ranks.lock[c->ranks.n - 1])->name);
     if (cur->state == T_RUNNING && cur != c->idle) {
         cur->state = T_READY;
-        runq_push(&rq, &cur->rq);
+        runq_push(&rq[cur->cls], &cur->rq);
     }
-    struct rq_node *n = runq_pop_for(&rq, (int)c->id);
+    /* Urgent threads first while this CPU has urgent time left; after
+     * that only if no normal thread wants it. */
+    uint64_t now = counter_now(), w = window(), old_at = c->budget_at;
+    charge(c, now);
+    uint64_t left = ub_left(&c->ub, w, now);
+    struct rq_node *n = left ? runq_pop_for(&rq[THREAD_URGENT], (int)c->id) : 0;
+    if (!n) n = runq_pop_for(&rq[THREAD_NORMAL], (int)c->id);
+    if (!n) n = runq_pop_for(&rq[THREAD_URGENT], (int)c->id);
     struct thread *next = n ? container_of(n, struct thread, rq) : c->idle;
     c->need_resched = 0;
     c->slice = SCHED_SLICE_TICKS;
     next->state = T_RUNNING;
     next->cpu = (int)c->id;
+    c->urgent_since = next->cls == THREAD_URGENT ? now : 0;
+    look_again(c, next, now, w, left);
+    if (c->budget_at != old_at) timer_program();
     if (next == cur) return;
     c->current = next;
     c->switches = c->switches + 1;
@@ -180,6 +267,18 @@ int thread_join(struct thread *t, int *code) {
     return 0;
 }
 
+int thread_set_class(int cls) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    struct thread *t = this_cpu()->current;
+    int old = t->cls;
+    charge(this_cpu(), counter_now());
+    t->cls = (uint8_t)(cls == THREAD_URGENT);
+    this_cpu()->urgent_since = t->cls == THREAD_URGENT ? counter_now() : 0;
+    make_look(this_cpu());                              /* the timer and the queues */
+    spin_unlock_irqrestore(&sched_lock, f);
+    return old;
+}
+
 void thread_yield(void) {
     uint64_t f = spin_lock_irqsave(&sched_lock);
     schedule_locked();
@@ -194,6 +293,7 @@ void thread_sleep_ms(uint64_t ms) {
     cur->state = T_SLEEPING;
     cur->timed = 1;
     sleepq_add(&sq, &cur->sl, until);
+    arm_head();
     schedule_locked();
     spin_unlock_irqrestore(&sched_lock, f);
 }
@@ -247,6 +347,7 @@ int sched_block(struct waitq *q, uint32_t seq, uint64_t deadline, int intr) {
             if (deadline) {
                 cur->timed = 1;
                 sleepq_add(&sq, &cur->sl, deadline);
+                arm_head();
             }
             schedule_locked();             /* back once woken, timed out or interrupted */
             cur = this_cpu()->current;
@@ -273,6 +374,7 @@ int thread_sleep_intr(uint64_t ms) {
         cur->intr = 1;
         cur->woke = SCHED_TIMEOUT;
         sleepq_add(&sq, &cur->sl, until);
+        arm_head();
         schedule_locked();
         r = this_cpu()->current->woke;
     }
@@ -280,10 +382,54 @@ int thread_sleep_intr(uint64_t ms) {
     return r;
 }
 
-void waitq_wake_all(struct waitq *q) {
-    uint64_t f = spin_lock_irqsave(&sched_lock);
+static void wake_plain(struct waitq *q) {
     __atomic_store_n(&q->seq, q->seq + 1, __ATOMIC_RELEASE);
     while (q->head) unblock(q->head, SCHED_WOKEN);
+}
+
+/* Lock held. A watch's target has no watches of its own. */
+static void wake_all_locked(struct waitq *q) {
+    wake_plain(q);
+    for (struct wq_watch *w = q->watch; w; w = w->next) wake_plain(w->to);
+}
+
+void waitq_watch(struct wq_watch *w, struct waitq *on, struct waitq *to) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    w->on = on;
+    w->to = to;
+    w->next = on->watch;
+    on->watch = w;
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+void waitq_unwatch(struct wq_watch *w) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    if (w->on) {
+        for (struct wq_watch **pp = &w->on->watch; *pp; pp = &(*pp)->next)
+            if (*pp == w) {
+                *pp = w->next;
+                break;
+            }
+        w->on = 0;
+    }
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+void waitq_wake_all(struct waitq *q) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    wake_all_locked(q);
+    spin_unlock_irqrestore(&sched_lock, f);
+}
+
+void sched_timer_set(struct sched_timer *t, uint64_t deadline) {
+    uint64_t f = spin_lock_irqsave(&sched_lock);
+    if (t->queued) sleepq_remove(&sq, &t->sl);
+    t->queued = deadline != ~0ull;
+    t->sl.timer = 1;
+    if (t->queued) {
+        sleepq_add(&sq, &t->sl, deadline);
+        arm_head();
+    }
     spin_unlock_irqrestore(&sched_lock, f);
 }
 
@@ -300,6 +446,8 @@ int waitq_wake_key(struct waitq *q, uint64_t k0, uint64_t k1, int n) {
         }
         t = next;
     }
+    for (struct wq_watch *w = q->watch; w; w = w->next)
+        if (!w->keyed || (w->k0 == k0 && w->k1 == k1)) wake_plain(w->to);
     spin_unlock_irqrestore(&sched_lock, f);
     return woken;
 }
@@ -323,14 +471,23 @@ uint64_t sched_deadline_ns(uint64_t ns) {
     return d < now ? ~0ull : d;
 }
 
-/* Timer interrupt, every CPU: wake sleepers that are due, and ask for a
- * switch when the slice is used up and someone else can run here. */
-void sched_tick(void) {
+/* Timer interrupt, every CPU: wake sleepers that are due, and (on a tick)
+ * ask for a switch when the slice is used up and someone else can run
+ * here. K11b: it also comes at a sleeper's deadline between ticks; the
+ * timer driver programs the next one (timer_program) afterwards. */
+void sched_tick(int ticked) {
     if (!sched_running()) return;
     struct cpu *c = this_cpu();
     uint64_t f = spin_lock_irqsave(&sched_lock);
     uint64_t now = counter_now();
+    int owner = wakearm_fired(&warm, now, (int)c->id, &c->wake_at);
     for (struct sleep_node *s; (s = sleepq_pop_due(&sq, now));) {
+        if (s->timer) {
+            struct sched_timer *tm = container_of(s, struct sched_timer, sl);
+            tm->queued = 0;
+            wake_all_locked(tm->q);
+            continue;
+        }
         struct thread *t = container_of(s, struct thread, sl);
         t->timed = 0;
         wq_unlink(t);                       /* a timed block on a queue: off it too */
@@ -338,15 +495,26 @@ void sched_tick(void) {
         t->intr = 0;
         make_ready(t);
     }
-    int waiting = runq_has_for(&rq, (int)c->id);
-    if (c->current == c->idle) {
-        if (waiting) c->need_resched = 1;
-    } else if (c->slice <= 1) {
-        if (waiting) c->need_resched = 1;
-        else c->slice = SCHED_SLICE_TICKS;
-    } else {
-        c->slice--;
+    if (owner) wakearm_want(&warm, sleepq_next_deadline(&sq), (int)c->id, &c->wake_at);
+    int normal = runq_has_for(&rq[THREAD_NORMAL], (int)c->id), urgent = runq_has_for(&rq[THREAD_URGENT], (int)c->id);
+    uint64_t w = window(), left;
+    charge(c, now);
+    left = ub_left(&c->ub, w, now);
+    int end = 0;                            /* the slice is used up */
+    if (ticked) {
+        end = c->slice <= 1;
+        if (!end) c->slice--;
     }
+    if (c->current == c->idle) {
+        if (normal || urgent) c->need_resched = 1;
+    } else if (c->current->cls == THREAD_URGENT) {
+        if ((normal && !left) || (end && urgent)) c->need_resched = 1;
+        else if (end) c->slice = SCHED_SLICE_TICKS;
+    } else {
+        if ((urgent && left) || (end && normal)) c->need_resched = 1;
+        else if (end) c->slice = SCHED_SLICE_TICKS;
+    }
+    if (c->current != c->idle) look_again(c, c->current, now, w, left);
     spin_unlock_irqrestore(&sched_lock, f);
 }
 
@@ -365,7 +533,7 @@ static int idle_loop(void *unused) {
     for (;;) {
         struct cpu *c = this_cpu();
         uint64_t f = spin_lock_irqsave(&sched_lock);
-        if (runq_has_for(&rq, (int)c->id)) {
+        if (runq_has_for(&rq[THREAD_NORMAL], (int)c->id) || runq_has_for(&rq[THREAD_URGENT], (int)c->id)) {
             schedule_locked();
             spin_unlock_irqrestore(&sched_lock, f);
             continue;
@@ -386,8 +554,10 @@ void sched_init(void) {
     init_thread(&boot_thread, "boot", 0, 0, 0, (uintptr_t)__stack_top, -1);
     boot_thread.state = T_RUNNING;
     c->current = &boot_thread;
-    runq_init(&rq);
+    runq_init(&rq[THREAD_NORMAL]);
+    runq_init(&rq[THREAD_URGENT]);
     sleepq_init(&sq);
+    wakearm_init(&warm);
     c->idle = new_thread("idle0", idle_loop, 0, 0);
     if (!c->idle) panic("no stack for the idle thread");
     c->idle->state = T_RUNNING;

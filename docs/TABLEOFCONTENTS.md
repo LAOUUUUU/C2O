@@ -33,6 +33,8 @@
 - [decisions/009](decisions/009-personality-services-v2.md): personality services v2, module API 2, exec hooks, SPSR rule
 - [decisions/010](decisions/010-user-vm.md): user VM: lazy regions, private file mappings, one-shot guard pages, TLBI by ASID, exec through a view window
 - [modules/threads.md](modules/threads.md): threads in a process, futex waits, signals and user exceptions, kill from outside, pipes, `dup2`, children's descriptors (K9)
+- [modules/channels.md](modules/channels.md): messages between programs with descriptors and sender credentials (K11b)
+- [modules/waiting.md](modules/waiting.md): deadlines between ticks, timer descriptors, `wait_many` (K11b)
 - [modules/shm.md](modules/shm.md): shared-memory objects, read-only fds, shared mappings, `vm_stats` (K11a)
 - [decisions/023](decisions/023-shared-memory-objects.md): shared memory: fixed-size objects with eager pages, fds as handles, never executable
 - [decisions/018](decisions/018-threads-signals-pipes.md): user threads reaped before counted out, one-thread rule for exit/exec/kill, interruptible blocks, futex buckets, signals with a program's restorer, `fault`/`signal` hooks, sanitised frames, pipes as two vnodes, one lock per address space
@@ -48,6 +50,7 @@
 - [decisions/024](decisions/024-vfs-time-random.md): lexical paths with links spliced in, the frozen fold rule, overlays, the CSPRNG and its sources
 - [decisions/015](decisions/015-display-input-virtio.md): one kernel display, a contiguous frame, one virtio core, one input event
 - [decisions/025](decisions/025-devices-for-one-program.md): devices for one program: exclusive opens, devctl, kernel-owned buffers copied on flush, generations
+- [decisions/026](decisions/026-channels-waiting-urgent.md): channels, waiting, deadlines and the urgent class
 - [decisions/022](decisions/022-text-console.md): the text console: our own font, a second console sink, the keyboard in the kernel, the panic QR on screen
 - [decisions/004](decisions/004-processes-personalities-binfmt.md): processes, personalities, binary formats
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP

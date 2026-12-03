@@ -115,6 +115,26 @@ static long pipe_write(struct vnode *v, uint64_t off, const struct iobuf *io, si
 
 static const struct vnode_ops rend_ops;
 
+static unsigned rend_ready(struct vnode *v, struct waitq **q) {
+    struct pipe *pp = container_of(v, struct pipe, rend);
+    *q = &pp->rq;
+    int open = __atomic_load_n(&pp->writers, __ATOMIC_ACQUIRE);   /* before the data: a last write is seen */
+    kmutex_lock(&pp->lock);
+    unsigned r = pipebuf_used(&pp->b) ? C2O_WAIT_READ : 0;
+    kmutex_unlock(&pp->lock);
+    return open ? r : r | C2O_WAIT_READ | C2O_WAIT_HUP;           /* a read gives data, or the end */
+}
+
+static unsigned wend_ready(struct vnode *v, struct waitq **q) {
+    struct pipe *pp = container_of(v, struct pipe, wend);
+    *q = &pp->wq;
+    if (!__atomic_load_n(&pp->readers, __ATOMIC_ACQUIRE)) return C2O_WAIT_WRITE | C2O_WAIT_HUP;
+    kmutex_lock(&pp->lock);
+    unsigned r = pipebuf_space(&pp->b) >= C2O_PIPE_ATOMIC ? C2O_WAIT_WRITE : 0;
+    kmutex_unlock(&pp->lock);
+    return r;
+}
+
 static void pipe_stat(struct vnode *v, struct c2o_stat *st) {
     struct pipe *pp = v->ops == &rend_ops ? container_of(v, struct pipe, rend) : container_of(v, struct pipe, wend);
     st->type = C2O_T_PIPE;
@@ -140,9 +160,11 @@ static void wend_release(struct vnode *v) {
 
 static const struct vnode_ops rend_ops = {
     .flags = VOPS_UNLOCKED_IO, .read = pipe_read, .stat = pipe_stat, .release = rend_release,
+    .ready = rend_ready,
 };
 static const struct vnode_ops wend_ops = {
     .flags = VOPS_UNLOCKED_IO, .write = pipe_write, .stat = pipe_stat, .release = wend_release,
+    .ready = wend_ready,
 };
 
 int pipe_create(struct file **rd, struct file **wr) {

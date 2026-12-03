@@ -38,6 +38,7 @@ int io_check(const struct iobuf *io, size_t n, int write);
 
 struct vnode;
 struct file;
+struct waitq;
 
 #define VOPS_UNLOCKED_IO 1       /* read/write are called without vfs_lock */
 
@@ -87,6 +88,10 @@ struct vnode_ops {
     int (*open)(struct vnode *v, unsigned flags);
     void (*close)(struct vnode *v);
     long (*devctl)(struct vnode *v, uint32_t op, const struct iobuf *io, uint64_t len);
+    /* K11b, optional: what holds now (C2O_WAIT_READ/WRITE/HUP), and in *q
+     * the queue that moves whenever that may have changed (the same one
+     * every time). Runs without vfs_lock and doesn't block for long. */
+    unsigned (*ready)(struct vnode *v, struct waitq **q);
 };
 
 struct vnode {
@@ -168,6 +173,9 @@ int fd_install(struct fdtable *t, struct file *f);   /* the lowest free fd (take
 /* Two at once (a pipe's ends): 0 and fds[0], fds[1], or C2O_EMFILE and
  * neither installed (the references stay the caller's). */
 int fd_install2(struct fdtable *t, struct file *a, struct file *b, int fds[2]);
+/* K11b: n files at the lowest free fds, each with a reference of its own
+ * (the caller keeps its): 0 and fds[], or C2O_EMFILE and none installed. */
+int fd_install_n(struct fdtable *t, struct file *const *f, int n, int *fds);
 struct file *fd_get(struct fdtable *t, long fd);      /* a new reference (vfs_close it), or 0 if not open */
 int fd_close(struct fdtable *t, long fd);             /* 0 or C2O_EBADF */
 /* Close fd only if it still holds f (another thread may have reused the

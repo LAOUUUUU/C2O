@@ -150,6 +150,15 @@ struct c2o_services {
     void (*random_bytes)(void *buf, size_t n);
     uint64_t (*clock_monotonic_ns)(void);
     int (*clock_realtime)(int64_t *ns);
+    /* K11b (still version 1: the table grew again; check size). As the
+     * native calls, for the calling process: pointers are its addresses. */
+    long (*wait_many)(uint64_t items, uint64_t n, uint64_t deadline_ns, uint64_t flags);
+    long (*timer_create)(uint64_t flags);
+    long (*timer_set)(long fd, uint64_t deadline_ns, uint64_t period_ns, uint64_t flags);
+    long (*channel_create)(uint64_t fds);
+    long (*channel_write)(long fd, uint64_t msg, uint64_t flags);
+    long (*channel_read)(long fd, uint64_t msg, uint64_t flags);
+    int (*thread_set_class)(int cls);                  /* C2O_CLASS_*; the old one */
 };
 
 /* The table for version, or 0 if this kernel doesn't serve it. */

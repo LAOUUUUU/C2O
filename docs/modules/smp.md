@@ -24,6 +24,27 @@
   (`trap.c` → `sched_irq_exit`) the CPU switches threads from inside the
   interrupt; the interrupted thread's trap frame stays on its own stack
   until it runs again.
+- **Deadlines between ticks (K11b):** a sleeper doesn't wait for a tick.
+  One CPU at a time owns the sleep queue's first deadline (`struct
+  wakearm`, `runq.c`, checked against a model on the host): whoever adds an
+  earlier one arms its own timer for it (`timer_program` takes the earlier
+  of that and the next tick), and the owner looks at the new first deadline
+  each time it fires. So one deadline costs one interrupt, not one per CPU;
+  a deadline that was taken over or removed costs one for nothing. Only
+  real ticks use up a thread's slice. A 1 ms sleep takes about 1.3 ms
+  (before: up to 10 ms more). The boot test is `c2o.test=deadlines`.
+- **The urgent class (K11b):** two run queues. An urgent thread runs before
+  normal ones; waking it kicks an idle CPU, else makes a CPU that runs a
+  normal thread switch (`preempt_for`; of several urgent threads woken at once, as many as there
+  are idle CPUs go there). A normal thread that becomes ready makes a CPU
+  look whose urgent thread has had its share. On each CPU urgent threads go first
+  for at most half of each 16 ms window while normal ones wait there
+  (`struct urgent_budget`; `budget_at` arms the timer for the moment that
+  share ends, or comes back). With a hog on every CPU, an urgent thread
+  woke 1-3 us late (median) on the M3 under HVF, a normal one 2-18 ms; with
+  an urgent hog on every CPU, normal threads kept 44-50% (38-41% emulated).
+  `thread_set_class`, call 71 `thread_class`; boot test `c2o.test=urgent`.
+  No priority inheritance.
 - **Context switch** (`switch.S` `cpu_switch`): saves x19-x30 and sp,
   loads the next thread's. It always runs with IRQs masked and the
   scheduler lock held; the thread switched *to* releases the lock (a new

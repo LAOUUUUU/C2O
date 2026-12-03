@@ -30,6 +30,17 @@ int main(void) {
         CHECK(clock_ticks_to_ns(x, f) == w);
         if (check_failures) break;
     }
+    /* K11b: the first tick at which ns have passed, never one early */
+    CHECK(clock_ns_to_ticks(0, 24000000) == 0);
+    CHECK(clock_ns_to_ticks(1, 24000000) == 1 && clock_ns_to_ticks(41, 24000000) == 1);
+    CHECK(clock_ns_to_ticks(42, 24000000) == 2);
+    CHECK(clock_ns_to_ticks(UINT64_MAX, 50000000000ull) == UINT64_MAX);   /* saturates */
+    for (int i = 0; i < 200000; i++) {
+        static const uint64_t hz[] = { 24000000, 62500000, 1000000000, 19200000 };
+        uint64_t f = hz[i % 4], n = next() >> (next() % 64), k = clock_ns_to_ticks(n, f);
+        CHECK(clock_ticks_to_ns(k, f) >= n && (!k || clock_ticks_to_ns(k - 1, f) < n));
+        if (check_failures) break;
+    }
     /* no wall clock yet */
     int64_t ns;
     CHECK(clock_realtime(&ns) == C2O_ENOENT);

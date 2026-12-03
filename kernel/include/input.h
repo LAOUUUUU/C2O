@@ -128,6 +128,9 @@ void input_release(int i);
  * nonblock. The count, or C2O_EINTR (a signal or a kill came), or
  * C2O_EINVAL if i isn't owned. */
 int input_owner_read(int i, struct input_event *ev, int max, int nonblock);
+/* K11b: 1 if events of owned device i are queued; *q moves when one comes. */
+struct waitq;
+int input_owner_ready(int i, struct waitq **q);
 
 #ifdef __cplusplus
 }

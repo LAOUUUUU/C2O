@@ -59,3 +59,11 @@ long tty_write(const struct iobuf *io, size_t n) {
     }
     return (long)n;
 }
+
+unsigned tty_ready(struct waitq **q) {
+    *q = &readers;
+    uint64_t f = spin_lock_irqsave(&tty_lock);
+    int r = ldisc_ready(&ld);
+    spin_unlock_irqrestore(&tty_lock, f);
+    return C2O_WAIT_WRITE | (r ? C2O_WAIT_READ : 0);
+}

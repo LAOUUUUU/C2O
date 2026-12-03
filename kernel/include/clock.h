@@ -20,6 +20,10 @@ void clock_set_wall(uint64_t unix_seconds, uint64_t counter);
 /* counter ticks -> ns at freq Hz, exact (rounded down), saturating at
  * UINT64_MAX; no 128-bit division (the kernel has no compiler runtime). */
 uint64_t clock_ticks_to_ns(uint64_t ticks, uint64_t freq);
+/* K11b: ns -> the first tick at which that many ns have passed (so
+ * clock_ticks_to_ns of it is never less than ns), saturating. Exact up to
+ * 18 GHz; above that it may be late. */
+uint64_t clock_ns_to_ticks(uint64_t ns, uint64_t freq);
 
 #ifdef __cplusplus
 }

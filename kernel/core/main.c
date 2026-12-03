@@ -194,6 +194,12 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, k10_tests[i], m + 1);
         if (contains(args, len, want)) ktest_k10(k10_tests[i]);
     }
+    if (contains(args, len, "c2o.timing=strict")) ktest_k11b_strict();
+    if (contains(args, len, "c2o.test=deadlines")) ktest_k11b("deadlines");
+    if (contains(args, len, "c2o.test=timer-fds")) ktest_k11b("timer-fds");
+    if (contains(args, len, "c2o.test=wait-many")) ktest_k11b("wait-many");
+    if (contains(args, len, "c2o.test=channels")) ktest_k11b("channels");
+    if (contains(args, len, "c2o.test=urgent")) ktest_k11b("urgent");
     return 1;
 }
 

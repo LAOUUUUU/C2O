@@ -138,6 +138,22 @@ static inline long sys_clock_ns(long clock) { return c2o_syscall(SYS_CLOCK_NS, c
 static inline long sys_getentropy(void *buf, size_t len, long flags) {
     return c2o_syscall(SYS_GETENTROPY, (long)buf, (long)len, flags);
 }
+/* K11b: channels, wait_many, timers, classes. */
+static inline long sys_thread_class(long tid, long cls) { return c2o_syscall(SYS_THREAD_CLASS, tid, cls, 0); }
+static inline long sys_channel_create(int32_t fds[2]) { return c2o_syscall(SYS_CHANNEL_CREATE, (long)fds, 0, 0); }
+static inline long sys_channel_write(long fd, const struct c2o_msg *m, long flags) {
+    return c2o_syscall(SYS_CHANNEL_WRITE, fd, (long)m, flags);
+}
+static inline long sys_channel_read(long fd, struct c2o_msg *m, long flags) {
+    return c2o_syscall(SYS_CHANNEL_READ, fd, (long)m, flags);
+}
+static inline long sys_wait_many(const struct c2o_wait *w, long n, uint64_t deadline, long flags) {
+    return c2o_syscall4(SYS_WAIT_MANY, (long)w, n, (long)deadline, flags);
+}
+static inline long sys_timer_create(long flags) { return c2o_syscall(SYS_TIMER_CREATE, flags, 0, 0); }
+static inline long sys_timer_set(long fd, uint64_t deadline, uint64_t period, long flags) {
+    return c2o_syscall4(SYS_TIMER_SET, fd, (long)deadline, (long)period, flags);
+}
 /* G5: device control (decision 025). */
 static inline long sys_devctl(long fd, uint32_t op, void *arg, size_t len) {
     return c2o_syscall4(SYS_DEVCTL, fd, (long)op, (long)arg, (long)len);

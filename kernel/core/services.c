@@ -1,6 +1,7 @@
 /* The personality service table (services.h). Our own code. Each entry is
  * a kernel function or a thin wrapper that applies it to the calling
  * process, so a module never needs struct process's layout. */
+#include "chan.h"
 #include "binfmt.h"
 #include "futex.h"
 #include "kernel.h"
@@ -18,6 +19,8 @@
 #include "thread.h"
 #include "uaccess.h"
 #include "uthread.h"
+#include "timerfd.h"
+#include "waitmany.h"
 
 static int s_pid(const struct process *p) { return p ? p->pid : 0; }
 static void *s_data(const struct process *p) { return p ? p->pers_data : 0; }
@@ -116,6 +119,32 @@ static int s_overlay_add(const struct personality *p, const char *prefix, const 
     return p ? vfs_overlay_add_owned(p, registry_owner(), prefix, target) : C2O_EINVAL;
 }
 
+/* K11b */
+static long s_wait_many(uint64_t items, uint64_t n, uint64_t deadline_ns, uint64_t flags) {
+    struct process *p = process_current();
+    return p ? wait_many(p, items, n, deadline_ns, flags) : C2O_EINVAL;
+}
+static long s_timer_create(uint64_t flags) {
+    struct process *p = process_current();
+    return p ? timerfd_create(p, flags) : C2O_EINVAL;
+}
+static long s_timer_set(long fd, uint64_t deadline_ns, uint64_t period_ns, uint64_t flags) {
+    struct process *p = process_current();
+    return p ? timerfd_set(p, fd, deadline_ns, period_ns, flags) : C2O_EINVAL;
+}
+static long s_channel_create(uint64_t fds) {
+    struct process *p = process_current();
+    return p ? chan_create(p, fds) : C2O_EINVAL;
+}
+static long s_channel_write(long fd, uint64_t msg, uint64_t flags) {
+    struct process *p = process_current();
+    return p ? chan_write(p, fd, msg, flags) : C2O_EINVAL;
+}
+static long s_channel_read(long fd, uint64_t msg, uint64_t flags) {
+    struct process *p = process_current();
+    return p ? chan_read(p, fd, msg, flags) : C2O_EINVAL;
+}
+
 static const struct c2o_services table = {
     .version = C2O_SERVICES_VERSION,
     .size = sizeof(struct c2o_services),
@@ -171,6 +200,13 @@ static const struct c2o_services table = {
     .random_bytes = random_bytes,
     .clock_monotonic_ns = clock_monotonic_ns,
     .clock_realtime = clock_realtime,
+    .wait_many = s_wait_many,
+    .timer_create = s_timer_create,
+    .timer_set = s_timer_set,
+    .channel_create = s_channel_create,
+    .channel_write = s_channel_write,
+    .channel_read = s_channel_read,
+    .thread_set_class = thread_set_class,
 };
 
 const struct c2o_services *c2o_services(uint32_t version) {
