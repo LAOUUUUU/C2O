@@ -10,6 +10,21 @@
 #include "kmalloc.h"
 #include "pmm.h"
 #include "shm.h"
+#include <stdarg.h>
+
+/* Kernel code linked into this test reports misuse through panic(); any
+ * panic here is a bug. Linux's linker needs the definition even when no
+ * test reaches the call. */
+void panic(const char *fmt, ...);
+void panic(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    fputs("panic: ", stderr);
+    vfprintf(stderr, fmt, ap);
+    fputc('\n', stderr);
+    va_end(ap);
+    abort();
+}
 
 #define MiB (1024ull * 1024)
 #define PAGE 0x1000ull
