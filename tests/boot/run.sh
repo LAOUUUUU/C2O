@@ -11,7 +11,8 @@ OUT=$(mktemp -d)
 fails=0
 cases=0
 seen=0
-case "${SHARD:-0/1}" in
+SHARD="${SHARD:-0/1}"   # unset: every case (a local run)
+case "$SHARD" in
   */*) shard_i=${SHARD%/*}; shard_n=${SHARD#*/} ;;
   *) echo "SHARD must look like i/n"; exit 2 ;;
 esac
