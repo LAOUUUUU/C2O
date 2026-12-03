@@ -35,6 +35,9 @@ run_case() {  # name, machine options, smp, expected lines...
   # ONLY=regex runs just the matching cases (mutation checks).
   if [ -n "$ONLY" ] && ! echo "$name" | grep -qE "$ONLY"; then return; fi
   shard_take || return 0
+  # BOOT_MAX_SMP=N skips cases with more CPUs (CI: 8 emulated CPUs on a 4-core
+  # runner don't finish; the Mac runs them all).
+  if [ -n "$BOOT_MAX_SMP" ] && [ "$smp" -gt "$BOOT_MAX_SMP" ]; then echo "skip $name: $smp CPUs (BOOT_MAX_SMP=$BOOT_MAX_SMP)"; return 0; fi
   cases=$((cases + 1))
   log="$OUT/$name.log"
   # BOOT_SLOW=N stretches every limit N times (CI: emulated CPUs, far slower than an M3).
