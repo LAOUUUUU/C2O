@@ -46,3 +46,13 @@ tools/ci/install-hooks.sh                                  # pre-commit + commit
 4. `npm audit` fails today on a `ws` advisory in dev tooling (see RESEARCH.md); the website lane adds an override.
 5. Dependabot's `directories:` for `github-actions` and `cooldown` were taken from the options reference; a typo shows under Insights → Dependency graph → Dependabot.
 Run each workflow once by hand (`workflow_dispatch`) before making any check required.
+
+## Boot tests: the Mac is the check (2026-12-02)
+All 194 boot cases pass on the Mac (`make test-boot`, about 7 minutes). On
+GitHub the `test-boot` job runs in four shards (`SHARD=i/n`, tests/boot/run.sh)
+with `continue-on-error`: emulated runners are slow, the panic-QR reader is
+macOS-only, and the 8-CPU stress cases outrun their 20 s limit there. The
+display harness used to hang on Linux (QEMU stalled on an undrained serial
+socket and never answered QMP); it now drains serial in a thread and gives
+every QMP read the case's deadline. The checks that gate are leaks, CodeQL,
+`test-host`, `test-k7` and the website.
