@@ -47,6 +47,7 @@
 - [modules/display.md](modules/display.md): display API, ramfb, virtio core, virtio-gpu 2D, virtio-input, boot frame (G1-G3)
 - [modules/devices.md](modules/devices.md): /dev/display0 and /dev/input/N for one program, devctl, /bin/paint (G5)
 - [modules/vfs-time-random.md](modules/vfs-time-random.md): VFS limits, links, rename, metadata, case-insensitive mounts, overlays, wall clock, random numbers (K10)
+- [modules/host-folder.md](modules/host-folder.md): the Mac's folder at /host through virtio-9p and 9P2000.L (D7)
 - [modules/disk.md](modules/disk.md): the persistent disk: virtio-blk, /dev/vdN, block I/O (D1; later GPT, cache, c2fs, /host, /xfer)
 - [decisions/027](decisions/027-persistent-disk.md): the persistent disk: layers, explicit flushes, raw devices, C2O GPT type GUIDs, c2fs with a journal, numbers
 - [decisions/024](decisions/024-vfs-time-random.md): lexical paths with links spliced in, the frozen fold rule, overlays, the CSPRNG and its sources

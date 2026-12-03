@@ -10,6 +10,10 @@
  *                gets C2O_EIO, nobody hangs, the queue memory comes back
  *   disk-ioerr   QEMU fails one sector's reads and another's writes
  *                (blkdebug): those requests get C2O_EIO, the rest work
+ *   disk-9p-rw   the host's folder: user/hosttest, then 4 threads
+ *                reading 1 MiB and 2 writing 256 KiB at once
+ *   disk-9p-ro   a read-only share: hosttest ro
+ *   disk-9p-none no share: no /host
  *   disk-two     two disks: each keeps its own data
  *   disk-none    no disk: no /dev/vd0
  * Each prints "c2o: test: ..." lines for tests/boot/cases.d/disk.sh (or
@@ -272,6 +276,128 @@ static void run_user(const char *mode) {
     if (process_wait(pid, &st, 0) != pid || st) FAIL("disktest %s ended with %d", mode ? mode : "", st);
 }
 
+/* ---- D7: the host's folder ---- */
+static void run_hosttest(const char *mode) {
+    char args[32] = "hosttest";
+    size_t ml = mode ? strlen(mode) : 0;
+    if (mode) memcpy(args + 9, mode, ml + 1);
+    int pid = process_spawn("/bin/hosttest", args, 9 + (mode ? ml + 1 : 0), 0);
+    if (pid <= 0) FAIL("can't start hosttest (%d)", pid);
+    int st = 999;
+    if (process_wait(pid, &st, 0) != pid || st) FAIL("hosttest %s ended with %d", mode ? mode : "", st);
+}
+
+static uint8_t big_byte(uint64_t i) { return (uint8_t)((i * 7 + (i >> 11)) & 0xff); }
+
+static int host_reader(void *arg) {
+    (void)arg;
+    struct file *f;
+    if (vfs_open("/", "/host/big.bin", 13, C2O_O_READ, &f)) { worker_bad = 1; return 0; }
+    uint8_t *b = get(4);
+    uint64_t at = 0;
+    for (;;) {
+        struct iobuf io = IOBUF_KERNEL(b);
+        long r = vfs_read(f, &io, 65536);
+        if (r <= 0) { if (r < 0) worker_bad = 1; break; }
+        for (long i = 0; i < r; i++)
+            if (b[i] != big_byte(at + (uint64_t)i)) { worker_bad = 1; break; }
+        at += (uint64_t)r;
+    }
+    if (at != 1 << 20) worker_bad = 1;
+    put(b, 4);
+    vfs_close(f);
+    return 0;
+}
+
+static int host_writer(void *arg) {
+    uint64_t id = (uint64_t)(uintptr_t)arg;
+    char path[24] = "/host/out/t0";
+    path[11] = (char)('0' + id);
+    struct file *f;
+    if (vfs_open_mode("/", path, 12, C2O_O_READ | C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC, 0644, &f)) {
+        worker_bad = 1;
+        return 0;
+    }
+    uint8_t *b = get(6);                       /* 256 KiB */
+    for (uint64_t i = 0; i < 256 * 1024; i++) b[i] = (uint8_t)(i * 3 + id);
+    struct iobuf io = IOBUF_KERNEL(b);
+    long r = vfs_write(f, &io, 256 * 1024);   /* the VFS moves at most C2O_IO_MAX per call */
+    uint64_t done = r > 0 ? (uint64_t)r : 0;
+    while (r > 0 && done < 256 * 1024) {
+        io = IOBUF_KERNEL(b + done);
+        r = vfs_write(f, &io, 256 * 1024 - done);
+        if (r > 0) done += (uint64_t)r;
+    }
+    if (done != 256 * 1024 || vfs_seek(f, 0, C2O_SEEK_SET) != 0) worker_bad = 1;
+    memset(b, 0, 256 * 1024);
+    done = 0;
+    while (done < 256 * 1024) {
+        io = IOBUF_KERNEL(b + done);
+        r = vfs_read(f, &io, 256 * 1024 - done);
+        if (r <= 0) break;
+        done += (uint64_t)r;
+    }
+    for (uint64_t i = 0; i < 256 * 1024 && !worker_bad; i++)
+        if (b[i] != (uint8_t)(i * 3 + id)) worker_bad = 1;
+    put(b, 6);
+    vfs_close(f);
+    return 0;
+}
+
+/* Two threads appending fixed 64-byte records through their own opens:
+ * every record lands whole, none lost (appends are atomic). */
+#define APP_N 200
+static int host_appender(void *arg) {
+    uint64_t id = (uint64_t)(uintptr_t)arg;
+    struct file *f;
+    if (vfs_open_mode("/", "/host/out/appends", 17, C2O_O_WRITE | C2O_O_CREATE | C2O_O_APPEND, 0644, &f)) {
+        worker_bad = 1;
+        return 0;
+    }
+    uint64_t rec[8];
+    for (uint64_t i = 0; i < APP_N; i++) {
+        for (int k = 0; k < 8; k++) rec[k] = 0xa99e9d00000000ull | id << 16 | i;
+        struct iobuf io = IOBUF_KERNEL(rec);
+        if (vfs_write(f, &io, sizeof rec) != sizeof rec) { worker_bad = 1; break; }
+    }
+    vfs_close(f);
+    return 0;
+}
+
+static void host_appends(void) {
+    struct thread *t[2];
+    for (int i = 0; i < 2; i++)
+        if (!(t[i] = thread_create("append", host_appender, (void *)(uintptr_t)i, THREAD_ANY_CPU))) FAIL("thread");
+    for (int i = 0; i < 2; i++) thread_join(t[i], 0);
+    struct file *f;
+    uint64_t *b = get(5);
+    if (worker_bad || vfs_open("/", "/host/out/appends", 17, C2O_O_READ, &f)) FAIL("appends");
+    struct iobuf io = IOBUF_KERNEL(b);
+    long r = vfs_read(f, &io, 2 * APP_N * 64);
+    vfs_close(f);
+    if (r != 2 * APP_N * 64) FAIL("appends: %ld bytes", r);
+    static uint8_t seen[2][APP_N];
+    memset(seen, 0, sizeof seen);
+    for (int k = 0; k < 2 * APP_N; k++) {
+        uint64_t w = b[k * 8], id = (w >> 16) & 0xffff, i = w & 0xffff;
+        for (int j = 1; j < 8; j++)
+            if (b[k * 8 + j] != w) FAIL("record %d torn", k);
+        if ((w >> 32) != 0xa99e9dull || id > 1 || i >= APP_N || seen[id][i]++) FAIL("record %d: %lx", k, (unsigned long)w);
+    }
+    put(b, 5);
+    kprintf("c2o: test: disk-9p-rw: 2 threads appending %d records each, every record whole and once\n", APP_N);
+}
+
+static void host_threads(void) {
+    struct thread *t[6];
+    for (int i = 0; i < 6; i++)
+        if (!(t[i] = thread_create("host", i < 4 ? host_reader : host_writer, (void *)(uintptr_t)(i - 4), THREAD_ANY_CPU)))
+            FAIL("thread %d", i);
+    for (int i = 0; i < 6; i++) thread_join(t[i], 0);
+    if (worker_bad) FAIL("a /host thread saw wrong data");
+    kprintf("c2o: test: disk-9p-rw: 4 threads reading 1 MiB and 2 writing 256 KiB at once, all data right\n");
+}
+
 /* Kernel stack tables are made the first time a range of stack slots is
  * used and stay (see ktest_k11a.c): made here first, so the page count
  * sees only what the test takes and gives back. */
@@ -306,6 +432,22 @@ void ktest_disk(const char *name) {
         shared_offset();
         devctl_flush();
         run_user(0);
+    } else if (!strcmp(name, "disk-9p-rw")) {
+        run_hosttest(0);
+        host_threads();
+        host_appends();
+    } else if (!strcmp(name, "disk-9p-two")) {
+        struct c2o_stat a, b;
+        if (vfs_stat("/", "/host/hello.txt", 15, &a) || vfs_stat("/", "/host1/other.txt", 16, &b) || b.size != 14 ||
+            vfs_stat("/", "/host/other.txt", 15, &a) != C2O_ENOENT)
+            FAIL("two shares");
+        kprintf("c2o: test: disk-9p-two: /host and /host1 are two folders\n");
+    } else if (!strcmp(name, "disk-9p-ro")) {
+        run_hosttest("ro");
+    } else if (!strcmp(name, "disk-9p-none")) {
+        struct c2o_stat st;
+        if (vfs_stat("/", "/host", 5, &st) != C2O_ENOENT) FAIL("/host without a share");
+        kprintf("c2o: test: disk-9p-none: no share, no /host\n");
     } else if (!strcmp(name, "disk-ioerr")) {
         ioerr();
     } else if (!strcmp(name, "disk-pressure")) {

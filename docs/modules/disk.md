@@ -2,10 +2,11 @@
 
 See [decision 027](../decisions/027-persistent-disk.md) for the why and the
 plan in [research/persistent-disk/RESEARCH.md](../../research/persistent-disk/RESEARCH.md)
-(milestones D0-D9). This page covers what is built: **D1**, the
-virtio-blk driver and raw block devices. Later milestones add GPT
-partitions (D2), the buffer cache (D3), c2fs (D4-D6), the shared folder
-`/host` (D7) and the exFAT exchange partition (D8).
+(milestones D0-D9). This page covers **D1**, the virtio-blk driver and
+raw block devices. The shared folder `/host` (D7) has its own page,
+[host-folder.md](host-folder.md). Later milestones add GPT partitions
+(D2), the buffer cache (D3), c2fs (D4-D6) and the exFAT exchange
+partition (D8).
 
 ## What D1 gives
 - Every virtio block device QEMU (or Apple's hypervisor through QEMU)
@@ -22,6 +23,8 @@ partitions (D2), the buffer cache (D3), c2fs (D4-D6), the shared folder
   |---|---|---|
   | `C2O_DEVCTL_BLK_INFO` 0x0301 | out: `struct c2o_blk_info` (bytes, block size, max request, `C2O_BLK_RDONLY`/`WRITEBACK`, index, driver name) | 0 |
   | `C2O_DEVCTL_BLK_FLUSH` 0x0302 | none (len 0) | 0 once every completed write is durable |
+- Opened with `C2O_O_APPEND`, every write goes to the end of the device,
+  so it is `C2O_ENOSPC` (D7 made appends whole for every unlocked file).
 - One `read` call returns at most 28 KiB (whole blocks: loop for more);
   a `write` moves everything it is given. Threads and processes sharing
   one open file get ranges of their own (the offset is reserved before

@@ -78,3 +78,12 @@ Research briefs under `research/` record the sources read.
   text in `kernel/drivers/display_font.txt` and turned into
   `display_font.h` by `tests/boot/display/font_table.py`. It was drawn on
   the grid by us and not traced or converted from any other font.
+- **9P2000.L numbers (disk lane D7, 2026-12-03):** the 9P2000.L notes
+  (diod's protocol.md) and the 9P2000 RFC draft give every message's
+  fields but not the numeric message types, and 9P2000.L's errors and open
+  flags are Linux's errno and open(2) values; the virtio 9P transport has
+  no section in VIRTIO 1.3. We use those numbers as interface facts (as
+  with the evdev codes above), no code was read (not QEMU's 9P server,
+  not Linux's or diod's), and each one D7 uses is confirmed by observation
+  against QEMU's 9P server in the `disk-9p-*` boot cases. Details:
+  `research/persistent-disk/EXTERNAL-9p.md`, Addendum.

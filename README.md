@@ -64,8 +64,11 @@ for the window server (call 71). The disk lane (on its own branch) starts with
 virtio block devices: each disk QEMU gives is `/dev/vd0`, `/dev/vd1`...,
 read and written in whole blocks, with `devctl` for its size and a flush
 ([docs/modules/disk.md](docs/modules/disk.md), decision 027); `tools/run-mac.sh
---disk FILE` boots with one. Partitions, a file system that survives a
-reboot, a shared folder with the Mac and an exchange partition follow. The kernel is
+--disk FILE` boots with one. A folder on the Mac shows up as `/host`
+(read-write, through virtio-9p: `tools/run-mac.sh --host DIR`,
+[docs/modules/host-folder.md](docs/modules/host-folder.md)), the way to
+get files in and out of a running C2O. Partitions, a file system that
+survives a reboot and an exchange partition follow. The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where
 the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).

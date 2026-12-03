@@ -574,6 +574,18 @@ static uint64_t size_of(struct vnode *v) {
 static long unlocked_io(struct file *f, int write, const struct iobuf *io, size_t n) {
     struct vnode *v = f->v;
     if (!(v->ops->flags & VOPS_POSITIONED)) return write ? v->ops->write(v, 0, io, n) : v->ops->read(v, 0, io, n);
+    if (write && (f->flags & C2O_O_APPEND)) {
+        /* D7: appends stay whole: the size and the write under the lock
+         * (two appenders never land on the same bytes), and a size the
+         * file system can't tell fails the write instead of meaning 0. */
+        LOCK();
+        uint64_t size = 0;
+        int e = v->ops->size ? v->ops->size(v, &size) : (size = size_of(v), 0);
+        long r = e ? e : v->ops->write(v, size, io, n);
+        if (r > 0) f->off = size + (uint64_t)r;
+        UNLOCK();
+        return r;
+    }
     LOCK();
     uint64_t off = f->off;
     f->off = off + n;

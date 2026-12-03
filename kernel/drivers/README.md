@@ -22,5 +22,6 @@ C++ drivers and their registry. A driver is a class deriving from `Driver` (`dri
 | [pl031.cpp](pl031.cpp) | K10: the PL031 real-time clock: checks the part number and that it runs, reads the seconds once and hands them to `clock.c` (the wall clock). |
 | [virtio_rng.cpp](virtio_rng.cpp) | K10: the virtio entropy device (id 4): 64-byte requests whose answers go into the random pool, credited in full (`virtio_rng_start_all`, `virtio_rng_bytes`; asked once at boot). |
 | [virtio_blk.cpp](virtio_blk.cpp) | Disk lane D1: the virtio block device (id 2): one queue, 32 request slots, sleeping callers, a broken device reset and failed for good; registers `/dev/vdN` through `kernel/blk/blkdev.c` (`virtio_blk_start_all`, called from `kmain`). |
+| [virtio_9p.cpp](virtio_9p.cpp) | Disk lane D7: the virtio 9P transport (device 9): 4 request slots with 64 KiB message buffers, the mount tag from the config space, mounting each share at `/host`, `/host1`... (`virtio_9p_start_all`, called from `kmain`). |
 
 Depends on `kernel/include` (`driver.h`, `fdt.h`, `irq.h`, `mmio.h`, `vm.h`, `percpu.h`) and the console in `kernel/core`.

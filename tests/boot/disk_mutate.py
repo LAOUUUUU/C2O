@@ -15,9 +15,12 @@ os.chdir(ROOT)
 env = dict(os.environ, PATH=os.environ["PATH"] + ":/opt/homebrew/opt/llvm/bin")
 H = "rm -f build/host/test_vblk && nice -n 15 make build/host/test_vblk >/dev/null 2>&1 && build/host/test_vblk"
 BOOT = "ONLY='^disk' nice -n 15 sh tests/boot/run.sh build/c2o.img"
+H9 = "rm -f build/host/test_p9 && nice -n 15 make build/host/test_p9 >/dev/null 2>&1 && build/host/test_p9"
+BOOT9 = "ONLY='^disk-9p' nice -n 15 sh tests/boot/run.sh build/c2o.img"
 P, C, D, V, F, M = ("kernel/blk/vblk_proto.c", "kernel/blk/blk_core.c", "kernel/blk/blkdev.c",
                     "kernel/drivers/virtio_blk.cpp", "kernel/fs/vfs.c", "kernel/core/vmcall.c")
 MM = "kernel/drivers/virtio_mmio.cpp"
+PM, PF, PT = "kernel/fs/p9_msg.c", "kernel/fs/p9fs.c", "kernel/drivers/virtio_9p.cpp"
 MUT = [
     # ---- protocol (host) ----
     ("want-no-flush", P, " | VBLK_F_FLUSH | ", " | ", H),
@@ -53,7 +56,7 @@ MUT = [
     ("io-no-chunk", D, "        uint64_t k = blk_chunk(d, phys, nsect);", "        uint64_t k = nsect;", BOOT),
     ("io-stop-error", D, "        if (r) return r;\n        sector += k;", "        (void)r;\n        sector += k;", BOOT),
     ("write-ro", D, "    if (d->ro) return C2O_EROFS;\n    return run_io(d, BLK_WRITE", "    return run_io(d, BLK_WRITE", BOOT),
-    ("flush-never", D, "    if (!d->writeback) return 0;\n    return d->submit(d, BLK_FLUSH, 0, 0, 0);", "    (void)d;\n    return 0;", BOOT),
+    ("flush-never", D, "    return d->submit(d, BLK_FLUSH, 0, 0, 0);", "    return 0;", BOOT),
     ("dev-sector", D, "        r = blk_read(b->d, off / 512, k, n / 512);", "        r = blk_read(b->d, off / 512 + 1, k, n / 512);", BOOT),
     ("dev-short", D, "    return r ? r : (long)n;", "    return r ? r : (long)len;", BOOT),
     ("dev-copy-out", D, "        if (!r && io_out(io, 0, k, n)) r = C2O_EFAULT;", "        (void)io_out;", BOOT),
@@ -83,6 +86,47 @@ MUT = [
     ("abandon-no-free", MM, "        if (mem[q]) pmm_free(mem[q], order[q]);", "        (void)order;", BOOT),
     ("add-after-abandon", MM, "    int h = qi < d->nq ? virtq_add(&d->q[qi], b, n, cookie) : -1;", "    int h = virtq_add(&d->q[qi], b, n, cookie);", BOOT),
     ("register-no-abandon", V, "        virtio_abandon(v);\n        pmm_free(d->dma_phys, 0);\n        *d = Disk{};", "        pmm_free(d->dma_phys, 0);\n        *d = Disk{};", BOOT),
+    # ---- D7: the 9P codec (host) ----
+    ("p9-size", PM, "    if (r->bad || size != len || t != tag) return C2O_EIO;", "    if (r->bad || t != tag) return C2O_EIO;", H9),
+    ("p9-tag", PM, "    if (r->bad || size != len || t != tag) return C2O_EIO;", "    if (r->bad || size != len) return C2O_EIO;", H9),
+    ("p9-type", PM, "    if (type != (uint8_t)(ttype + 1)) return C2O_EIO;\n", "", H9),
+    ("p9-leftover", PM, "return r->bad || r->pos != r->len ? C2O_EIO : 0;", "return r->bad ? C2O_EIO : 0;", H9),
+    ("p9-walk-max", PM, "    if (n > P9_MAXWELEM) return C2O_EIO;\n", "", H9),
+    ("p9-rdata-asked", PM, "    if (r.bad || n > asked || r.len - r.pos != n) return C2O_EIO;", "    if (r.bad || r.len - r.pos != n) return C2O_EIO;", H9),
+    ("p9-str-bounds", PM, "    if (r->bad || r->len - r->pos < n) {\n        r->bad = 1;\n        *len = 0;", "    if (r->bad) {\n        r->bad = 1;\n        *len = 0;", H9),
+    ("p9-get-bounds", PM, "    if (r->bad || r->len - r->pos < (uint32_t)bytes) {", "    if (r->bad) {", H9),
+    ("p9-put-bounds", PM, "    if (w->bad || w->cap - w->n < (uint32_t)bytes) {", "    if (w->bad) {", H9),
+    ("p9-twrite-size", PM, "    return finish(&w, count);", "    return finish(&w, 0);", H9),
+    ("p9-errno", PM, "    case 2: return C2O_ENOENT;", "    case 2: return C2O_EIO;", H9),
+    ("p9-version-len", PM, "    if ((e = done(&r)) || n >= vcap) return C2O_EIO;", "    if ((e = done(&r))) return C2O_EIO;", H9),
+    # ---- D7: the file system and transport (boot) ----
+    ("fs-dots", PF, "        if ((en.name_len == 1 && en.name[0] == '.') || (en.name_len == 2 && en.name[0] == '.' && en.name[1] == '.'))\n            continue;\n", "", BOOT9),
+    ("fs-read-eof", PF, "        if (cnt < ask) break;                       /* the end of the file */", "        if (!cnt) break;", BOOT9),
+    ("fs-read-off", PF, "p9_tread(s->t, s->cap, s->tag, fid, off + done, ask)", "p9_tread(s->t, s->cap, s->tag, fid, off, ask)", BOOT9),
+    ("fs-write-off", PF, "p9_twrite(s->t, s->cap, s->tag, fid, off + done, ask)", "p9_twrite(s->t, s->cap, s->tag, fid, off, ask)", BOOT9),
+    ("fs-write-data", PF, "if (t && io_in(io, done, s->t + P9_TWRITE_HDR, ask))", "if (t && io_in(io, 0, s->t + P9_TWRITE_HDR, ask))", BOOT9),
+    ("fs-rmdir-flag", PF, "    uint32_t flags = type_of(&q) == C2O_T_DIR ? P9_AT_REMOVEDIR : 0;", "    uint32_t flags = 0;", BOOT9),
+    ("fs-noreplace", PF, "    if (flags & C2O_RENAME_NOREPLACE) {\n        /* 9P", "    if (0) {\n        /* 9P", BOOT9),
+    ("fs-mode", PF, "    if (a->mask & C2O_SET_MODE) p.valid |= P9_SETATTR_MODE, p.mode = a->mode & 07777;\n", "", BOOT9),
+    ("fs-flags", PF, "    if ((a->mask & C2O_SET_FLAGS) && a->flags) return C2O_EINVAL;\n", "", BOOT9),
+    ("fs-statfs-kind", PF, "    st->kind = C2O_FSK_9P;", "    st->kind = C2O_FSK_RAM;", BOOT9),
+    ("fs-open-mode", PF, "    int e = opened(n, P9_O_RDONLY, &n->rfid, &fid);", "    int e = opened(n, P9_O_WRONLY, &n->rfid, &fid);", BOOT9),
+    ("fs-chunk", PF, "    uint32_t m = n->fs->msize - hdr;", "    uint32_t m = n->fs->msize - hdr + 64;", BOOT9),
+    ("fs-type-link", PF, " : q->type & P9_QTSYMLINK ? C2O_T_LINK : C2O_T_FILE;", " : C2O_T_FILE;", BOOT9),
+    ("fs-readdir-reset", PF, "    if (index == 0 || index != d->rd_index) {", "    if (index == 0) {", BOOT9),
+    ("fs-partial-walk", PF, "    if (n != (len ? 1 : 0)) return C2O_ENOENT;   /* a partial walk makes no fid */\n", "", BOOT9),
+    ("vfs-append", F, "        int e = v->ops->size ? v->ops->size(v, &size) : (size = size_of(v), 0);", "        int e = 0;", BOOT9),
+    ("vfs-append-racy", F, "        long r = e ? e : v->ops->write(v, size, io, n);\n        if (r > 0) f->off = size + (uint64_t)r;\n        UNLOCK();\n        return r;",
+     "        UNLOCK();\n        long r = e ? e : v->ops->write(v, size, io, n);\n        if (r > 0) f->off = size + (uint64_t)r;\n        return r;", BOOT9),
+    ("fs-fifo", PF, "    if (!e && (a.mode & P9_S_IFMT) != P9_S_IFREG) e = C2O_EINVAL;\n    return e;", "    return e;", BOOT9),
+    ("fs-zero-write", PF, "        if (!e && !cnt) e = C2O_EIO;                /* the host took nothing: don't let callers spin */\n", "", BOOT9),
+    ("fs-dir-progress", PF, "            if (d->rd_any && d->rd_cookie == d->rd_asked) {", "            if (0) {", BOOT9),
+    ("fs-mount-by-tag", PT, "            if (is_host != (pass == 0) || l->dead) continue;", "            if (pass || l->dead) continue;", BOOT9),
+    ("fs-size-op", PF, "    if (!e) *out = a.size;\n    return e;", "    *out = 0;\n    return e;", BOOT9),
+    ("drv-rlen", PT, "    if (n < P9_HDR || n > CAP || n > l->used_len[i]) return C2O_EIO;", "    if (n > CAP || n > l->used_len[i]) return C2O_EIO;", BOOT9),
+    ("drv-used-len", PT, "    if (n < P9_HDR || n > CAP || n > l->used_len[i]) return C2O_EIO;", "    if (n < P9_HDR || n > CAP) return C2O_EIO;", BOOT9),
+    ("drv-slot-shared9", PT, "                l->busy |= 1u << k;\n", "", BOOT9),
+    ("drv-no-wait9", PT, "        if (__atomic_load_n(&l->done[i], __ATOMIC_ACQUIRE) || is_dead(l)) break;", "        break;", BOOT9),
 ]
 backups = {}
 def restore():
@@ -101,7 +145,7 @@ for mid, path, old, new, test in MUT:
     else:
         try:
             open(path, "w").write(src.replace(old, new))
-            if test is BOOT and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
+            if test in (BOOT, BOOT9) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
                                                env=env, timeout=900).returncode:
                 res = "NOBUILD"
             else:

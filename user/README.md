@@ -55,3 +55,4 @@ started by path. They may use FP/SIMD. The position-independent programs (`pie`,
 | [k9stress.c](k9stress.c) | K9: children with 9 racing threads each (mmap/munmap, futex ping-pong, pipes, signals, thread churn, reads into memory another thread unmaps), killed at random moments. |
 | [lib/gfx/](lib/gfx/README.md) | G6: c2o-gfx, the freestanding CPU drawing library (paths, fills, strokes, clips, images, gradients, 16-bit linear light). Its tests run from `mk/gfx.mk`; G5's `/bin/paint` is the first program built with it. |
 | [disktest.c](disktest.c) | Disk lane D1: `/dev/vd0` from a program: info, size, seek, round trips, whole blocks only, the end of the device, flush, a read-only disk (`disktest ro`). |
+| [hosttest.c](hosttest.c) | Disk lane D7: the host's folder at `/host` from a program: reading what the Mac put there, writing, renaming, links, removes, modes, sizes, appends; `hosttest ro` for a read-only share. |

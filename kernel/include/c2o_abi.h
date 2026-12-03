@@ -475,6 +475,7 @@ struct c2o_statfs {
 #define C2O_FS_RDONLY  2
 #define C2O_FSK_RAM    1
 #define C2O_FSK_DEV    2
+#define C2O_FSK_9P     4      /* disk lane D7: the host's folder (3 c2fs and 5 exFAT come later; decision 027) */
 
 struct c2o_dirent {
     uint32_t type;

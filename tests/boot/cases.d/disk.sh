@@ -115,3 +115,77 @@ run_case disk-small-ram "virt,gic-version=3" 1 \
   "c2o: init: /bin/sh started" \
   "c2o: powering off"
 MEM=512M INPUT="" APPEND="" QEMU_EXTRA=""
+
+# D7: the host's folder at /host through virtio-9p (QEMU's 9P server,
+# security_model=mapped-xattr: owners and modes live in extended
+# attributes, so the Mac user running QEMU owns every file). Each case gets
+# a fresh folder; after a writing boot the files it left are checked here,
+# on the host's side.
+host_dir() {  # name: a fresh folder with what hosttest expects, its path on stdout
+  hd="$OUT/host-$1"
+  rm -rf "$hd" && mkdir -p "$hd/many" &&
+  printf 'hello from the Mac\n' >"$hd/hello.txt" &&
+  python3 -c 'import sys; sys.stdout.buffer.write(bytes(((i * 7 + (i >> 11)) & 255) for i in range(1 << 20)))' >"$hd/big.bin" &&
+  for i in $(seq 0 299); do : >"$hd/many/f$(printf %03d "$i")"; done &&
+  mkdir -p "$hd/long" "$hd/special" && : >"$hd/long/$(python3 -c 'print("n" * 251 + ".txt")')" &&
+  mkfifo "$hd/special/fifo" && echo "$hd"
+}
+host_share() {  # path [readonly]: QEMU arguments for the share
+  echo "-fsdev local,id=h0,path=$1,security_model=mapped-xattr${2:+,readonly=on} -device virtio-9p-device,fsdev=h0,mount_tag=host"
+}
+host_check() {  # name folder: what a writing boot must leave on the Mac
+  python3 - "$2" <<'PY' || { echo "FAIL $1: the files on the Mac aren't right"; fails=$((fails + 1)); }
+import os, sys
+d = sys.argv[1] + "/out"
+def data(p): return open(os.path.join(d, p), "rb").read()
+bad = []
+if data("result.txt") != b"written by C2O\n": bad.append("result.txt")
+if data("big.out") != bytes(((i * 13 + 5) & 255) for i in range(512 * 1024)): bad.append("big.out")
+if data("final") != b"k": bad.append("final")
+for gone in ("tmp", "keep", "gone", "d"):
+    if os.path.lexists(os.path.join(d, gone)): bad.append(gone + " still there")
+if data("app") != b"abcd": bad.append("app")
+if os.path.getsize(os.path.join(d, "trunc")) != 10: bad.append("trunc")
+for i in (0, 1):
+    if data("t%d" % i) != bytes(((k * 3 + i) & 255) for k in range(256 * 1024)): bad.append("t%d" % i)
+if bad: print("     | wrong on the Mac:", ", ".join(bad)); sys.exit(1)
+PY
+}
+host_case() {  # name smp machine extra-qemu-args...
+  name=$1 smp=$2 machine=$3; shift 3
+  HD=$(host_dir "$name")
+  before=$cases
+  APPEND="c2o.test=disk-9p-rw" QEMU_EXTRA="$* $(host_share "$HD")"
+  run_case "$name" "$machine" "$smp" \
+    "c2o: host: /host is the host's folder tagged \"host\" (9P2000.L" \
+    "c2o: user: hosttest: read the Mac's files: hello.txt, 1 MiB, 300 names, statx, statfs ok" \
+    "c2o: test: disk-9p-rw: 2 threads appending 200 records each, every record whole and once" \
+    "c2o: user: hosttest: wrote to the Mac: files, 512 KiB, exclusive create, rename, links, removes, modes, sizes, appends ok" \
+    "c2o: test: disk-9p-rw: 4 threads reading 1 MiB and 2 writing 256 KiB at once, all data right" \
+    "c2o: test: disk-9p-rw: all pages back" \
+    "c2o: powering off"
+  [ "$cases" != "$before" ] && host_check "$name" "$HD"
+  QEMU_EXTRA=""
+}
+host_case disk-9p-rw 4 "virt,gic-version=3"
+host_case disk-9p-rw-1cpu 1 "virt,gic-version=3"
+host_case disk-9p-rw-modern 4 "virt,gic-version=3" -global virtio-mmio.force-legacy=false
+HD=$(host_dir ro)
+APPEND="c2o.test=disk-9p-ro" QEMU_EXTRA=$(host_share "$HD" ro)
+run_case disk-9p-ro "virt,gic-version=3" 2 \
+  "c2o: user: hosttest: read-only share: reads work, changes are EROFS ok" \
+  "c2o: test: disk-9p-ro: all pages back"
+# Two shares: /host and /host1.
+H1=$(host_dir two-a) H2=$(host_dir two-b)
+printf 'the other one\n' >"$H2/other.txt"
+APPEND="c2o.test=disk-9p-two"
+QEMU_EXTRA="-fsdev local,id=h0,path=$H1,security_model=mapped-xattr -device virtio-9p-device,fsdev=h0,mount_tag=host -fsdev local,id=h1,path=$H2,security_model=mapped-xattr -device virtio-9p-device,fsdev=h1,mount_tag=other"
+run_case disk-9p-two "virt,gic-version=3" 2 \
+  "c2o: host: /host1 is the host's folder tagged" \
+  "c2o: test: disk-9p-two: /host and /host1 are two folders" \
+  "c2o: test: disk-9p-two: all pages back"
+APPEND="c2o.test=disk-9p-none" QEMU_EXTRA=""
+run_case disk-9p-none "virt,gic-version=3" 2 \
+  "c2o: test: disk-9p-none: no share, no /host" \
+  "c2o: test: disk-9p-none: all pages back"
+APPEND="" QEMU_EXTRA=""

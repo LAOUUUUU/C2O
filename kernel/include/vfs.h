@@ -99,6 +99,9 @@ struct vnode_ops {
      * the queue that moves whenever that may have changed (the same one
      * every time). Runs without vfs_lock and doesn't block for long. */
     unsigned (*ready)(struct vnode *v, struct waitq **q);
+    /* Disk lane D7, optional: the file's size, or an error if the file
+     * system can't tell right now (appends use it; without it, stat's). */
+    int (*size)(struct vnode *v, uint64_t *out);
 };
 
 struct vnode {

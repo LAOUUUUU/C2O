@@ -6,3 +6,9 @@ $(B)/host/test_vblk: tests/host/test_vblk.c kernel/blk/vblk_proto.c kernel/blk/b
                      kernel/include/blk.h kernel/include/c2o_abi.h
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@
+
+# D7: the 9P2000.L codec.
+HOST_TESTS += $(B)/host/test_p9
+$(B)/host/test_p9: tests/host/test_p9.c kernel/fs/p9_msg.c kernel/include/p9.h kernel/include/c2o_abi.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@

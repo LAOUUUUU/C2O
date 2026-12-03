@@ -7,6 +7,7 @@
 #include "kernel.h"
 #include "ktest.h"
 #include "blk.h"
+#include "p9.h"
 #include "smp.h"
 #include "thread.h"
 #include "irq.h"
@@ -202,7 +203,8 @@ static int run_test_hooks(const struct fdt *f) {
     if (contains(args, len, "c2o.test=channels")) ktest_k11b("channels");
     if (contains(args, len, "c2o.test=urgent")) ktest_k11b("urgent");
     static const char *const disk_tests[] = { "disk-write", "disk-read", "disk-rw", "disk-ro", "disk-two", "disk-none",
-                                                 "disk-pressure", "disk-dead", "disk-ioerr" };
+                                                 "disk-pressure", "disk-dead", "disk-ioerr", "disk-9p-rw", "disk-9p-ro",
+                                                 "disk-9p-none", "disk-9p-two" };
     for (unsigned i = 0; i < sizeof disk_tests / sizeof disk_tests[0]; i++) {
         char want[40] = "c2o.test=";
         size_t n = strlen(want), m = strlen(disk_tests[i]);
@@ -299,6 +301,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     input_init(&boot_fdt);     /* G3: virtio-input keyboards, mice, tablets */
     random_start_devices();    /* K10: virtio-rng, jitter if still unseeded, the boot line */
     virtio_blk_start_all();    /* disk lane D1: /dev/vd0... (decision 027) */
+    virtio_9p_start_all();     /* disk lane D7: the host's folder at /host */
 
     if (!run_test_hooks(&boot_fdt)) run_init();
 
