@@ -22,7 +22,7 @@ defaults:
 
 jobs:
   tests:
-    name: ${{ matrix.target }}
+    name: ${{ matrix.target }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }}
     runs-on: ubuntu-26.04-arm
     timeout-minutes: ${{ matrix.minutes }}
     strategy:
@@ -34,8 +34,13 @@ jobs:
           - { target: test-host, qemu: "true", minutes: 20 }
           # modules, packs and signatures (needs openssl 3)
           - { target: test-k7, qemu: "false", minutes: 20 }
-          # builds build/c2o.img, then boots it in QEMU (about 2 minutes on an M3)
-          - { target: test-boot, qemu: "true", minutes: 30 }
+          # builds build/c2o.img, then boots it in QEMU: about 2 minutes on an
+          # M3 with Apple's hypervisor, but over an hour emulated on one
+          # runner, so the cases are split four ways (tests/boot/run.sh SHARD)
+          - { target: test-boot, qemu: "true", minutes: 45, shard: "0/4" }
+          - { target: test-boot, qemu: "true", minutes: 45, shard: "1/4" }
+          - { target: test-boot, qemu: "true", minutes: 45, shard: "2/4" }
+          - { target: test-boot, qemu: "true", minutes: 45, shard: "3/4" }
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,4 +55,5 @@ jobs:
       - name: make ${{ matrix.target }}
         env:
           TARGET: ${{ matrix.target }}
+          SHARD: ${{ matrix.shard }}
         run: make -j4 "$TARGET"

@@ -271,7 +271,9 @@ $(B)/host/virt.dtb:
 	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic -nic none >/dev/null
 
 test-host: $(HOST_TESTS)
-	@for t in $(HOST_TESTS); do $$t || exit 1; done
+	@# Tests feed huge sizes to malloc on purpose; ASan on Linux aborts on
+	@# those unless told to return NULL like the real allocator.
+	@for t in $(HOST_TESTS); do ASAN_OPTIONS=allocator_may_return_null=1$${ASAN_OPTIONS:+:$$ASAN_OPTIONS} $$t || exit 1; done
 
 test-boot: $(B)/c2o.img
 	sh tests/boot/run.sh $(B)/c2o.img
