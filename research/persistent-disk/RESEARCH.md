@@ -1,6 +1,6 @@
 # Research: Persistent disk (virtio-blk, block layer, GPT, on-disk file system, files in and out)
 **Date:** 2026-12-03
-**Status:** Complete, waiting for Lao's approval (no kernel code before it)
+**Status:** Approved by Lao 2026-12-03 with the answers under "Decisions by Lao" (journal; per-directory folding; G-utm's PCIe + virtio-pci pulled forward; an exFAT exchange partition too; D7 order left to the plan)
 **Researcher:** Claude Code (coordinator's session `disk`; web research by Haiku agents, read as data and checked against the local QEMU)
 
 ## Question
@@ -394,15 +394,26 @@ or the superblock check fails.
    (`virtio-9p-device`, `security_model=mapped-xattr`) and in UTM
    through its QEMU arguments once G-utm brings virtio-pci
    (`virtio-9p-pci`). This is the tester's way in and out.
-3. **Not now:** virtiofs (no macOS host support in QEMU), `vvfat`
-   (corrupts), an exFAT/FAT32 exchange partition (question 4).
+3. **An exFAT exchange partition** (`c2o-xfer`, Lao 2026-12-03, D8):
+   a Microsoft basic data partition the Mac mounts with `hdiutil attach`
+   while the VM is off, and C2O mounts at `/xfer`. Its first step is a
+   licence read (Microsoft's exFAT licensing page, the OIN terms); the
+   driver is written only if that read is clean, from the public spec.
+   UTM images are qcow2 by default, so `c2fs.py` gets an `export` that
+   writes a raw copy for the Mac.
+4. **Not used:** virtiofs (no macOS host support in QEMU), `vvfat`
+   (corrupts).
 
 ### 7. UTM
 UTM's default devices are PCI. Until G-utm's virtio-pci lands, a disk
 works under QEMU (`tools/run-mac.sh --disk`) and maybe in UTM through
 custom QEMU arguments on the `virt` mmio slots (checked by hand at D1).
 **The tester preview in UTM therefore needs G-utm's PCIe + virtio-pci
-part too** (question 3).
+part too.** Lao (2026-12-03): pull that part forward. It is its own
+drivers milestone (G-utm's PCIe host bridge, `interrupt-map`, INTx,
+virtio-pci transport in the virtio core), not part of this lane; this
+lane's driver only talks to the virtio core, so `virtio-blk-pci` and
+`virtio-9p-pci` work the day the transport lands.
 
 ## Milestones
 Each: host tests under ASan/UBSan, boot cases in
@@ -420,12 +431,14 @@ honest guesses.
 | **D4** | c2fs format doc + `mkfs` + **read-only** mount; `c2fs.py` (mkfs, put, get, ls, fsck) | host `test_c2fs_ro`: Python-made images read by the C code (names to 255 bytes, 100,000-entry directories, folding dirs, symlinks, sparse and 4 GiB files, every bad checksum refused); 300,000 fuzzed images never crash and never read outside the partition. Boot `disk-c2fs-ro`: `/data` mounted, hashes of files match what `mkdisk.py` put in | L |
 | **D5** | c2fs read-write + journal + orphans + fsck in C; calls `fsync`, `sync`, `link`; commit thread; power-off sync | host `test_c2fs_rw`: 100,000 random ops (create, write, truncate, unlink-while-open, rename incl. over existing and across folding dirs, link, symlink, setattr) against the K10 VFS model; **crash test**: for 10,000 random op sequences, every flush point and every write prefix with reordering and torn sectors → replay → fsck clean → state equals a committed state, and everything fsync'd is there; ENOSPC and journal-full; C writes / Python fsck agrees. Boot: `disk-persist` (two boots), `disk-crash` (QEMU killed mid-workload, 20 seeds, reboot, fsck clean), `disk-stress` (4 CPUs, 8 writers), `disk-full` | XL |
 | **D6** | Integration: `/data` at boot from GPT, packs in `/data/packs` reloaded at boot (Request to K7's owner), `mount`/`umount`/`df`/`sync` commands, statfs kind | boot `disk-packs`: `hub install` → reboot → pack still installed and its program runs; `disk-df`; `disk-umount-busy` (EBUSY); every existing case unchanged without a disk | M |
-| **D7** | virtio-9p client (9P2000.L) at `/host`: walk, open, read, write, create, mkdir, unlink, rename, getattr/setattr, readdir | host `test_9p`: message encode/decode against hand-made frames from the protocol text, 300,000 fuzzed replies never crash. Boot `disk-9p`: a host temp folder with a file; the guest reads it, writes a new one; the harness checks it on the Mac | M |
-| D8 (later) | `DISCARD`/`WRITE_ZEROES`, readahead, several queues, xattrs (M11), finer c2fs locking, optional exFAT exchange partition | | |
+| **D7** (right after D1) | virtio-9p client (9P2000.L) at `/host`: walk, open, read, write, create, mkdir, unlink, rename, getattr/setattr, readdir | host `test_9p`: message encode/decode against hand-made frames from the protocol text, 300,000 fuzzed replies never crash. Boot `disk-9p`: a host temp folder with a file; the guest reads it, writes a new one; the harness checks it on the Mac | M |
+| **D8** | exFAT exchange partition `c2o-xfer` at `/xfer` (Lao, 2026-12-03): licence read first, then a read-write driver from Microsoft's public spec; `mkdisk.py` makes the partition with the Mac's `newfs_exfat` on an attached raw image; `c2fs.py export` (qcow2 → raw) | step 1: the licence note, Lao reads it. Host `test_exfat`: images made by `newfs_exfat` and filled by the Mac read correctly; files C2O writes read back on the Mac (by hand, recorded); up-case table and name hashes against the spec; 300,000 fuzzed images. Boot `disk-xfer`: a file put in by the Mac is read; a file written is seen by the Mac | M-L |
+| D9 (later) | `DISCARD`/`WRITE_ZEROES`, readahead, several queues, xattrs (M11), finer c2fs locking | | |
 
-D1-D3 are independent of the file-system choice and can start as soon
-as the brief is approved. D7 depends only on D1's virtio work and can
-run in parallel with D4-D5.
+**Order** (Lao left it to the plan): D0 → D1 → **D7** (the shared
+folder only needs D1, so testers can move files in and out months
+before c2fs is writable) → D2 → D3 → D4 → D5 → D6 → D8. D7 can also run
+beside D2-D3 in a second session; it touches different files.
 
 **Numbers to ask the coordinator for** (decision 027; nothing taken
 until confirmed):
@@ -438,7 +451,7 @@ until confirmed):
   locks are sleeping `kmutex`es, ordered `vfs_lock` → c2fs inode lock →
   journal lock → (rank 38).
 - **Decision:** **027**.
-- **Statfs kinds:** `C2O_FSK_C2FS 3`, `C2O_FSK_9P 4`. **devctl:**
+- **Statfs kinds:** `C2O_FSK_C2FS 3`, `C2O_FSK_9P 4`, `C2O_FSK_EXFAT 5` (D8). **devctl:**
   `0x03xx` for block devices.
 - **Boot-test names:** `c2o.test=disk-*`. **No personality gate.**
 - **Files outside this lane, by Request:** `kernel/fs/vfs.c` and
@@ -482,7 +495,18 @@ until confirmed):
 - **Size:** c2fs read-write with a journal is the largest single piece
   of the kernel so far (estimate 6-8k lines of C plus 2k of Python).
 
-## Open questions for Lao
+## Decisions by Lao (2026-12-03)
+
+Answers: "journal yes rec 3 yes , 4 yes and 5 do what ever u want".
+
+1. **Journal.** c2fs uses the checksummed redo journal.
+2. **Per-directory folding** (the recommendation).
+3. **Pull G-utm's PCIe + virtio-pci forward** (read as the first option of question 3; a separate drivers milestone).
+4. **Yes to the exFAT exchange partition** as well as 9p and `mkdisk.py`/`c2fs.py`: milestone D8, licence read first.
+5. **D7 right after D1** (the plan's call).
+
+The questions as asked:
+
 1. **Journal (recommended) or copy-on-write?** COW gives snapshots and
    no replay, at the cost of a harder free-space design.
 2. **Folding per directory (recommended) or per volume?** Per directory
@@ -497,7 +521,8 @@ until confirmed):
    files in and out before c2fs is writable.
 
 ## Next steps
-- [ ] Lao approves or changes this brief
-- [ ] Coordinator confirms syscalls 72-76, ranks 36/38, decision 027, statfs kinds, devctl range
+- [x] Lao approves this brief (2026-12-03, with the decisions above)
+- [ ] Coordinator confirms syscalls 72-76, ranks 36/38, decision 027, statfs kinds 3/4 (and 5 for exFAT), devctl range
+- [ ] Coordinator puts G-utm's PCIe + virtio-pci part on the board as the next drivers milestone
 - [ ] D0: decision 027 + GPT type GUIDs
-- [ ] D1-D3 (block side), then D4-D6 (c2fs), D7 alongside
+- [ ] D1, D7, then D2-D6, then D8
