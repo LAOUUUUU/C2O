@@ -26,7 +26,7 @@ defaults:
 jobs:
   gitleaks:
     name: gitleaks (full history)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     env:
       # The release tarball is verified against this checksum before it is
@@ -60,7 +60,7 @@ jobs:
 
   private-values:
     name: private values (history, tree, self-test)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Check out all history
@@ -80,7 +80,7 @@ jobs:
 
   workflow-hygiene:
     name: workflow hardening lint
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - name: Check out

@@ -8,7 +8,7 @@ All have read-only `contents` permission, concurrency groups, job timeouts, SHA-
 | Workflow | Runs on | Jobs |
 |---|---|---|
 | `leaks.yml` | push to main/dev, every pull request, weekly, by hand | `gitleaks (full history)` (pinned release binary, `.gitleaks.toml`, `--redact`); `private values (history, tree, self-test)` (`tools/ci/test-check-private.sh`, then `check-private.sh --history --tree`); `workflow hardening lint` (`tools/ci/test-tools.sh`, `lint-workflows.py`) |
-| `build.yml` | push to main/dev, pull requests, by hand | `test-host`, `test-k7`, `test-boot` on `ubuntu-24.04-arm`, each `make -j4 <target>` after `.github/actions/setup-toolchain` (clang 18, lld, llvm tools, QEMU; apt downloads cached) |
+| `build.yml` | push to main/dev, pull requests, by hand | `test-host`, `test-k7`, `test-boot` on `ubuntu-26.04-arm`, each `make -j4 <target>` after `.github/actions/setup-toolchain` (clang 21, lld, llvm tools, QEMU; apt downloads cached) |
 | `website.yml` | the same, only when `website-c2o/**`, `docs/**`, `tools/ci/check-wrangler.py` or the workflow change | `check-wrangler.py` on `wrangler.jsonc`; `npm ci --ignore-scripts`, `npm run typecheck`, `npm test`, `npm audit --audit-level=high`. **No deploy.** |
 | `codeql.yml` | push to main/dev, pull requests, weekly | `analyze (c-cpp)` (manual build: `make build/c2o.img`), `analyze (javascript-typescript)` (no build); `security-events: write` on the job |
 | `scorecard.yml` | push to main, weekly, branch-rule changes | OpenSSF Scorecard, published and uploaded as SARIF; `security-events: write`, `id-token: write` on the job |
@@ -40,8 +40,8 @@ tools/ci/install-hooks.sh                                  # pre-commit + commit
 - `--all` (the default) includes unpushed local branches: a branch with a leak you mean to rewrite reports it, as it should.
 
 ## Known first-run risks (not testable on the Mac)
-1. **QEMU 8.2.2** on Ubuntu 24.04 versus 11.1.3 on the Mac: a boot case may differ. If so, build a newer QEMU (cached) or move to `ubuntu-26.04-arm`.
-2. **clang 18** versus Apple clang with `-Werror`: a new warning may stop the build.
+1. **Runners moved to Ubuntu 26.04** (2026-12-02), so CI has the build box's clang 21 and a newer QEMU. On 24.04, clang 18 stopped the kernel build on C++ designated initializers that leave fields out (`-Wmissing-field-initializers`), which clang 21 accepts.
+2. **glibc versus macOS headers:** host tests built with `-std=c11` must define `_POSIX_C_SOURCE` before using POSIX calls such as `popen` (glibc hides them; macOS does not), and every host test that links a kernel file calling `panic` needs its own `panic` stub (macOS's linker let one slip). Both were found by the first CI runs.
 3. **CodeQL tracing** a `--target=aarch64-none-elf` compile is undocumented: if `analyze (c-cpp)` extracts nothing, switch its `build-mode` to `none` in `codeql.yml`.
 4. `npm audit` fails today on a `ws` advisory in dev tooling (see RESEARCH.md); the website lane adds an override.
 5. Dependabot's `directories:` for `github-actions` and `cooldown` were taken from the options reference; a typo shows under Insights → Dependency graph → Dependabot.
