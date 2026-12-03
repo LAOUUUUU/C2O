@@ -47,6 +47,8 @@ static void basics(void) {
     if ((r = sys_wait_many(w, 1, t0 + 5 * MS, 0)) != 0) fail(N, "deadline", r);
     if (now() < t0 + 5 * MS) fail(N, "deadline: early", 0);
     t0 = now();
+    if ((r = sys_wait_many(w, 1, 1, 0)) != 0 || now() - t0 > 500 * MS) fail(N, "a deadline long gone", r);
+    t0 = now();
     if ((r = sys_wait_many(0, 0, t0 + 3 * MS, 0)) != 0 || now() < t0 + 3 * MS) fail(N, "no items: a sleep", r);
     sys_write(p[1], "x", 1);
     for (int i = 0; i < 2; i++)   /* state, not edges: still ready */
@@ -234,6 +236,15 @@ static void classes(void) {
     OK("classes ok");
 }
 
+/* The prompt comes from another thread once this one is blocked in the
+ * wait, so the harness's typing can't be there before it. */
+static int prompt(void *arg) {
+    sys_sleep_ms(50);
+    print((const char *)arg);
+    print_flush();
+    return 0;
+}
+
 /* Wait on the console and an owned keyboard together; each of them in turn
  * is the one that becomes ready. Before anything came: not ready. */
 static int devices(void) {
@@ -242,16 +253,16 @@ static int devices(void) {
     struct c2o_wait w[2] = { on_fd(0, C2O_WAIT_READ | C2O_WAIT_WRITE), on_fd(in, C2O_WAIT_READ) };
     if ((r = sys_wait_many(w, 2, 0, 0)) != 1 || w[0].got != C2O_WAIT_WRITE || w[1].got) fail(N, "nothing came yet", r);
     w[0].want = C2O_WAIT_READ;
-    print("c2o: user: waittest: type a line\n");
-    print_flush();
-    if ((r = sys_wait_many(w, 2, NEVER, 0)) != 1 || w[0].got != C2O_WAIT_READ || w[1].got) fail(N, "the console", r);
+    long t = start(prompt, "c2o: user: waittest: type a line\n", 0);
+    if ((r = sys_wait_many(w, 1, NEVER, 0)) != 1 || w[0].got != C2O_WAIT_READ) fail(N, "the console", r);   /* alone: only its own wake counts */
     char b[16];
     if ((r = sys_read(0, b, sizeof b)) != 3 || memcmp(b, "hi\n", 3)) fail(N, "the line", r);
-    print("c2o: user: waittest: press a key\n");
-    print_flush();
+    join(t);
+    t = start(prompt, "c2o: user: waittest: press a key\n", 0);
     if ((r = sys_wait_many(w, 2, NEVER, 0)) != 1 || w[0].got || w[1].got != C2O_WAIT_READ) fail(N, "the keyboard", r);
     struct c2o_input_event ev[8];
     if ((r = sys_read((int)in, ev, sizeof ev)) < (long)sizeof ev[0] || ev[0].type != C2O_INPUT_KEY) fail(N, "the event", r);
+    join(t);
     OK("console and input items ok");
     return 0;
 }

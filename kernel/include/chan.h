@@ -10,4 +10,6 @@ long chan_write(struct process *p, long fd, uint64_t msg, uint64_t flags);
 long chan_read(struct process *p, long fd, uint64_t msg, uint64_t flags);
 /* Channels alive in the machine, and bytes queued in them (tests). */
 void chan_totals(uint64_t *channels, uint64_t *bytes);
+/* Makers with live channels (tests). */
+uint64_t chan_makers(void);
 #endif

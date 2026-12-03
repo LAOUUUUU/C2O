@@ -44,3 +44,10 @@ lock), full priorities (one class meets the frame budget).
 - No priority inheritance: an urgent thread can wait for a kmutex a normal
   thread holds.
 - The sleep queue is a sorted list, walked with interrupts off.
+- Timing limits are tested under Apple's hypervisor only
+  (`c2o.timing=strict`); emulated boots on a busy Mac miss them.
+- Review fixes: a deadline of 0 is armed as 1 (0 means "none" per CPU);
+  several urgent wakes preempt as many CPUs as they need; a normal thread
+  makes a CPU whose urgent thread used its share look again; channels are
+  charged to the process that made them (256 each, a quarter of the queue
+  memory, `C2O_ENOMEM`) at their real block size.

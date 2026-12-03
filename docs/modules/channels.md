@@ -41,7 +41,7 @@ Waiting for messages: [waiting.md](waiting.md).
 Only a channel end can hold other files, so ends could sit in each
 other's queues with nobody holding any. Two rules stop that:
 1. a message with channel ends never enters the queue of an end that is
-   itself in a queue (`C2O_EAGAIN`; its writer is woken once it is received);
+   itself in a queue (`C2O_EAGAIN`: try again once it has been received);
 2. an end whose queue holds channel ends is never sent (`C2O_EBUSY`).
 
 So the queue of an end in flight holds no ends. Sending a channel's own

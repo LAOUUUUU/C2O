@@ -6,7 +6,8 @@ priority:
     cd SCRATCH && nice -n 15 python3 -u tests/boot/k11b_mutate.py SCRATCH [ids...]
 Each mutant edits one spot. Host mutants run the host test that covers it,
 boot mutants rebuild the kernel and run the K11b cases named. A mutant is
-caught when its tests fail. Files are restored in finally and on signals. A
+caught when its tests fail; timing mutants are judged by the strict cases
+under Apple's hypervisor (K11B_HVF=1), not by emulated timings. Files are restored in finally and on signals. A
 boot that failed only on the K2 timer self-check (a busy machine) is run
 again, so it doesn't count as caught."""
 import os, signal, subprocess, sys
@@ -19,14 +20,14 @@ signal.signal(signal.SIGTERM, lambda *a: sys.exit(1))
 def host(t):
     return f"rm -f build/host/{t} && nice -n 15 make build/host/{t} >/dev/null 2>&1 && build/host/{t}"
 def boot(rx):
-    return ("BOOT", f"ONLY='^({rx})$' nice -n 15 sh tests/boot/run.sh build/c2o.img")
+    return ("BOOT", f"K11B_HVF=1 ONLY='^({rx})$' nice -n 15 sh tests/boot/run.sh build/c2o.img")
 RQ, TS, CL, CQ, VF = host("test_runq"), host("test_timerst"), host("test_clock"), host("test_chan"), host("test_vfs")
-DL = boot("k11b-deadlines-1cpu|k11b-timers-1cpu")
-TM = boot("k11b-timers-(1|4)cpu")
+DL = boot("k11b-deadlines-1cpu|k11b-timers-1cpu|k11b-strict-deadlines-(1|4)cpu")
+TM = boot("k11b-timers-(1|4)cpu|k11b-strict-timers-(1|4)cpu")
 WT = boot("k11b-wait-(1|4)cpu")
 DEV = boot("k11b-devices-1cpu")
 CH = boot("k11b-channels-(1|4)cpu")
-UR = boot("k11b-urgent-(1|4)cpu")
+UR = boot("k11b-urgent-(1|4)cpu|k11b-strict-urgent-(1|4)cpu")
 R, SC, TF, WM, C, Q, P, FX, PR, V = ("kernel/core/runq.c", "kernel/core/sched.c", "kernel/core/timerfd.c",
     "kernel/core/waitmany.c", "kernel/core/chan.c", "kernel/core/chanq.c", "kernel/fs/pipe.c", "kernel/core/futex.c",
     "kernel/core/process.c", "kernel/fs/vfs.c")
@@ -41,7 +42,7 @@ MUT = [
     ("ub-window", R, "now / w == b->window ? b->used : 0", "b->used", RQ),
     ("ub-start", R, "to - (from > start ? from : start)", "to - from", RQ),
     # ---- arming (boot) ----
-    ("tick-owner", SC, "    if (owner) wakearm_want(", "    if (0) wakearm_want(", DL),
+    ("tick-owner", SC, "    if (owner) wakearm_want(", "    (void)owner;\n    if (0) wakearm_want(", DL),
     ("arm-block", SC, "                sleepq_add(&sq, &cur->sl, deadline);\n                arm_head();\n", "                sleepq_add(&sq, &cur->sl, deadline);\n", DL),
     ("arm-timer", SC, "        sleepq_add(&sq, &t->sl, deadline);\n        arm_head();\n", "        sleepq_add(&sq, &t->sl, deadline);\n", TM),
     ("timer-cancel", SC, "    if (t->queued) sleepq_remove(&sq, &t->sl);\n", "", TM),
@@ -94,7 +95,7 @@ MUT = [
     # ---- channels (boot) ----
     ("ch-peer-wake", C, "    waitq_wake_all(&end_of(e->q.peer)->wq);\n    spin_unlock_irqrestore(&lock, f);\n    reap();", "    spin_unlock_irqrestore(&lock, f);\n    reap();", CH),
     ("ch-write-wake", C, "            waitq_wake_all(&to->wq);\n", "", CH),
-    ("ch-reap", C, "    reap();\n}\n\nstatic void chan_drop", "}\n\nstatic void chan_drop", CH),
+    ("ch-reap", C, "    reap();\n}\n\nstatic void chan_drop", "    (void)reap;\n}\n\nstatic void chan_drop", CH),
     ("ch-reap-guard", C, "    if (t->chan_reaping) return;\n", "", CH),
     ("ch-pid", C, "    m->from.pid = p->pid;\n", "    m->from.pid = 1;\n", CH),
     ("ch-move-close", C, "            if (!r) fd_close_file(&p->fds, fds[i], keep[i]);\n", "", CH),
@@ -102,12 +103,11 @@ MUT = [
     ("ch-move-ref", C, "            vfs_close(keep[i]);\n", "            ;\n", CH),
     ("ch-fail-free", C, "        if (r) msg_free(m);\n    }\n    vfs_close(fl);", "    }\n    vfs_close(fl);", CH),
     ("ch-take-size", C, "    if (m->len > rq->len || m->nfds > rq->nfds) {", "    if (m->len > rq->len) {", CH),
-    ("ch-hup", C, "    if (!m) return hup ? C2O_EPIPE : C2O_EAGAIN;", "    if (!m) return C2O_EAGAIN;", CH),
+    ("ch-hup", C, "    if (!m) return hup ? C2O_EPIPE : C2O_EAGAIN;", "    (void)hup;\n    if (!m) return C2O_EAGAIN;", CH),
     ("ch-quota", C, "(!ac || ac->chans < C2O_CHAN_PROC)", "1", CH),
     ("ch-quota-bytes", C, " || ac->bytes + cost(len) > cap / 4", "", CH),
     ("ch-uncharge", C, "        e->c->acct->bytes -= cost(m->len);\n", "", CH),
     ("ch-acct-free", C, "    if (!--c->acct->chans) {", "    if (!--c->acct->chans && 0) {", CH),
-    ("ch-landed-wake", C, "        landed_locked(m);\n", "", CH),
     ("fdn-all", V, "        if (failed) *slot_of(t, fds[k]) = 0;\n        else vfs_dup(f[k]);", "        vfs_dup(f[k]);", VF),
     ("fdn-ref", V, "        else vfs_dup(f[k]);", "        else (void)0;", VF),
     # ---- the urgent class (boot) ----
@@ -117,8 +117,8 @@ MUT = [
     ("ur-idle-count", SC, "idle >= rq[THREAD_URGENT].count : idle != 0", "idle != 0 : idle != 0", UR),
     ("ur-ipi", SC, "    c->need_resched = 1;\n    irq_send_ipi(c->id, SGI_WAKE);                     /* also", "    c->need_resched = 1;                     /* also", UR),
     ("ur-charge", SC, "    ub_charge(&c->ub, window(), c->urgent_since, now);\n", "", UR),
-    ("ur-budget-at", SC, "c->budget_at = left ? now + left : 0;", "c->budget_at = 0;", UR),
-    ("ur-refill", SC, "runq_has_for(&rq[THREAD_URGENT], (int)c->id) ? ub_end(&c->ub, w, now) : 0;", "0;", UR),
+    ("ur-budget-at", SC, "c->budget_at = left ? now + left : 0;", "c->budget_at = 0 * left;", UR),
+    ("ur-refill", SC, "runq_has_for(&rq[THREAD_URGENT], (int)c->id) ? ub_end(&c->ub, w, now) : 0;", "0 * w;", UR),
     ("ur-last-resort", SC, "    if (!n) n = runq_pop_for(&rq[THREAD_URGENT], (int)c->id);\n    struct thread *next", "    struct thread *next", UR),
     ("ur-idle-look", SC, " || runq_has_for(&rq[THREAD_URGENT], (int)c->id)) {\n            schedule_locked();", ") {\n            schedule_locked();", UR),
     ("ur-normal-look", SC, "if (c->current->cls == THREAD_URGENT && (!left || !c->budget_at)) best = c;", "(void)0;", UR),
@@ -150,4 +150,5 @@ for mid, path, old, new, test in MUT:
             open(path, "w").write(src)
     counts[res] = counts.get(res, 0) + 1
     print(f"{res:16} {mid}", flush=True)
+subprocess.run("rm -rf build/host/test_[a-z]*", shell=True)   # built from mutants: never reuse them
 print("summary:", counts)

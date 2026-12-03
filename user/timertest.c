@@ -2,6 +2,7 @@
 #include "c2o.h"
 
 #define N "timertest"
+static int strict;   /* argv[1] "strict": timing limits fail the test */
 #define MS 1000000ull
 #define RW (C2O_PROT_READ | C2O_PROT_WRITE)
 #define STK (64 * 1024)
@@ -21,8 +22,7 @@ static int later(void *arg) {
 }
 
 int main(int argc, char **argv) {
-    (void)argc;
-    (void)argv;
+    strict = argc > 1 && !strcmp(argv[1], "strict");
     long r, fd = sys_timer_create(0);
     if (fd < 3) fail(N, "create", fd);
     uint64_t n = 0, t0;
@@ -47,6 +47,17 @@ int main(int argc, char **argv) {
     if (now() < t0) fail(N, "absolute: early", (long)(t0 - now()));
     if ((r = sys_timer_set(fd, 0, 0, 0))) fail(N, "set in the past", r);
     if (expiries(fd) != 1) fail(N, "past: due at once", 0);
+    t0 = now();
+    for (int i = 0; i < 20; i++) {
+        sys_timer_set(fd, MS, 0, C2O_TIMER_REL);
+        expiries(fd);
+    }
+    if (now() - t0 > 120 * MS) {
+        if (strict) fail(N, "20 timers of 1 ms waited for the tick", (long)((now() - t0) / MS));
+        print("c2o: user: timertest: timing not checked here: 20 timers of 1 ms took ms ");
+        print_num((long)((now() - t0) / MS));
+        print("\n");
+    }
     print("c2o: user: timertest: once, relative and absolute ok\n");
 
     /* periodic: missed expiries are counted, the grid doesn't drift */

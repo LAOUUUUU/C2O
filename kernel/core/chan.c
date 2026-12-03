@@ -81,6 +81,13 @@ void chan_totals(uint64_t *channels, uint64_t *bytes) {
     spin_unlock_irqrestore(&lock, f);
 }
 
+uint64_t chan_makers(void) {
+    uint64_t n = 0, f = spin_lock_irqsave(&lock);
+    for (struct acct *a = accts; a; a = a->next) n++;
+    spin_unlock_irqrestore(&lock, f);
+    return n;
+}
+
 static void msg_free(struct chan_msg *m) {
     for (uint32_t i = 0; i < m->nfds; i++)
         if (m->file[i]) vfs_close(m->file[i]);
@@ -103,19 +110,11 @@ static void reap(void) {
     t->chan_reaping = 0;
 }
 
-/* m left a queue: the ends it carried can be sent ends again. Those who
- * wrote to them, and were refused, are told. Lock held. */
-static void landed_locked(struct chan_msg *m) {
-    for (uint32_t i = 0; i < m->nfds; i++)
-        if (m->end[i]) waitq_wake_all(&end_of(m->end[i]->peer)->wq);
-}
-
 static struct chan_msg *pop_locked(struct end *e) {
     struct chan_msg *m = chanq_pop(&e->q);
     if (m) {
         queued -= cost(m->len);
         e->c->acct->bytes -= cost(m->len);
-        landed_locked(m);
     }
     return m;
 }

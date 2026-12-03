@@ -70,3 +70,34 @@ that returns nothing touches the timer any more.
 ## Not done yet
 The sleep queue
 is a sorted list: an insert walks it with interrupts off.
+
+## Tests
+- Host: `test_runq` (the arming rule against a model of 8 CPUs, deadlines
+  in the past included; the urgent budget), `test_timerst`, `test_clock`
+  (`clock_ns_to_ticks` never early), `test_chan`, `test_ldisc`
+  (`ldisc_ready`), `test_vfs` (`fd_install_n`).
+- Boot (`tests/boot/cases.d/k11b.sh`): `k11b-deadlines*`, `k11b-timers-*`,
+  `k11b-wait-*`, `k11b-devices-*` (the console and a virtio keyboard,
+  through g5.sh's harness; the prompt comes from another thread once the
+  wait has begun, so typed input can't be there first), `k11b-channels-*`,
+  `k11b-urgent-*`.
+- **Timing limits** are checked only with `c2o.timing=strict`: the
+  emulated cases print their timings (`timing not checked here`) and fail
+  only on results that are wrong whatever the load (woke early, too many
+  interrupts, wrong counts). `K11B_HVF=1 sh tests/boot/run.sh build/c2o.img`
+  adds `k11b-strict-*`, the same tests under Apple's hypervisor with the
+  limits on. A busy Mac (a game running) made emulated timings miss by
+  several times.
+- **Mutation checks** (`tests/boot/k11b_mutate.py`, on a scratch copy; the
+  timing mutants judged by the strict cases): 82 mutants, 76 caught. The six
+  that live: `timer-queued` (removing a node that isn't queued is harmless),
+  `tf-set-wake` (arming the timer wakes the readers anyway), `tf-iocheck`
+  (native reads already go through a kernel buffer), `wm-past`
+  (`clock_ns_to_ticks` gives 0 only for 0), `wm-second-look` (a race no test
+  hits on purpose; caught in one run) and `ur-refill` (at most one tick of
+  delay). The first rounds found real gaps, each with a test now: a
+  deadline of 0 broke the arming for the rest of the boot (also found by
+  review), the console wait test never really blocked, and timers, queued
+  sleepers, tick counting, refused moves, per-maker quotas and a lone urgent
+  thread had no test.
+

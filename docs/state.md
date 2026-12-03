@@ -721,7 +721,8 @@
 ## Next
 - K11b (doing, branch `claude/kernel-k11b`, brief research/k11b-channels):
   steps 1-4 built (deadlines between ticks, timer descriptors, `wait_many`, channels, urgent class, calls 65-71;
-  decision 026, docs/modules/waiting.md, channels.md); left: mutation checks, review, merge.
+  decision 026, docs/modules/waiting.md, channels.md). Review (Sonnet, high) fixed; 82 mutants, 76 caught;
+  ready for the coordinator to merge. Timing limits only with `c2o.timing=strict` (`K11B_HVF=1`).
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).

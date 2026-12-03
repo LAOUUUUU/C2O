@@ -120,6 +120,13 @@ static void handles(void) {
     /* a move that fails keeps the sender's fds */
     if ((r = send(c[0], "x", 1, (int32_t[]){ p[0], 250 }, 2, C2O_CHAN_MOVE)) != C2O_EBADF) fail(N, "bad move", r);
     if (ready(p[0], 0, 0)) fail(N, "kept after a failed move", 0);
+    /* a move refused by the queue (the other end closed) keeps them too */
+    int32_t z[2];
+    chan(z);
+    sys_close(z[1]);
+    if ((r = send(z[0], "x", 1, &p[0], 1, C2O_CHAN_MOVE)) != C2O_EPIPE) fail(N, "move to a closed end", r);
+    if (ready(p[0], 0, 0)) fail(N, "kept after a refused move", 0);
+    sys_close(z[0]);
     /* closing the channel closes what it carried */
     sys_close(c[1]);
     if (ready(p[0], 0, NEVER) != C2O_WAIT_HUP) fail(N, "carried fds closed with the queue", 0);
@@ -162,6 +169,8 @@ static void rules(void) {
     OK("no cycles ok");
 }
 
+static long spawn(const char *args, size_t len, long fd);
+
 /* Quotas: what a process makes is charged to it even when nothing holds an
  * fd on it any more (the ends sit in a queue). */
 static void quotas(void) {
@@ -198,6 +207,14 @@ static void quotas(void) {
         if (r != C2O_EAGAIN && r != C2O_ENOMEM) fail(N, "fill", r);
     }
     if (r != C2O_ENOMEM) fail(N, "bytes per process", r);
+    /* it is this process's share that is full, not the machine's */
+    long pid = spawn("chantest\0big", sizeof "chantest\0big", -1);
+    int st = 9;
+    if (sys_wait(pid, &st, 0) != pid || st) fail(N, "another process can still send", st);
+    /* reading gives the share back, without closing anything */
+    int last = chans - 1;
+    if ((r = recv(c[last][1], big, sizeof big, 0, 0)) || (r = recv(c[last][1], big, sizeof big, 0, 0))) fail(N, "read two", r);
+    if ((r = send(c[last][0], big, sizeof big, 0, 0, 0))) fail(N, "the share came back on read", r);
     while (chans--) {
         sys_close(c[chans][0]);
         sys_close(c[chans][1]);
@@ -211,7 +228,7 @@ static void quotas(void) {
 
 static long spawn(const char *args, size_t len, long fd) {
     static const char path[] = "/bin/chantest";
-    int32_t map[4] = { 0, 1, 2, (int32_t)fd };
+    int32_t map[4] = { 0, 1, 2, (int32_t)fd };   /* fd -1: none */
     struct c2o_spawnx_fds rq;
     memset(&rq, 0, sizeof rq);
     rq.x.path = (uint64_t)(uintptr_t)path;
@@ -225,6 +242,7 @@ static long spawn(const char *args, size_t len, long fd) {
     if (pid <= 0) fail(N, "spawn", pid);
     return pid;
 }
+
 
 static int child(void) {
     static char b[C2O_CHAN_BYTES];
@@ -346,6 +364,11 @@ static void stress(void) {
 int main(int argc, char **argv) {
     if (argc > 1 && is(argv[1], "child")) return child();
     if (argc > 1 && is(argv[1], "say")) return send(3, "hi", 2, 0, 0, 0) ? 1 : 0;
+    if (argc > 1 && is(argv[1], "big")) {
+        static char b[C2O_CHAN_BYTES];
+        int32_t x[2];
+        return sys_channel_create(x) || send(x[0], b, sizeof b, 0, 0, 0) ? 1 : 0;
+    }
     basics();
     handles();
     rules();

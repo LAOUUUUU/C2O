@@ -66,3 +66,19 @@ g5_case k11b-devices-${n}cpu "$G5V3" $n --device virtio-gpu-device --device "$G5
   --expect "c2o: user: waittest: console and input items ok" \
   --expect "all pages back"
 done
+# Timing limits (c2o.timing=strict) under Apple's hypervisor, where they
+# mean something: K11B_HVF=1 sh tests/boot/run.sh build/c2o.img, on a Mac.
+# The emulated cases above print their timings but don't judge them.
+if [ "${K11B_HVF:-0}" = 1 ]; then
+  k11b_cpu="$CPU"; k11b_extra="$QEMU_EXTRA"
+  CPU=host; QEMU_EXTRA="-accel hvf"
+  for n in 1 4 8; do
+    APPEND="c2o.test=deadlines c2o.timing=strict"
+    run_case k11b-strict-deadlines-${n}cpu "virt,gic-version=3" $n "c2o: test: deadlines ok"
+    APPEND="c2o.test=timer-fds c2o.timing=strict"
+    run_case k11b-strict-timers-${n}cpu "virt,gic-version=3" $n "c2o: test: /bin/timertest: all pages back"
+    APPEND="c2o.test=urgent c2o.timing=strict"
+    run_case k11b-strict-urgent-${n}cpu "virt,gic-version=3" $n "c2o: test: urgent ok"
+  done
+  CPU="$k11b_cpu"; QEMU_EXTRA="$k11b_extra"; APPEND=""
+fi
