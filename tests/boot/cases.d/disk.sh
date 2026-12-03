@@ -116,6 +116,31 @@ run_case disk-small-ram "virt,gic-version=3" 1 \
   "c2o: powering off"
 MEM=512M INPUT="" APPEND="" QEMU_EXTRA=""
 
+# D3: the buffer cache over vd0 (8 threads, 32 buffers), over the crash
+# disk (pins, power cuts with lost, kept and torn writes), and a request
+# the device never sees (the timeout).
+D3=$(disk_img cache 64M)
+APPEND="c2o.test=disk-cache" QEMU_EXTRA=$(disk_dev "$D3" d0)
+run_case disk-cache "virt,gic-version=3" 4 \
+  "c2o: test: disk-cache: 8 threads x 3000 operations through 32 buffers" \
+  "every block on the disk is the last written" \
+  "c2o: test: disk-cache: all pages back"
+run_case disk-cache-1cpu "virt,gic-version=3" 1 \
+  "every block on the disk is the last written" \
+  "c2o: test: disk-cache: all pages back"
+APPEND="c2o.test=disk-crash" QEMU_EXTRA=""
+run_case disk-crash "virt,gic-version=3" 4 \
+  "c2o: test: disk-crash: power cut 1" \
+  "c2o: test: disk-crash: power cut 3" \
+  "c2o: test: disk-crash: a pinned block never reached the disk before its unpin" \
+  "c2o: test: disk-crash: all pages back"
+APPEND="c2o.test=disk-timeout" QEMU_EXTRA=$(disk_dev "$D3" d0)
+run_case disk-timeout "virt,gic-version=3" 2 \
+  "c2o: disk: vd0: the device didn't answer in time; the device is reset and every request fails" \
+  "c2o: test: disk-timeout: a request the device never saw ended with EIO after" \
+  "c2o: test: disk-timeout: all pages back, and the queue's"
+APPEND="" QEMU_EXTRA=""
+
 # D2: GPT partitions from tools/mkdisk.py --layout test (bootctl, sys-a,
 # sys-b, data, xfer). The table's own copies are damaged with dd.
 mkdisk() {  # name [--block 4096]: a fresh 64 MiB test-layout image, its path on stdout

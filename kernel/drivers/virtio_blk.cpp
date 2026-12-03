@@ -9,6 +9,7 @@
 // Our own code.
 #include "kernel.h"
 #include "pmm.h"
+#include "timer.h"
 #include "virtio.h"
 #include "vm.h"
 extern "C" {
@@ -22,6 +23,7 @@ extern "C" {
 namespace {
 
 constexpr int SLOTS = 32;            // requests in flight per disk
+constexpr uint64_t TIMEOUT_S = 30;   // a request the device hasn't answered by then: the device is given up
 constexpr int MAX_DISKS = 8;
 
 // The device-visible part of a request: header and status, 32 bytes per
@@ -45,6 +47,10 @@ struct Disk {
     waitq wq;                        // a request finished, a slot freed, or the device died
     volatile int dead;               // the device broke the protocol: every request fails
     int abandoned;                   // under lock: the device was reset (no more DMA)
+    uint64_t timeout_s;              // TIMEOUT_S, or less for a test
+    volatile int hold_next;          // test: the next request to reach the queue isn't announced (one
+                                     // test thread; a later announced request would carry it along)
+    volatile uint32_t completions;   // requests the device answered, all told
 };
 Disk disks[MAX_DISKS];
 int ndisks;
@@ -57,6 +63,7 @@ void on_used(virtio_dev *v) {
     while ((r = virtio_get_used(v, 0, &ck, &len)) == 1) {
         uintptr_t i = reinterpret_cast<uintptr_t>(ck);
         if (i < SLOTS) __atomic_store_n(&d->done[i], 1, __ATOMIC_RELEASE);
+        __atomic_fetch_add(&d->completions, 1, __ATOMIC_RELAXED);
     }
     if (r < 0 || v->needs_reset) __atomic_store_n(&d->dead, 1, __ATOMIC_RELEASE);
     waitq_wake_all(&d->wq);
@@ -145,26 +152,47 @@ int submit(blkdev *bd, int op, uint64_t sector, const blkseg *s, int nseg) {
         }
 
     // The queue may be full of other requests: wait for one to finish.
+    int kick = !__atomic_exchange_n(&d->hold_next, 0, __ATOMIC_ACQ_REL);
     for (;;) {
         uint32_t seq = waitq_seq(&d->wq);
         if (is_dead(d)) break;
-        if (virtio_add(d->v, 0, b, n, reinterpret_cast<void *>(static_cast<uintptr_t>(i)), 1) >= 0) break;
+        if (virtio_add(d->v, 0, b, n, reinterpret_cast<void *>(static_cast<uintptr_t>(i)), kick) >= 0) break;
         if (d->v->q[0].broken) {
             __atomic_store_n(&d->dead, 1, __ATOMIC_RELEASE);
             break;
         }
         waitq_wait(&d->wq, seq);
     }
+    // A device that never answers (a stalled host) must not hold its
+    // callers, and everything waiting behind them, for good. The deadline
+    // moves on while the device answers other requests (a busy device is
+    // not a dead one), and a last look at the used ring comes before giving
+    // up (the answer may have arrived as the time ran out).
+    uint64_t deadline = counter_now() + d->timeout_s * counter_freq();
+    uint32_t seen = __atomic_load_n(&d->completions, __ATOMIC_RELAXED);
+    int timed_out = 0;
     for (;;) {
         uint32_t seq = waitq_seq(&d->wq);
         if (__atomic_load_n(&d->done[i], __ATOMIC_ACQUIRE) || is_dead(d)) break;
-        waitq_wait(&d->wq, seq);
+        if (sched_block(&d->wq, seq, deadline, 0) != SCHED_TIMEOUT) continue;
+        uint32_t now_seen = __atomic_load_n(&d->completions, __ATOMIC_RELAXED);
+        if (now_seen != seen) {
+            seen = now_seen;
+            deadline = counter_now() + d->timeout_s * counter_freq();
+            continue;
+        }
+        on_used(d->v);
+        if (!__atomic_load_n(&d->done[i], __ATOMIC_ACQUIRE)) {
+            timed_out = 1;
+            break;
+        }
     }
     int r;
     if (__atomic_load_n(&d->done[i], __ATOMIC_ACQUIRE)) {
         r = vblk_status(sl->status);
     } else {
-        bury(d, "the device broke the protocol");   // the request may still be in the device: stop it first
+        // The request may still be in the device: stop it first.
+        bury(d, timed_out ? "the device didn't answer in time" : "the device broke the protocol");
         r = C2O_EIO;
     }
     give_slot(d, i);
@@ -186,6 +214,7 @@ int start(virtio_dev *v) {
     d->v = v;
     d->lock = KMUTEX_INIT("virtio-blk");
     d->wq = WAITQ_INIT;
+    d->timeout_s = TIMEOUT_S;
     d->dma_phys = pmm_alloc(0);
     if (!d->dma_phys) return -1;
     d->dma = reinterpret_cast<Slot *>(phys_to_virt(d->dma_phys));
@@ -235,6 +264,16 @@ int start(virtio_dev *v) {
 extern "C" int virtio_blk_test_kill(int i) {
     if (i < 0 || i >= ndisks) return -1;
     bury(&disks[i], "killed by a test");
+    return 0;
+}
+
+// Boot tests only (c2o.test=disk-timeout): disk i's next request is put in
+// the queue but the device isn't told, so it never answers; requests give
+// up after seconds instead of TIMEOUT_S.
+extern "C" int virtio_blk_test_hold(int i, uint64_t seconds) {
+    if (i < 0 || i >= ndisks) return -1;
+    disks[i].timeout_s = seconds;
+    __atomic_store_n(&disks[i].hold_next, 1, __ATOMIC_RELEASE);
     return 0;
 }
 

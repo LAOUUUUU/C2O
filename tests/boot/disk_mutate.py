@@ -19,13 +19,54 @@ H9 = "rm -f build/host/test_p9 && nice -n 15 make build/host/test_p9 >/dev/null 
 BOOT9 = "ONLY='^disk-9p' nice -n 15 sh tests/boot/run.sh build/c2o.img"
 HG = "rm -f build/host/test_gpt && nice -n 15 make build/host/test_gpt >/dev/null 2>&1 && build/host/test_gpt"
 BOOTG = "ONLY='^disk-(gpt|rw$|persist)' nice -n 15 sh tests/boot/run.sh build/c2o.img"
-D2IDS = None
+HC = "rm -f build/host/test_crashdisk && nice -n 15 make build/host/test_crashdisk >/dev/null 2>&1 && build/host/test_crashdisk"
+HB = "rm -f build/host/test_bcache && nice -n 15 make build/host/test_bcache >/dev/null 2>&1 && build/host/test_bcache"
+BOOT3 = "ONLY='^disk-(cache|crash|timeout)' nice -n 15 sh tests/boot/run.sh build/c2o.img"
 P, C, D, V, F, M = ("kernel/blk/vblk_proto.c", "kernel/blk/blk_core.c", "kernel/blk/blkdev.c",
                     "kernel/drivers/virtio_blk.cpp", "kernel/fs/vfs.c", "kernel/core/vmcall.c")
 MM = "kernel/drivers/virtio_mmio.cpp"
 PM, PF, PT = "kernel/fs/p9_msg.c", "kernel/fs/p9fs.c", "kernel/drivers/virtio_9p.cpp"
 G, CR = "kernel/blk/gpt.c", "kernel/lib/crc32.c"
+CDK, BC, BCK, CDV = "kernel/blk/crashdisk.c", "kernel/blk/bcache.c", "kernel/blk/bcache_k.c", "kernel/blk/crashdev.c"
 MUT = [
+    # ---- D3: the crash disk (host) ----
+    ("cd-flush", CDK, "    for (uint32_t i = 0; i < d->nlog; i++) copy(d->durable + d->log[i].blk * d->bs, d->log[i].data, d->bs);\n    drop_log(d);\n    d->flushes++;", "    drop_log(d);\n    d->flushes++;", HC),
+    ("cd-fate", CDK, "        if (!fate || fate[i] == CD_LOST) continue;", "        if (!fate) continue;", HC),
+    ("cd-torn", CDK, "                if (torn[i] >> s & 1) copy(dst + s * 512, src + s * 512, 512);", "                copy(dst + s * 512, src + s * 512, 512);", HC),
+    ("cd-order", CDK, "    for (uint32_t i = 0; i < d->nlog && i < 64; i++)\n        if (which >> i & 1)", "    for (uint32_t i = d->nlog; i-- > 0;)\n        if (i < 64 && which >> i & 1)", HC),
+    ("cd-restart", CDK, "    drop_log(d);\n    copy(d->durable, image, bytes);", "    copy(d->durable, image, bytes);", HC),
+    ("cd-current", CDK, "    copy(d->current + blk * d->bs, data, d->bs);\n    d->writes++;", "    d->writes++;", HC),
+    # ---- D3: the cache (host) ----
+    ("bc-hit-io", BC, "            if (b->flags & BB_IO) {                       /* being read or written: wait */\n                wait_locked(c);\n                continue;\n            }\n", "", HB),
+    ("bc-victim-pins", BC, "        if (!b->pins) return b;", "        return b;", HB),
+    ("bc-victim-io", BC, "        if (b->flags & BB_IO) {\n            *busy = 1;\n            continue;\n        }\n        if (!b->pins)", "        if (!b->pins)", HB),
+    ("bc-dirty-victim", BC, "        if (v->flags & BB_DIRTY) {\n            /* Write the victim out first;", "        if (0) {\n            /* Write the victim out first;", HB),
+    ("bc-fill0-reads", BC, "        if (!fill) {\n            v->flags = BB_VALID;", "        if (0) {\n            v->flags = BB_VALID;", HB),
+    ("bc-read-err-cached", BC, "            hash_out(c, v);                               /* nothing cached */\n", "", HB),
+    ("bc-sync-pins", BC, "        if (!(b->flags & BB_DIRTY) || b->pins || b->refs) continue;", "        if (!(b->flags & BB_DIRTY) || b->refs) continue;", HB),
+    ("bc-sync-flush", BC, "    c->ops.unlock(c->ops.env);\n    int r = do_flush(c);\n    return first ? first : r;", "    c->ops.unlock(c->ops.env);\n    int r = 0;\n    return first ? first : r;", HB),
+    ("bc-list-flush", BC, "    return flush ? do_flush(c) : 0;", "    return 0;", HB),
+    ("bc-list-order", BC, "    for (int i = 0; i < n; i++) {\n        struct bbuf *b = list[i];", "    for (int i = n; i-- > 0;) {\n        struct bbuf *b = list[i];", HB),
+    ("bc-lru-mru", BC, "    if (!--b->refs) {\n        lru_tail(c, b);", "    if (!--b->refs) {\n        lru_head(c, b);", HB),
+    ("bc-write-err-clean", BC, "    if (r) b->flags |= BB_DIRTY;\n    else c->writes++;", "    if (!r) c->writes++;", HB),
+    ("bc-evict-err-clean", BC, "                v->flags |= BB_DIRTY;                     /* still newer than the disk */\n", "", HB),
+    ("bc-unpin", BC, "    if (ok) b->pins--;", "    (void)0;", HB),
+    ("bc-put-wake", BC, "        lru_tail(c, b);\n        c->ops.wake(c->ops.env);                          /* someone may wait for a free buffer */", "        lru_tail(c, b);", HB),
+    ("bc-held-busy", BC, "        if (c->bufs[i].refs && !c->bufs[i].pins) *busy = 1;", "        (void)i;", HB),
+    ("bc-sync-held", BC, "        if (!(b->flags & BB_DIRTY) || b->pins || b->refs) continue;", "        if (!(b->flags & BB_DIRTY) || b->pins) continue;", HB),
+    ("bc-evict-next", BC, "                if (++failed >= c->nbuf) {", "                if (++failed >= 1) {", HB),
+    ("bc-put-bug", BC, "        bug(c, \"bc_put of a buffer nobody holds\");", "        (void)0;", HB),
+    ("cd-ordered", CDK, "        uint32_t i = order ? order[k] : k;", "        uint32_t i = k;", HC),
+    ("blk-progress", V, "        if (now_seen != seen) {", "        if (now_seen != seen && !now_seen) {", BOOT3),
+    ("blk-last-look", V, "        on_used(d->v);\n        if (!__atomic_load_n(&d->done[i], __ATOMIC_ACQUIRE)) {", "        if (!__atomic_load_n(&d->done[i], __ATOMIC_ACQUIRE)) {", BOOT3),
+    ("bk-bounds", BCK, "    if (blk >= d->sectors / (BCACHE_BS / 512)) return C2O_EINVAL;\n    return blk_read(", "    return blk_read(", BOOT3),
+    ("bc-eagain", BC, "            return C2O_EAGAIN;                            /* every buffer pinned: waiting can't help */", "            return 0;", HB),
+    # ---- D3: kernel (boot) ----
+    ("bk-read-scale", BCK, "    return blk_read(d, blk * (BCACHE_BS / 512), buf, BCACHE_BS / 512);", "    return blk_read(d, blk, buf, BCACHE_BS / 512);", BOOT3),
+    ("bk-flush", BCK, "static int k_flush(void *dev) { return blk_flush(dev); }", "static int k_flush(void *dev) { (void)dev; return 0; }", BOOT3),
+    ("bk-wake", BCK, "static void k_wake(void *e) { waitq_wake_all(&((struct kcache *)e)->wq); }", "static void k_wake(void *e) { (void)e; }", BOOT3),
+    ("cdv-flush", CDV, "        cd_flush(&c->cd);\n        kmutex_unlock(&c->lock);\n        return 0;", "        kmutex_unlock(&c->lock);\n        return 0;", BOOT3),
+    ("blk-timeout", V, "    uint64_t deadline = counter_now() + d->timeout_s * counter_freq();", "    uint64_t deadline = 0 * counter_now();", BOOT3),
     # ---- D2: GPT (host) ----
     ("gpt-sig", G, "        if (h[i] != sig[i]) return -1;\n    if (le32(h + 8)", "        (void)sig;\n    if (le32(h + 8)", HG),
     ("gpt-rev", G, "    if (le32(h + 8) >> 16 != 1) return -1;                 /* revision 1.x */\n", "", HG),
@@ -191,7 +232,7 @@ for mid, path, old, new, test in MUT:
     else:
         try:
             open(path, "w").write(src.replace(old, new))
-            if test in (BOOT, BOOT9, BOOTG) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
+            if test in (BOOT, BOOT9, BOOTG, BOOT3) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
                                                env=env, timeout=900).returncode:
                 res = "NOBUILD"
             else:

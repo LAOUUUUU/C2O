@@ -123,10 +123,19 @@ int blk_flush(struct blkdev *d);
  * many (0 with no table), or an error (a damaged table: said on the
  * console; the whole disk stays usable). */
 int blk_scan_partitions(struct blkdev *d);
+/* D3, boot tests: a block device that is the crash disk (4 KiB blocks,
+ * kept in memory, never in /dev). */
+struct blkdev *crashdev_new(uint64_t bytes);
+uint32_t crashdev_pending(struct blkdev *b);
+int crashdev_crash(struct blkdev *b, uint64_t seed);   /* a power cut, then carry on from what survived */
+void crashdev_free(struct blkdev *b);
 /* Start every virtio-blk device (drivers/virtio_blk.cpp): how many. */
 int virtio_blk_start_all(void);
 /* Boot tests: make disk i fail as a broken device would. 0 or -1. */
 int virtio_blk_test_kill(int i);
+/* Boot tests: disk i's next request is never announced to the device, and
+ * requests time out after seconds. */
+int virtio_blk_test_hold(int i, uint64_t seconds);
 #endif
 
 #ifdef __cplusplus

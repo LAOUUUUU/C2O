@@ -20,11 +20,23 @@
  *                past its end
  *   disk-gpt-backup  the same with the primary table wiped: the backup
  *   disk-gpt-bad both copies damaged: the whole disk only
+ *   disk-cache   D3: 8 threads through a 32-buffer cache over vd0
+ *                (evictions of dirty blocks, waits on blocks in I/O,
+ *                syncs from every thread); then every block on the disk
+ *                is the last one written
+ *   disk-crash   D3: the cache over the crash disk: a pinned block never
+ *                reaches it early; 4 threads write and sync, power cuts
+ *                (lost, kept and torn writes) leave every sector at least
+ *                as new as its writer's last sync
+ *   disk-timeout D3: a request the device never sees times out: EIO, the
+ *                disk given up
  *   disk-two     two disks: each keeps its own data
  *   disk-none    no disk: no /dev/vd0
  * Each prints "c2o: test: ..." lines for tests/boot/cases.d/disk.sh (or
  * panics) and checks that every page comes back. Our own code. */
+#include "bcache.h"
 #include "blk.h"
+#include "timer.h"
 #include "gpt.h"
 #include "c2o_abi.h"
 #include "kernel.h"
@@ -463,6 +475,202 @@ static void gpt_parts(void) {
     kprintf("c2o: test: disk-gpt: 5 partitions with the right places, sizes and types; each keeps to its own blocks\n");
 }
 
+/* ---- D3: the buffer cache ---- */
+/* A block's stamp: every 64-bit word says who wrote it, which block, which
+ * generation (so a torn or misplaced block shows). */
+static uint64_t stamp(uint64_t who, uint64_t blk, uint64_t gen) { return 0xcc00000000000000ull | who << 48 | blk << 24 | gen; }
+static void stamp_fill(uint8_t *p, uint64_t w) {
+    for (int i = 0; i < 512; i++) ((uint64_t *)p)[i] = w;
+}
+
+#define CT 8                       /* cache threads */
+#define CBLK 64                    /* blocks per thread */
+#define COPS 3000
+static struct bcache *tcache;
+static volatile int cache_bad;
+static uint32_t cgen[CT][CBLK];
+
+static int cache_worker(void *arg) {
+    uint64_t t = (uint64_t)(uintptr_t)arg, base = 1024 + t * CBLK, x = t * 7919 + 1;
+    for (int i = 0; i < COPS && !cache_bad; i++) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        uint64_t k = (x >> 8) % CBLK, blk = base + k;
+        struct bbuf *b;
+        int fill = (x >> 20) % 4 != 0;
+        if (bc_get(tcache, blk, fill, &b)) { cache_bad = 1; break; }
+        if (fill && cgen[t][k] && ((uint64_t *)b->data)[0] != stamp(t, blk, cgen[t][k])) cache_bad = 2;
+        if (!fill || (x >> 30) % 2) {
+            cgen[t][k]++;
+            stamp_fill(b->data, stamp(t, blk, cgen[t][k]));
+            bc_dirty(tcache, b);
+        }
+        bc_put(tcache, b);
+        if ((x >> 40) % 200 == 0 && bc_sync(tcache)) cache_bad = 3;
+    }
+    return 0;
+}
+
+static void cache_test(void) {
+    struct blkdev *d = disk(0);
+    if (!(tcache = bcache_open(d, 32))) FAIL("open a cache");
+    struct bbuf *far;
+    if (bc_get(tcache, d->sectors / 8, 1, &far) != C2O_EINVAL || bc_get(tcache, 1ull << 61, 1, &far) != C2O_EINVAL)
+        FAIL("a block past the disk (or wrapping to sector 0) wasn't refused");
+    struct thread *th[CT];
+    for (int i = 0; i < CT; i++)
+        if (!(th[i] = thread_create("cache", cache_worker, (void *)(uintptr_t)i, THREAD_ANY_CPU))) FAIL("thread");
+    for (int i = 0; i < CT; i++) thread_join(th[i], 0);
+    if (cache_bad) FAIL("a cache worker: %d", cache_bad);
+    if (bc_sync(tcache)) FAIL("the last sync");
+    uint64_t hits = tcache->hits, misses = tcache->misses, ev = tcache->evictions;
+    bcache_close(tcache);
+    /* Every block on the disk is the last one written (the cache is gone). */
+    uint8_t *b = get(0);
+    for (int t = 0; t < CT; t++)
+        for (int k = 0; k < CBLK; k++) {
+            uint64_t blk = 1024 + (uint64_t)t * CBLK + (uint64_t)k;
+            if (!cgen[t][k]) continue;
+            if (blk_read(d, blk * 8, b, 8)) FAIL("read back");
+            for (int w = 0; w < 512; w++)
+                if (((uint64_t *)b)[w] != stamp((uint64_t)t, blk, cgen[t][k])) FAIL("block %lu after sync", (unsigned long)blk);
+        }
+    put(b, 0);
+    kprintf("c2o: test: disk-cache: %d threads x %d operations through 32 buffers (%lu hits, %lu misses, %lu evictions), every block on the disk is the last written\n",
+            CT, COPS, (unsigned long)hits, (unsigned long)misses, (unsigned long)ev);
+}
+
+#define XT 4
+#define XBLK 48
+static struct blkdev *xdev;
+static uint32_t xgen[XT][XBLK], xfloor[XT][XBLK];
+
+static int crash_worker(void *arg) {
+    uint64_t t = (uint64_t)(uintptr_t)arg & 0xff, round = (uint64_t)(uintptr_t)arg >> 8;
+    uint64_t base = 64 + t * XBLK, x = t * 104729 + round * 7 + 3;
+    for (int i = 0; i < 600 && !cache_bad; i++) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        uint64_t k = (x >> 8) % XBLK, blk = base + k;
+        struct bbuf *b;
+        if (bc_get(tcache, blk, 0, &b)) { cache_bad = 1; break; }
+        xgen[t][k]++;
+        stamp_fill(b->data, stamp(t, blk, xgen[t][k]));
+        bc_dirty(tcache, b);
+        bc_put(tcache, b);
+        if ((x >> 40) % 50 == 0) {
+            uint32_t before[XBLK];
+            memcpy(before, xgen[t], sizeof before);   /* everything this thread wrote so far */
+            if (bc_sync(tcache)) { cache_bad = 3; break; }
+            memcpy(xfloor[t], before, sizeof before);
+        }
+    }
+    return 0;
+}
+
+/* After a power cut: every sector of every block is its writer's block,
+ * from a generation at least the one its writer last synced. */
+static void crash_check(void) {
+    uint8_t *b = get(0);
+    for (int t = 0; t < XT; t++)
+        for (int k = 0; k < XBLK; k++) {
+            uint64_t blk = 64 + (uint64_t)t * XBLK + (uint64_t)k;
+            if (blk_read(xdev, blk * 8, b, 8)) FAIL("crash: read");
+            for (int s = 0; s < 8; s++) {
+                uint64_t w = ((uint64_t *)b)[s * 64];
+                for (int j = 1; j < 64; j++)
+                    if (((uint64_t *)b)[s * 64 + j] != w) FAIL("crash: a sector torn inside (block %lu)", (unsigned long)blk);
+                uint64_t gen = w & 0xffffff;
+                if (!xfloor[t][k] && !w) continue;          /* never synced, never landed */
+                if ((w >> 56) != 0xcc || ((w >> 48) & 0xff) != (uint64_t)t || ((w >> 24) & 0xffffff) != blk ||
+                    gen < xfloor[t][k] || gen > xgen[t][k])
+                    FAIL("crash: block %lu sector %d: gen %lu, synced %u, last %u", (unsigned long)blk, s,
+                         (unsigned long)gen, xfloor[t][k], xgen[t][k]);
+            }
+        }
+    put(b, 0);
+}
+
+static void crash_test(void) {
+    if (!(xdev = crashdev_new(2 << 20))) FAIL("crash disk");   /* two images in memory: kmalloc's largest block is under 4 MiB */
+    /* A pinned block never reaches the disk before it is unpinned. */
+    if (!(tcache = bcache_open(xdev, 16))) FAIL("open a cache");
+    struct bbuf *b;
+    if (bc_get(tcache, 5, 0, &b)) FAIL("get");
+    stamp_fill(b->data, stamp(9, 5, 1));
+    bc_dirty(tcache, b);
+    bc_put(tcache, b);
+    if (bc_sync(tcache) || bc_get(tcache, 5, 1, &b)) FAIL("sync");
+    stamp_fill(b->data, stamp(9, 5, 2));
+    bc_pin(tcache, b);
+    bc_dirty(tcache, b);
+    bc_put(tcache, b);
+    if (bc_sync(tcache) || crashdev_pending(xdev)) FAIL("a pinned block was written");
+    bcache_close(tcache);                                /* the pinned change dies with the cache */
+    crashdev_crash(xdev, 77);
+    uint8_t *p = get(0);
+    if (blk_read(xdev, 5 * 8, p, 8) || ((uint64_t *)p)[0] != stamp(9, 5, 1)) FAIL("the synced block after a power cut");
+    put(p, 0);
+    /* Threads writing and syncing, then three power cuts. */
+    for (int round = 0; round < 3; round++) {
+        if (!(tcache = bcache_open(xdev, 16))) FAIL("open a cache");
+        struct thread *th[XT];
+        for (int i = 0; i < XT; i++)
+            if (!(th[i] = thread_create("crash", crash_worker, (void *)(uintptr_t)(i | round << 8), THREAD_ANY_CPU))) FAIL("thread");
+        for (int i = 0; i < XT; i++) thread_join(th[i], 0);
+        if (cache_bad) FAIL("a crash worker: %d", cache_bad);
+        uint32_t pending = crashdev_pending(xdev);
+        bcache_close(tcache);                            /* dirty buffers die with the power */
+        if (crashdev_crash(xdev, 1000 + (uint64_t)round)) FAIL("crash");
+        crash_check();
+        /* What survived is the disk now: a generation that landed is the floor. */
+        uint8_t *q = get(0);
+        for (int t = 0; t < XT; t++)
+            for (int k = 0; k < XBLK; k++) {
+                uint64_t blk = 64 + (uint64_t)t * XBLK + (uint64_t)k;
+                blk_read(xdev, blk * 8, q, 8);
+                uint32_t lo = 0xffffff;
+                for (int s = 0; s < 8; s++) {
+                    uint64_t w = ((uint64_t *)q)[s * 64];
+                    uint32_t g = w ? (uint32_t)(w & 0xffffff) : 0;
+                    if (g < lo) lo = g;
+                }
+                /* Torn blocks: rewrite whole at the newest gen so the next
+                 * round starts from a block that is entirely one generation. */
+                uint32_t hi = 0;
+                for (int s = 0; s < 8; s++) {
+                    uint64_t w = ((uint64_t *)q)[s * 64];
+                    uint32_t g = w ? (uint32_t)(w & 0xffffff) : 0;
+                    if (g > hi) hi = g;
+                }
+                if (hi != lo) {
+                    stamp_fill(q, stamp((uint64_t)t, blk, hi));
+                    blk_write(xdev, blk * 8, q, 8);
+                }
+                xgen[t][k] = xfloor[t][k] = hi;
+            }
+        blk_flush(xdev);
+        put(q, 0);
+        kprintf("c2o: test: disk-crash: power cut %d (%u writes pending): every sector at least as new as its last sync\n",
+                round + 1, pending);
+    }
+    crashdev_free(xdev);
+    kprintf("c2o: test: disk-crash: a pinned block never reached the disk before its unpin\n");
+}
+
+static void timeout_test(void) {
+    struct blkdev *d = disk(0);
+    uint8_t *b = get(0);
+    if (blk_read(d, 0, b, 8)) FAIL("a read before");
+    virtio_blk_test_hold(0, 1);
+    uint64_t t0 = counter_now();
+    int r = blk_read(d, 0, b, 8);
+    uint64_t ms = (counter_now() - t0) * 1000 / counter_freq();
+    if (r != C2O_EIO || ms < 900 || ms > 5000) FAIL("a request the device never saw: %d after %lu ms", r, (unsigned long)ms);
+    if (blk_read(d, 0, b, 8) != C2O_EIO) FAIL("the disk answered after being given up");
+    put(b, 0);
+    kprintf("c2o: test: disk-timeout: a request the device never saw ended with EIO after %lu ms; the disk is given up\n",
+            (unsigned long)ms);
+}
+
 /* Kernel stack tables are made the first time a range of stack slots is
  * used and stay (see ktest_k11a.c): made here first, so the page count
  * sees only what the test takes and gives back. */
@@ -513,6 +721,12 @@ void ktest_disk(const char *name) {
         struct c2o_stat st;
         if (vfs_stat("/", "/host", 5, &st) != C2O_ENOENT) FAIL("/host without a share");
         kprintf("c2o: test: disk-9p-none: no share, no /host\n");
+    } else if (!strcmp(name, "disk-cache")) {
+        cache_test();
+    } else if (!strcmp(name, "disk-crash")) {
+        crash_test();
+    } else if (!strcmp(name, "disk-timeout")) {
+        timeout_test();
     } else if (!strcmp(name, "disk-gpt-backup")) {
         gpt_parts();
     } else if (!strcmp(name, "disk-gpt-gap")) {
@@ -561,10 +775,10 @@ void ktest_disk(const char *name) {
     process_reap_kernel_children();
     if (process_count()) FAIL("%d processes left", process_count());
     uint64_t now = pmm_free_pages();
-    if (!strcmp(name, "disk-dead")) {
+    if (!strcmp(name, "disk-dead") || !strcmp(name, "disk-timeout")) {
         /* The dead device's queue memory came back too (the reset finished). */
-        if (now <= free0) FAIL("disk-dead: the queue memory wasn't given back (%ld)", (long)(now - free0));
-        kprintf("c2o: test: disk-dead: all pages back, and the queue's\n");
+        if (now <= free0) FAIL("%s: the queue memory wasn't given back (%ld)", name, (long)(now - free0));
+        kprintf("c2o: test: %s: all pages back, and the queue's\n", name);
         return;
     }
     if (now != free0) FAIL("%s: %ld pages lost", name, (long)(free0 - now));

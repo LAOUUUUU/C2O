@@ -28,3 +28,16 @@ $(B)/host/gpt/mac.img:
 	@mkdir -p $(dir $@)
 	@rm -f $@
 	@diskutil image create blank --format RAW --size 16m --fs ExFAT --volumeName C2OTEST $@ >/dev/null 2>&1 || : >$@
+
+# D3: the crash disk (a block device that knows what a power cut can lose).
+HOST_TESTS += $(B)/host/test_crashdisk
+$(B)/host/test_crashdisk: tests/host/test_crashdisk.c kernel/blk/crashdisk.c kernel/include/crashdisk.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@
+
+# D3: the buffer cache, over the crash disk.
+HOST_TESTS += $(B)/host/test_bcache
+$(B)/host/test_bcache: tests/host/test_bcache.c kernel/blk/bcache.c kernel/blk/crashdisk.c kernel/include/bcache.h \
+                       kernel/include/crashdisk.h kernel/include/c2o_abi.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) -pthread $(filter %.c,$^) -o $@

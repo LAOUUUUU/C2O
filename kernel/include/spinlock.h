@@ -20,6 +20,7 @@ enum {
     LOCK_RANK_REGISTRY = 25,    /* binfmt + personality tables, owners, use counts (K7) */
     LOCK_RANK_VM = 30,          /* kernel page tables, stack slots, ioremap */
     LOCK_RANK_KMALLOC = 35,     /* the kernel heap's class lists */
+    LOCK_RANK_BCACHE = 38,      /* disk lane D3: a buffer cache's table (no allocation under it; wakes inside) */
     LOCK_RANK_PMM = 40,         /* page allocator */
     LOCK_RANK_SHM = 42,         /* K11a: the shared-memory object table and limits; nests nothing */
     LOCK_RANK_CHAN = 43,        /* K11b: channel queues; wakes (sched 50) inside */

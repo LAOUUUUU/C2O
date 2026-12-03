@@ -3,10 +3,10 @@
 See [decision 027](../decisions/027-persistent-disk.md) for the why and the
 plan in [research/persistent-disk/RESEARCH.md](../../research/persistent-disk/RESEARCH.md)
 (milestones D0-D9). This page covers **D1**, the virtio-blk driver and
-raw block devices, and **D2**, GPT partitions and `tools/mkdisk.py`. The
-shared folder `/host` (D7) has its own page,
-[host-folder.md](host-folder.md). Later milestones add the buffer cache
-(D3), c2fs (D4-D6) and the exFAT exchange partition (D8).
+raw block devices, **D2**, GPT partitions and `tools/mkdisk.py`, and
+**D3**, the buffer cache, the crash disk and request timeouts. The shared
+folder `/host` (D7) has its own page, [host-folder.md](host-folder.md).
+Later milestones add c2fs (D4-D6) and the exFAT exchange partition (D8).
 
 ## What D1 gives
 - Every virtio block device QEMU (or Apple's hypervisor through QEMU)
@@ -84,6 +84,48 @@ shared folder `/host` (D7) has its own page,
   IMG`, done by hand on 2026-12-03: all five partitions with their type
   GUIDs).
 
+## What D3 gives
+- **The buffer cache** (`bcache.h`): 4 KiB blocks of one device in memory,
+  found by number, reused least recently used first; `bcache_open(dev, n)`
+  (n 0: 1/32 of RAM, 64 to 16,384 buffers). `bc_get` (with or without
+  reading: a caller about to overwrite a whole block skips the read),
+  `bc_put`, `bc_dirty`, `bc_pin`/`bc_unpin`, `bc_write_list` (these, in
+  order, then a flush if asked), `bc_sync` (every dirty unpinned buffer,
+  then a flush).
+- **When a block reaches the disk:** a dirty block is written when it is
+  evicted (before its buffer is reused) or synced, both only when nobody
+  holds it (a holder may be half-way through changing it), or when its
+  holder writes it by name; a **pinned** block (the journal's metadata
+  until its commit, D5) is never written by eviction or sync, only by
+  name. **Nothing is durable until a flush**: `bc_sync` and
+  `bc_write_list(..., flush)` end with one. A write that fails leaves the
+  block dirty (eviction then tries the next candidate); a read that fails
+  caches nothing. When every buffer is held, `bc_get` waits for a put;
+  only when every buffer is pinned does it say `C2O_EAGAIN` (waiting
+  couldn't help). Hold buffers briefly and few at a time. A second put or
+  an unpin of an unpinned buffer is a bug the kernel panics on, as is
+  closing a cache still in use.
+- **Locking:** one spinlock per cache (rank 38: nothing allocated under
+  it) covers the table; reads and writes run without it, the buffer
+  marked "in I/O" so others wait on a wait queue. A change made while a
+  block is being written marks it dirty again.
+- **The crash disk** (`crashdisk.h`): a block device in memory that keeps
+  the image as of the last flush and the writes since, and makes any disk
+  a power cut could leave: everything flushed, plus any subset of the
+  rest, each write kept, lost or torn at 512-byte sectors, landing in any
+  order (`cd_crash_ordered`: of two kept writes to one block, the older
+  may be the one left). The host tests
+  of the cache stand on it, and so will c2fs's journal tests (D5) and the
+  boot-control block's. In the kernel, `crashdev_new` makes one a block
+  device for the boot tests (never in `/dev`).
+- **Request timeouts:** a virtio-blk request the device hasn't answered
+  while it answered nothing else for 30 s gives the device up (reset,
+  every request `C2O_EIO`, as for a device that breaks the protocol), so a
+  stalled host can't hold callers for ever; a busy device keeps moving
+  the deadline, and one last look at the used ring comes first. (The 9P
+  transport already had one.) A host paused for longer (a sleeping Mac,
+  a stopped QEMU) loses the disk until the next boot.
+
 ## Files
 | File | What |
 |---|---|
@@ -101,6 +143,10 @@ shared folder `/host` (D7) has its own page,
 | `kernel/lib/crc32.c` | D2: CRC-32 (GPT's) and CRC-32C (for c2fs). |
 | `kernel/blk/blkdev.c` | D2: `blk_scan_partitions` (partitions as devices), the bounce buffer made on first use (64 KiB, or one page when memory is short: calls come back short) and freed at the last close. |
 | `tools/mkdisk.py` | D2: make and list images. |
+| `kernel/blk/bcache.c`, `include/bcache.h` | D3, pure: the buffer cache. |
+| `kernel/blk/bcache_k.c` | D3: the kernel's caches over block devices (pages, the rank-38 spinlock, a wait queue). |
+| `kernel/blk/crashdisk.c`, `include/crashdisk.h` | D3, pure: the crash disk. |
+| `kernel/blk/crashdev.c` | D3: the crash disk as a block device, for boot tests. |
 
 ## How a request goes
 1. `blk_read(d, sector, buf, n)` checks the range and alignment, then
@@ -159,6 +205,21 @@ shared folder `/host` (D7) has its own page,
   `disk-gpt-4k` (the same on 4 KiB logical blocks), `disk-gpt-backup`
   (primary wiped), `disk-gpt-ro`, `disk-gpt-bad`. Under Apple's hypervisor
   by hand.
+- D3: host `test_crashdisk` (every subset of pending writes, torn
+  sectors, restart, the two-copy record rule, 20,000 random operations
+  against a model, writes landing out of order) and `test_bcache` (hits,
+  misses, no read for an overwrite, LRU order, dirty eviction and a failed
+  one moving on, pins, write lists in order, errors, a cache of pinned
+  buffers, misuse reported, sync leaving held buffers alone, 100,000
+  random operations on 8 buffers over the crash disk with crashes that
+  reorder, and 8 real threads x 4,000 operations on 16 shared blocks
+  through 6 buffers, with a watchdog for lost wakeups). Boot: `disk-cache` (+ `-1cpu`: 8 threads x 3,000
+  operations through 32 buffers over vd0, then every block on the disk is
+  the last written), `disk-crash` (a pinned block never reaches the crash
+  disk; 4 threads writing and syncing, then three power cuts that lose,
+  keep or tear the unflushed writes: every sector is at least as new as
+  its writer's last sync), `disk-timeout` (a request the device never saw
+  ends in `C2O_EIO` after 1 s, the disk given up). HVF by hand.
 - Mutation checks: `tests/boot/disk_mutate.py`, 55 mutants: 46 caught, 5 equivalent (a second guard refuses the same thing), 3 not reachable with QEMU or today's callers, 1 timing (details in docs/state.md).
 
 ## Traps
@@ -176,10 +237,6 @@ shared folder `/host` (D7) has its own page,
 - `kfmt.h` has no `extern "C"`: include it inside one from C++.
 
 ## Not yet
-- **No request timeout:** a host that stops answering (a stalled image,
-  QEMU's `werror=stop`) leaves the caller waiting, and others on the same
-  `/dev/vdN` queue behind its bounce buffer. A deadline that ends in the
-  dead-device path is planned with the cache (D3).
 - `/dev/vdN` says mode 0600, but nothing checks modes until users exist
   (sysplan U1): any program can write the raw disk today.
 - `disk-persist` ends both boots cleanly, so the host's page cache holds
