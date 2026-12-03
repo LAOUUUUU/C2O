@@ -23,6 +23,18 @@ static inline long c2o_syscall4(long nr, long a0, long a1, long a2, long a3) {
     return x0;
 }
 static inline long c2o_syscall(long nr, long a0, long a1, long a2) { return c2o_syscall4(nr, a0, a1, a2, 0); }
+static inline long c2o_syscall6(long nr, long a0, long a1, long a2, long a3, long a4, long a5) {
+    register long x8 __asm__("x8") = nr;
+    register long x0 __asm__("x0") = a0;
+    register long x1 __asm__("x1") = a1;
+    register long x2 __asm__("x2") = a2;
+    register long x3 __asm__("x3") = a3;
+    register long x4 __asm__("x4") = a4;
+    register long x5 __asm__("x5") = a5;
+    __asm__ volatile("svc #" C2O_STR(C2O_USER_SVC) : "+r"(x0) : "r"(x8), "r"(x1), "r"(x2), "r"(x3), "r"(x4), "r"(x5)
+                     : "memory");
+    return x0;
+}
 
 static inline __attribute__((noreturn)) void sys_exit(int code) {
     c2o_syscall(SYS_EXIT, code, 0, 0);
@@ -54,6 +66,108 @@ static inline long sys_getcwd(char *buf, size_t len) { return c2o_syscall(SYS_GE
 static inline long sys_pack_install(const char *path, size_t len) { return c2o_syscall(SYS_PACK_INSTALL, (long)path, (long)len, 0); }
 static inline long sys_pack_remove(const char *name, size_t len) { return c2o_syscall(SYS_PACK_REMOVE, (long)name, (long)len, 0); }
 static inline long sys_pack_list(struct c2o_packinfo *buf, long max) { return c2o_syscall(SYS_PACK_LIST, (long)buf, max, 0); }
+static inline long sys_spawnx(const struct c2o_spawnx *req) { return c2o_syscall(SYS_SPAWNX, (long)req, 0, 0); }
+static inline long sys_execx(const struct c2o_spawnx *req) { return c2o_syscall(SYS_EXECX, (long)req, 0, 0); }
+static inline long sys_mmap(uint64_t addr, uint64_t len, long prot, long flags, long fd, uint64_t off) {
+    return c2o_syscall6(SYS_MMAP, (long)addr, (long)len, prot, flags, fd, (long)off);
+}
+static inline long sys_munmap(uint64_t addr, uint64_t len) { return c2o_syscall(SYS_MUNMAP, (long)addr, (long)len, 0); }
+static inline long sys_mprotect(uint64_t addr, uint64_t len, long prot) {
+    return c2o_syscall(SYS_MPROTECT, (long)addr, (long)len, prot);
+}
+static inline uint64_t read_tpidrro(void) {
+    uint64_t v;
+    __asm__ volatile("mrs %0, tpidrro_el0" : "=r"(v));
+    return v;
+}
+
+/* K9: threads, waits on addresses, signals, pipes. */
+static inline long sys_thread_create(const struct c2o_thread_req *r) { return c2o_syscall(SYS_THREAD_CREATE, (long)r, 0, 0); }
+static inline __attribute__((noreturn)) void sys_thread_exit(long value) {
+    c2o_syscall(SYS_THREAD_EXIT, value, 0, 0);
+    __builtin_unreachable();
+}
+static inline long sys_thread_join(long tid, uint32_t *value, long flags) {
+    return c2o_syscall(SYS_THREAD_JOIN, tid, (long)value, flags);
+}
+static inline long sys_gettid(void) { return c2o_syscall(SYS_GETTID, 0, 0, 0); }
+static inline long sys_futex_wait(const void *addr, uint64_t expected, long size, uint64_t timeout_ns) {
+    return c2o_syscall4(SYS_FUTEX_WAIT, (long)addr, (long)expected, size, (long)timeout_ns);
+}
+static inline long sys_futex_wake(const void *addr, long n) { return c2o_syscall(SYS_FUTEX_WAKE, (long)addr, n, 0); }
+static inline long sys_sigaction(long sig, const struct c2o_sigaction *a, struct c2o_sigaction *old) {
+    return c2o_syscall(SYS_SIGACTION, sig, (long)a, (long)old);
+}
+static inline long sys_sigmask(long how, uint64_t set, uint64_t *old) { return c2o_syscall(SYS_SIGMASK, how, (long)set, (long)old); }
+static inline long sys_sigreturn(const struct c2o_ucontext *uc) { return c2o_syscall(SYS_SIGRETURN, (long)uc, 0, 0); }
+static inline long sys_kill(long pid, long sig) { return c2o_syscall(SYS_KILL, pid, sig, 0); }
+static inline long sys_tkill(long tid, long sig) { return c2o_syscall(SYS_TKILL, tid, sig, 0); }
+static inline long sys_sigaltstack(uint64_t base, uint64_t size) { return c2o_syscall(SYS_SIGALTSTACK, (long)base, (long)size, 0); }
+static inline long sys_pipe(int32_t fds[2]) { return c2o_syscall(SYS_PIPE, (long)fds, 0, 0); }
+static inline long sys_dup2(long fd, long newfd) { return c2o_syscall(SYS_DUP2, fd, newfd, 0); }
+/* K11a: shared-memory objects. */
+static inline long sys_shm_create(uint64_t size, long flags) { return c2o_syscall(SYS_SHM_CREATE, (long)size, flags, 0); }
+static inline long sys_shm_restrict(long fd) { return c2o_syscall(SYS_SHM_RESTRICT, fd, 0, 0); }
+static inline long sys_vm_stats(long pid, struct c2o_vmstats *st) { return c2o_syscall(SYS_VM_STATS, pid, (long)st, 0); }
+/* K10 */
+static inline long sys_open_mode(const char *path, size_t len, long flags, long mode) {
+    return c2o_syscall4(SYS_OPEN, (long)path, (long)len, flags, mode);
+}
+static inline long sys_statx(const char *path, size_t len, long flags, struct c2o_statx *st) {
+    return c2o_syscall4(SYS_STATX, (long)path, (long)len, flags, (long)st);
+}
+static inline long sys_fstatx(long fd, struct c2o_statx *st) { return c2o_syscall(SYS_FSTATX, fd, (long)st, 0); }
+static inline long sys_setattr(const char *path, size_t len, long flags, const struct c2o_setattr *a) {
+    return c2o_syscall4(SYS_SETATTR, (long)path, (long)len, flags, (long)a);
+}
+static inline long sys_fsetattr(long fd, const struct c2o_setattr *a) { return c2o_syscall(SYS_FSETATTR, fd, (long)a, 0); }
+static inline long sys_rename(const char *a, size_t al, const char *b, size_t bl, long flags) {
+    return c2o_syscall6(SYS_RENAME, (long)a, (long)al, (long)b, (long)bl, flags, 0);
+}
+static inline long sys_symlink(const char *target, size_t tl, const char *path, size_t pl) {
+    return c2o_syscall4(SYS_SYMLINK, (long)target, (long)tl, (long)path, (long)pl);
+}
+static inline long sys_readlink(const char *path, size_t len, char *buf, size_t cap) {
+    return c2o_syscall4(SYS_READLINK, (long)path, (long)len, (long)buf, (long)cap);
+}
+static inline long sys_statfs(const char *path, size_t len, struct c2o_statfs *st) {
+    return c2o_syscall(SYS_STATFS, (long)path, (long)len, (long)st);
+}
+static inline long sys_ftruncate(long fd, uint64_t size) { return c2o_syscall(SYS_FTRUNCATE, fd, (long)size, 0); }
+static inline long sys_clock_ns(long clock) { return c2o_syscall(SYS_CLOCK_NS, clock, 0, 0); }
+static inline long sys_getentropy(void *buf, size_t len, long flags) {
+    return c2o_syscall(SYS_GETENTROPY, (long)buf, (long)len, flags);
+}
+/* G5: device control (decision 025). */
+static inline long sys_devctl(long fd, uint32_t op, void *arg, size_t len) {
+    return c2o_syscall4(SYS_DEVCTL, fd, (long)op, (long)arg, (long)len);
+}
+
+/* thr.S: new threads start here with x0 = fn, x1 = arg and end with
+ * thread_exit(fn(arg)); handlers return to c2o_sigrestorer, which calls
+ * sigreturn on the frame's context. */
+void c2o_thread_entry(void);
+void c2o_sigrestorer(void);
+/* A thread running fn(arg) on [stack, stack + size) (16-byte aligned top),
+ * TPIDR_EL0 = tpidr, flags C2O_THREAD_*: its id or an error. */
+static inline long thread_start(int (*fn)(void *), void *arg, void *stack, uint64_t size, uint64_t tpidr,
+                                uint32_t *clear_tid, long flags) {
+    struct c2o_thread_req r = { 0, 0, { 0 }, 0, 0, 0 };
+    r.pc = (uint64_t)(uintptr_t)c2o_thread_entry;
+    r.sp = ((uint64_t)(uintptr_t)stack + size) & ~15ull;
+    r.x[0] = (uint64_t)(uintptr_t)fn;
+    r.x[1] = (uint64_t)(uintptr_t)arg;
+    r.tpidr = tpidr;
+    r.clear_tid = (uint64_t)(uintptr_t)clear_tid;
+    r.flags = (uint64_t)flags;
+    return sys_thread_create(&r);
+}
+/* A handler for sig with the library's restorer: 0 or an error. */
+static inline long set_handler(int sig, void (*h)(int, struct c2o_siginfo *, struct c2o_ucontext *), uint64_t mask,
+                               long flags) {
+    struct c2o_sigaction a = { (uint64_t)(uintptr_t)h, mask, (uint64_t)flags, (uint64_t)(uintptr_t)c2o_sigrestorer };
+    return sys_sigaction(sig, &a, 0);
+}
 
 size_t strlen(const char *s);
 void *memset(void *d, int c, size_t n);

@@ -1,0 +1,9 @@
+args: argc 3, program m2-args
+args: argv[1] = [x]
+args: argv[2] = [yz]
+args: argv[argc] is NULL
+args: env M2_A=one
+args: env M2_B=two-words
+args: 2 M2_ variables
+args: getenv M2_B = [two-words], missing = NULL
+args: executable_path names m2-args

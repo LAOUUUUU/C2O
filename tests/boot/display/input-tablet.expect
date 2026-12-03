@@ -1,0 +1,13 @@
+c2o: input: ev tablet abs 0 0
+c2o: input: ev tablet abs 1 0
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 32768
+c2o: input: ev tablet abs 1 65535
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 1
+c2o: input: ev tablet sync
+c2o: input: ev tablet key 272 0
+c2o: input: ev tablet sync
+c2o: input: ev tablet abs 0 65535
+c2o: input: ev tablet abs 1 16384
+c2o: input: ev tablet sync

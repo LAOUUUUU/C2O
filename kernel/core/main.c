@@ -1,6 +1,9 @@
 /* C2O kernel entry from start.S. */
+#include "display.h"
+#include "input.h"
 #include "driver.h"
 #include "fdt.h"
+#include "harden.h"
 #include "kernel.h"
 #include "ktest.h"
 #include "smp.h"
@@ -9,8 +12,10 @@
 #include "memory.h"
 #include "vm.h"
 #include "psci.h"
+#include "panic.h"
 #include "process.h"
 #include "sysreg.h"
+#include "random.h"
 #include "timer.h"
 #include "pmm.h"
 #include "tty.h"
@@ -44,6 +49,28 @@ static int run_test_hooks(const struct fdt *f) {
     uint32_t len;
     const char *args = chosen >= 0 ? fdt_prop(f, chosen, "bootargs", &len) : 0;
     if (!args || !contains(args, len, "c2o.test=")) return 0;
+    /* The panic QR code (tests/boot/run.sh decodes it): a plain panic, one
+     * with the console lock held, and a fault inside the QR code itself
+     * (one line, then halt). Longer names first: "panic" is in them. */
+    if (contains(args, len, "c2o.test=panic-qr-nested")) {
+        kprintf("c2o: test: panic-qr-nested\n");
+        panic_qr_test_nested = 1;
+        panic("deliberate panic, then a fault while making its QR code");
+    }
+    if (contains(args, len, "c2o.test=panic-qr-long")) {
+        static char x[1500];             /* over PANIC_MSG_MAX: cut in the code, flag 2 */
+        memset(x, 'x', sizeof x - 1);
+        kprintf("c2o: test: panic-qr-long\n");
+        panic("long message: %s.", x);
+    }
+    if (contains(args, len, "c2o.test=panic-qr-locked")) {
+        kprintf("c2o: test: panic-qr-locked\n");
+        console_test_panic_locked();
+    }
+    if (contains(args, len, "c2o.test=panic")) {
+        kprintf("c2o: test: panic\n");
+        panic("deliberate panic for the panic QR test (%s, %d)", "c2o.test=panic", 42);
+    }
     if (contains(args, len, "c2o.test=brk")) {
         kprintf("c2o: test: brk\n");
         __asm__ volatile("brk #1000");
@@ -132,6 +159,41 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, pack_tests[i], m + 1);
         if (contains(args, len, want)) ktest_pack(pack_tests[i]);
     }
+    static const char *const exec_tests[] = { "user-env", "user-pie", "k8-hooks", "user-vm", "k8-all" };
+    for (unsigned i = 0; i < sizeof exec_tests / sizeof exec_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(exec_tests[i]);
+        memcpy(want + n, exec_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_exec(exec_tests[i]);
+    }
+    static const char *const harden_tests[] = { "pan", "pauth-cpus", "pauth-ret" };
+    for (unsigned i = 0; i < sizeof harden_tests / sizeof harden_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(harden_tests[i]);
+        memcpy(want + n, harden_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_harden(harden_tests[i]);
+    }
+    static const char *const k9_tests[] = { "uthreads", "futex", "signals", "pipes", "k9-hooks", "k9-stress", "k9-all" };
+    for (unsigned i = 0; i < sizeof k9_tests / sizeof k9_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(k9_tests[i]);
+        memcpy(want + n, k9_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_k9(k9_tests[i]);
+    }
+    static const char *const k11a_tests[] = { "shm-objects", "shm-stress", "k11a-all" };
+    for (unsigned i = 0; i < sizeof k11a_tests / sizeof k11a_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(k11a_tests[i]);
+        memcpy(want + n, k11a_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_k11a(k11a_tests[i]);
+    }
+    static const char *const k10_tests[] = { "k10-fs", "k10-time", "k10-random", "k10-place", "k10-unseeded", "k10-all" };
+    for (unsigned i = 0; i < sizeof k10_tests / sizeof k10_tests[0]; i++) {
+        char want[40] = "c2o.test=";
+        size_t n = strlen(want), m = strlen(k10_tests[i]);
+        memcpy(want + n, k10_tests[i], m + 1);
+        if (contains(args, len, want)) ktest_k10(k10_tests[i]);
+    }
     return 1;
 }
 
@@ -182,6 +244,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
 
     drivers_probe(&boot_fdt);
     if (!console_ready()) early_panic("no console found in the device tree");
+    panic_qr_init(&boot_fdt);
 
     kprintf("Hello from C2O\n");
     kprintf("c2o: entered at EL%lu, running at EL%lu\n", (unsigned long)entry_el,
@@ -189,6 +252,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     if (current_el() != 1) panic("kernel must run at EL1");
     kprintf("c2o: cpu id midr 0x%lx mpidr 0x%lx\n", (unsigned long)sysreg_midr(),
             (unsigned long)sysreg_mpidr());
+    harden_report();
     kprintf("c2o: kernel at %p, device tree at %p, %u bytes\n", (void *)__kernel_start,
             (void *)dtb_phys, total);
 
@@ -216,6 +280,9 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     smp_start(&boot_fdt);
     process_init();
     vfs_init();
+    display_init(&boot_fdt);   /* G1-G2: virtio-gpu or ramfb, the boot frame */
+    input_init(&boot_fdt);     /* G3: virtio-input keyboards, mice, tablets */
+    random_start_devices();    /* K10: virtio-rng, jitter if still unseeded, the boot line */
 
     if (!run_test_hooks(&boot_fdt)) run_init();
 

@@ -39,12 +39,12 @@ static int canonical(const char *s) {
 
 /* The model: split cwd and path into a stack of components. */
 static int model(const char *cwd, const char *p, size_t len, char *o) {
-    char stack[600][70];
+    static char stack[C2O_PATH_MAX * 2][C2O_NAME_MAX + 2];
     int n = 0;
     if (len == 0) return C2O_EINVAL;
     if (len >= C2O_PATH_MAX) return C2O_ENAMETOOLONG;
     if (memchr(p, 0, len)) return C2O_EINVAL;
-    char all[1024];
+    static char all[3 * C2O_PATH_MAX];
     size_t k = 0;
     if (p[0] != '/') { strcpy(all, cwd); k = strlen(cwd); all[k++] = '/'; }
     memcpy(all + k, p, len);
@@ -91,7 +91,9 @@ int main(void) {
     CHECK(path_resolve("/", "a\0b", 3, out) == C2O_EINVAL);
     CHECK(path_resolve("/", "abc", 2, out) == 3 - 1 + 1 && !strcmp(out, "/ab"));   /* len, not the NUL */
 
-    char name[200];
+    /* K10: names up to 255 bytes, paths up to 4095 bytes plus the NUL. */
+    CHECK(C2O_NAME_MAX == 255 && C2O_PATH_MAX == 4096);
+    char name[C2O_NAME_MAX + 8];
     memset(name, 'n', C2O_NAME_MAX);
     name[C2O_NAME_MAX] = 0;
     CHECK(path_resolve("/", name, strlen(name), out) == C2O_NAME_MAX + 1);
@@ -99,22 +101,37 @@ int main(void) {
     name[C2O_NAME_MAX + 1] = 0;
     CHECK(path_resolve("/", name, strlen(name), out) == C2O_ENAMETOOLONG);
     /* A too-long component that ".." would remove is still refused. */
-    char p2[300];
+    char p2[C2O_NAME_MAX + 16];
     snprintf(p2, sizeof p2, "%s/..", name);
     CHECK(path_resolve("/", p2, strlen(p2), out) == C2O_ENAMETOOLONG);
 
-    char longp[400];
+    static char longp[C2O_PATH_MAX + 200];
     memset(longp, 'a', sizeof longp);
-    for (int i = 10; i < 400; i += 11) longp[i] = '/';
-    CHECK(path_resolve("/", longp, 254, out) == 255);                /* "/" + 254 bytes: fits */
-    CHECK(path_resolve("/", longp, 255, out) == C2O_ENAMETOOLONG);   /* the result doesn't */
-    CHECK(path_resolve("/", longp, 256, out) == C2O_ENAMETOOLONG);   /* input too long */
+    for (int i = 10; i < (int)sizeof longp; i += 11) longp[i] = '/';
+    CHECK(path_resolve("/", longp, C2O_PATH_MAX - 2, out) == C2O_PATH_MAX - 1);   /* "/" + 4094 bytes: fits */
+    CHECK(path_resolve("/", longp, C2O_PATH_MAX - 1, out) == C2O_ENAMETOOLONG);   /* the result doesn't */
+    CHECK(path_resolve("/", longp, C2O_PATH_MAX, out) == C2O_ENAMETOOLONG);       /* input too long */
+    static char slashes[C2O_PATH_MAX + 1];
+    memset(slashes, '/', sizeof slashes);
+    CHECK(path_resolve("/", slashes, C2O_PATH_MAX - 1, out) == 1);                /* 4,095 slashes: "/" */
+    CHECK(path_resolve("/", slashes, C2O_PATH_MAX, out) == C2O_ENAMETOOLONG);    /* 4,096: the input itself is too long */
     /* cwd + path that overflows together. */
-    char cwd[C2O_PATH_MAX];
-    int cl = path_resolve("/", longp, 250, cwd);
-    CHECK(cl > 200);
+    static char cwd[C2O_PATH_MAX];
+    int cl = path_resolve("/", longp, C2O_PATH_MAX - 6, cwd);
+    CHECK(cl > C2O_PATH_MAX - 10);
     CHECK(path_resolve(cwd, "abcdefghij", 10, out) == C2O_ENAMETOOLONG);
     CHECK(path_resolve(cwd, "..", 2, out) > 0);
+    /* Deep: 2,000 one-letter components. */
+    static char deep[C2O_PATH_MAX];
+    for (int i = 0; i < 2000; i++) { deep[2 * i] = '/'; deep[2 * i + 1] = 'd'; }
+    CHECK(path_resolve("/", deep, 4000, out) == 4000);
+
+    /* path_get/path_put: page-sized buffers off the kernel stack. */
+    char *pb = path_get();
+    CHECK(pb != 0);
+    memset(pb, 'x', C2O_PATH_MAX);
+    path_put(pb);
+    path_put(0);
 
     /* path_split */
     char parent[C2O_PATH_MAX];
@@ -124,32 +141,42 @@ int main(void) {
     CHECK(path_split("/a/bc", parent, &nm) == 2 && !strcmp(parent, "/a") && !strcmp(nm, "bc"));
 
     /* --- fuzz: random paths from a small alphabet that hits every case --- */
-    static const char *pieces[] = { "/", "//", ".", "..", "a", "bb", "...", ".x", "x.", "\0",
-                                    "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn",
-                                    "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn" };
+    static char n255[C2O_NAME_MAX + 1], n256[C2O_NAME_MAX + 2], n100[101];
+    memset(n255, 'n', C2O_NAME_MAX);
+    memset(n256, 'm', C2O_NAME_MAX + 1);
+    memset(n100, 'k', 100);
+    /* The two refused pieces (a NUL, a 256-byte name) are rare, so most
+     * inputs resolve; long ones still overflow 4 KiB often enough. */
+    const char *pieces[] = { "/", "//", ".", "..", "a", "bb", "...", ".x", "x.", "/", "..", "a", "/", "/",
+                             n255, n100, n100, n100, "/", "a", "bb", "/", ".", "/", "..", "/", "a", "/",
+                             "/", "bb", "/", "a", "/", "..", "/", "x.", "/", "a", "/", "..", "/", n100,
+                             "\0", n256 };
     int ok = 0, errs = 0;
     for (int i = 0; i < 300000; i++) {
-        char cwdb[C2O_PATH_MAX] = "/";
-        char in[600];
+        static char cwdb[C2O_PATH_MAX];
+        strcpy(cwdb, "/");
+        static char in[C2O_PATH_MAX + 600];
         size_t len = 0;
-        int parts = (int)(next() % 24);
+        int parts = (int)(next() % 64);
         for (int k = 0; k < parts; k++) {
-            const char *pc = pieces[next() % (sizeof pieces / sizeof pieces[0])];
+            size_t np = sizeof pieces / sizeof pieces[0], pick = next() % (np * 8);
+            const char *pc = pieces[pick < np * 8 - 2 ? pick % (np - 2) : np - 2 + pick % 2];
             size_t l = pc[0] ? strlen(pc) : 1;
             if (len + l >= sizeof in) break;
             memcpy(in + len, pc, l);
             len += l;
         }
         if (next() % 3 == 0) {                   /* a random canonical cwd */
-            char tmp[300];
+            static char tmp[C2O_PATH_MAX];
             size_t tl = 0;
-            int d = (int)(next() % 8);
+            int d = (int)(next() % 8), wide = next() % 2;
             for (int k = 0; k < d; k++) {
-                tl += (size_t)snprintf(tmp + tl, sizeof tmp - tl, "/d%d", (int)(next() % 100));
+                if (wide) tl += (size_t)snprintf(tmp + tl, sizeof tmp - tl, "/%.200s%d", n255, (int)(next() % 100));
+                else tl += (size_t)snprintf(tmp + tl, sizeof tmp - tl, "/d%d", (int)(next() % 100));
             }
             if (tl) path_resolve("/", tmp, tl, cwdb);
         }
-        char want[C2O_PATH_MAX + 8];
+        static char want[C2O_PATH_MAX + 8];
         int r = path_resolve(cwdb, in, len, out);
         int m = model(cwdb, in, len, want);
         if (r != m) {

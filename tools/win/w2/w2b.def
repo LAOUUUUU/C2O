@@ -1,0 +1,3 @@
+LIBRARY w2b.dll
+EXPORTS
+    b_value

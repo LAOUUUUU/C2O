@@ -1,0 +1,16 @@
+badptr: write from a bad buffer -> error 14
+badptr: read into a bad buffer -> error 14
+badptr: pread into a bad buffer -> error 14
+badptr: open a bad path -> error 14
+badptr: fstat into a bad buffer -> error 14
+badptr: sysctlbyname with a bad name -> error 14
+badptr: sysctlbyname, buffer too small -> ok
+badptr: read from a closed descriptor -> error 9
+badptr: close -1 -> error 9
+badptr: lseek with whence 7 -> error 22
+badptr: munmap a misaligned address -> error 22
+badptr: mmap of length 0 -> ok
+badptr: getentropy of 300 bytes -> error 22
+badptr: pread at a negative offset -> error 22
+badptr: open with access mode 3 -> error 22
+badptr: close -> ok

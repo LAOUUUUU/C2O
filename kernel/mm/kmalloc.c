@@ -93,6 +93,18 @@ static void *alloc_small(unsigned c) {
     return o;
 }
 
+size_t kmalloc_footprint(size_t n) {
+    if (!n || n > kmalloc_max()) return 0;
+    if (n > class_size(NCLASS - 1)) {
+        size_t b = PAGE;
+        while (b < n + HDR) b <<= 1;
+        return b;
+    }
+    unsigned c = 0;
+    while (class_size(c) < n) c++;
+    return class_size(c);
+}
+
 void *kmalloc(size_t n) {
     if (!n || n > kmalloc_max()) return 0;
     void *p;

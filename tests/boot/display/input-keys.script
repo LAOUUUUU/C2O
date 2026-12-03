@@ -1,0 +1,18 @@
+# G3 keyboard script: QMP input-send-event lists, one command per line.
+# Each command ends with one EV_SYN from QEMU.
+[1]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"a"}}}]
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"a"}}}]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"caps_lock"}}}]
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"caps_lock"}}}]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"shift"}}},{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"b"}}}]
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"b"}}},{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"shift"}}}]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"ret"}}}]
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"ret"}}}]
+[2]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"caps_lock"}}}]
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"caps_lock"}}}]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"num_lock"}}}]
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"num_lock"}}}]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"up"}}}]
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"up"}}}]

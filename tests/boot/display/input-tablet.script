@@ -1,0 +1,8 @@
+# G3 absolute pointer script (keyboard + tablet). QMP absolute values run
+# 0..32767; the kernel scales them to 0..65535.
+[1]
+[{"type":"abs","data":{"axis":"x","value":0}},{"type":"abs","data":{"axis":"y","value":0}}]
+[{"type":"abs","data":{"axis":"x","value":16384}},{"type":"abs","data":{"axis":"y","value":32767}}]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[{"type":"abs","data":{"axis":"x","value":32767}},{"type":"abs","data":{"axis":"y","value":8192}}]

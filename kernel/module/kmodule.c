@@ -13,6 +13,7 @@
 #include "pgtable.h"
 #include "pmm.h"
 #include "registry.h"
+#include "vfs.h"
 #include "sysreg.h"
 #include "vm.h"
 
@@ -122,6 +123,7 @@ int kmodule_load(const void *obj, size_t len, const char *want_name, uint32_t wa
         kprintf("c2o: module: %s: init failed (%d)\n", m->name, ir);
         registry_drop(m);               /* hidden all along: nothing uses them */
         registry_reopen();
+        vfs_overlay_drop_owner(m);      /* K10: its path overlays too */
         m->used = 0;
         vm_module_free(base, size);
         kmutex_unlock(&lock);
@@ -156,6 +158,7 @@ int kmodule_unload(struct kmodule *m) {
         registry_drop(m);
     }
     registry_reopen();
+    vfs_overlay_drop_owner(m);          /* K10: its path overlays go with it */
     kprintf("c2o: module: %s unloaded\n", m->name);
     vm_module_free(m->base, m->size);
     m->used = 0;

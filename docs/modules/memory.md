@@ -34,8 +34,14 @@ A buddy allocator over 4 KiB pages. A block is 2^order pages (order 0-10,
 - Reserved: the kernel image (`__kernel_start` to `__kernel_end`, .bss and
   boot stack included), the device tree blob, `/memreserve/` entries, and
   every `/reserved-memory` child's `reg` (a child without a readable `reg`
-  is reported, not silently used). Not yet: `ranges` translation under
-  /reserved-memory, and the initrd from `/chosen` (K6).
+  is reported, not silently used). Every `reg` goes through `fdt_reg`, which
+  translates through the buses' `ranges` since the hardening work
+  (decision 008). `/reserved-memory` must have an empty `ranges`; for a
+  non-conforming tree without one (K8), its children are reserved with
+  `fdt_reg_raw` (untranslated: reserving too much is safe) and a `no-map`
+  child stops the boot, since mapping it by a guessed address could map
+  secure memory cacheable (`tests/boot/cases.d/k8-memory.sh`). Not yet:
+  the initrd from `/chosen` (K6).
 - Prints `c2o: memory: N MiB RAM, N MiB free; kernel N KiB, page metadata
   N KiB`, then a self-test allocates one block of every order, writes both
   ends, checks them, frees them and requires the free count to come back

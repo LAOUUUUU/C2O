@@ -64,9 +64,11 @@ int main(void) {
     T((r = open_("a.txt", C2O_O_READ | 0x1000)) == C2O_EINVAL, "open bad flag", r);
     T((r = sys_open("a.txt", 0, C2O_O_READ)) == C2O_EINVAL, "open empty path", r);
     T((r = sys_open("a\0b", 3, C2O_O_READ)) == C2O_EINVAL, "open with a NUL", r);
-    memset(buf, 'n', sizeof buf);
-    T((r = sys_open(buf, 64, C2O_O_READ | C2O_O_WRITE | C2O_O_CREATE)) == C2O_ENAMETOOLONG, "long name", r);
-    T((r = sys_open(buf, 300, C2O_O_READ)) == C2O_ENAMETOOLONG, "long path", r);
+    /* K10: names up to 255 bytes, paths under 4,096 */
+    static char lng[C2O_PATH_MAX + 8];
+    memset(lng, 'n', sizeof lng);
+    T((r = sys_open(lng, C2O_NAME_MAX + 1, C2O_O_READ | C2O_O_WRITE | C2O_O_CREATE)) == C2O_ENAMETOOLONG, "long name", r);
+    T((r = sys_open(lng, C2O_PATH_MAX, C2O_O_READ)) == C2O_ENAMETOOLONG, "long path", r);
     T((r = sys_read(99, buf, 1)) == C2O_EBADF, "read fd 99", r);
     T((r = sys_read(-1, buf, 1)) == C2O_EBADF, "read fd -1", r);
     T((r = sys_write(40, buf, 1)) == C2O_EBADF, "write fd 40", r);

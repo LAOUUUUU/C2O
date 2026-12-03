@@ -190,7 +190,7 @@ describe("building docs from a folder", () => {
 		for (const page of ["docs/index.html", "docs/state.html", "docs/modules/a.html"]) {
 			const html = readFileSync(join(target, page), "utf8");
 			// The layout's own script and logo aside, nothing from the Markdown is a tag.
-			const own = html.replace('<script src="/assets/site.js"></script>', "").replace(/<img src="\/assets\/logo\.svg"[^>]*>/, "");
+			const own = html.replace('<script src="/assets/site.js"></script>', "").replace(/<img src="\/assets\/c2o-mark\.svg"[^>]*>/, "");
 			expect(own, page).not.toMatch(/<(script|img|b|i)[ >]|javascript:/);
 			expect(own, page).toMatch(/&lt;(script|b|i)&gt;/);
 			const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
@@ -224,6 +224,17 @@ describe("building docs from a folder", () => {
 		expect(html).toContain('<a href="/docs/">c</a>');
 		expect(html).toContain('<a href="/docs/modules/">m</a>');
 		expect(html).toContain('<a href="/docs/">r</a>');
+		for (const dir of [source, target]) rmSync(dir, { recursive: true, force: true });
+	});
+
+	it("keeps numbered files in number order even when a title names a milestone", () => {
+		const [source, target] = [scratch(), scratch()];
+		mkdirSync(join(source, "decisions"));
+		writeFileSync(join(source, "decisions/001-a.md"), "# 001: A\n");
+		writeFileSync(join(source, "decisions/002-b.md"), "# 002: B (K8 part b)\n");
+		build({ out: target, docs: source });
+		const html = readFileSync(join(target, "docs/decisions/index.html"), "utf8");
+		expect(html.indexOf('href="/docs/decisions/001-a"')).toBeLessThan(html.indexOf('href="/docs/decisions/002-b"'));
 		for (const dir of [source, target]) rmSync(dir, { recursive: true, force: true });
 	});
 

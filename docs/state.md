@@ -1,10 +1,12 @@
 # State
 
-**Updated:** 2026-12-01 (K6 on dev; K7 parts 1 and 2 on branch claude/kernel-k7-cf1986, not merged)
+**Updated:** 2026-12-01 (K10 on branch claude/kernel-k10 with dev 66f3981 merged in (K11a, M2, W2, G5), not merged into dev; see the K10 entry)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
   rules, lessons from the old MacxOS code.
+
+- **CI and leak checks** (2026-12-01, branch `claude/ci-security-8c678e`, not merged, not pushed, nothing switched on at GitHub): workflows for leaks (gitleaks + `tools/ci/check-private.sh`, full history), build (host, K7 and boot suites on ARM64 runners), website (no deploy), CodeQL, Scorecard; Dependabot; `SECURITY.md`; local pre-commit/commit-msg hooks; settings proposal in `research/ci-security/SETTINGS.md`. Checked locally: the checker over all published history (clean) and 67 planted-leak cases, gitleaks 8.30.1 and actionlint 1.7.12 clean, website typecheck and tests. Not run: the workflows themselves (first run may need fixes: see docs/modules/ci.md). See decision 013.
 
 ## Parked
 - Phase 1 (parked by Lao 2026-11-30, "logo later"): Lao picked direction 1, Twin hex, from brand/logo-directions.png. Still to do: final mark (white C inside the dark overlap of the two hexagons; draw the overlap as its own path, not a multiply blend, so SVG exports match), wordmark lockup, 16 px check, exported sizes.
@@ -182,16 +184,549 @@
   window's own page zeroing: `mod_link` zeroes every region it uses). See docs/modules/modules-packs.md and
   decision 006.
 
+- **W0** (2026-12-01, merged into dev): the first Windows-track
+  milestone ([plan](../research/windows-track/RESEARCH.md), approved by Lao
+  2026-12-01). A pure PE32+ parser for ARM64 images,
+  `packs/windows/common/pe.c`, to be shared by the Windows pack's kernel
+  module and our ntdll: probe, parse (every rule the mapper relies on:
+  machine 0xAA64, page-aligned non-overlapping sections inside the image and
+  the file, no W+X, entry in code, directories in the image), map, relocate
+  (DIR64 only, checked before applied, never its own table, 64 KiB bases),
+  imports, delay-loads, exports (forwarders, hint then binary search), TLS,
+  ARM64 `.pdata`; constant-time walkers, outputs zeroed on errors, every
+  table read re-checked; compiles with no library calls under the kernel's
+  flags and for Windows (`llvm-nm -u` check). ARM64X images parse as ARM64;
+  ARM64EC (machine 0x8664 from lld-link) and x64 are refused. A test kit in
+  `tools/win/` + `mk/win.mk` builds ARM64 PE programs and DLLs with clang
+  and lld-link and no Microsoft files (`c2o-crt0.lib`: `_tls_used`, the
+  `.CRT$XL*` brackets, `__chkstk`, a placeholder delay-load helper; import
+  libraries from `.def`). `test_pe`: hand-built images for every rule; six
+  real kit files compared line by line with `llvm-readobj` (incl.
+  Microsoft-style alignment and a DOS stub that puts the PE header past the
+  probe window; relocations found by mapping twice); million-entry tables in
+  constant time; 300,000 mutated images under ASan/UBSan with independent
+  rule checks; 20,000 rounds of random structs. Sonnet review (high): 11
+  findings fixed (default make goal, quadratic walkers, `pe_map` trusting
+  its struct, self-modifying relocations, outputs on errors, export calls
+  trusting their struct, clamped commits, empty TLS templates, tool
+  variables, link exit status, test gaps), re-check clean. Mutation checks
+  on a scratch copy: 85 mutants, 82 caught (9 after new tests); 3 survive
+  as equivalent (section page sharing, TLS start after end, the `.pdata`
+  size check: each input is refused by another check first). No kernel
+  files touched. See docs/modules/pe.md, decision 007.
+- **K8 part a** (2026-12-01, merged into dev):
+  personality services v2, asked for by the approved Mac and Windows plans.
+  Module API 2 (`MODULE_API_VERSION` 2: `exec_image`, `binfmt`, `personality`
+  changed shape; packs carry `--api 2`) and one versioned service table
+  from `c2o_services(version)`. Images: up to 64 segments, `IMG_RELOC`
+  placed at a slide, `SEG_RESERVE` guard regions, per-segment `maxflags`,
+  stack sizes, a format `fixup`; the kernel re-checks every image
+  (`exec_image_check`). ELF static PIE (`R_AARCH64_RELATIVE` only, every
+  relocation checked). Personality hooks (`pers_ops`: `exec_setup`,
+  `build_stack`, `thread_start`/`thread_exit`, `exit` called once per
+  private data), return conventions (native, carry flag), every SPSR bit but
+  NZCV restored after each dispatch, TPIDRRO_EL0 policy. Each process has
+  a region list (`struct uvm`, `kernel/mm/uvm.c`); W^X stays checked in
+  one place. Calls 23 `spawnx` and 24 `execx` (path, args, env, start-up
+  block; native programs get x2 = envp), 32-bit exit values (status still
+  `value & 0xff`), `C2O_STATUS_BADSYS`. Host: new `test_uvm`; `test_elf`
+  extended (static PIE, `exec_image_check`, `pers_ops` rules, a 300,000-input
+  fuzz). Boot: new cases `user-env`, `user-pie`, `k8-hooks` (a test module,
+  `tests/boot/packs/k8test_mod.c`, using every hook through the service
+  table), `k8-all` at 1 CPU / EL2 / `-cpu max`; each checks every page comes
+  back. Verified on the Mac (box off the tailnet): 15 host test programs,
+  test-k7, 66 boot cases. Sonnet (high) review: no critical; fixed
+  `thread_exit` for the old program on exec, an exit path that runs each hook
+  once (a hook ending the process again can't recurse), one interrupt state
+  for `thread_start`, `proc_exit`/`proc_kill` refused inside exec hooks, a
+  capped default stack commit, no negative slides, the personality name
+  checked before the lookup (new case: `k8main reenter`). Mutation checks on
+  scratch copies (`tests/boot/k8_mutate.py`): 57 mutants, 54 caught; 3
+  survive: the stack's guard range (nothing can map near it before part
+  b's mmap; part b's `vmtest` catches it), page zeroing in `uvm.c`'s first
+  version (part b's tests catch it), and the D-cache clean before new code
+  (survives under HVF too: the M3 presumably reports `CTR_EL0.IDC`, so the
+  clean isn't needed there; unverified). HVF on the M3: 9 boots (`k8-all` 3x
+  at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
+  See docs/modules/exec.md and decision 009.
+- **Hardening** (2026-12-01, branch `claude/kernel-harden-c7e229`, merged
+  with dev c30d2f7 there): PAN on every CPU (`SCTLR_EL1.SPAN` clear, `PSTATE.PAN` set
+  before any C runs; user memory only through `uaccess.c`); the kernel,
+  C++ drivers and modules built with `-mbranch-protection=pac-ret`, one
+  kernel APIA key for all CPUs set at bring-up (SHA-512 of RNDR, the DTB's
+  `rng-seed`/`kaslr-seed` and the counters, kept in `.rodata`), and EL0 on
+  its own key, swapped in the vectors on every entry and return, because
+  `SCTLR_EL1.EnIA` covers EL0 too (the brief's "EL0 keys off" can't be
+  had: the kernel key would become a user signing oracle);
+  `HCR_EL2.APK/API` at the EL2 drop; fault reports name a failed PAuth
+  check (FPAC or not) and a PAN fault; `fdt_reg` translates through
+  `ranges` (`fdt_reg_raw` for CPU ids). No BTI yet (needs `vm.c` and the
+  module loader). Host: `test_fdt` gained a hand-built tree with nested
+  and odd buses plus 20,000 damaged copies (93 checks). Boot: 67 cases (7
+  new: `pan`, `pauth-ret` at EL1/EL2/without FPAC/without PAuth,
+  `pauth-cpus` at EL1/EL2 with `preempt` and `user-all` on keys). HVF on
+  the M3 (PAN 3, PAuth with FPAC, no RNDR): 12 boots at EL1/EL2, 1/4/8
+  CPUs, 4 GiB, all as expected. Sonnet review: no critical findings; fixed
+  a race in the EL0 probe, a test that couldn't see the kernel key missing
+  inside a trap, a writable function pointer in `trap.c` (now a mode flag),
+  report hints shown without the feature, cases not checking the tests
+  they ran; a clean-room note (the research agent fetched a Linux header;
+  nothing used) is in the brief. Mutation checks (`tests/boot/harden_mutate.py`,
+  scratch copy): 27 mutants, 25 caught; 2 survive by
+  design (the `ISB` after the key load: TCG has no pipeline to show a stale
+  key; the in-trap key check: a backstop that only fires when the swap is
+  already broken, which `no-kernel-key-on-entry` shows it catches). Two
+  host gaps the first run found (a zero-size region at a window's end,
+  unbuildable mutants) were fixed. See docs/modules/hardening.md, decision 008.
+
+- **Panic QR code** (2026-12-01, merged into dev): after the usual report, a panic or fatal exception draws a QR
+  code on the serial console (Unicode half blocks, ANSI black on white)
+  holding the whole report as `https://getc2o.com/panic#1.<digits>`: a
+  zlib-compressed record (message, flags, build id, CPU, uptime, thread, the
+  trap frame on a fault, the newest log lines that fit), 13 bits per 4
+  decimal digits in QR numeric mode, in the URL fragment so it never reaches
+  a server. New: `kernel/lib/qr.c` (encoder, versions 1-40, L and M),
+  `deflate.c` (zlib compressor), `panic_payload.c` (record, digits, fitting,
+  rendering), `kernel/core/klog.c` (16 KiB lock-free log ring of kprintf
+  output), `panic_qr.c` (kernel glue, `panic_fault`, nested-panic guard, the
+  `struct panic_screen` hook); `console.c`, `main.c` and `trap.c` changed.
+  No lock and no heap in the panic path. Options `c2o.panic_qr=0|1|plain`,
+  `c2o.panic_qr_max=N` (default 15). Tools: `tools/panic-decode.py`
+  (reference decoder), `tools/qr-oracle.swift` (CoreImage decoder as test
+  oracle). Tests: 19 host test programs green (`test_qr`, `test_deflate`,
+  `test_klog`, `test_panic` are new; symbols compared with CoreImage and
+  Python's `qrcode`, streams with Python's zlib, 250 fuzzed reports under
+  ASan/UBSan); 67 boot cases green (60 + `panic-qr`, `panic-qr-fault`,
+  `panic-qr-locked`, `panic-qr-long`, `panic-qr-plain`, `panic-qr-off`,
+  `panic-qr-nested`),
+  each code decoded off the serial log and compared with the printed report.
+  Review fixed: the message-cut flag (flag 2), decoder limits for untrusted
+  input (digits, inflate size, Adler-32, trailing bytes, ULEB128 length),
+  known-answer symbols in `qr_golden.h` (so the encoder has a check without
+  CoreImage), more tests. Mutation checks (`tests/boot/panic_mutate.py`, on a
+  scratch copy): 59 mutants, 58 caught, 1 equivalent.
+  Merged with dev aa205fb (W0, K8 part a, hardening): 20 host test programs
+  and 82 boot cases green, the kernel built with PAuth (`pac-ret`); the
+  panic cases moved to `tests/boot/cases.d/panic.sh`, plus `panic-qr-pauth`
+  and `panic-qr-pauth-nofpac` (a forged return still draws its code).
+  See docs/modules/panic.md, decision 011 (009 and 010 went to K8).
+- **K8 part b** (2026-12-01, merged into dev): the user address
+  space. A process's memory is a region list: anonymous regions committed
+  lazily (demand-zero), private file mappings read on first touch
+  (`vfs_pread`), reservations, and guard ranges. One-shot guard pages grow a
+  stack down; unmap and protect split regions (slots reserved first, so a
+  failure changes nothing) and like neighbours merge. TLB invalidated by
+  ASID (`TLBI VALE1IS`, break-before-make once live), I-cache maintenance
+  before new code runs, `PT_UNONE` for no access, W+X never. Native calls 25-27
+  `mmap`, `munmap`, `mprotect`; `vm_map/unmap/protect/query` in the service
+  table. `uaccess` brings absent pages in through a fault hook; `user_fault`
+  serves translation and permission faults from EL0 and returns. Exec reads
+  program files into a 512 MiB kernel view window (files up to 256 MiB; no
+  4 MiB heap block) and commits nothing until touched. Host: `test_uvm`
+  (about 270,000 checks, two models: regions against a brute-force model,
+  random operations against a page model), `test_uaccess` (the hook),
+  `test_pgtable` (`PT_UNONE`, `pt_prealloc`, `pt_next_page`). Boot: new cases
+  `user-vm` and `user-vm-1cpu` (`user/vmtest.c`, a 1 GiB lazy map, a 6 MiB
+  `bigprog`), and the `k8-hooks` services part (reserve, commit, guard growth,
+  query, decommit); both in `k8-all`. Sonnet (high) review fixes: a
+  file-mapped buffer given to `read`/`write` would have taken the VFS lock
+  twice (pages now come in before the lock); huge lazy ranges were walked
+  page by page (now only present pages); slots reserved only for real
+  splits; regions merge so a stack growing by guard hits stays one region;
+  TLB sync before a page is freed; file read errors fault; uaccess serves
+  only the caller's own tables. Verified on the Mac after merging dev
+  (K8 part a, W0, hardening): all host test programs, test-k7, 75 boot
+  cases (PAN on). Mutation checks on scratch copies: 95 mutants, 90
+  caught; 5 survive: a copy pre-check the per-page fault repeats
+  (equivalent), the D-cache clean before new code (the M3 doesn't need it:
+  survives under HVF too), serving permission faults (only present guard
+  pages give them, which no call creates yet), and two defences behind
+  other checks (file faults refused inside VFS I/O, uaccess serving only
+  the caller's tables). Under HVF the I-cache invalidates are caught: on
+  mprotect RW→RX 3 of 3 boots, at exec 5 of 5 (`user-all`). HVF on the M3:
+  15 boots (`k8-all` 3x at EL1, 8 CPUs with 4 GiB, 1 CPU, EL2; `user-vm` 3x,
+  8 CPUs with 4 GiB, 1 CPU, EL2; `user-all`, `fs-all`, `pack-all`).
+  Also (a Request from hardening): `/reserved-memory` without its required
+  empty `ranges` is reserved untranslated, and a `no-map` region there
+  stops the boot (`tests/boot/cases.d/k8-memory.sh`, device trees made with
+  dtc). See docs/modules/user-vm.md and decision 010.
+- **W1** (2026-12-01, branch `claude/win-w1`, not merged): ARM64 console
+  `.exe` files run. The signed Windows Support pack
+  (`windows-support.c2pack`, module API 2) = the `nt` kernel module (the
+  `pe` binary format and the `nt` personality, gate `svc #0x4E`/x8, SVCs
+  only from ntdll's code) + our own `ntdll.dll` v0 (system-call stubs,
+  `C2oLdrStart`: TLS, callbacks, entry). The module loads ntdll as the
+  interpreter at its own base or moved, relocates moved images, binds the
+  program's ntdll imports (bounded: directory size, 65,536 slots), maps one
+  PEB/TEB/process-parameters block at Windows' offsets (UTF-16 strings,
+  the command line quoted by Microsoft's rules), x0 = PEB, x18 = TEB,
+  TPIDRRO_EL0 = CPU; calls: terminate (32-bit status), write (looped,
+  status block checked first), close, ABI version. Host: `test_ntimage`
+  (20,124 checks: real ntdll and programs, the command line against an
+  independent parser, a hostile import table, string limits). Boot (TCG
+  and HVF): `win-base`, `win-run`, `win-calls`, `win-run-1cpu`,
+  `win-gate`, `win-bad`, each ending with the page count of a plain
+  install-and-remove. Sonnet (high) review: no critical; fixed an
+  unbounded import walk, a UNICODE_STRING wrap at 32,767 units, ntdll's
+  untested relocation (it now always has one, and only images with
+  relocations move), short writes over 64 KiB, the status block checked
+  before writing, headers over a page refused, the linked module checked
+  for undefined symbols, and test holes (a `w1-stack` frame clang had
+  shrunk to 16 bytes, binding failures, TLS over 16 KiB, an SVC above
+  ntdll, the command line in a boot case). Mutation checks on a scratch
+  copy: 42 mutants, 32 caught, 8 equivalent, 2 not observable from user
+  space yet (the full exit value, a small kmalloc leak; also TPIDRRO's
+  CPU number). Verified on the Mac, merged with dev 7fd19bc (hardening:
+  the module is built with pac-ret; panic QR; K8 part b): every host test
+  program, test-k7, 92 boot cases; HVF on the M3: the six W1 cases in 6 setups (EL1 4 CPUs
+  x3, 8 CPUs with 4 GiB, 1 CPU, EL2), 36 boots. The W1 programs live in
+  the dev initfs under `/share/win/w1`. See docs/modules/nt.md, decision
+  014 (011 went to the panic QR code).
+
+- **W2** (2026-12-01, branch `claude/win-w2`, not merged): DLLs and our
+  ntdll loader (decision 020, docs/modules/nt.md). Kernel (`nt` module,
+  no kernel/ files touched): a private map-image call (first page parsed in
+  kernel memory with `pe_parse_head`; reserve at the DLL's base or a
+  64 KiB-aligned free place; commit; sections read straight from the file;
+  relocations one field at a time from a kernel copy of the table; final
+  protections through `protect`, never W+X; nothing left on an error),
+  `NtAllocate/Free/Protect/QueryVirtualMemory` with Windows' rules and a
+  per-process allocation list, `NtUnmapViewOfSection`; exec's fixup also
+  relocates per field now (W1's 4 MiB image copy gone) and writes the real
+  `ImageBase`; one movability rule (`pe_movable`: relocations or
+  `DYNAMIC_BASE`). ntdll: binds every import itself (moved out of the
+  kernel), forwarders, API sets (our own table and rule), delay-loads, TLS
+  for every module (W1's 16 KiB limit gone), `DllMain` in dependency order
+  under a loader lock, load operations rolled back whole on failure,
+  `PEB_LDR_DATA`, `LdrLoadDll`/`LdrGetProcedureAddress`/`LdrUnloadDll`/
+  `LdrGetDllHandle`/search folders, `RtlExitUserProcess` (detach at exit).
+  Test kit: crt0's TLS directory split out (`tls.c`) so DLLs can have TLS,
+  a real delay-load helper, 15 W2 DLLs and 14 programs in `tools/win/w2`.
+  Tests: host `test_ntvm` (page model of the VM services, random
+  operations against a Windows model, real DLLs mapped vs `pe_map` +
+  `pe_relocate`, 6,000 damaged DLLs), `test_ldr` (binding the real W2
+  programs, refusals, hostile tables, 30,000 damaged import/export tables
+  under ASan), `test_pe` additions; boot cases `win-dll`, `win-dll-1cpu`,
+  `win-dyn`, `win-dll-bad` with `DllMain` order checks (plus `w2nest`:
+  loads nested in a TLS callback and a `DllMain`). Sonnet (high) review:
+  9 findings fixed and re-checked (`STATUS_INVALID_PARAMETER_n` off by
+  one, nested load operations, unloading an imported DLL, protect across
+  allocations, ...). Mutation checks (`tests/boot/w2_mutate.py`, scratch
+  copy): 92 mutants, 89 caught, 3 equivalent (defensive double checks:
+  `map-gran`, `mod-out-check`, `ldr-nest-outer`). Open: W3 brings
+  kernel32/kernelbase, `C:` and Windows paths; W4 threads
+  (`DLL_THREAD_ATTACH`, TLS per thread, a real lock wait).
+- **M1, Mac track** (2026-12-01, branch `claude/mac-m1`, on K8 part a): the
+  `mac` support pack. Its kernel module (module API 2, K8's service table)
+  registers the Mach-O format and the Darwin personality (`svc #0x80`, x16)
+  with no new kernel code: a pure, strict Mach-O parser (static arm64
+  `LC_UNIXTHREAD`, thin or fat; 16 KiB segments; `__PAGEZERO` a
+  `SEG_RESERVE` reservation; `maxprot` as `maxflags`; every refusal named),
+  and a Darwin call layer decoded as XNU does (low 32 bits signed, BSD
+  number in the low 16, 0 indirect with the number in x0's low 16) with
+  exit, write, getpid; results through `svc_result` with `PERS_RET_CARRY`
+  (carry + positive errno, x1 = 0); unknown calls `proc_kill(C2O_STATUS_BADSYS)`,
+  unknown Mach traps return `KERN_INVALID_ARGUMENT`. Fixtures built with
+  Apple `ld -static` from our own sources and committed; the pack is in the
+  development initfs. Host: `test_macho` (1,053 checks + 300,000 mutated
+  files under ASan/UBSan, accepted images re-checked by separate code and
+  by the kernel's `exec_image_check`) and `test_macho_darwin` (501 checks +
+  200,000 random frames); `macho_oracle.py` agreed with llvm-objdump on
+  6,500 accepted mutants (it found that obsolete commands were skipped,
+  now refused). Boot: 10 cases in `tests/boot/cases.d/mac.sh`, part of
+  `make test-boot`, and under HVF on the M3 (EL1, EL2, -cpu host). Sonnet
+  (high) review before the K8 wiring: no critical findings, all warnings
+  fixed (the arm64 slice on 16 KiB, slice-bound/entry-end/signature/
+  command-size tests, module header dependencies, the "exit left" check, a
+  safe mutate.py, a fault/exit-code case). On dev 7fd19bc (K8 parts a and b,
+  hardening with pac-ret, panic QR): 96 boot cases green (10 Mac), Mac
+  cases under HVF too. Mutation checks: 69, 68 caught, 1 equivalent (a fat slice placed on
+  its own table can only fail the header check first). See
+  docs/modules/mac-darwin.md, decision 012.
+- **M2, Mac track** (2026-12-01, branch `claude/mac-m2`, dev d8387d4 (K9)
+  merged in): ordinary Mac programs run. The `mac` pack (0.2) maps an Xcode-built
+  `LC_MAIN` program at a fixed 64 MiB slide and **our own dyld** in place of
+  `/usr/lib/dyld` (one of 16 places, a new one per program), with XNU's
+  start-up stack and `apple[]`. dyld v0 (`packs/mac/dyld/`) rebases itself,
+  maps `/usr/lib/<name>` from the pack with mmap, applies chained fixups
+  (formats 2 and 6) through export tries, binds missing functions to named
+  stubs and refuses missing data. **libSystem v0** (`packs/mac/libsystem/`,
+  clean-room, freestanding clang + ld64.lld, Apple's install name and
+  symbols, 202 exports, our own `libSystem.tbd`): strings and fortify,
+  ctype, printf with exact floats, stdio, malloc, stdlib, start-up. New
+  Darwin calls: read, open, close, lseek, pread, mmap/munmap/mprotect,
+  fstat64, sysctlbyname, issetugid, getentropy (RNDR only until K10), the
+  TSD platform call, Mach traps -3/-89. Tests: ~16M host checks (test_dyld
+  against llvm-objdump at five slides + fuzz; test_ls_* against the host
+  libc; the parser and call layer with the M2 rules), 14 new boot cases
+  (eight **differential**: Xcode-built fixtures print exactly what they
+  printed on macOS 27.2), 167/167 boot cases and 39/39 display cases
+  (`make test-display-boot`) on the tree merged with K9, Mac cases 7x under
+  HVF. The module's tables are designated initializers (K9 grew pers_ops). Reviews:
+  Sonnet (high) on the loader and module, Opus on the Sonnet-written
+  libSystem parts; all warnings fixed. Mutation checks: 164, 159 caught, 5
+  documented (3 equivalent, 1 not reachable with our files, 1 is the check
+  itself). See docs/modules/mac-dyld.md, mac-darwin.md, decision 019.
+- **G6** (2026-12-01, merged into dev 9a14684): the first
+  desktop milestone ([plan](../research/desktop/RESEARCH.md)). c2o-gfx,
+  `user/lib/gfx/`: a freestanding, deterministic C library for 2D drawing
+  (only `memset`/`memcpy` from outside, caller's allocator). Paths (lines,
+  quads, cubics, ellipses, arcs, Twinlight's continuous-curvature rounded
+  rectangle), an exact-area coverage rasteriser (nonzero and even-odd),
+  strokes (caps, joins), a canvas with state stack, clips and masks, solid,
+  image and gradient paints, and six blend modes in 16-bit linear light
+  over ARGB8888, XRGB8888, A8 and RGBA16 (dithered stores; src-over also in
+  NEON). Our own sin/cos/exp2/log2/pow/atan2, same answer everywhere.
+  `mk/gfx.mk`: five host tests under ASan/UBSan (about 1,000 checks, a
+  300,000-path rasteriser fuzz, a 20,000-target canvas fuzz, three golden
+  scenes with exact hashes), a benchmark (`bench-gfx`) and a check that the
+  library compiles freestanding for user space; `include mk/gfx.mk` in the
+  root Makefile puts the tests in `make test-host`. No kernel files touched. Sonnet (high) review: 2 critical (a double free after 17
+  saves, a path clip that failed open) and 9 more fixed, each with a test.
+  Mutation checks: 49 mutants, all caught (one more is equivalent). Speed
+  table (M3, one core) in decision 016: compositing a full 1080p client
+  buffer is 7.4 ms, over the plan's 2 ms compose budget, because of the
+  scalar 8-bit decode/encode (next: NEON loads/stores, then threads).
+  See docs/modules/gfx.md, decision 016.
+- **G10 host part** (2026-12-01, branch `claude/gui-material-g10`, not
+  merged): Twinlight's glass material in c2o-gfx (`gfx_glass.{h,c}`): a
+  blur pyramid aligned to 32 device px, lift, a contrast floor per
+  1/4-resolution texel (every used token at 4.5:1, body text on thin
+  glass 7:1, against adversarial backdrops), the foreground chosen per
+  region with 250 ms hysteresis and painted by the server from A8 masks,
+  the edge lens with dispersion, the rim, a reach/backdrop rect so
+  damage-only redraws equal full ones, and a blur cache that is never
+  stale. `test_gfx_glass`: about 500 checks under ASan/UBSan (the floor
+  over 13 backdrops x variants x levels x themes, hysteresis, reach on
+  random screens at scales 1-16, cache, errors, every allocation refused,
+  two goldens, a 300-region fuzz). Sonnet (high) review: undefined maths
+  on bad settings, three stale-cache paths, unchecked tokens and smaller
+  items fixed, each with a test that failed first. Mutation checks: 43
+  glass mutants, 41 caught, 2 equivalent (inside the reach's room). The
+  reach is about 1.5 times the measured support. Speed (M3, one core,
+  load 5.9): a 300x900 lensed sidebar 7.2 ms, five times the plan's
+  budget. See docs/modules/glass.md, decision 021.
+- **G1-G3** (2026-12-01, branch `claude/gui-drivers`, not merged): the
+  first pixels and keys of the desktop plan. G1: QEMU fw_cfg over MMIO with
+  DMA, ramfb, a physically contiguous frame carved from runs of 4 MiB buddy
+  blocks at boot, the kernel display API (`display.h`: mode, frame, flush of
+  damaged rectangles, mode changes, cursor, display lock, lock-free panic
+  takeover), the boot frame with the brand's C2O mark (polygons generated
+  from `brand/c2o-mark-geometry.json`, branch `claude/brand-c2o-mark`), the
+  test pattern, `c2o.display=WxH|off`. G2: a virtio core for legacy
+  (QEMU's default on `virt`) and modern MMIO with split queues that check
+  everything a device writes; virtio-gpu 2D (display info, resources,
+  backing, scanout, batched transfer + flush, cursor queue, display events
+  followed by a worker thread, a 3 s watchdog on every wait, panic redraw by
+  re-initialising the device); ramfb stays the fallback. G3: virtio-input
+  keyboards, mice and tablets into one kernel event format and queue, lock
+  keys with LEDs. Host: `test_display`, `test_fwcfg`, `test_virtq`,
+  `test_virtio_gpu`, `test_input` (fuzzed under ASan/UBSan). Boot: 30 cases
+  in `tests/boot/cases.d/display.sh` (screendumps by golden hash at three
+  sizes, EL1/EL2, both transports, damage, hot resize through QEMU's VNC
+  server with a concurrent drawer, panic takeover, cursor, QMP input scripts
+  against exact event logs), green under TCG and HVF on the M3; with them
+  `make test-boot` runs 96 cases (132 after merging dev 9a14684, all green,
+  the 30 display cases also under HVF with PAN and PAuth on). Sonnet (high) review: one critical (a lost
+  edge-triggered interrupt: the handler now loops until the status is 0) and
+  ten warnings fixed (watchdog timeouts, frame lifetime under the display
+  lock, clipping under the lock, publish-then-free on resize, clean fallback
+  on a failed start, bounded runtime carving, virtio-input registered last,
+  queue size checks, release/acquire on completions). Found by observation:
+  QEMU's virtio-input status queue reports bytes read as a read-only
+  buffer's used length (accepted, reported as 0). See
+  docs/modules/display.md and decision 015.
+- **G4** (2026-12-01, branch `claude/gui-console`, not merged): the text
+  console on the display. Our own 8x16 font; a console core (grid, wrap,
+  scrolling, cursor, escape sequences skipped) drawing straight into the
+  frame; `console.c` feeds it the same bytes as the UART through a second
+  sink (by Request), never while panicking; a flush thread; the console is
+  the display's client (stops drawing before a mode change, redraws after);
+  virtio keyboards type into the console terminal with a US keymap; the
+  panic QR code on screen through `panic_screen_set` (caption + code with a
+  quiet zone, lock-free, `display_panic_present`). Host: `test_console`
+  (incremental drawing equal to a fresh redraw over 3,000 random streams,
+  every QR module read back), keymap tests in `test_input`. Boot: 9 new
+  cases (39 display cases): the screen equal to a replay of the serial
+  output after `ls /bin` typed on the virtio keyboard (virtio-gpu, ramfb,
+  modern at EL2), every printable character typed through QEMU's keys, a
+  resize while the shell runs, panic screens whose QR code CoreImage reads
+  back as the printed URL (console on, ramfb, modern, console lock held).
+  Sonnet (high) review: no critical; fixed the sink set before the "console
+  on" line (no byte on serial only), lazy scrolls/resizes repainted row by
+  row by the flush thread (no whole-frame drawing with interrupts off), the
+  thread before the screen is taken, a missing QR decoder failing the case,
+  the cursor below descenders, control bytes inside escape sequences.
+  Mutation checks: 18 G4 mutants, all caught. HVF: the G4 cases green on
+  the M3. See docs/modules/display.md and decision 022.
+
+- **K9** (2026-12-01, on branch `claude/quirky-perlman-479fa3`, not
+  merged): threads in a process, futex waits, user exceptions, signals,
+  kill from outside, pipes. A user thread is a kernel thread plus a `struct
+  uthread` (FP/SIMD, TPIDR_EL0, TPIDRRO_EL0, mask, pending signals,
+  alternate stack, personality data); ids from the pid counter; 64 per
+  process; a `reaper` kernel thread joins dead threads before they are
+  counted out. Exit, exec and kills first make the caller the only thread
+  (`uthread_single`); exec builds first; the last thread's value ends the
+  process. The scheduler got interruptible and timed blocks
+  (`sched_block`, `thread_interrupt`, an `attn` flag checked on every way
+  back to EL0); `sleep_ms`, `wait`, joins, futex waits, console and pipe
+  I/O return `EINTR`. Futex waits on 64 eventcount buckets (sizes 1-8,
+  ns timeouts). Native signals 1-63 with handlers, masks, a program's
+  restorer, the alternate stack, `sigreturn`; faults raise SEGV/BUS/ILL/
+  TRAP/FPE when caught, else the K5 report; guard page hits told to
+  programs that catch SEGV. `pers_ops` version 2 (`fault`, `signal`; v1
+  still taken) and services (threads, futex, signals, `frame_restore`,
+  `frame_capture`); every frame back to EL0 keeps only NZCV and needs a
+  user pc. Pipes (two vnodes over a 64 KiB ring), `dup2`, `spawnx` fd maps,
+  locked fd tables with referenced `fd_get`, one `vm_lock` per process
+  around every VM change, fault and user copy (user I/O through a kernel
+  buffer). Calls 28-41, errors -22 to -27, `C2O_STATUS_SIGNAL(sig)`.
+  Host: `test_sigstate` (600,000 checks), `test_pipebuf` (1,000,000),
+  `test_vfs` (fd tables), `test_elf` (ops v1/v2); 30 host test programs
+  green. Boot: 12 new cases in `tests/boot/cases.d/k9.sh` (uthreads with
+  exit/exec/fault/kill and a 20-times exit race, futex, signals, pipes,
+  the `k9test` module for the v2 hooks, stress on 1/4/8 CPUs, k9-all on
+  1/8 CPUs, EL2, `-cpu max`); with dev merged in (G1-G4, G10, CI) all
+  153 boot cases green, test-k7 and test-mac green; HVF on the M3: 11 boots (k9-all at 4 CPUs x3, 8 CPUs/4 GiB,
+  1 CPU, EL2; k9-stress x5 at 8 CPUs) with PAN and PAuth (FPAC). Sonnet
+  (high) review: 1 critical (two last threads exiting at once left a
+  process with no threads) and 6 warnings fixed with regression tests;
+  a re-check's follow-ups fixed too; kill permissions left for when users
+  exist. Mutation checks: 70 mutants, 65 caught, 5 timing-only survivors
+  (listed in the module page).
+
+- **K11a** (2026-12-01, on branch `claude/kernel-k11a`, not merged):
+  shared-memory objects (decision 023, docs/modules/shm.md). An object is
+  a fixed number of pages allocated and zeroed at create (`kernel/mm/shm.c`:
+  atomic references, a 1,024-slot table, per-creator limits 256 objects /
+  512 MiB, half the RAM for all processes, 64 slots kept for the kernel,
+  driver-owned contiguous objects with a release callback). Reached
+  through fds (`kernel/core/shmcall.c`: a vnode per file; the last close is
+  put by the `shm-free` thread, never under the VFS lock; `shm_flush` for
+  exact counts); `shm_restrict` gives read-only fds; passed through
+  spawnx's fd map. `mmap(..., C2O_MAP_SHARED, fd, off)` makes `UVM_SHM`
+  regions in `uvm.c`: pages from the object on first touch, never X
+  (`maxprot`), R only from a read-only fd, never freed on unmap/protect/
+  exec/exit (one TLB sync per region before the put; destroy takes them
+  out of the tables before `pt_free`), pieces of one object join again.
+  `vm_stats` (own and shared pages, shared bytes, objects charged, machine
+  totals). Calls 44-46 (47 spare), lock rank 42, services `shm_create`,
+  `shm_restrict`, `vm_stats`. Host: `test_shm` (17,553 checks), `test_uvm`
+  grew to 304,824 (two spaces sharing objects, merges, a random model over
+  two objects). Boot: `cases.d/k11a.sh` (`k11a-shm` and `-1cpu`, `k11a-stress` on 1, 4
+  and 8 CPUs with one process killed mid-run, `k11a-all-el2`); the whole
+  suite (158 cases) green; HVF on the M3: `k11a-all` 30 of 30 boots on 1,
+  4 and 8 CPUs, again on 1/4/8 after the review fixes. Sonnet (high)
+  review: no lifetime or W^X bug; fixed: the last put under the VFS lock
+  (now the `shm-free` thread), no machine-wide cap and a table processes
+  could fill (half-RAM cap, 64 kernel slots), shared pieces never merging,
+  a TLB sync per page; seven test gaps closed (exec with live mappings,
+  FIXED over shared pages, partial unmaps, EMFILE, another pid's stats, a
+  pipe handshake, racing creates). Mutation checks (`tests/boot/k11a_mutate.py`): 49
+  mutants, 47 caught, 2 equivalent (the redundant X refusal in
+  `uvm_map_shm`, which `maxprot` already covers; a non-shm file in a shared
+  map, which the range check already refuses); the first run's survivors
+  led to a `maxprot`-with-X host check and the `k11a-shm-1cpu` case.
+  See docs/modules/threads.md, decision 018.
+
+- **G5** (2026-12-01, on branch `claude/gui-g5`, not merged): display and
+  input for one program (decision 025, docs/modules/devices.md): the first
+  program that draws on the screen itself. `/dev/display0` and
+  `/dev/input/N` are claimed by being open (new optional vnode hooks
+  `open`/`close`/`devctl` in `vfs.h`, called outside the VFS lock; every
+  other open is `C2O_EBUSY` until the last fd closes, also at exit or a
+  kill); devfs takes nodes drivers add at boot (`devfs_add`, one level of
+  subdirectory). Call 64 `devctl(fd, op, arg, len)` with exact lengths:
+  INFO, MAP (an fd on a kernel-owned shm buffer for the mode), FLUSH
+  (rectangles copied into the frame and shown; `C2O_ESTALE` after a mode
+  change: generations), WAIT (a 60 Hz counter clock, no vblank exists; it
+  also returns the generation), input INFO and SET_FLAGS; reads return
+  whole 24-byte events from the holder's own ring. The checks live in a
+  pure core (`devctl_core.cpp`) behind an environment of calls; the kernel
+  side is `devdisplay.cpp`. The console steps aside while the screen is
+  held and repaints itself after; keys go to the holder. `/bin/paint`
+  draws with c2o-gfx (toolbar swatches, a round brush, a ring at the
+  pointer; damage flushes, WAIT pacing, Esc ends; `-t N` for the boot
+  cases); `/bin/g5test` checks the rules from user space. Host:
+  `test_devctl` (597,887 checks, 300,000 random calls against a model of
+  the frame and every buffer reference), `test_vfs_dev` (134, the real
+  `vfs_init`), `make g5-goldens` (paint's frames replayed on the host
+  through the same drawing code; QEMU's screendumps hash the same). Boot:
+  `cases.d/g5.sh`, 9 cases (paint on virtio-gpu, ramfb, modern at EL2 by
+  golden hash with its event log and the console back after; the rules
+  with a crash and a kill; interactive paint on a mouse with Esc; a host
+  resize while owned; the panic screen over a program on virtio-gpu and
+  ramfb with its QR decoded; no display), all green under TCG and HVF on
+  the M3. Sonnet (high) review: no lifetime, lock-order or exit-path bug;
+  fixed: a MAP whose answer another thread unmapped left an fd behind (now
+  closed again), a read-only open could steal the keyboard from the console
+  (claims now need read+write), paint leaked its old buffer on a resize and
+  dropped events after ESTALE, one fuzz gap (a frame smaller than the
+  buffer); a read blocked in another thread keeps the claim until it
+  returns (documented). Mutation checks (`tests/boot/g5/mutate.py`): 42
+  mutants, 39 caught, 2 equivalent, 1 documented survivor (the console
+  resumed during a resize while owned); the first run's survivors added
+  three checks.
+- **K10** (2026-12-01, branch `claude/kernel-k10`, dev 66f3981 merged in, not merged into dev): the
+  file-system basics, time and randomness both compatibility tracks and the
+  desktop need (KP6, KP10's clock, K-e's VFS part, K-g, sysplan P1-P3).
+  Limits: 255-byte names, 4 KiB paths (page-sized path buffers, never on
+  the 16 KiB kernel stacks), 256 fds. The walk goes component by component:
+  mounts at any step, symbolic links spliced in lexically (40 at most,
+  `..` stays lexical), per-personality path overlays (a read-only union:
+  the Mac track's Darwin root overlay; `vfs_overlay_add` in the service
+  table, dropped with the personality or its module). Links, rename
+  (POSIX replace rules, NOREPLACE, EXDEV, never under itself), owners,
+  modes, attribute flags and four ns times (stored, not yet checked: U1),
+  `ftruncate`, `statfs`, sparse ramfs files to 512 GiB (radix tree).
+  Case-insensitive, case-preserving ramfs instances with one frozen fold
+  rule: WTF-8 names, the Unicode 17.0 simple uppercase mapping per UTF-16
+  unit (1,198 pairs from ICU by `tools/fold_table.py`), no normalisation.
+  PL031 wall clock + ns clocks. A kernel CSPRNG: ChaCha20 fast-key-erasure
+  over a SHA-512 pool, seeded from the DTB's `rng-seed`, RNDR, virtio-rng
+  and (last resort) timer jitter with SP 800-90B health tests;
+  `getentropy` blocks until seeded. The PAuth keys come from its early
+  stage (jitter when nothing better is there: no counter-only keys without
+  the boot saying so) and every address space gets a random top for
+  kernel-picked places. Calls 48-58, errors -28 to -30, `C2O_T_LINK` 6 (5 is K11a's shared memory).
+  Host: `test_fold` (the table against ICU, 300,000 strings against a
+  reference), `test_vfs_k10` (links, rename, metadata, folding, overlays,
+  failed writes, trailing slashes, the heap quota, then 200,000
+  model-checked operations with rename on a plain and a folding mount),
+  `test_rng` (RFC 8439, key erasure, the estimator against floating
+  point, both health tests at their cut-offs), `test_clock`; `test_path`,
+  `test_vfs`, `test_initfs` at the new limits. After merging dev (K11a,
+  M2, W2): 42 host test programs, test-k7, test-mac and 185 boot cases
+  green (9 new in `tests/boot/cases.d/k10.sh`: `k10-all` at 4/1 CPUs and
+  EL2, each entropy source alone and none; one timer-self-check flake
+  under load passed on rerun). HVF on the M3: 16 boots (k10-all x3, 8
+  CPUs with 4 GiB, 1 CPU, EL2; virtio-rng, unseeded, jitter x3; fs-all,
+  user-all, k9-all, k8-all, pack-all). Sonnet (high) review: no critical;
+  fixed a failed far write growing a file, the RNDR reseed not marking the
+  generator seeded, ramfs heap use outside the quota, trailing slashes,
+  exact tick conversion, chdir's in-place write (now a counted, shared
+  string); design answers in decision 024 (jitter may seed and the boot
+  line says when it alone did, overlays read-only through their prefix
+  only). Jitter under HVF (24 MHz counter, big L1) first failed its health
+  tests; the walk now reads across the kernel image and is sized to the
+  counter. `small-ram` moved from 8 to 9 MiB (the 2 MiB initfs lives
+  twice; G5 made the same change). **Mutation checks** (`tests/boot/k10_mutate.py`, 84 mutants, on a scratch copy): 78 caught (77 by their tests, `rfs-rename-parent` by timeout in a parent loop; 11 of them only after the tests the first run asked for), 4 equivalent (`fold-bmp-only`: the table holds only BMP keys; `walk-notdir`: the next lookup returns ENOTDIR anyway; `clock-sat`: the long division already gives all ones when the quotient needs over 64 bits, checked at 1, 3, 7, 1000 Hz and 24 MHz; `sys-open-mode`: `vfs_open_mode` refuses mode bits above 07777 itself), 2 not observable (`random-chunks`: only the lock hold time changes; `early-carry`: the carried early credit needs a DTB `rng-seed` of 8-31 bytes, and QEMU always replaces it with its own 32 or 64).
+  See docs/modules/vfs-time-random.md, decision 024.
+
 ## In progress
-- Nothing.
 - dev also holds the website session's commits, which Lao hasn't cleared for
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- Merge K7 (branch `claude/kernel-k7-cf1986`) into `dev`: Lao's call.
 - Before the first real pack: a streaming install (packs over 4 MiB), the
   release key (made offline by Lao), keeping the highest-serial table on
   disk, the index `serial`/`expires` (website, schema 2).
+- W2 (Windows track): DLL loading in ntdll (imports, delay-loads,
+  exports, `LdrLoadDll`); moves import binding out of the kernel once K8
+  part b gives ntdll `vm_protect`.
+- W1 (Windows track): an ARM64 console `.exe` runs through our ntdll; needs
+  the exec/personality hooks from K8 part a (requested in STATUS.md).
 
 ## Open questions
 - No licence file yet: until one is added the public code is all rights
@@ -203,6 +738,101 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
+- **The initfs is held twice** (found by G5, 2026-12-01): embedded in the
+  kernel image and unpacked into ramfs, so every KiB in `/bin` costs about
+  2 KiB of RAM. At 8 MiB the kernel (3,648 KiB with G5) leaves 3 MiB free
+  and the unpack failed with ENOSPC once G5 added `/bin/paint` (58 KiB,
+  already gc-sectioned) and `/bin/g5test` (21 KiB); the `small-ram` boot
+  case now runs at 9 MiB. Fix: free the embedded archive's pages after
+  unpacking, or let ramfs point at the archive's data copy-on-write.
+- Mac (M2): dyld maps `/usr/lib/<name>` only (no `@rpath`, frameworks,
+  re-exports, `dlopen`, TLV, opcode tables: M3); the program's slide is
+  fixed and dyld's cycles through 16 places, and `getentropy` needs RNDR
+  (EIO otherwise), until K10's CSPRNG; `pread` is seek-read-seek (needs a native positioned
+  read before K9's threads share fds); no Darwin path overlay (K10);
+  stdout is always line-buffered (no `isatty` yet); the Mac boot cases
+  can't check that every page comes back (installed pack files stay in the
+  RAM file system); the shell prints a BADSYS kill as `exited with -130`.
+- K10: no permission checks (owners and modes stored only, until U1); no
+  settable clock (needs privileges) and no EL0 counter reads (KP9: an arch
+  Request); the wall clock is whole seconds at boot; virtio-rng is asked
+  once at boot (no periodic refill yet; RNDR reseeds every 5 minutes);
+  no seed file (needs the disk); interrupt timings aren't mixed in;
+  Windows names of 255 UTF-16 units can exceed 255 bytes; NFC/NFD names
+  differ (unlike APFS); a working directory follows its path string, not
+  the directory; mount points and overlay prefixes match their exact
+  spelling (also on folding mounts); per-process EL0 PAuth keys and stack
+  randomisation still to come; mounts can't be undone.
+- M1: static Mach-O only (dyld, the Darwin start-up stack and TPIDRRO_EL0
+  come in M2 on K8's hooks); the Mac boot cases can't check that every
+  page comes back (installed pack files stay in the RAM file system); the
+  shell prints a BADSYS kill as `exited with -130`.
+- Panic QR: no display driver yet (only the `struct panic_screen` hook;
+  QEMU's ramfb through fw_cfg is the likely first user); the CoreImage oracle
+  exists only on macOS (elsewhere the boot cases check the printed URL, and
+  `test_qr` still runs the golden symbols); the website's `/panic` decoder
+  page is not built yet (the website session builds it from
+  docs/modules/panic.md).
+- K11a: no copy-on-write mappings of an object, no resizing, no names in
+  the kernel; no shared futexes (K9's waits are private to a process);
+  `vm_stats` open to any pid until users exist; the page array is one
+  `kmalloc` (a 256 MiB object needs a 1 MiB contiguous block).
+- K9: no permission checks on kill (no users); signals not queued, no
+  stop/continue, process groups or console Ctrl-C; interrupted calls
+  don't restart; no close-on-exec; futexes private to a process (shared
+  ones with K11a); user I/O copies through a kernel buffer; 64 KiB per
+  pipe; the kernel stack-slot tables grow with the most threads ever live.
+  The old K8 mutation harness (`k8_mutate.py`) has 3 anchors K9 removed
+  (`ops-version`, `vfs-io-no-prefault`, `ua-file-in-vfs`): they now report
+  BADMUT; `k9_mutate.py` covers those spots.
+- K8 part b: file mappings are private copies (no shared mappings, no page
+  cache); the view window means a big exec briefly holds the whole file in
+  RAM. (K9 added the address-space lock and guard-hit reports.)
+- K8 part a: packs from before API 2 must be rebuilt. (K10 made
+  placement random.)
+- G10 host part: the per-pixel composite is double precision and scalar
+  (about five times the plan's glass budget for a sidebar); the floor is
+  recomputed for the whole region every frame (no per-tile reuse); the
+  reach is a safe bound about 1.5 times the measured support (so a
+  larger backdrop than needed is recomposed, and a mutation shaving a reach
+  term can't be caught); the
+  blur is sized in device pixels (half as wide in logical pixels at scale
+  2); no drop shadow, no pointer-following rim; starting values not yet
+  tuned by eye on a real screen; not linked into any program until the
+  window server (G9).
+- G6: no dashes, hairlines or mipmapped downscaling; bilinear sampling and
+  the non-src-over blend modes are scalar (no NEON); one thread; coverage is
+  exact only for outlines that don't overlap themselves inside one pixel;
+  paths are capped at 4M points; text (A8 masks) arrives in G7; not yet
+  linked into any program (no display until G1-G3 and the window server).
+- W0: `pe.c` doesn't read the load configuration, resources, debug data or
+  certificates; only lld-link images were checked against the oracle (no
+  Microsoft-linked image yet); raw data offsets must be file-aligned
+  (packers may break that); the ARM64X/ARM64EC fixtures have no load config;
+  `__chkstk` is assembled but not executed until W1.
+- W1: only ntdll imports; one thread; a static 16 KiB TLS block (its
+  alignment unchecked); images whose `SizeOfImage` is past the kernel
+  heap's largest block (about 4 MiB) fail with ENOMEM (laid out whole for
+  fixup and binding); the kernel slides only upward, so images linked
+  above 0x700000000000 are refused (ask k8 for downward slides); a moved
+  image's header keeps its old `ImageBase`; delay-load and bound imports
+  unbound; the SVC check is by address only (each new call must check its
+  arguments as if called directly); no user program can see a 32-bit exit
+  value yet; `tests/boot/run.sh` removes its log folder before sourcing
+  `cases.d` (win.sh makes its own; one-line fix for k8).
+- K8 part a: the program file is read whole (4 MiB) and every page is
+  committed at exec (part b); placement is deterministic (no CSPRNG); one
+  thread per process, so `thread_start`/`thread_exit` run once; packs from
+  before API 2 must be rebuilt.
+- G4: no colours on the console (escape sequences skipped), no scrollback,
+  one keyboard layout (US), arrow keys type nothing; under a flood of output
+  the screen catches up a few ticks later.
+- G1-G3: one primary display and one scanout; no EDID; the frame is
+  physically contiguous (a resize past it can fail on fragmented memory);
+  `display_flush` sleeps (the G4 console flushes from its own thread); the cursor
+  move waits for its answer; one kernel input queue for all devices (G5
+  splits it); virtio-mmio only (UTM needs virtio-pci and USB HID, G-utm);
+  the input scripts wait a fixed 0.3 s after sending events.
 - K7: modules import kernel functions only (no module-to-module exports,
   no kernel data); veneers have no BTI landing pad (BTI is off
   kernel-wide); module pages keep a RW alias in the linear map (W^X per
@@ -221,16 +851,23 @@
   typing are reaped at the next command); exec reads the whole program into
   one heap block (4 MiB max); the initfs archive stays in the kernel image;
   one global VFS lock; a failed copy after a console line is taken would
-  lose it (safe while processes have one thread).
-- K5: one thread per process; no fork/signals/kill-from-outside. PAN is off (all user access goes through
-  uaccess.c, but nothing enforces it). (The registries got their lock in
-  K7.) An ELF
+  lose it (safe while processes have one thread). (K9 adds `dup2`, pipes,
+  signals and interruptible console reads; a console read now asks only
+  for what the user buffer can take.)
+- K5: no fork (K9 adds threads, signals and kill from outside). (PAN is
+  on since the hardening work; the registries got their lock in K7.) An ELF
   without a C2O note is refused.
 - PL011 baud rate isn't set (needs the clock from the DTB); fine on QEMU.
 - Device interrupts (SPIs) all go to CPU 0; no balancing.
 - One global run queue and lock; no tickless idle (idle CPUs tick at
   100 Hz); at most 8 CPUs; a thread that is never joined keeps its stack.
 - DTB and kernel must be in RAM 1-2 GiB at boot (boot tables).
-- PAuth stays off (HCR_EL2.API/APK not set); turn on with -mbranch-protection later.
+- Hardening (decision 008): the PAuth keys come from RNDR, the DTB's seeds
+  and the counter; where only the counter exists they are guessable (the
+  boot line says "weak"): K10's CSPRNG. One kernel key for the boot and all
+  threads (per-thread keys later); EL0 has one per-boot key, no per-process
+  keys or B/data keys until arm64e; `cpu_switch` contexts and trap frames
+  (saved ELR) are not signed. No BTI (needs the GP bit on kernel text in
+  `vm.c`, landing pads in assembly and K7 veneers, GP on module text).
+  `fdt_reg` translates at most 2 address cells per level (no PCI).
 - fdt_find_compatible restarts from the top each call (fine at DTB sizes).
-- fdt_reg ignores `ranges` and /memreserve/: needed in K2/K3.

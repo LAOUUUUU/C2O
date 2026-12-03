@@ -1,0 +1,3 @@
+LIBRARY w2bad.dll
+EXPORTS
+    d_value

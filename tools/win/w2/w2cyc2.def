@@ -1,0 +1,3 @@
+LIBRARY w2cyc2.dll
+EXPORTS
+    y_value

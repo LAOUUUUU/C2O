@@ -1,0 +1,3 @@
+LIBRARY ext-c2o-w2test-l1-1-0.dll
+EXPORTS
+    h_value

@@ -37,9 +37,18 @@ const char *fdt_node_name(const struct fdt *f, int node);
 /* Property value and length, or NULL. */
 const void *fdt_prop(const struct fdt *f, int node, const char *name, uint32_t *len);
 
-/* index-th (address, size) pair of "reg", using the parent's
- * #address-cells / #size-cells. 0 on success. */
+/* index-th (address, size) pair of "reg" as a CPU physical address: read
+ * with the parent's #address-cells / #size-cells, then translated through
+ * the "ranges" of every bus up to the root (Devicetree spec v0.4, 2.3.8).
+ * A bus with no "ranges" has no CPU address (-1); an empty "ranges" is the
+ * identity. The whole region must fit in one window of each bus, and at
+ * most 2 address cells are read at each level (no PCI-style 3-cell
+ * addresses). 0 on success. */
 int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *size);
+
+/* The same pair untranslated, in the parent bus's own address space (CPU
+ * ids under /cpus, which has no "ranges"). 0 on success. */
+int fdt_reg_raw(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *size);
 
 /* Does the node's "compatible" list contain compat? */
 int fdt_is_compatible(const struct fdt *f, int node, const char *compat);

@@ -35,7 +35,11 @@ Unknown numbers return `C2O_ENOSYS`.
 ## Boot setup for EL0
 `start.S` sets on every CPU: `CPACR_EL1.FPEN = 11` (FP/SIMD for EL0),
 `CNTKCTL_EL1 = 0` (no counter or timer access from EL0) and, when a PMU
-exists, `PMUSERENR_EL0 = 0`.
+exists, `PMUSERENR_EL0 = 0`. With FEAT_PAN, `SCTLR_EL1.SPAN = 0` and
+`PSTATE.PAN = 1`: the kernel can only reach user memory through
+`uaccess.c` (the linear map); a direct load faults and the report says
+so. Pointer authentication: EL0 runs with its own APIA key, swapped in
+`vectors.S` on every entry and return (see [hardening.md](hardening.md)).
 
 ## How a program starts
 1. `process_spawn` finds the program, asks `binfmt_find` (first 256 bytes)
@@ -86,3 +90,10 @@ is still preempted by the timer.
 Per process: its pages (hello: 3 pages of program + 16 stack pages + 4-5
 table pages ≈ 96 KiB), a 16 KiB kernel stack, 528 bytes of FP state in its
 slot. The slot table is 64 × ~700 bytes in .bss.
+
+## K9
+Processes have several threads since K9: per-thread state, exit, exec and
+kills with threads, signals and user exceptions are in
+[threads.md](threads.md). `user_fault` now first offers the fault to the
+personality's `fault` hook and to a caught signal; only unhandled faults
+are reported and killed as above.

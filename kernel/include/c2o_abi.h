@@ -37,7 +37,47 @@
 #define SYS_PACK_INSTALL 20  /* pack_install(path, path_len): 0 */
 #define SYS_PACK_REMOVE  21  /* pack_remove(name, name_len): 0 */
 #define SYS_PACK_LIST    22  /* pack_list(struct c2o_packinfo *, max): how many */
-#define SYS_COUNT     23
+/* K8: spawn and exec with an environment and a start-up block. */
+#define SYS_SPAWNX    23  /* spawnx(const struct c2o_spawnx *): child pid */
+#define SYS_EXECX     24  /* execx(const struct c2o_spawnx *): only returns on error */
+/* K8 part b: the process's memory. Pages appear on first touch. */
+#define SYS_MMAP      25  /* mmap(addr, len, prot, flags, fd, off): the address */
+#define SYS_MUNMAP    26  /* munmap(addr, len): 0 */
+#define SYS_MPROTECT  27  /* mprotect(addr, len, prot): 0 */
+/* K9: threads, waits on user addresses, signals, pipes. */
+#define SYS_THREAD_CREATE 28  /* thread_create(const struct c2o_thread_req *): the new thread's id */
+#define SYS_THREAD_EXIT   29  /* thread_exit(value): never returns; the last thread ends the process with value */
+#define SYS_THREAD_JOIN   30  /* thread_join(tid, uint32_t *value or 0, flags): tid */
+#define SYS_GETTID        31  /* gettid(): the calling thread's id (the main thread's is the pid) */
+#define SYS_FUTEX_WAIT    32  /* futex_wait(addr, expected, size, timeout_ns): 0 when woken */
+#define SYS_FUTEX_WAKE    33  /* futex_wake(addr, n): how many threads were woken */
+#define SYS_SIGACTION     34  /* sigaction(sig, const struct c2o_sigaction *new or 0, struct c2o_sigaction *old or 0): 0 */
+#define SYS_SIGMASK       35  /* sigmask(how, set, uint64_t *old or 0): 0 (the calling thread's mask) */
+#define SYS_SIGRETURN     36  /* sigreturn(const struct c2o_ucontext *): resumes it; an error only if it is bad */
+#define SYS_KILL          37  /* kill(pid, sig): 0 (sig 0: only check that pid exists) */
+#define SYS_TKILL         38  /* tkill(tid, sig): 0, to one thread */
+#define SYS_SIGALTSTACK   39  /* sigaltstack(base, size): 0 (size 0: none) */
+#define SYS_PIPE          40  /* pipe(int32_t fds[2]): 0; fds[0] reads, fds[1] writes */
+#define SYS_DUP2          41  /* dup2(fd, newfd or -1): newfd (closed first if open), or the lowest free fd */
+/* 42-43: free. K11a: shared-memory objects (decision 023); 47 stays K11a's spare, K10 starts at 48. */
+#define SYS_SHM_CREATE    44  /* shm_create(size, flags 0): an fd open for reading and writing on a new object */
+#define SYS_SHM_RESTRICT  45  /* shm_restrict(fd): a new fd on the same object, open for reading only */
+#define SYS_VM_STATS      46  /* vm_stats(pid or 0, struct c2o_vmstats *): 0 */
+/* K10: file metadata, links, rename, free space, time, randomness. */
+#define SYS_STATX       48  /* statx(path, path_len, flags, struct c2o_statx *): 0 (flags C2O_AT_NOFOLLOW) */
+#define SYS_FSTATX      49  /* fstatx(fd, struct c2o_statx *): 0 */
+#define SYS_SETATTR     50  /* setattr(path, path_len, flags, const struct c2o_setattr *): 0 */
+#define SYS_FSETATTR    51  /* fsetattr(fd, const struct c2o_setattr *): 0 */
+#define SYS_RENAME      52  /* rename(old, old_len, new, new_len, flags): 0 (flags C2O_RENAME_*) */
+#define SYS_SYMLINK     53  /* symlink(target, target_len, path, path_len): 0 */
+#define SYS_READLINK    54  /* readlink(path, path_len, buf, buf_len): the target's length (at most buf_len bytes copied, no NUL) */
+#define SYS_STATFS      55  /* statfs(path, path_len, struct c2o_statfs *): 0 */
+#define SYS_FTRUNCATE   56  /* ftruncate(fd, size): 0 */
+#define SYS_CLOCK_NS    57  /* clock_ns(clock): nanoseconds (C2O_CLOCK_*) */
+#define SYS_GETENTROPY  58  /* getentropy(buf, len, flags): 0; len at most C2O_ENTROPY_MAX */
+/* G5: devices a program drives itself (decision 025). 48-63 are K10's. */
+#define SYS_DEVCTL        64  /* devctl(fd, op, arg, len): the op's result (>= 0) */
+#define SYS_COUNT     65
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and
@@ -46,7 +86,184 @@
 #define C2O_ARGS_MAX  1024
 #define C2O_ARGC_MAX  32
 
+/* spawnx and execx (K8): one request in user memory. args and env are in
+ * the spawn format (env_len 0: an empty environment); startup is an opaque
+ * block the new program's personality reads at exec (native programs
+ * ignore it). Native programs start with x0 = argc, x1 = argv, x2 = envp
+ * (both NULL-terminated, envp right after argv's NULL, on the stack). The
+ * old spawn/exec pass an empty environment. */
+#ifndef __ASSEMBLER__
+struct c2o_spawnx {
+    uint64_t path, path_len;
+    uint64_t args, args_len;
+    uint64_t env, env_len;
+    uint64_t startup, startup_len;
+    uint64_t flags;           /* 0 */
+};
+#endif
+/* K9: spawnx flags. C2O_SPAWNX_FDMAP: the request is a struct
+ * c2o_spawnx_fds; the child's fd i is the parent's fd map[i] (-1: closed),
+ * for i < map_len (at most C2O_FD_MAX). Without it the child gets the
+ * parent's fd 0-2. */
+#define C2O_SPAWNX_FDMAP 0x100
+#ifndef __ASSEMBLER__
+struct c2o_spawnx_fds {
+    struct c2o_spawnx x;      /* x.flags has C2O_SPAWNX_FDMAP */
+    uint64_t map;             /* int32_t map[map_len] */
+    uint64_t map_len;
+};
+#endif
+#define C2O_ARGSX_MAX    65536   /* args, and env, bytes each */
+#define C2O_ARGCX_MAX    4096    /* args, and env, strings each */
+#define C2O_STARTUP_MAX  65536
+
+/* mmap/mprotect prot: any of these, or 0 (no access); never WRITE with EXEC. */
+#define C2O_PROT_READ  1
+#define C2O_PROT_WRITE 2
+#define C2O_PROT_EXEC  4
+/* mmap flags. Without FIXED or NOREPLACE, addr is a hint (0: anywhere);
+ * the kernel picks 64 KiB-aligned addresses below 2^47. */
+#define C2O_MAP_ANON      0x01   /* memory of its own (fd ignored), zero-filled */
+#define C2O_MAP_FIXED     0x02   /* exactly at addr, replacing what is there (never a guard range) */
+#define C2O_MAP_NOREPLACE 0x04   /* exactly at addr, or C2O_EEXIST if anything is there */
+#define C2O_MAP_RESERVE   0x08   /* address space only (reserve); FIXED over memory: give it back (decommit) */
+#define C2O_MAP_GUARD     0x10   /* the pages start as one-shot guard pages (first touch clears each) */
+#define C2O_MAP_SHARED    0x20   /* K11a: fd is a shared-memory object: map its pages from off (page-aligned,
+                                  * [off, off+len) inside the object); prot R or R|W (W needs an fd open for
+                                  * writing), never X; not with ANON, RESERVE or GUARD */
+/* Without ANON: a private copy of fd's bytes from off (page-aligned; fd
+ * open for reading, a regular file); past the file's end: zeros. Writes
+ * stay in the process. */
+
+/* What a range of the address space is (the service table's vm_query). */
+#define C2O_VM_FREE     0
+#define C2O_VM_ANON     1
+#define C2O_VM_RESERVED 2
+#define C2O_VM_GUARD    3   /* never mappable */
+#define C2O_VM_FILE     4
+#define C2O_VM_SHM      5   /* K11a: pages of a shared-memory object */
+#ifndef __ASSEMBLER__
+struct c2o_vminfo {
+    uint64_t start, end;      /* the whole region (or gap) holding the address */
+    uint32_t kind;            /* C2O_VM_* */
+    uint32_t prot, maxprot;   /* C2O_PROT_* */
+    uint32_t guard;           /* one-shot guard pages */
+};
+#endif
+
+#ifndef __ASSEMBLER__
+/* K11a: vm_stats. Counts are pages unless named bytes. */
+struct c2o_vmstats {
+    uint64_t private_pages;   /* its own pages present (anonymous, file copies, stacks, code) */
+    uint64_t shared_pages;    /* pages of shared objects present in its tables */
+    uint64_t shared_bytes;    /* bytes of shared-object regions mapped (present or not) */
+    uint64_t regions;         /* regions in its address space */
+    uint64_t owned_objects;   /* live shared objects charged to it (its own and ones it passed on) */
+    uint64_t owned_bytes;
+    uint64_t all_objects;     /* the machine: live shared objects */
+    uint64_t all_pages;       /* and the pages they hold */
+};
+#endif
+
 #define C2O_WNOHANG   1   /* wait: return 0 instead of blocking */
+
+/* K9: threads. A new thread starts at pc with sp, x0-x7 from x[] and
+ * TPIDR_EL0 = tpidr (every other register 0). clear_tid: 0, or a 4-byte
+ * aligned address where the kernel writes 0 and wakes one futex waiter
+ * when the thread ends. */
+#ifndef __ASSEMBLER__
+struct c2o_thread_req {
+    uint64_t pc, sp;
+    uint64_t x[8];
+    uint64_t tpidr;
+    uint64_t clear_tid;
+    uint64_t flags;           /* C2O_THREAD_* */
+};
+#endif
+#define C2O_THREAD_DETACHED 1     /* nobody joins it: its record goes when it ends */
+#define C2O_THREAD_MAX      64    /* threads per process, running or ended and not joined */
+#define C2O_JOIN_DETACH     1     /* thread_join: detach it instead of waiting */
+/* futex_wait: size 1, 2, 4 or 8 (addr aligned to it); timeout in ns,
+ * C2O_FUTEX_FOREVER for none, 0 to not sleep. It may return 0 without a
+ * wake for its address: callers re-check their condition. */
+#define C2O_FUTEX_FOREVER (~0ull)
+
+/* K9: signals 1-63, one bit each (bit n = signal n). Not queued: a
+ * signal pending twice is delivered once. */
+#define C2O_SIGHUP    1
+#define C2O_SIGINT    2
+#define C2O_SIGQUIT   3
+#define C2O_SIGILL    4    /* undefined instruction, system register access */
+#define C2O_SIGTRAP   5    /* BRK */
+#define C2O_SIGABRT   6
+#define C2O_SIGBUS    7    /* alignment faults */
+#define C2O_SIGFPE    8
+#define C2O_SIGKILL   9    /* can't be caught, blocked or ignored */
+#define C2O_SIGUSR1   10
+#define C2O_SIGSEGV   11   /* bad accesses; also guard pages (code C2O_SI_GUARD), if caught */
+#define C2O_SIGUSR2   12
+#define C2O_SIGPIPE   13   /* a write to a pipe nobody reads */
+#define C2O_SIGALRM   14
+#define C2O_SIGTERM   15   /* please end */
+#define C2O_SIGCHLD   17   /* a child ended (ignored by default) */
+#define C2O_NSIG      64   /* signals are 1 .. C2O_NSIG - 1 */
+#define C2O_SIGBIT(n) (1ull << (n))
+
+/* sigaction handler values besides an address */
+#define C2O_SIG_DFL   0
+#define C2O_SIG_IGN   1
+/* sigaction flags */
+#define C2O_SA_ONSTACK   1   /* run the handler on the alternate stack (sigaltstack) */
+#define C2O_SA_RESETHAND 2   /* back to the default once delivered */
+#define C2O_SA_NODEFER   4   /* don't block the signal while its handler runs */
+/* sigmask how */
+#define C2O_SIG_BLOCK    0
+#define C2O_SIG_UNBLOCK  1
+#define C2O_SIG_SETMASK  2
+
+/* siginfo codes */
+#define C2O_SI_USER   1   /* kill or tkill: pid and tid of the sender */
+#define C2O_SI_KERNEL 2   /* the kernel (SIGPIPE) */
+#define C2O_SI_FAULT  3   /* a fault: addr (FAR, for aborts) and esr */
+#define C2O_SI_GUARD  4   /* a guard page was touched at addr (the access went ahead once handled) */
+#define C2O_SI_CHILD  5   /* pid = the child that ended */
+
+#ifndef __ASSEMBLER__
+struct c2o_sigaction {
+    uint64_t handler;         /* C2O_SIG_DFL, C2O_SIG_IGN or an address */
+    uint64_t mask;            /* more signals blocked while it runs */
+    uint64_t flags;           /* C2O_SA_* */
+    uint64_t restorer;        /* with a handler: the code it returns to, which calls sigreturn */
+};
+
+struct c2o_siginfo {
+    int32_t sig, code;        /* C2O_SI_* */
+    int32_t pid, tid;         /* the sender (C2O_SI_USER) or the child (C2O_SI_CHILD) */
+    uint64_t addr;            /* faults and guard pages */
+    uint64_t esr;             /* faults: the exception syndrome */
+};
+
+/* The registers a handler interrupted, and what sigreturn puts back.
+ * pstate: only N Z C V (bits 31-28) are taken back; pc must be a user
+ * address. */
+struct c2o_ucontext {
+    uint64_t x[31];
+    uint64_t sp, pc, pstate;
+    uint64_t sigmask;         /* the thread's mask to restore */
+    uint64_t flags;           /* 0 */
+    uint64_t fpcr, fpsr;
+    uint64_t v[64];           /* q0-q31 */
+};
+
+/* A native handler starts with sp at one of these (16-byte aligned),
+ * x0 = sig, x1 = &info, x2 = &uc, x30 = the restorer. */
+struct c2o_sigframe {
+    struct c2o_siginfo info;
+    struct c2o_ucontext uc;
+};
+#endif
+#define C2O_PIPE_SIZE 65536   /* bytes a pipe holds */
+#define C2O_PIPE_ATOMIC 4096  /* writes up to this size are never split */
 
 /* open flags */
 #define C2O_O_READ    0x01
@@ -55,21 +272,45 @@
 #define C2O_O_EXCL    0x08   /* with CREATE: fail if it is there */
 #define C2O_O_TRUNC   0x10   /* with WRITE: cut a file to 0 bytes */
 #define C2O_O_APPEND  0x20   /* every write goes to the end */
+#define C2O_O_NOFOLLOW 0x40  /* K10: the last component may not be a symbolic link (C2O_ELOOP) */
+/* K10: open's fourth argument (x3) is the new file's mode with CREATE:
+ * 0 means 0644. mkdir makes directories 0755. */
 
 /* seek whence */
 #define C2O_SEEK_SET  0
 #define C2O_SEEK_CUR  1
 #define C2O_SEEK_END  2
 
-#define C2O_PATH_MAX  256    /* bytes with the NUL */
-#define C2O_NAME_MAX  63     /* bytes in one path component */
-#define C2O_FD_MAX    32     /* open files per process */
+#define C2O_PATH_MAX  4096   /* bytes with the NUL (K10; 256 before) */
+#define C2O_NAME_MAX  255    /* bytes in one path component (K10; 63 before) */
+#define C2O_FD_MAX    256    /* open files per process (K10; 32 before) */
 #define C2O_IO_MAX    65536  /* bytes per read or write call; callers loop */
 
 /* File types */
 #define C2O_T_FILE 1
 #define C2O_T_DIR  2
 #define C2O_T_DEV  3
+#define C2O_T_PIPE 4         /* K9 */
+#define C2O_T_SHM  5         /* K11a: a shared-memory object (size = its bytes, ino = its id) */
+
+/* K11a: shared-memory limits (decision 023). */
+#define C2O_SHM_SIZE_MAX     (256ull << 20)   /* one object */
+#define C2O_SHM_PROC_OBJECTS 256              /* live objects charged to one process */
+#define C2O_SHM_PROC_BYTES   (512ull << 20)   /* bytes charged to one process */
+#define C2O_T_LINK 6         /* K10: a symbolic link (5 is K11a's shared-memory object) */
+
+/* K10: limits and flags of the metadata calls. */
+#define C2O_SYMLOOP_MAX 40   /* symbolic links one lookup may follow */
+#define C2O_AT_NOFOLLOW 1    /* statx, setattr: act on a symbolic link itself */
+#define C2O_RENAME_NOREPLACE 1   /* rename: C2O_EEXIST if the new name exists */
+/* Clocks for clock_ns. REALTIME is ns since 1970-01-01 UTC, C2O_ENOENT
+ * when the machine has no wall clock; MONOTONIC is ns since boot. */
+#define C2O_CLOCK_MONOTONIC 0
+#define C2O_CLOCK_REALTIME  1
+/* getentropy: blocks until the kernel's generator is first seeded, unless
+ * NONBLOCK (then C2O_EAGAIN); a signal ends the wait with C2O_EINTR. */
+#define C2O_ENTROPY_MAX     256
+#define C2O_GRND_NONBLOCK   1
 
 #ifndef __ASSEMBLER__
 struct c2o_stat {
@@ -91,11 +332,67 @@ struct c2o_packinfo {
     uint32_t ndeps;
 };
 
+/* K10: everything about a file. Times are ns since 1970-01-01 UTC.
+ * Owners and modes are stored and reported; nothing checks them until
+ * users exist (sysplan U1). */
+struct c2o_statx {
+    uint32_t type;            /* C2O_T_* */
+    uint32_t mode;            /* permission bits, 07777 */
+    uint32_t uid, gid;
+    uint32_t nlink;           /* 0 once unlinked (still open) */
+    uint32_t flags;           /* C2O_ATTR_* */
+    uint64_t size;            /* bytes; a link: its target's length */
+    uint64_t alloc;           /* bytes of storage it holds */
+    uint64_t ino;             /* unique within its file system */
+    uint64_t dev;             /* which mounted file system */
+    int64_t atime_ns, mtime_ns, ctime_ns, btime_ns;   /* access, modify, change, birth */
+    uint64_t spare[4];
+};
+/* C2O attribute flags (Windows' and the Mac's file flags map onto them). */
+#define C2O_ATTR_READONLY 0x01
+#define C2O_ATTR_HIDDEN   0x02
+#define C2O_ATTR_SYSTEM   0x04
+#define C2O_ATTR_ARCHIVE  0x08
+#define C2O_ATTR_MASK     0x0f
+
+/* K10: setattr changes what mask names. */
+struct c2o_setattr {
+    uint32_t mask;            /* C2O_SET_* */
+    uint32_t mode, uid, gid, flags;
+    uint32_t pad;
+    int64_t atime_ns, mtime_ns, btime_ns;
+};
+#define C2O_SET_MODE      0x01
+#define C2O_SET_UID       0x02
+#define C2O_SET_GID       0x04
+#define C2O_SET_FLAGS     0x08
+#define C2O_SET_ATIME     0x10
+#define C2O_SET_MTIME     0x20
+#define C2O_SET_BTIME     0x40
+#define C2O_SET_ATIME_NOW 0x80    /* the time now, not atime_ns */
+#define C2O_SET_MTIME_NOW 0x100
+#define C2O_SET_ALL       0x1ff
+
+/* K10: a mounted file system. */
+struct c2o_statfs {
+    uint64_t total_bytes, free_bytes, avail_bytes;
+    uint64_t files;           /* files and directories in it */
+    uint32_t block_size, name_max;
+    uint32_t flags;           /* C2O_FS_* */
+    uint32_t kind;            /* C2O_FSK_* */
+    uint64_t dev;             /* as in c2o_statx */
+    uint64_t spare[2];
+};
+#define C2O_FS_FOLD    1      /* case-insensitive, case-preserving names (decision 024) */
+#define C2O_FS_RDONLY  2
+#define C2O_FSK_RAM    1
+#define C2O_FSK_DEV    2
+
 struct c2o_dirent {
     uint32_t type;
     uint32_t name_len;
     uint64_t size;
-    char name[C2O_NAME_MAX + 1];   /* NUL-terminated */
+    char name[C2O_NAME_MAX + 1];   /* NUL-terminated (K10: up to 255 bytes) */
 };
 #endif
 
@@ -114,18 +411,30 @@ struct c2o_dirent {
 #define C2O_ENOTEMPTY (-12)
 #define C2O_ENAMETOOLONG (-13)
 #define C2O_EMFILE  (-14) /* the process has C2O_FD_MAX files open */
-#define C2O_EBUSY   (-15) /* a mount point */
+#define C2O_EBUSY   (-15) /* a mount point; K9: sigaltstack while running on the alternate stack */
 #define C2O_E2BIG   (-16) /* arguments or program too big */
 #define C2O_ENOSPC  (-17) /* file too big, or no memory for its data */
 #define C2O_EROFS   (-18) /* the file system doesn't allow this */
 #define C2O_EBADPACK (-19) /* not a well-formed pack, or its module was refused */
 #define C2O_ESIG    (-20) /* not signed by a key the kernel trusts */
 #define C2O_ESTALE  (-21) /* older than a pack of that name seen before */
+#define C2O_EAGAIN  (-22) /* K9: futex value differed, or a limit (threads) was reached */
+#define C2O_ETIMEDOUT (-23)
+#define C2O_EINTR   (-24) /* a signal or a kill interrupted the wait */
+#define C2O_ESRCH   (-25) /* no such process or thread */
+#define C2O_EPIPE   (-26) /* a write to a pipe nobody reads */
+#define C2O_EDEADLK (-27) /* a thread joining itself */
+#define C2O_ELOOP   (-28) /* K10: more than C2O_SYMLOOP_MAX symbolic links, or NOFOLLOW met one */
+#define C2O_EXDEV   (-29) /* K10: rename across file systems */
+#define C2O_EILSEQ  (-30) /* K10: a name that isn't WTF-8 on a case-insensitive file system */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */
 #define C2O_STATUS_FAULT (-128)   /* a fault (bad access, undefined instruction...) */
 #define C2O_STATUS_GATE  (-129)   /* svc with another personality's immediate */
+#define C2O_STATUS_BADSYS (-130)  /* K8: a call number its personality doesn't have (personalities kill with it) */
+/* K9: ended by a signal it didn't catch: -257 .. -319. */
+#define C2O_STATUS_SIGNAL(sig) (-256 - (sig))
 
 /* Programs name their personality in an ELF note: owner "C2O", type 1,
  * the description a NUL-terminated personality name ("c2o" for native). */
@@ -138,4 +447,102 @@ struct c2o_dirent {
 #define USER_STACK_SIZE 0x10000ull               /* 64 KiB, a guard page under it */
 #define USER_TOP        0x0001000000000000ull    /* 48-bit TTBR0 range */
 #define USER_IMAGE_MAX  0x10000000ull            /* 256 MiB of segments per program */
+/* ---- G5: device control (decision 025, docs/modules/devices.md) ----
+ * devctl(fd, op, arg, len) on a device file: arg points at exactly len
+ * bytes (the op's structure; FLUSH: the header and count rectangles). A
+ * wrong len is C2O_EINVAL, an op the device doesn't have C2O_ENOSYS, a
+ * file that isn't a device C2O_EINVAL. /dev/display0 and /dev/input/N are
+ * exclusive and opened for reading and writing (a read-only open is
+ * C2O_EINVAL): while one open file on them exists (in any process,
+ * through any fd or dup), every other open is C2O_EBUSY. Closing the last fd
+ * (also at exit or a kill) gives the device back: the text console
+ * returns to the screen and keys type into it again. */
+#define C2O_DEVCTL_DISPLAY_INFO   0x0101  /* out: struct c2o_display_info; 0 */
+#define C2O_DEVCTL_DISPLAY_MAP    0x0102  /* out: struct c2o_display_map; the new fd */
+#define C2O_DEVCTL_DISPLAY_FLUSH  0x0103  /* in: struct c2o_display_flush + rects; 0 */
+#define C2O_DEVCTL_DISPLAY_WAIT   0x0104  /* out: struct c2o_display_wait; 0 */
+#define C2O_DEVCTL_DISPLAY_TEST_PANIC 0x01ff /* only when booted with c2o.g5=panic (a test): panics */
+#define C2O_DEVCTL_INPUT_INFO     0x0201  /* out: struct c2o_input_info; 0 */
+#define C2O_DEVCTL_INPUT_SET_FLAGS 0x0202 /* in: uint32_t flags (C2O_INPUT_NONBLOCK); 0 */
+
+#define C2O_DISPLAY_XRGB8888 1     /* 32-bit words 0x00RRGGBB (bytes B, G, R, X) */
+#define C2O_DISPLAY_FLUSH_MAX 64   /* rectangles per flush */
+#define C2O_DISPLAY_HZ 60          /* the WAIT pacing clock (no vblank exists: decision 025) */
+
+#ifndef __ASSEMBLER__
+/* The display's mode. generation changes with every mode change (a host
+ * resize): a buffer mapped at an older generation can't be flushed
+ * (C2O_ESTALE); ask again and map a new one. */
+struct c2o_display_info {
+    uint32_t width, height;       /* pixels */
+    uint32_t format;              /* C2O_DISPLAY_XRGB8888 */
+    uint32_t generation;
+    uint32_t pref_width, pref_height;   /* what the host prefers, 0 if unknown */
+    char name[16];                /* the driver: "virtio-gpu", "ramfb" */
+};
+/* MAP: a buffer for the current mode, kernel-owned shared memory; fd is
+ * a new fd on it (read and write) to mmap with C2O_MAP_SHARED. Mapping
+ * again in the same generation gives another fd on the same buffer. */
+struct c2o_display_map {
+    int32_t fd;
+    uint32_t generation;
+    uint32_t width, height, stride;     /* stride: bytes per row */
+    uint32_t reserved;
+    uint64_t bytes;                     /* the object's size (whole pages) */
+};
+struct c2o_rect { uint32_t x, y, w, h; };
+/* FLUSH: this header, then count struct c2o_rect right after it (len =
+ * 8 + 16 * count). Copies the rectangles (buffer pixels; clipped to the
+ * buffer and the mode) from the buffer to the screen and shows them;
+ * count 0 = all of it. Returns once the device has the pixels. */
+struct c2o_display_flush {
+    uint32_t generation;          /* the buffer's (C2O_ESTALE if the mode changed since) */
+    uint32_t count;               /* 0..C2O_DISPLAY_FLUSH_MAX */
+};
+/* WAIT: sleep until the next tick of a 60 Hz frame clock (from the
+ * monotonic counter, as fine as the scheduler's timer allows); frame is
+ * its number since boot, generation the display's now (a program that
+ * only paces still learns of a mode change). C2O_EINTR if a signal or a
+ * kill came. */
+struct c2o_display_wait {
+    uint64_t frame;
+    uint64_t time_ns;
+    uint32_t generation;
+    uint32_t reserved;
+};
+
+/* An input event as read() from /dev/input/N: whole events only (len
+ * below 24 is C2O_EINVAL); a read blocks for the first one unless the
+ * file is non-blocking (then 0 when none is queued). Codes are the
+ * virtio-input (evdev) key and axis numbers; absolute axes 0..65535. */
+struct c2o_input_event {
+    uint64_t time_ns;             /* monotonic */
+    uint16_t device;              /* N */
+    uint16_t type;                /* C2O_INPUT_SYNC, _KEY, _REL, _ABS */
+    uint16_t code;
+    uint16_t flags;               /* C2O_INPUT_F_DROPPED on a SYNC: events were lost before it */
+    int32_t value;                /* key: 0 up, 1 down, 2 repeat; rel: delta; abs: 0..65535 */
+    uint32_t reserved;
+};
+#endif
+#define C2O_INPUT_SYNC 0
+#define C2O_INPUT_KEY  1
+#define C2O_INPUT_REL  2
+#define C2O_INPUT_ABS  3
+#define C2O_INPUT_F_DROPPED 1
+#define C2O_INPUT_ABS_MAX 65535
+#define C2O_INPUT_KEYBOARD 1u      /* kinds */
+#define C2O_INPUT_MOUSE    2u      /* relative pointer */
+#define C2O_INPUT_TABLET   4u      /* absolute pointer */
+#define C2O_INPUT_NONBLOCK 1u      /* SET_FLAGS */
+#ifndef __ASSEMBLER__
+struct c2o_input_info {
+    char name[64];
+    uint32_t kinds;               /* C2O_INPUT_KEYBOARD | _MOUSE | _TABLET */
+    uint16_t bus, vendor, product, version;
+    uint32_t flags;               /* the SET_FLAGS bits in force */
+    uint32_t reserved;
+};
+#endif
+
 #endif

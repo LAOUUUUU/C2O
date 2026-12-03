@@ -15,12 +15,12 @@ static int probe_a(const void *h, size_t n) { return n >= 1 && ((const char *)h)
 static int probe_any(const void *h, size_t n) { (void)h; return n > 0; }
 static int load_x(const void *f, size_t n, struct exec_image *img) { (void)f; (void)n; (void)img; return 0; }
 
-static const struct personality builtin = { "c2o", 0xC2, 8, d };
-static const struct personality p1 = { "pk1", 0x7D, 8, d };
-static const struct personality p2 = { "pk2", 0x7C, 16, d };
-static const struct binfmt fa = { "fa", probe_a, load_x };
-static const struct binfmt fany = { "fany", probe_any, load_x };
-static const struct binfmt fbuiltin = { "elf", probe_a, load_x };
+static const struct personality builtin = { "c2o", 0xC2, 8, d, 0 };
+static const struct personality p1 = { "pk1", 0x7D, 8, d, 0 };
+static const struct personality p2 = { "pk2", 0x7C, 16, d, 0 };
+static const struct binfmt fa = { "fa", probe_a, load_x, 0 };
+static const struct binfmt fany = { "fany", probe_any, load_x, 0 };
+static const struct binfmt fbuiltin = { "elf", probe_a, load_x, 0 };
 
 /* Two pretend modules (the registry only compares the pointers). */
 static struct kmodule *M1 = (struct kmodule *)0x1000, *M2 = (struct kmodule *)0x2000;

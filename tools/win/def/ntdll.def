@@ -1,0 +1,8 @@
+; The ntdll exports the W0 test programs and c2o-crt0 import (an import
+; library only; our ntdll is packs/windows/ntdll).
+LIBRARY ntdll.dll
+EXPORTS
+    NtTerminateProcess
+    NtWriteFile
+    C2oLdrResolveDelayImport
+    RtlExitUserProcess
