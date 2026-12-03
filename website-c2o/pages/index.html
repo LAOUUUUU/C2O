@@ -28,7 +28,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <section class="band">
 <div class="wrap">
 <dl class="stats">
-<div><dt>Kernel milestones done (K1-K10, K11a)</dt><dd>11</dd></div>
+<div><dt>Kernel milestones done (K1-K10, K11a, K11b)</dt><dd>12</dd></div>
 <div><dt>Boot test cases, all passing</dt><dd>194</dd></div>
 <div><dt>Host test programs</dt><dd>40<span>+</span></dd></div>
 <div><dt>Windows, Mac or Linux apps with windows it runs</dt><dd>0</dd></div>
@@ -54,7 +54,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <li><a href="/docs/modules/threads"><span class="ms-id">K9</span><span class="ms-name">Threads in processes</span><span class="ms-what">Several threads per program, futexes, signals, pipes</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
 <li><a href="/docs/modules/vfs-time-random"><span class="ms-id">K10</span><span class="ms-name">File-system basics</span><span class="ms-what">Limits, symlinks, rename, case-insensitive mounts and overlays, real-time clock, secure random numbers</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
 <li><a href="/docs/modules/shm"><span class="ms-id">K11a</span><span class="ms-name">Shared memory</span><span class="ms-what">Pages that several programs map at once</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
-<li><div class="row"><span class="ms-id">K11b</span><span class="ms-name">Messaging</span><span class="ms-what">Channels, waiting on many things at once, timers</span><span class="ms-state"><span class="tag now">In progress</span></span></div></li>
+<li><a href="/docs/modules/channels"><span class="ms-id">K11b</span><span class="ms-name">Messaging</span><span class="ms-what">Channels between programs, waiting on many things at once, precise timers</span><span class="ms-state"><span class="tag works">Done</span></span></a></li>
 </ol>
 </div>
 </section>
@@ -69,7 +69,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <div class="stack-layers">
 <div class="layer partial"><p class="layer-name">Hub packs <small>signing and install done in K7; first parts of the Windows and Mac packs run</small></p><ul><li class="on"><code>hub</code> command</li><li class="on">Windows Support, console programs and DLLs</li><li class="on">Mac Support, command-line programs and dyld</li><li>Linux Support</li><li>x86-64 translator</li><li>Drivers</li><li>File formats</li></ul></div>
 <div class="layer partial"><p class="layer-name">Personalities <small>native in K5; Darwin and NT in the first packs</small></p><ul><li class="on">C2O native, <code>svc #0xC2</code></li><li class="on">Darwin, command line</li><li class="on">NT, console</li><li>Linux</li></ul></div>
-<div class="layer"><p class="layer-name">Kernel, in C <small>K1-K10 and K11a done</small></p><ul><li class="on">Boot</li><li class="on">Traps and interrupts</li><li class="on">Pages and MMU</li><li class="on">Threads, all cores</li><li class="on">Processes and ELF</li><li class="on">Files and a shell</li><li class="on">Signed modules</li><li class="on">Memory mapping</li><li class="on">Threads in programs, futexes, signals, pipes</li><li class="on">Files, symlinks, clock, random numbers</li><li class="on">Shared memory</li><li>Messaging between programs (K11b, being built)</li></ul></div>
+<div class="layer"><p class="layer-name">Kernel, in C <small>K1-K11b done</small></p><ul><li class="on">Boot</li><li class="on">Traps and interrupts</li><li class="on">Pages and MMU</li><li class="on">Threads, all cores</li><li class="on">Processes and ELF</li><li class="on">Files and a shell</li><li class="on">Signed modules</li><li class="on">Memory mapping</li><li class="on">Threads in programs, futexes, signals, pipes</li><li class="on">Files, symlinks, clock, random numbers</li><li class="on">Shared memory</li><li>Messaging between programs (K11b, messaging)</li></ul></div>
 <div class="layer"><p class="layer-name">Drivers, in C++ <small>found in the device tree</small></p><ul><li class="on">PL011 serial</li><li class="on">GICv3</li><li class="on">Arm timer</li><li class="on">Display and input (virtio, ramfb)</li></ul></div>
 <div class="layer partial"><p class="layer-name">Machines</p><ul><li class="on">QEMU virt</li><li class="on">M3 Mac, Apple's hypervisor</li><li>M1, M2 bare metal</li></ul></div>
 </div>
@@ -106,7 +106,6 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <h3><span class="tag">Planned</span></h3>
 <ul class="plain-list">
 <li>The first real pack: streaming installs and an offline release key</li>
-<li>Messaging between programs (K11b), being built now</li>
 <li>Windows: the core libraries, threads, windows and <code>.msi</code> installers (W3 next)</li>
 <li>Mac: the Objective-C runtime, frameworks and <code>.app</code> programs (M3 next), then Linux</li>
 <li>The window server and the Twinlight desktop: C2O is meant to boot to a GUI</li>
