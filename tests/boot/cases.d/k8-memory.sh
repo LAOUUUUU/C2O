@@ -5,7 +5,7 @@
 # node added, made here with dtc (the cases are skipped without it).
 if command -v dtc >/dev/null 2>&1; then
   dts="$OUT/k8-virt.dts"
-  qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb="$OUT/k8-virt.dtb" -cpu cortex-a76 -smp 1 -m 512M \
+  qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb="$OUT/k8-virt.dtb" -cpu cortex-a76 -smp 1 -m 512M -nic none \
     -nographic -monitor none >"$OUT/k8-dumpdtb.log" 2>&1 || sed 's/^/     | dumpdtb: /' "$OUT/k8-dumpdtb.log"
   dtc -q -I dtb -O dts "$OUT/k8-virt.dtb" -o "$dts" || echo "     | dtc could not read QEMU's device tree"
   for kind in plain nomap; do
