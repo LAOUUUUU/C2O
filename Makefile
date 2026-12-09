@@ -207,9 +207,9 @@ $(B)/c2o.img: $(B)/c2o.elf
 $(B)/host/test_kfmt: tests/host/test_kfmt.c kernel/core/kfmt.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
-$(B)/host/test_fdt: tests/host/test_fdt.c kernel/core/fdt.c $(B)/host/virt.dtb
+$(B)/host/test_fdt: tests/host/test_fdt.c kernel/core/fdt.c $(B)/host/virt.dtb $(B)/host/virt-v2m.dtb
 	@mkdir -p $(dir $@)
-	$(HOSTCC) $(HOSTFLAGS) -DVIRT_DTB='"$(B)/host/virt.dtb"' tests/host/test_fdt.c kernel/core/fdt.c -o $@
+	$(HOSTCC) $(HOSTFLAGS) -DVIRT_DTB='"$(B)/host/virt.dtb"' -DVIRT_V2M_DTB='"$(B)/host/virt-v2m.dtb"' tests/host/test_fdt.c kernel/core/fdt.c -o $@
 $(B)/host/test_pmm: tests/host/test_pmm.c kernel/mm/pmm.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
@@ -271,6 +271,11 @@ $(B)/host/test_clock: tests/host/test_clock.c kernel/core/clock.c
 $(B)/host/virt.dtb:
 	@mkdir -p $(dir $@)
 	qemu-system-aarch64 -machine virt,gic-version=3,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic -nic none >/dev/null
+# The MSI layout HVF gives (a GICv2m frame, no ITS), reproduced under TCG.
+$(B)/host/virt-v2m.dtb:
+	@mkdir -p $(dir $@)
+	@# msi= is new (QEMU 11); an older QEMU leaves an empty file and test_fdt skips that tree.
+	qemu-system-aarch64 -machine virt,gic-version=3,msi=gicv2m,dumpdtb=$@ -cpu cortex-a76 -smp 4 -m 512M -nographic -nic none >/dev/null 2>&1 || : > $@
 
 test-host: $(HOST_TESTS)
 	@# Tests feed huge sizes to malloc on purpose; ASan on Linux aborts on

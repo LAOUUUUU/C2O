@@ -269,22 +269,25 @@ static int translate(const struct fdt *f, int bus, int parent, uint64_t *a, uint
     return -1;
 }
 
-int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *size) {
-    uint64_t a, s;
-    if (fdt_reg_raw(f, node, index, &a, &s)) return -1;
-    /* Walk up: each bus between node and the root translates once. */
-    int bus = fdt_parent(f, node);
-    for (int depth = 0; depth < MAX_DEPTH; depth++) {
+/* Move [*a, *a + size), an address in bus's own space, to a CPU address:
+ * each bus between it and the root translates once. 0 on success. */
+static int to_cpu(const struct fdt *f, int bus, uint64_t *a, uint64_t size) {
+    for (int depth = 0; bus >= 0 && depth < MAX_DEPTH; depth++) {
         int up = fdt_parent(f, bus);
-        if (up < 0) {                                /* bus is the root */
-            *addr = a;
-            *size = s;
-            return 0;
-        }
-        if (translate(f, bus, up, &a, s)) return -1;
+        if (up < 0) return 0;                        /* bus is the root */
+        if (translate(f, bus, up, a, size)) return -1;
         bus = up;
     }
     return -1;
+}
+
+int fdt_reg(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *size) {
+    uint64_t a, s;
+    if (fdt_reg_raw(f, node, index, &a, &s)) return -1;
+    if (to_cpu(f, fdt_parent(f, node), &a, s)) return -1;
+    *addr = a;
+    *size = s;
+    return 0;
 }
 
 int fdt_reg_raw(const struct fdt *f, int node, int index, uint64_t *addr, uint64_t *size) {
@@ -319,6 +322,18 @@ int fdt_by_phandle(const struct fdt *f, uint32_t ph) {
     return -1;
 }
 
+/* A GIC 3-cell specifier (type, number, flags) as an INTID: SPI n = 32 + n,
+ * PPI n = 16 + n; *edge (may be NULL) is 1 for flags 1, 2 (edge), 0 for
+ * 4, 8 (level). */
+static int gic_decode(const uint8_t *e, uint32_t *intid, int *edge) {
+    uint32_t type = fdt_be32(e), num = fdt_be32(e + 4), flags = fdt_be32(e + 8);
+    if (type == 0 && num < 988) *intid = 32 + num;        /* SPI */
+    else if (type == 1 && num < 16) *intid = 16 + num;    /* PPI */
+    else return -1;
+    if (edge) *edge = (flags & 0x3) ? 1 : 0;
+    return 0;
+}
+
 int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid, int *edge) {
     uint32_t len;
     const uint8_t *v = fdt_prop(f, node, "interrupts", &len);
@@ -335,14 +350,7 @@ int fdt_interrupt(const struct fdt *f, int node, int index, uint32_t *intid, int
     uint32_t clen;
     const uint8_t *cells = fdt_prop(f, parent, "#interrupt-cells", &clen);
     if (!cells || clen != 4 || fdt_be32(cells) != 3) return -1;
-
-    const uint8_t *e = v + (uint64_t)index * 12;
-    uint32_t type = fdt_be32(e), num = fdt_be32(e + 4), flags = fdt_be32(e + 8);
-    if (type == 0 && num < 988) *intid = 32 + num;        /* SPI */
-    else if (type == 1 && num < 16) *intid = 16 + num;    /* PPI */
-    else return -1;
-    if (edge) *edge = (flags & 0x3) ? 1 : 0;              /* 1, 2 = edge; 4, 8 = level */
-    return 0;
+    return gic_decode(v + (uint64_t)index * 12, intid, edge);
 }
 
 static uint64_t be64(const uint8_t *p) { return (uint64_t)fdt_be32(p) << 32 | fdt_be32(p + 4); }
@@ -390,4 +398,146 @@ int fdt_cpu_ids(const struct fdt *f, uint64_t *ids, int max) {
         ids[n++] = id;
     }
     return n;
+}
+
+/* ---- PCI host bridges (see fdt.h for the sources) ---- */
+
+/* An n-cell property as a whole number of cells, or NULL. */
+static const uint8_t *cell_prop(const struct fdt *f, int node, const char *name, uint32_t *ncells) {
+    uint32_t len;
+    const uint8_t *v = fdt_prop(f, node, name, &len);
+    if (!v || len % 4) return NULL;
+    *ncells = len / 4;
+    return v;
+}
+
+int fdt_pci_windows(const struct fdt *f, int host, struct fdt_pci_window *w, int max) {
+    int parent = fdt_parent(f, host);
+    if (parent < 0 || max < 0) return -1;
+    uint32_t cac = cells(f, host, "#address-cells", 0), csc = cells(f, host, "#size-cells", 0);
+    uint32_t pac = cells(f, parent, "#address-cells", 2);
+    if (cac != 3 || csc < 1 || csc > 2 || pac < 1 || pac > 2) return -1;
+    uint32_t n;
+    const uint8_t *r = cell_prop(f, host, "ranges", &n);
+    uint32_t entry = cac + pac + csc;
+    if (!r || n == 0 || n % entry) return -1;
+    int stored = 0;
+    for (uint32_t i = 0; i < n; i += entry) {
+        const uint8_t *e = r + 4 * i;
+        uint32_t hi = fdt_be32(e);
+        uint32_t space = hi >> 24 & 3;
+        /* Configuration space, aliased (t, bit 29) and entries with the
+         * must-be-zero bits 28:26 set are not windows. */
+        if (space == 0 || (hi & 0x3c000000)) continue;
+        uint64_t pci = read_cells(e + 4, 2);
+        uint64_t cpu = read_cells(e + 12, pac);
+        uint64_t size = read_cells(e + 4 * (cac + pac), csc);
+        /* The exclusive end may be exactly 2^64; past it wraps. */
+        if (size && (pci + (size - 1) < pci || cpu + (size - 1) < cpu)) return -1;
+        if (to_cpu(f, parent, &cpu, size)) return -1;
+        if (stored < max) {
+            w[stored].space = space;
+            w[stored].prefetch = hi >> 30 & 1;
+            w[stored].pci = pci;
+            w[stored].cpu = cpu;
+            w[stored].size = size;
+            stored++;
+        }
+    }
+    return stored;
+}
+
+int fdt_pci_bus_range(const struct fdt *f, int host, uint32_t *first, uint32_t *last) {
+    uint32_t len;
+    const uint8_t *v = fdt_prop(f, host, "bus-range", &len);
+    if (!v) { *first = 0; *last = 255; return 0; }
+    if (len != 8) return -1;
+    uint32_t a = fdt_be32(v), b = fdt_be32(v + 4);
+    if (b < a || b > 255) return -1;
+    *first = a;
+    *last = b;
+    return 0;
+}
+
+int fdt_pci_intx(const struct fdt *f, int host, uint32_t phys_hi, uint32_t pin,
+                 uint32_t *intid, int *edge) {
+    if (pin < 1 || pin > 4) return -1;
+    uint32_t ac = cells(f, host, "#address-cells", 0), ic = cells(f, host, "#interrupt-cells", 0);
+    if (ac != 3 || ic != 1) return -1;
+    uint32_t key[4] = { phys_hi, 0, 0, pin }, mask[4] = { ~0u, ~0u, ~0u, ~0u };
+    uint32_t n;
+    const uint8_t *m = cell_prop(f, host, "interrupt-map-mask", &n);
+    if (m) {
+        if (n != 4) return -1;
+        for (int i = 0; i < 4; i++) mask[i] = fdt_be32(m + 4 * i);
+    } else if (fdt_prop(f, host, "interrupt-map-mask", &n)) {
+        return -1;                                   /* not whole cells */
+    }
+    for (int i = 0; i < 4; i++) key[i] &= mask[i];
+
+    const uint8_t *map = cell_prop(f, host, "interrupt-map", &n);
+    if (!map) return -1;
+    /* Entries differ in length (the parent decides its cells), so walk with
+     * a cell index and check what is left before every read. */
+    for (uint32_t i = 0; i < n;) {
+        if (n - i < 5) return -1;
+        const uint8_t *e = map + 4 * i;
+        int match = 1;
+        for (int k = 0; k < 4; k++) match &= fdt_be32(e + 4 * k) == key[k];
+        int parent = fdt_by_phandle(f, fdt_be32(e + 16));
+        if (parent < 0) return -1;
+        uint32_t pac = cells(f, parent, "#address-cells", 0);
+        uint32_t pic = cells(f, parent, "#interrupt-cells", 0);
+        if (pac > 4 || pic < 1 || pic > 4) return -1;
+        i += 5;
+        if (n - i < pac + pic) return -1;
+        const uint8_t *spec = map + 4 * (i + pac);
+        i += pac + pic;
+        if (!match) continue;
+        uint32_t clen;
+        if (pic != 3 || !fdt_prop(f, parent, "interrupt-controller", &clen)) return -1;
+        return gic_decode(spec, intid, edge);
+    }
+    return -1;
+}
+
+static int is_msi_controller(const struct fdt *f, int node) {
+    uint32_t len;
+    return node >= 0 && fdt_prop(f, node, "msi-controller", &len) != NULL;
+}
+
+int fdt_pci_msi(const struct fdt *f, int host, uint32_t rid, int *ctrl, uint32_t *id) {
+    uint32_t n, len;
+    const uint8_t *map = cell_prop(f, host, "msi-map", &n);
+    if (map) {
+        if (n % 4) return -1;
+        uint32_t mask = ~0u;
+        const uint8_t *m = fdt_prop(f, host, "msi-map-mask", &len);
+        if (m) {
+            if (len != 4) return -1;
+            mask = fdt_be32(m);
+        }
+        uint32_t r = rid & mask;
+        for (uint32_t i = 0; i < n; i += 4) {
+            const uint8_t *e = map + 4 * i;
+            uint32_t base = fdt_be32(e), msi_base = fdt_be32(e + 8), count = fdt_be32(e + 12);
+            if (r - base >= count) continue;         /* unsigned: below base wraps */
+            uint32_t out = msi_base + (r - base);
+            if (out < msi_base) return -1;           /* wraps */
+            int c = fdt_by_phandle(f, fdt_be32(e + 4));
+            if (!is_msi_controller(f, c)) return -1;
+            *ctrl = c;
+            *id = out;
+            return 0;
+        }
+        return -1;
+    }
+    if (fdt_prop(f, host, "msi-map", &len)) return -1;   /* not whole cells */
+    const uint8_t *p = fdt_prop(f, host, "msi-parent", &len);
+    if (!p || len != 4 || rid > 0xffff) return -1;
+    int c = fdt_by_phandle(f, fdt_be32(p));
+    if (!is_msi_controller(f, c)) return -1;
+    *ctrl = c;
+    *id = rid;
+    return 0;
 }

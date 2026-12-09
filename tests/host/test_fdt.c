@@ -273,6 +273,346 @@ static void test_ranges(void) {
     free(blob);
 }
 
+/* ---- PCI host bridge (G-utm P0) ---- */
+
+static uint8_t *load_copy(const char *path, size_t *len) {
+    uint8_t *d = load(path, len);
+    uint8_t *c = malloc(*len);
+    memcpy(c, d, *len);
+    return c;
+}
+
+#define PHYS_HI(bus, dev, fn) ((uint32_t)(bus) << 16 | (uint32_t)(dev) << 11 | (uint32_t)(fn) << 8)
+
+/* QEMU virt with GICv3: the host bridge, its windows, INTx and the ITS. */
+static void test_pci_qemu(const char *path, const char *msi_compat, uint64_t msi_reg) {
+    size_t len;
+    uint8_t *dtb = load_copy(path, &len);
+    if (len == 0) {                  /* this QEMU can't make the tree (Makefile) */
+        printf("fdt: SKIP %s (empty: QEMU has no such machine option)\n", path);
+        free(dtb);
+        return;
+    }
+    struct fdt f;
+    CHECK(fdt_open(&f, dtb, len) == 0);
+    int host = fdt_find_compatible(&f, "pci-host-ecam-generic", -1);
+    CHECK(host >= 0);
+    uint64_t addr, size;
+    CHECK(fdt_reg(&f, host, 0, &addr, &size) == 0);
+    CHECK(addr == 0x4010000000ull && size == 0x10000000);      /* highmem ECAM, 256 buses */
+
+    struct fdt_pci_window w[8];
+    CHECK(fdt_pci_windows(&f, host, w, 8) == 3);
+    CHECK(w[0].space == FDT_PCI_IO && !w[0].prefetch && w[0].pci == 0 &&
+          w[0].cpu == 0x3eff0000 && w[0].size == 0x10000);
+    CHECK(w[1].space == FDT_PCI_MEM32 && !w[1].prefetch && w[1].pci == 0x10000000 &&
+          w[1].cpu == 0x10000000 && w[1].size == 0x2eff0000);
+    CHECK(w[2].space == FDT_PCI_MEM64 && !w[2].prefetch && w[2].pci == 0x8000000000ull &&
+          w[2].cpu == 0x8000000000ull && w[2].size == 0x8000000000ull);
+    CHECK(fdt_pci_windows(&f, host, w, 2) == 2);                /* capped at max */
+    CHECK(fdt_pci_windows(&f, host, w, 0) == 0);
+
+    uint32_t first = 99, last = 99;
+    CHECK(fdt_pci_bus_range(&f, host, &first, &last) == 0 && first == 0 && last == 0xff);
+
+    /* interrupt-map: 4 slots x INTA-D onto SPIs 3-6, rotated per slot,
+     * level-triggered. Slot s, pin p -> SPI 3 + (s + p - 1) % 4. */
+    for (uint32_t dev = 0; dev < 32; dev++)
+        for (uint32_t pin = 1; pin <= 4; pin++) {
+            uint32_t intid = 0;
+            int edge = -1;
+            int r = fdt_pci_intx(&f, host, PHYS_HI(0, dev, 0), pin, &intid, &edge);
+            CHECK(r == 0 && intid == 32 + 3 + (dev % 4 + pin - 1) % 4 && edge == 0);
+        }
+    uint32_t intid, intid2;
+    int edge;
+    /* Bus and function bits are masked out. */
+    CHECK(fdt_pci_intx(&f, host, PHYS_HI(0, 1, 0), 2, &intid, &edge) == 0);
+    CHECK(fdt_pci_intx(&f, host, PHYS_HI(5, 1, 7), 2, &intid2, &edge) == 0 && intid2 == intid);
+    CHECK(fdt_pci_intx(&f, host, PHYS_HI(0, 1, 0), 0, &intid, &edge) != 0);   /* no pin */
+    CHECK(fdt_pci_intx(&f, host, PHYS_HI(0, 1, 0), 5, &intid, &edge) != 0);
+    CHECK(fdt_pci_intx(&f, 0, PHYS_HI(0, 1, 0), 1, &intid, &edge) != 0);     /* not a bridge */
+
+    /* MSI controller: rid maps 1:1 onto msi_compat. */
+    int ctrl = -2;
+    uint32_t id = 0;
+    CHECK(fdt_pci_msi(&f, host, 0x0008, &ctrl, &id) == 0 && id == 0x0008);
+    CHECK(ctrl >= 0 && fdt_is_compatible(&f, ctrl, msi_compat));
+    CHECK(fdt_reg(&f, ctrl, 0, &addr, &size) == 0 && addr == msi_reg);
+    CHECK(fdt_pci_msi(&f, host, 0xffff, &ctrl, &id) == 0 && id == 0xffff);
+    CHECK(fdt_pci_msi(&f, host, 0x10000, &ctrl, &id) != 0);              /* past the map */
+    CHECK(fdt_pci_msi(&f, 0, 0, &ctrl, &id) != 0);                       /* no map at all */
+
+    /* Random damage anywhere in the structure block must never read
+     * outside the blob (ASan watches) or loop. Only the damaged bytes are
+     * put back each round, so 100,000 rounds stay quick. */
+    uint32_t span = f.off_struct + f.size_struct;
+    srand(28);
+    for (int round = 0; round < 100000; round++) {
+        uint32_t at[6];
+        uint8_t old[6];
+        for (int k = 0; k < 6; k++) {
+            at[k] = f.off_struct + (uint32_t)rand() % (span - f.off_struct);
+            old[k] = dtb[at[k]];
+            dtb[at[k]] = (uint8_t)rand();
+        }
+        struct fdt g;
+        if (fdt_open(&g, dtb, len) == 0) {
+            int h = fdt_find_compatible(&g, "pci-host-ecam-generic", -1);
+            if (h >= 0) {
+                fdt_pci_windows(&g, h, w, 8);
+                fdt_pci_bus_range(&g, h, &first, &last);
+                fdt_pci_intx(&g, h, PHYS_HI(0, (uint32_t)rand() % 32, 0), 1 + (uint32_t)rand() % 4,
+                             &intid, &edge);
+                fdt_pci_msi(&g, h, (uint32_t)rand() & 0x1ffff, &ctrl, &id);
+            }
+        }
+        for (int k = 5; k >= 0; k--) dtb[at[k]] = old[k];
+    }
+    free(dtb);
+}
+
+/* Hand-made bridges: the corner cases QEMU's trees don't have. */
+static void test_pci_made(void) {
+    static struct builder bb;
+    struct builder *b = &bb;
+    memset(b, 0, sizeof *b);
+    b_begin(b, "");
+    b_bus(b, 2, 2);
+    b_begin(b, "gic");                                   /* phandle 1: GIC form */
+    CELLS(b, "phandle", 1);
+    b_prop(b, "interrupt-controller", "", 0);
+    CELLS(b, "#interrupt-cells", 3);
+    b_bus(b, 2, 2);
+    b_begin(b, "msi-a");                                 /* phandle 2 */
+    CELLS(b, "phandle", 2);
+    b_prop(b, "msi-controller", "", 0);
+    b_end(b);
+    b_begin(b, "msi-b");                                 /* phandle 3 */
+    CELLS(b, "phandle", 3);
+    b_prop(b, "msi-controller", "", 0);
+    b_end(b);
+    b_begin(b, "not-msi");                               /* phandle 4: no msi-controller */
+    CELLS(b, "phandle", 4);
+    b_end(b);
+    b_end(b);
+    b_begin(b, "plain");                                 /* phandle 5: 3 cells, not a controller */
+    CELLS(b, "phandle", 5);
+    CELLS(b, "#interrupt-cells", 3);
+    b_end(b);
+    b_begin(b, "gic1");                                  /* phandle 6: no #address-cells (0) */
+    CELLS(b, "phandle", 6);
+    b_prop(b, "interrupt-controller", "", 0);
+    CELLS(b, "#interrupt-cells", 3);
+    b_end(b);
+
+    /* A: two windows (prefetchable 64-bit, 32-bit with a PCI != CPU
+     * offset), a config-space entry that is skipped; a split msi-map with a
+     * mask; interrupt-map with 1-cell size, a parent with no address cells. */
+    b_begin(b, "pci-a");
+    CELLS(b, "#address-cells", 3);
+    CELLS(b, "#size-cells", 2);
+    CELLS(b, "#interrupt-cells", 1);
+    CELLS(b, "ranges",
+          0x00000000, 0, 0,          0x0, 0x0,           0, 0x1000,      /* config: skipped */
+          0x43000000, 0x1, 0x0,      0x5, 0x0,           0x1, 0x0,       /* 64-bit, prefetch */
+          0x02000000, 0x0, 0x1000,   0x0, 0x20001000,    0x0, 0x100000); /* 32-bit, offset */
+    CELLS(b, "bus-range", 2, 9);
+    CELLS(b, "interrupt-map-mask", 0xf800, 0, 0, 7);
+    CELLS(b, "interrupt-map",
+          0x0800, 0, 0, 1,   6, 0, 20, 1,          /* dev 1 INTA -> gic1 SPI 20, edge */
+          0x1000, 0, 0, 2,   1, 0, 0, 0, 21, 4,    /* dev 2 INTB -> gic SPI 21, level */
+          0x1800, 0, 0, 0,   1, 0, 0, 0, 22, 4);   /* pin 0 (no pin): never looked up */
+    CELLS(b, "msi-map-mask", 0xff);
+    CELLS(b, "msi-map", 0x00, 2, 0x100, 0x10,     /* rids 0-15 -> a, 0x100 + */
+                        0x10, 3, 0x0, 0x10);      /* rids 16-31 -> b */
+    b_end(b);
+
+    /* B: msi-parent instead of msi-map; no bus-range; ranges under a
+     * translating bus. */
+    b_begin(b, "soc");
+    b_bus(b, 1, 1);
+    CELLS(b, "ranges", 0x0, 0x0, 0x40000000, 0x10000000);
+    b_begin(b, "pci-b");
+    CELLS(b, "#address-cells", 3);
+    CELLS(b, "#size-cells", 1);
+    CELLS(b, "ranges", 0x01000000, 0, 0,  0x200000, 0x10000,
+                       0x02000000, 0, 0x0, 0x0, 0x1000000);
+    CELLS(b, "msi-parent", 3);
+    b_end(b);
+    b_begin(b, "pci-c");                         /* window outside soc's range */
+    CELLS(b, "#address-cells", 3);
+    CELLS(b, "#size-cells", 1);
+    CELLS(b, "ranges", 0x02000000, 0, 0, 0x0ffff000, 0x2000);
+    CELLS(b, "msi-parent", 4);                   /* not an MSI controller */
+    b_end(b);
+    b_end(b);
+
+    /* Damaged ones. */
+    b_begin(b, "pci-d");                         /* #address-cells 2: not PCI */
+    b_bus(b, 2, 2);
+    CELLS(b, "ranges", 0, 0, 0, 0, 0, 0x1000);
+    CELLS(b, "bus-range", 5, 4);
+    b_end(b);
+    b_begin(b, "pci-e");
+    CELLS(b, "#address-cells", 3);
+    CELLS(b, "#size-cells", 2);
+    CELLS(b, "#interrupt-cells", 1);
+    CELLS(b, "ranges", 0x02000000, 0, 0, 0, 0x1000, 0);       /* truncated entry */
+    CELLS(b, "bus-range", 0, 256);
+    CELLS(b, "interrupt-map-mask", 0xf800, 0, 0);             /* wrong length */
+    CELLS(b, "interrupt-map", 0x0, 0, 0, 1, 1, 0, 0, 0, 5, 4);
+    CELLS(b, "msi-map", 0x0, 2, 0x0);                         /* truncated */
+    b_end(b);
+    b_begin(b, "pci-f");
+    CELLS(b, "#address-cells", 3);
+    CELLS(b, "#size-cells", 2);
+    CELLS(b, "#interrupt-cells", 1);
+    CELLS(b, "ranges", 0x03000000, 0, 0x1000, 0xffffffff, 0xfffff000, 0, 0x2000);  /* CPU wraps */
+    CELLS(b, "bus-range", 1);                                 /* one cell */
+    CELLS(b, "interrupt-map", 0x0, 0, 0, 1,   5, 0, 7, 4);    /* parent not a controller */
+    CELLS(b, "msi-map", 0x0, 99, 0x0, 0x10,                   /* no such phandle */
+                        0x10, 4, 0x0, 0x10,                   /* not an msi-controller */
+                        0x20, 2, 0xfffffff8, 0x10,            /* id would wrap */
+                        0x40, 2, 0x0, 0x10);                  /* rids below 0x40 miss */
+    b_end(b);
+    b_begin(b, "pci-h");
+    CELLS(b, "#address-cells", 3);
+    CELLS(b, "#size-cells", 2);
+    CELLS(b, "#interrupt-cells", 1);
+    CELLS(b, "ranges", 0x02000000, 0xffffffff, 0xfffff000, 0x0, 0x0, 0, 0x2000);   /* PCI wraps */
+    CELLS(b, "bus-range", 255, 255);
+    /* An unknown phandle: its entry's length can't be known, so nothing
+     * after it can be trusted, even a good entry right behind it. */
+    CELLS(b, "interrupt-map", 0x0, 0, 0, 1,   99,
+                              0x0, 0, 0, 2,   1, 0, 0, 0, 8, 4);
+    CELLS(b, "msi-map", 0x0, 2, 0x0, 0x10);
+    CELLS(b, "msi-parent", 3);                                /* the map wins, no fallback */
+    b_end(b);
+    b_begin(b, "pci-i");
+    CELLS(b, "#address-cells", 3);
+    CELLS(b, "#size-cells", 2);
+    CELLS(b, "#interrupt-cells", 1);
+    CELLS(b, "ranges", 0x00000000, 0, 0, 0x0, 0x0, 0, 0x1000,     /* config only, */
+                       0x22000000, 0, 0, 0x0, 0x0, 0, 0x1000,     /* aliased, */
+                       0x06000000, 0, 0, 0x0, 0x0, 0, 0x1000,     /* bit 26 set, */
+                       0x02000000, 0, 0, 0x0, 0x0, 0, 0x0);       /* empty window */
+    CELLS(b, "interrupt-map", 0x0, 0, 0, 1,   1, 0, 0, 0, 9);     /* cut short */
+    b_end(b);
+    b_begin(b, "pci-j");                         /* top of the space: end is exactly 2^64 */
+    CELLS(b, "#address-cells", 3);
+    CELLS(b, "#size-cells", 2);
+    CELLS(b, "ranges", 0x03000000, 0xffffffff, 0xfffff000, 0xffffffff, 0xfffff000, 0, 0x1000);
+    b_end(b);
+    b_begin(b, "pci-g");                         /* key cells != 1 */
+    CELLS(b, "#address-cells", 3);
+    CELLS(b, "#size-cells", 2);
+    CELLS(b, "#interrupt-cells", 2);
+    CELLS(b, "interrupt-map", 0x0, 0, 0, 1,  1, 0, 0, 0, 5, 4);   /* laid out as if 1 */
+    CELLS(b, "msi-parent", 2, 7);                /* specifier cells: not supported */
+    b_end(b);
+    b_end(b);
+
+    uint32_t total;
+    uint8_t *blob = b_finish(b, &total);
+    struct fdt f;
+    CHECK(fdt_open(&f, blob, total) == 0);
+    int a = fdt_find_path(&f, "/pci-a"), pb = fdt_find_path(&f, "/soc/pci-b"),
+        pc = fdt_find_path(&f, "/soc/pci-c"), d = fdt_find_path(&f, "/pci-d"),
+        e = fdt_find_path(&f, "/pci-e"), pf = fdt_find_path(&f, "/pci-f"),
+        g = fdt_find_path(&f, "/pci-g"), ph = fdt_find_path(&f, "/pci-h"),
+        pi = fdt_find_path(&f, "/pci-i"), pj = fdt_find_path(&f, "/pci-j");
+    int msia = fdt_find_path(&f, "/gic/msi-a"), msib = fdt_find_path(&f, "/gic/msi-b");
+    CHECK(a > 0 && pb > 0 && pc > 0 && d > 0 && e > 0 && pf > 0 && g > 0 && ph > 0 && pi > 0 && pj > 0 &&
+          msia > 0 && msib > 0);
+
+    struct fdt_pci_window w[4];
+    CHECK(fdt_pci_windows(&f, a, w, 4) == 2);
+    CHECK(w[0].space == FDT_PCI_MEM64 && w[0].prefetch && w[0].pci == 0x100000000ull &&
+          w[0].cpu == 0x500000000ull && w[0].size == 0x100000000ull);
+    CHECK(w[1].space == FDT_PCI_MEM32 && !w[1].prefetch && w[1].pci == 0x1000 &&
+          w[1].cpu == 0x20001000 && w[1].size == 0x100000);
+    CHECK(fdt_pci_windows(&f, pb, w, 4) == 2);                 /* through soc's ranges */
+    CHECK(w[0].space == FDT_PCI_IO && w[0].cpu == 0x40200000 && w[0].size == 0x10000);
+    CHECK(w[1].space == FDT_PCI_MEM32 && w[1].cpu == 0x40000000 && w[1].size == 0x1000000);
+    CHECK(fdt_pci_windows(&f, pc, w, 4) == -1);                /* no CPU address */
+    CHECK(fdt_pci_windows(&f, d, w, 4) == -1);
+    CHECK(fdt_pci_windows(&f, e, w, 4) == -1);
+    CHECK(fdt_pci_windows(&f, pf, w, 4) == -1);
+    CHECK(fdt_pci_windows(&f, g, w, 4) == -1);                 /* no ranges */
+    CHECK(fdt_pci_windows(&f, ph, w, 4) == -1);                /* PCI side wraps */
+    CHECK(fdt_pci_windows(&f, pi, w, 4) == 1);                 /* only the empty one */
+    CHECK(w[0].space == FDT_PCI_MEM32 && w[0].size == 0);
+    CHECK(fdt_pci_windows(&f, pj, w, 4) == 1 && w[0].cpu == 0xfffffffffffff000ull &&
+          w[0].size == 0x1000);
+
+    uint32_t first, last;
+    CHECK(fdt_pci_bus_range(&f, a, &first, &last) == 0 && first == 2 && last == 9);
+    CHECK(fdt_pci_bus_range(&f, pb, &first, &last) == 0 && first == 0 && last == 255);
+    CHECK(fdt_pci_bus_range(&f, d, &first, &last) == -1);
+    CHECK(fdt_pci_bus_range(&f, e, &first, &last) == -1);
+    CHECK(fdt_pci_bus_range(&f, pf, &first, &last) == -1);
+    CHECK(fdt_pci_bus_range(&f, ph, &first, &last) == 0 && first == 255 && last == 255);
+
+    uint32_t intid = 0;
+    int edge = -1;
+    CHECK(fdt_pci_intx(&f, a, PHYS_HI(3, 1, 2), 1, &intid, &edge) == 0 && intid == 52 && edge == 1);
+    CHECK(fdt_pci_intx(&f, a, PHYS_HI(0, 2, 0), 2, &intid, &edge) == 0 && intid == 53 && edge == 0);
+    CHECK(fdt_pci_intx(&f, a, PHYS_HI(0, 1, 0), 2, &intid, &edge) == -1);   /* not in the map */
+    CHECK(fdt_pci_intx(&f, a, PHYS_HI(0, 3, 0), 1, &intid, &edge) == -1);
+    CHECK(fdt_pci_intx(&f, a, PHYS_HI(0, 1, 0), 1, &intid, 0) == 0);        /* edge may be NULL */
+    CHECK(fdt_pci_intx(&f, pb, PHYS_HI(0, 0, 0), 1, &intid, &edge) == -1);  /* no map */
+    CHECK(fdt_pci_intx(&f, e, PHYS_HI(0, 0, 0), 1, &intid, &edge) == -1);   /* bad mask */
+    CHECK(fdt_pci_intx(&f, pf, PHYS_HI(0, 0, 0), 1, &intid, &edge) == -1);   /* not a controller */
+    CHECK(fdt_pci_intx(&f, ph, PHYS_HI(0, 0, 0), 1, &intid, &edge) == -1);   /* no such phandle */
+    CHECK(fdt_pci_intx(&f, ph, PHYS_HI(0, 0, 0), 2, &intid, &edge) == -1);   /* fails closed */
+    CHECK(fdt_pci_intx(&f, a, PHYS_HI(0, 3, 0), 0, &intid, &edge) == -1);    /* pin 0 */
+    CHECK(fdt_pci_intx(&f, pi, PHYS_HI(0, 0, 0), 1, &intid, &edge) == -1);   /* cut short */
+    CHECK(fdt_pci_intx(&f, g, PHYS_HI(0, 0, 0), 1, &intid, &edge) == -1);
+
+    int ctrl;
+    uint32_t id;
+    CHECK(fdt_pci_msi(&f, a, 0x03, &ctrl, &id) == 0 && ctrl == msia && id == 0x103);
+    CHECK(fdt_pci_msi(&f, a, 0x1f, &ctrl, &id) == 0 && ctrl == msib && id == 0xf);
+    CHECK(fdt_pci_msi(&f, a, 0x203, &ctrl, &id) == 0 && ctrl == msia && id == 0x103); /* masked */
+    CHECK(fdt_pci_msi(&f, a, 0x20, &ctrl, &id) == -1);
+    CHECK(fdt_pci_msi(&f, pb, 0x1234, &ctrl, &id) == 0 && ctrl == msib && id == 0x1234);
+    CHECK(fdt_pci_msi(&f, pc, 0, &ctrl, &id) == -1);
+    CHECK(fdt_pci_msi(&f, e, 0, &ctrl, &id) == -1);
+    CHECK(fdt_pci_msi(&f, pf, 0x05, &ctrl, &id) == -1);
+    CHECK(fdt_pci_msi(&f, pf, 0x15, &ctrl, &id) == -1);
+    CHECK(fdt_pci_msi(&f, pf, 0x2f, &ctrl, &id) == -1);
+    CHECK(fdt_pci_msi(&f, pf, 0x45, &ctrl, &id) == 0 && ctrl == msia && id == 0x5);
+    CHECK(fdt_pci_msi(&f, pf, 0x35, &ctrl, &id) == -1);   /* past entry 3, below entry 4 */
+    CHECK(fdt_pci_msi(&f, ph, 0x05, &ctrl, &id) == 0 && ctrl == msia);
+    CHECK(fdt_pci_msi(&f, ph, 0x15, &ctrl, &id) == -1);   /* map wins over msi-parent */
+    CHECK(fdt_pci_msi(&f, pb, 0x10000, &ctrl, &id) == -1);  /* msi-parent: 16-bit rids */
+    CHECK(fdt_pci_msi(&f, g, 0, &ctrl, &id) == -1);
+
+    /* One damaged byte (0xff or random) at every offset of the structure and strings:
+     * whatever still opens must not crash. */
+    for (uint32_t cut = 0; cut < total; cut++) {
+        uint8_t *part = malloc(total);
+        memcpy(part, blob, total);
+        part[56 + cut % (total - 56)] = (uint8_t)(cut & 1 ? 0xff : rand());
+        struct fdt t;
+        if (fdt_open(&t, part, total) == 0) {
+            static const char *const hosts[] = { "/pci-a", "/soc/pci-b", "/soc/pci-c", "/pci-d",
+                "/pci-e", "/pci-f", "/pci-g", "/pci-h", "/pci-i", "/pci-j" };
+            for (unsigned k = 0; k < sizeof hosts / sizeof hosts[0]; k++) {
+                int n = fdt_find_path(&t, hosts[k]);
+                if (n < 0) continue;
+                fdt_pci_windows(&t, n, w, 4);
+                fdt_pci_bus_range(&t, n, &first, &last);
+                for (uint32_t pin = 0; pin < 6; pin++) fdt_pci_intx(&t, n, PHYS_HI(0, pin, 0), pin, &intid, &edge);
+                fdt_pci_msi(&t, n, cut & 0x3f, &ctrl, &id);
+            }
+        }
+        free(part);
+    }
+    free(blob);
+}
+
 int main(void) {
     size_t len;
     uint8_t *dtb = load(VIRT_DTB, &len);
@@ -461,5 +801,8 @@ int main(void) {
         CHECK(ids[1] == 1);
     }
     test_ranges();
+    test_pci_qemu(VIRT_DTB, "arm,gic-v3-its", 0x8080000);
+    test_pci_qemu(VIRT_V2M_DTB, "arm,gic-v2m-frame", 0x8020000);
+    test_pci_made();
     CHECK_DONE("fdt");
 }

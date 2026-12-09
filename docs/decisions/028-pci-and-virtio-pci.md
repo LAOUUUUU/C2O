@@ -1,0 +1,101 @@
+# 028: PCIe and virtio over PCI (G-utm part 1)
+
+**Date:** 2026-12-09 · **Status:** accepted (Lao approved the plan
+2026-12-09, decisions 1-4 as recommended; built milestone by milestone,
+P0 first)
+
+Plan: [research/g-utm-pci/RESEARCH.md](../../research/g-utm-pci/RESEARCH.md).
+Builds on [008](008-pan-pauth-ranges.md) (`ranges` in the device tree reader),
+[015](015-display-input-virtio.md) (the virtio core) and
+[027](027-persistent-disk.md) (virtio-blk).
+
+## Why
+UTM's default ARM64 VM puts every device on PCI. C2O found devices only on
+virtio-mmio, so in UTM it had no disk, no screen and no RNG.
+
+## Decision
+- **C2O assigns PCI resources itself.** With QEMU's `-kernel` and with UTM's
+  "Linux Kernel" drive nobody runs firmware first, so BARs are assigned
+  from the host bridge's `ranges` windows. Firmware-assigned BARs (a later
+  UEFI boot) are kept when valid. The UEFI boot path is not part of G-utm
+  part 1.
+- **INTx first, then MSI-X through GICv2m. No ITS** in this part. QEMU 11.1
+  under HVF uses Apple's hardware vGIC, which has no ITS; it offers a GICv2m
+  frame instead. `-M virt,msi=gicv2m` gives the same layout under TCG
+  (checked by diffing the dumped trees: they differ only in phandle
+  numbers), so CI covers the HVF interrupt path.
+- **The virtio core becomes transport-neutral** (P3): an ops table under
+  `struct virtio_dev` (MMIO or PCI), drivers unchanged, MMIO devices found
+  first so names stay as they are.
+- **Device tree (P0).** `fdt.c` reads PCI host bridges:
+  - `fdt_pci_windows`: `ranges` with 3-cell PCI addresses (IEEE 1275 PCI
+    binding: space code in phys.hi bits 25:24, prefetchable bit 30),
+    configuration-space entries skipped, the CPU side translated through
+    every bus above like `fdt_reg`.
+  - `fdt_pci_bus_range`: `bus-range`, 0-255 when absent.
+  - `fdt_pci_intx`: one level of `interrupt-map` (Devicetree spec v0.4
+    2.4.3): key (phys.hi, 0, 0, pin) ANDed with `interrupt-map-mask`,
+    compared with each entry exactly; the parent must be the GIC
+    (3 interrupt cells); a parent without `#address-cells` has 0. The
+    bridge swizzle is the PCI core's job (P2).
+  - `fdt_pci_msi`: `msi-map` entries (rid-base, controller, msi-base,
+    length), 4 cells each, as QEMU's own trees show; `msi-map-mask`;
+    otherwise a one-phandle `msi-parent`. The target must be an
+    `msi-controller`.
+  Every one of them is bounds-checked and fuzzed against QEMU's dumped trees
+  (ITS and v2m) and hand-made trees.
+- **Register numbers (clean room, Lao's decision 1).** PCI-SIG's
+  specifications are members-only, so some numbers (Command bits,
+  capability IDs, MSI-X control fields, GICv2m register offsets) have no
+  public source we could read. Each is an interface fact derived from our
+  own observation against QEMU and recorded in
+  [docs/CLEANROOM.md](../CLEANROOM.md) with the observation, as with the
+  9P message numbers. Values seen only in search snippets of other
+  projects' source are never used.
+- **Locks.**
+  - Rank **44** (spinlock): the GICv2m SPI allocator and the shared-INTx
+    handler chains. CHAN 43 below, VIRTIO 45 above; GIC 60 may be taken
+    inside it.
+  - Rank **33** (kmutex): PCI probe and BAR assignment, below KMALLOC 35
+    and PMM 40 so it may allocate while held. kmutexes carry no rank in
+    `lockrank`, so this order is a rule kept by hand: nothing at rank 33
+    or below is held when `pci_lock` is taken, and it is only taken at
+    boot and probe.
+
+## Milestones
+P0 device tree · P1 PCI core (ECAM, enumerate, BARs) · P2 bridges ·
+P3 virtio-pci over INTx · P4 MSI-X through GICv2m · P5 HVF and UTM by hand.
+Each section below is added when its milestone lands.
+
+## P0 as built (2026-12-09)
+The four `fdt_pci_*` calls above, in `kernel/core/fdt.c`, with
+`fdt_reg`/`fdt_interrupt` sharing two helpers (`to_cpu`, `gic_decode`).
+Tests: `tests/host/test_fdt.c` against `virt.dtb` (ITS) and a new
+`virt-v2m.dtb` (`msi=gicv2m`, the HVF layout) dumped at build time, all
+128 slot/pin pairs of QEMU's map, hand-made bridges (translated windows,
+prefetchable 64-bit, PCI != CPU offsets, masked msi-map, msi-parent,
+damaged properties), 100,000 random damage rounds per QEMU tree and one
+damaged byte at every offset of the hand-made tree under ASan/UBSan.
+
+`virt-v2m.dtb` needs QEMU's `msi=` machine option, which is new (the
+patch series ran to January 2026; QEMU 11.1 has it). An older QEMU, as CI's
+Ubuntu may have, leaves an empty file and `test_fdt` prints a SKIP line for
+that tree; the Mac runs it.
+
+**Review (Sonnet, high)** found no out-of-bounds read, wrap or loop.
+Fixed from it:
+- a hand-made map whose first entry was one cell long, so two "damaged"
+  cases passed for the wrong reason (each damaged case now has its own
+  bridge);
+- a window ending exactly at 2^64 was refused;
+- aliased entries (t bit) and entries with must-be-zero bits are skipped;
+- `msi-parent` refuses rids past 16 bits;
+- the header now says the GIC is the only parent decoded and that
+  `interrupt-map` fails closed on any damaged entry before the match;
+- tests added for msi-map below a base, the map winning over
+  `msi-parent`, PCI-side wraps, empty windows, `bus-range` 255-255, and
+  fuzzing of the nested bridges.
+
+**Mutation checks** (scratch copy): 31 mutants of the new code and the
+shared helpers, all caught (two only after tests were added: a pin-0 map
+entry and an unknown phandle in front of a good entry).

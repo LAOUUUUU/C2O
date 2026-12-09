@@ -14,7 +14,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [ed25519.h](ed25519.h) | K7: `ed25519_verify`, `ed25519_verify_pieces` (strict policy), `ED25519_E*`. |
 | [elf.h](elf.h) | `elf_probe`, `elf_load`, `elf_binfmt` and the `ELF_E*` error codes. |
 | [exec.h](exec.h) | K8: `struct exec_ctx` and the `exec_*` services hooks use during a build (`exec_map`, `exec_reserve`, `exec_write`, `exec_read`, `exec_push`, `exec_load_image`). |
-| [fdt.h](fdt.h) | Device tree reader API: `struct fdt`, `fdt_open`, `fdt_find_compatible`, `fdt_find_path`, `fdt_prop`, `fdt_reg` (translated through `ranges`), `fdt_reg_raw`, `fdt_interrupt`, `fdt_memreserve`, `fdt_child`, `fdt_by_phandle`, `fdt_cpu_ids`, `fdt_be32`. |
+| [fdt.h](fdt.h) | Device tree reader API: `struct fdt`, `fdt_open`, `fdt_find_compatible`, `fdt_find_path`, `fdt_prop`, `fdt_reg` (translated through `ranges`), `fdt_reg_raw`, `fdt_interrupt`, `fdt_memreserve`, `fdt_child`, `fdt_by_phandle`, `fdt_cpu_ids`, `fdt_be32`; PCI host bridges (G-utm P0): `fdt_pci_windows`, `fdt_pci_bus_range`, `fdt_pci_intx` (`interrupt-map`), `fdt_pci_msi` (`msi-map`/`msi-parent`). |
 | [gic_sgi.h](gic_sgi.h) | Pure functions computing `ICC_SGI1R_EL1` values: `gic_sgi1r_value` (one CPU) and `gic_sgi1r_others`. Host-tested. |
 | [initfs.h](initfs.h) | The initial archive format (`C2OINIT1`) and its iterator: `initfs_open`, `initfs_next`. |
 | [irq.h](irq.h) | Interrupt layer: `struct irq_chip`, `irq_set_chip`, `irq_register`, `irq_handle`, `irq_cpu_init`, `irq_send_ipi`, `IRQ_MAX`, `IRQ_LEVEL`/`IRQ_EDGE`. |

@@ -1,6 +1,6 @@
 # Research: G-utm part 1, PCIe host bridge + virtio-pci
 **Date:** 2026-12-09
-**Status:** Draft for Lao's approval (no code until approved)
+**Status:** APPROVED by Lao 2026-12-09 as written (decisions 1-4 as recommended; via the coordinator). P0 started
 **Researcher:** Claude Code (session `disk`, for the coordinator; web research by Haiku agents, read as data and checked against the local QEMU 11.1.3)
 
 ## Question
@@ -248,7 +248,7 @@ comes before each hand-over.
    own item.
 
 ## Next steps
-- [ ] Lao approves (or changes) the plan and decisions 1-4
+- [x] Lao approved the plan and decisions 1-4 as recommended (2026-12-09). Decision 1: each register number is derived from our own observation against QEMU and recorded in `docs/CLEANROOM.md`; the withheld snippet values stay out
 - [ ] P0: decision 028, `fdt` maps; then P1-P5 in order, each with tests
   first, the full suite, a review (Opus for P1/P3/P4, kernel), mutation
   checks, docs, and a hand-over to the coordinator
