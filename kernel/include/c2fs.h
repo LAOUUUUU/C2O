@@ -64,6 +64,7 @@ struct c2fs_inode {
     uint32_t uid, gid, flags, nlink;
     uint64_t size, blocks;
     int64_t atime, mtime, ctime, btime;
+    uint64_t orphan;              /* the next on the orphan list (format section 7) */
     uint8_t area[152];
 };
 
@@ -89,14 +90,14 @@ long c2fs_read(struct c2fs *fs, const struct c2fs_inode *n, uint64_t off, size_t
 int c2fs_lookup(struct c2fs *fs, const struct c2fs_inode *dir, const char *name, size_t len, uint64_t *ino,
                 uint16_t *type);
 /* Walking a directory in key order. A zeroed cursor starts at the first
- * entry; each call gives the next: 1 and the entry, 0 at the end, C2O_EIO. */
+ * entry; each call gives the next (the first whose key is greater than the
+ * last one given, so changes between calls are fine): 1 and the entry, 0
+ * at the end, C2O_EIO. */
 struct c2fs_cursor {
-    uint64_t leaf;                /* 0: not started */
-    uint32_t pos;                 /* the next record in it */
-    uint32_t done;
-    uint64_t seen;                /* leaves visited (a loop guard) */
-    uint64_t last_hash;           /* the last key given: the next must be greater */
+    uint64_t last_hash;           /* the last key given: the next entry is the first greater one */
     uint32_t last_seq, have_last;
+    uint32_t done;
+    uint64_t seen;                /* leaves stepped into (a bound on a bad chain) */
 };
 int c2fs_next(struct c2fs *fs, const struct c2fs_inode *dir, struct c2fs_cursor *c, char *name, uint16_t *nlen,
               uint64_t *ino, uint16_t *type);
@@ -118,10 +119,19 @@ uint32_t c2fs_crc(uint32_t seed, uint64_t number, const uint8_t *data, size_t n,
 
 #ifdef C2O_KERNEL
 struct blkdev;
-/* Mount the c2fs volume on d read-only at path (made if missing; D4,
- * c2fs_vfs.c). 0 or an error: C2O_EIO (not a valid volume), C2O_EBUSY (a
- * journal to replay), C2O_ENOSYS (features we lack). */
+/* Mount the c2fs volume on d at path (made if missing; c2fs_vfs.c):
+ * read-write (D5: the journal replayed, the orphan list finished, a commit
+ * thread) unless C2FS_MOUNT_RO or the device is read-only. 0 or an error:
+ * C2O_EIO (not a valid volume), C2O_EBUSY (read-only, and a journal to
+ * replay), C2O_ENOSYS (features we lack). A read-write volume whose
+ * recovery failed a check is mounted read-only (the console says so). */
+#define C2FS_MOUNT_RO 1
+int c2fs_mount(struct blkdev *d, const char *path, unsigned flags);
 int c2fs_mount_ro(struct blkdev *d, const char *path);
+/* Power-off: every read-write volume checkpointed and marked clean. */
+void c2fs_power_off(void);
+/* Tests: check the (first) read-write volume with c2fs_fsck: problems, or -1 if none is mounted. */
+int c2fs_check(const char *path, char *msgs, size_t cap);
 #endif
 
 #ifdef __cplusplus

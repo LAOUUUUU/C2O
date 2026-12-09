@@ -5,33 +5,13 @@
  * bytes), its own number, its owner, its depth, counts within limits,
  * keys in order, pointers into a group's data area. Pure: blocks come
  * through fs->io. Host-tested by tests/host/test_c2fs.c. Our own code. */
-#include "c2fs.h"
+#include "c2fs_int.h"
 #include "c2o_abi.h"
 #include "fold.h"
 #include "gpt.h"
 #include "sha512.h"
 
-#define SB_MAGIC 0x53463243u
-#define IN_MAGIC 0x4E493243u
-#define EXTN_MAGIC 0x4E545845u
-#define DIRN_MAGIC 0x4E524944u
-#define EX_MAGIC 0x5845u
-#define INCOMPAT_JOURNAL 1ull
-#define EXT_LEAF_MAX 169
-#define EXT_INDEX_MAX 254
-#define ROOT_EXT_MAX 6
-#define ROOT_INDEX_MAX 9
-#define DIR_INTERNAL_MAX 169
-#define MAX_DEPTH 6
 
-static uint16_t le16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
-static uint32_t le32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
-static uint64_t le64(const uint8_t *p) { return le32(p) | (uint64_t)le32(p + 4) << 32; }
-static void mcopy(void *d, const void *s, size_t n) {
-    uint8_t *a = d;
-    const uint8_t *b = s;
-    for (size_t i = 0; i < n; i++) a[i] = b[i];
-}
 
 uint32_t c2fs_crc(uint32_t seed, uint64_t number, const uint8_t *data, size_t n, size_t field_off) {
     uint8_t num[8];
@@ -54,16 +34,6 @@ uint64_t c2fs_name_hash(const uint8_t key[16], const char *name_key, size_t n) {
 }
 
 /* ---- blocks ---- */
-struct held {
-    const uint8_t *d;
-    void *hold;
-    uint32_t *mark;
-};
-
-/* What a block's mark says has been checked. */
-#define MARK_NODE 1u      /* a tree node: magic, checksum and own number */
-#define MARK_LEAF 2u      /* a directory leaf's records and key order */
-
 static int get(struct c2fs *fs, uint64_t blk, struct held *h) {
     if (blk >= fs->nblocks) return C2O_EIO;
     return fs->io.get(fs->io.ctx, blk, &h->d, &h->hold, &h->mark) ? C2O_EIO : 0;
@@ -160,7 +130,7 @@ static int check_sb(struct c2fs *fs, const uint8_t *d, uint64_t at) {
         return SB_BAD;
     s->itable = (uint32_t)l.itable;
     fs->seed = seed;
-    if ((s->incompat & ~INCOMPAT_JOURNAL) || s->fold_version != 1) return C2O_ENOSYS;
+    if ((s->incompat & ~(INCOMPAT_JOURNAL | INCOMPAT_RECOVER)) || s->fold_version != 1) return C2O_ENOSYS;
     return 0;
 }
 
@@ -187,14 +157,15 @@ int c2fs_open(struct c2fs *fs, struct c2fs_io io, uint64_t nblocks) {
     }
     if (r == SB_BAD) return C2O_EIO;
     if (r) return r;
-    if (fs->sb.jtail != fs->sb.jhead) return C2O_EBUSY;   /* records to replay: D5 */
+    if (fs->sb.jtail != fs->sb.jhead || (fs->sb.incompat & INCOMPAT_RECOVER))
+        return C2O_EBUSY;                                  /* transactions to replay: a read-write mount does it */
     return 0;
 }
 
 /* ---- group descriptors ---- */
 struct gd {
     uint64_t it;
-    uint32_t free_blocks, free_inodes;
+    uint32_t free_blocks, free_inodes, dirs;
 };
 
 static int read_gd(struct c2fs *fs, uint64_t g, struct gd *o) {
@@ -209,6 +180,7 @@ static int read_gd(struct c2fs *fs, uint64_t g, struct gd *o) {
     o->it = gs + 2;
     o->free_blocks = le32(d + 28);
     o->free_inodes = le32(d + 32);
+    o->dirs = le32(d + 36);
     put(fs, &h);
     return ok ? 0 : C2O_EIO;
 }
@@ -249,6 +221,7 @@ int c2fs_iget(struct c2fs *fs, uint64_t ino, struct c2fs_inode *n) {
         n->size = le64(p + 40), n->blocks = le64(p + 48);
         n->atime = (int64_t)le64(p + 56), n->mtime = (int64_t)le64(p + 64);
         n->ctime = (int64_t)le64(p + 72), n->btime = (int64_t)le64(p + 80);
+        n->orphan = le64(p + 96);
         mcopy(n->area, p + 104, 152);
         if (n->type != C2O_T_FILE && n->type != C2O_T_DIR && n->type != C2O_T_LINK) r = C2O_EIO;
         else if (n->mode & ~07777u) r = C2O_EIO;
@@ -391,22 +364,21 @@ long c2fs_readlink(struct c2fs *fs, const struct c2fs_inode *n, char *buf, size_
 }
 
 /* ---- directories ---- */
-struct key {
-    uint64_t hash;
-    uint32_t seq;
-};
-static int key_lt(struct key a, struct key b) { return a.hash < b.hash || (a.hash == b.hash && a.seq < b.seq); }
 
 /* A leaf's layout, checked: records inside the block, keys increasing. */
 static int leaf_ok(const uint8_t *d) {
     unsigned count = le16(d + 26), start = le16(d + 28);
     if (40 + 2 * count > start || start > C2FS_BS) return 0;
     struct key prev = { 0, 0 };
+    unsigned bytes = 0;
     for (unsigned k = 0; k < count; k++) {
         unsigned o = le16(d + 40 + 2 * k);
         if (o < start || o + 24 > C2FS_BS) return 0;
         unsigned nl = le16(d + o + 14);
         if (!nl || nl > C2FS_NAME_MAX || o + 24 + nl > C2FS_BS) return 0;
+        /* Records don't overlap: together they fit the record area (so a
+         * leaf holds at most (4096 - 40) / 27 = 150 of them). */
+        if ((bytes += 24 + nl) > C2FS_BS - start) return 0;
         uint16_t t = le16(d + o + 12);
         if (t != C2O_T_FILE && t != C2O_T_DIR && t != C2O_T_LINK) return 0;
         struct key kk = { le64(d + o), le32(d + o + 8) };
@@ -557,58 +529,97 @@ int c2fs_lookup(struct c2fs *fs, const struct c2fs_inode *dir, const char *name,
     return leaf ? C2O_EIO : C2O_ENOENT;                          /* a chain longer than the directory: a loop */
 }
 
+/* Listing (format section 6): a position is a key. Each call finds the
+ * first entry whose key is greater than the last one given, by descending
+ * the tree again, so creates, deletes and splits between calls are safe. */
 int c2fs_next(struct c2fs *fs, const struct c2fs_inode *dir, struct c2fs_cursor *c, char *name, uint16_t *nlen,
               uint64_t *ino, uint16_t *type) {
     if (c->done) return 0;
-    if (!c->leaf) {
-        uint64_t root;
-        unsigned depth;
-        int r = dir_root(dir, &root, &depth);
-        if (r) return r;
-        if (!root) {
-            c->done = 1;
-            return 0;
-        }
-        if ((r = leftmost(fs, dir, &c->leaf))) return r;
-        c->pos = 0;
-        c->seen = 1;
-        c->have_last = 0;
+    uint64_t root, leaf;
+    unsigned depth;
+    int r = dir_root(dir, &root, &depth);
+    if (r) return r;
+    if (!root) {
+        c->done = 1;
+        return 0;
     }
-    for (;;) {
+    struct key last = { c->last_hash, c->last_seq };
+    if (!c->have_last) r = leftmost(fs, dir, &leaf);
+    else if (!(r = descend(fs, dir, last, &leaf)) && !leaf) r = leftmost(fs, dir, &leaf);
+    if (r) return r;
+    for (uint64_t guard = 0; leaf && guard <= leaf_bound(fs, dir); guard++) {
         struct held h;
-        if (leaf_get(fs, c->leaf, dir->ino, &h)) return C2O_EIO;
+        if (leaf_get(fs, leaf, dir->ino, &h)) return C2O_EIO;
         unsigned count = le16(h.d + 26);
-        if (c->pos < count) {
-            const uint8_t *rec = h.d + le16(h.d + 40 + 2 * c->pos);
+        for (unsigned i = 0; i < count; i++) {
+            const uint8_t *rec = h.d + le16(h.d + 40 + 2 * i);
             struct key k = { le64(rec), le32(rec + 8) };
-            struct key prev = { c->last_hash, c->last_seq };
-            if (c->have_last && !key_lt(prev, k)) {             /* keys must keep increasing, leaf to leaf too */
-                put(fs, &h);
-                return C2O_EIO;
-            }
-            uint64_t i = le64(rec + 16);
-            if (i < 2 || i > fs->sb.inodes) {
+            if (c->have_last && !key_lt(last, k)) continue;
+            uint64_t n = le64(rec + 16);
+            if (n < 2 || n > fs->sb.inodes) {
                 put(fs, &h);
                 return C2O_EIO;
             }
             *nlen = le16(rec + 14);
             mcopy(name, rec + 24, *nlen);
             name[*nlen] = 0;
-            *ino = i;
+            *ino = n;
             *type = le16(rec + 12);
             put(fs, &h);
-            c->pos++;                                            /* only once the entry is good */
-            c->last_hash = k.hash, c->last_seq = k.seq, c->have_last = 1;
+            c->last_hash = k.hash, c->last_seq = k.seq, c->have_last = 1;   /* only once the entry is good */
             return 1;
         }
         uint64_t next = le64(h.d + 32);
+        /* The next leaf's keys must be greater than this one's (so a chain can't loop). */
+        const uint8_t *lr = h.d + le16(h.d + 40 + 2 * (count - 1));
+        struct key lk = { le64(lr), le32(lr + 8) };
         put(fs, &h);
-        if (!next) {
-            c->done = 1;
-            return 0;
+        if (next) {
+            struct held n2;
+            if (leaf_get(fs, next, dir->ino, &n2)) return C2O_EIO;
+            const uint8_t *fr = n2.d + le16(n2.d + 40);
+            struct key fk = { le64(fr), le32(fr + 8) };
+            put(fs, &n2);
+            if (!key_lt(lk, fk)) return C2O_EIO;
         }
-        if (++c->seen > leaf_bound(fs, dir)) return C2O_EIO;   /* more leaves than the directory holds */
-        c->leaf = next;
-        c->pos = 0;
+        if (next && ++c->seen > leaf_bound(fs, dir)) return C2O_EIO;   /* more leaves than the directory holds */
+        leaf = next;
     }
+    if (leaf) return C2O_EIO;
+    c->done = 1;
+    return 0;
+}
+
+/* ---- for the writer and fsck (c2fs_int.h) ---- */
+int c2fs_i_get(struct c2fs *fs, uint64_t blk, struct held *h) { return get(fs, blk, h); }
+void c2fs_i_put(struct c2fs *fs, struct held *h) { put(fs, h); }
+uint64_t c2fs_i_group_start(const struct c2fs *fs, uint64_t g) { return group_start(fs, g); }
+uint64_t c2fs_i_group_blocks(const struct c2fs *fs, uint64_t g) { return group_blocks(fs, g); }
+int c2fs_i_data_block(const struct c2fs *fs, uint64_t blk) { return data_block(fs, blk); }
+int c2fs_i_data_run(const struct c2fs *fs, uint64_t blk, uint64_t len) { return data_run(fs, blk, len); }
+int c2fs_i_node_get(struct c2fs *fs, uint64_t blk, uint32_t magic, uint64_t owner, unsigned depth, struct held *h) {
+    return node_get(fs, blk, magic, owner, depth, h);
+}
+int c2fs_i_leaf_get(struct c2fs *fs, uint64_t blk, uint64_t owner, struct held *h) { return leaf_get(fs, blk, owner, h); }
+int c2fs_i_leaf_ok(const uint8_t *d) { return leaf_ok(d); }
+int c2fs_i_dir_root(const struct c2fs_inode *d, uint64_t *root, unsigned *depth) { return dir_root(d, root, depth); }
+int c2fs_i_gd(struct c2fs *fs, uint64_t g, uint32_t *free_blocks, uint32_t *free_inodes, uint32_t *dirs) {
+    struct gd d;
+    int r = read_gd(fs, g, &d);
+    if (r) return r;
+    *free_blocks = d.free_blocks, *free_inodes = d.free_inodes, *dirs = d.dirs;
+    return 0;
+}
+int c2fs_i_check_sb(struct c2fs *fs, const uint8_t *d, uint64_t at) { return check_sb(fs, d, at); }
+int c2fs_i_name_key(struct c2fs *fs, const struct c2fs_inode *dir, const char *name, size_t len, uint64_t *hash) {
+    if (!len || len > C2FS_NAME_MAX) return C2O_ENOENT;
+    if (!(dir->flags & C2FS_F_FOLD)) {
+        *hash = c2fs_name_hash(fs->sb.hkey, name, len);
+        return 0;
+    }
+    char keybuf[FOLD_OUT_MAX(C2FS_NAME_MAX)];
+    int f = fold_name(name, len, keybuf, sizeof keybuf);
+    if (f < 0) return f == C2O_EILSEQ ? C2O_EILSEQ : C2O_ENOENT;
+    *hash = c2fs_name_hash(fs->sb.hkey, keybuf, (size_t)f);
+    return 0;
 }

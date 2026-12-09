@@ -1,4 +1,5 @@
 /* C2O kernel entry from start.S. */
+#include "c2fs.h"
 #include "display.h"
 #include "input.h"
 #include "driver.h"
@@ -206,6 +207,9 @@ static int run_test_hooks(const struct fdt *f) {
                                                  "disk-pressure", "disk-dead", "disk-ioerr", "disk-9p-rw", "disk-9p-ro",
                                                  "disk-9p-none", "disk-9p-two", "disk-gpt-backup", "disk-gpt-bad", "disk-gpt-ro", "disk-gpt-gap", "disk-cache", "disk-crash",
                                                  "disk-timeout", "disk-c2fs-ro", "disk-c2fs-fold",
+                                                 "disk-c2fs-rw", "disk-c2fs-again", "disk-c2fs-dirty",
+                                                 "disk-c2fs-replayed", "disk-c2fs-stress", "disk-c2fs-full",
+                                                 "disk-c2fs-crash",
                                                  "disk-gpt-ok" };
     for (unsigned i = 0; i < sizeof disk_tests / sizeof disk_tests[0]; i++) {
         char want[40] = "c2o.test=";
@@ -307,6 +311,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
 
     if (!run_test_hooks(&boot_fdt)) run_init();
 
+    c2fs_power_off();          /* disk lane D5: every read-write c2fs volume closed cleanly */
     irq_disable_local();
     kprintf("c2o: powering off (psci %s)\n", psci_method());
     psci_system_off();

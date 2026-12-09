@@ -5,10 +5,10 @@ plan in [research/persistent-disk/RESEARCH.md](../../research/persistent-disk/RE
 (milestones D0-D9). This page covers **D1**, the virtio-blk driver and
 raw block devices, **D2**, GPT partitions and `tools/mkdisk.py`, and
 **D3**, the buffer cache, the crash disk and request timeouts, and **D4**,
-c2fs read-only. The shared folder `/host` (D7) has its own page,
-[host-folder.md](host-folder.md); c2fs's on-disk format is
-[c2fs-format.md](c2fs-format.md). Later milestones add c2fs writing and the
-journal (D5), `/data` at boot (D6) and the exFAT exchange partition (D8).
+c2fs read-only, and **D5**, c2fs read-write with the journal. The shared
+folder `/host` (D7) has its own page, [host-folder.md](host-folder.md);
+c2fs's on-disk format is [c2fs-format.md](c2fs-format.md). Later
+milestones add `/data` at boot (D6) and the exFAT exchange partition (D8).
 
 ## What D1 gives
 - Every virtio block device QEMU (or Apple's hypervisor through QEMU)
@@ -159,6 +159,66 @@ journal (D5), `/data` at boot (D6) and the exFAT exchange partition (D8).
   PATH OUT` (with C2O stopped). Writing into an existing volume (`put`)
   comes with D5.
 
+## What D5 gives
+- **c2fs, read-write** (`kernel/fs/c2fs_write.c`, `c2fs_journal.c`, API
+  in `include/c2fs_rw.h`): create, link, remove, rename (with
+  `C2O_RENAME_NOREPLACE`), write, truncate, setattr, symlinks (short
+  targets inline, long ones in a block), directories as B+trees that
+  split as they grow and drop empty nodes, extents merged as they grow.
+  `c2fs_mount(dev, path, 0)` mounts read-write unless the device is
+  read-only; `C2FS_MOUNT_RO` (the D4 tests) still gives the reader alone.
+- **The journal** (format section 8): every change is one transaction,
+  committed as a descriptor, copies of the changed metadata blocks and a
+  commit block with a CRC-32C over all of them. Ordered data: a file's
+  data blocks reach the disk before the transaction that points at them
+  commits, so "write a new file, then rename it over the old one" never
+  leaves a mix. Blocks freed since the last checkpoint aren't reused
+  (a crash could otherwise leave a committed file pointing at someone
+  else's new data). The log is checkpointed when it gets half full and
+  at unmount. A mount replays committed transactions (a torn one is
+  ignored), sets the `RECOVER` bit while mounted, and finishes the orphan
+  list (format section 7): a file removed while still open is freed at
+  its last close, or at the next mount after a crash; a shrink that
+  needed more than one transaction is completed.
+- **When changes are durable:** `fsync(fd, flags)` (call 72,
+  `C2O_FSYNC_DATA` is the same today) and `sync(0)` (73) commit and flush
+  everything on the volume before returning; otherwise a commit thread
+  per volume commits every 5 s, and a transaction that grows too large
+  commits by itself. At power-off `c2fs_power_off` checkpoints every
+  read-write volume and marks it clean; a volume still holding open
+  removed files keeps them on the orphan list for the next mount.
+- **`link(old, olen, new, nlen)`** (call 76): another name for a file
+  (`C2O_EISDIR` for a directory, `C2O_EXDEV` across file systems,
+  `C2O_EEXIST`, `C2O_EROFS` where the file system has no links).
+  `vfs_sync` syncs every mounted file system that has `fsync`.
+- **Errors stay local:** a full volume gives `C2O_ENOSPC` (space is
+  reserved before a change starts, so nothing is left half done); a
+  device error during a change turns the volume read-only (the running
+  transaction is never committed) and later changes get `C2O_EROFS`; a
+  check failing during replay or the orphan walk mounts it read-only.
+- **Locking:** the writer is single-threaded: `c2fs_vfs.c` holds one
+  sleeping lock per volume around every call into it, reads included.
+  File data moves through a 64 KiB kernel buffer, so a program's memory
+  is never touched under that lock.
+- **A checker in C** (`kernel/fs/c2fs_fsck.c`, `c2fs_fsck`) mirrors
+  `tools/c2fs.py fsck`; the tests run both. `tools/c2fs.py` replays a
+  journal in memory for `info` and `fsck`.
+- **Failures stop the volume, never half a change.** An operation that
+  fails after it has changed a block (out of memory, a damaged node, a
+  device error) turns the volume read-only; the running transaction is
+  never committed, so the disk keeps the last whole state. `fsync` and
+  `sync` then return `C2O_EIO`. A journal block that can't be read during
+  replay refuses the mount.
+
+## Native system calls added in D5 (`svc #0xC2`, number in x8)
+| # | Call | Result |
+|---|---|---|
+| 72 | `fsync(fd, flags)` | 0 once the file's changes (on c2fs: the volume's) are on the disk; flags 0 or `C2O_FSYNC_DATA`; 0 on file systems with nothing to flush |
+| 73 | `sync(flags)` | flags 0: every mounted file system's changes on the disk; the first error |
+| 76 | `link(old, olen, new, nlen)` | `new` names `old`'s file (a link itself, not followed); `EISDIR`, `EXDEV`, `EEXIST`, `EROFS` |
+
+74 and 75 are kept for `mount` and `umount` (D6).
+
 ## Files
 | File | What |
 |---|---|
@@ -183,7 +243,12 @@ journal (D5), `/data` at boot (D6) and the exFAT exchange partition (D8).
 | `kernel/fs/c2fs_read.c`, `include/c2fs.h` | D4, pure: the c2fs reader. |
 | `kernel/fs/c2fs_vfs.c` | D4: c2fs under the VFS, read-only, over a buffer cache. |
 | `tools/c2fs.py` | D4: make, read and check c2fs volumes on the host. |
-| `docs/modules/c2fs-format.md` | D4: the on-disk format, the specification both sides follow. |
+| `docs/modules/c2fs-format.md` | D4: the on-disk format, the specification both sides follow. D5: the journal, the orphan list, the `RECOVER` bit. |
+| `kernel/fs/c2fs_write.c`, `c2fs_journal.c`, `include/c2fs_rw.h` | D5, pure: the writer and the journal. |
+| `kernel/fs/c2fs_fsck.c`, `c2fs_int.h` | D5, pure: the checker; the reader's helpers the writer shares. |
+| `kernel/fs/c2fs_vfs.c` | D5: read-write mounts, the per-volume lock, the commit thread, `c2fs_power_off`, `c2fs_check`. |
+| `kernel/fs/vfs.c`, `kernel/core/syscall.c` | D5: `vfs_link`, `vfs_fsync`, `vfs_sync`; calls 72-73, 76. |
+| `user/c2fsrw.c` | D5: boot test program for a read-write volume. |
 
 ## How a request goes
 1. `blk_read(d, sector, buf, n)` checks the range and alignment, then
@@ -281,6 +346,24 @@ journal (D5), `/data` at boot (D6) and the exFAT exchange partition (D8).
   (4 KiB logical blocks), `-backup` (the primary superblock wiped): a
   volume made from a host folder, mounted at `/data`, read whole by
   `c2fstest`, every change `C2O_EROFS`. HVF by hand.
+- D5: host `test_c2fs_rw` drives the writer with random operations
+  (create, mkdir, symlink, write, truncate, remove, rename, link,
+  setattr, open-file holds, sync, commit, checkpoint, remounts) against
+  a model of the tree on three volumes (2 MiB with 256 buffers, a
+  folding 24 MiB one, a 136 MiB one), comparing everything and checking
+  the volume with `c2fs_fsck` after each remount and with `tools/c2fs.py
+  fsck` now and then. The crash part runs 1,000 sequences on the crash
+  disk: at random points the disk is cut (unflushed writes kept, lost or
+  torn), the image is mounted (replay, orphans), and the tree must equal
+  one of the committed states around the cut, then check clean.
+  Boot: `disk-c2fs-persist` (user `c2fsrw` changes the volume every way,
+  it checks clean, power-off closes it, `c2fs.py fsck` on the host, the
+  next boot finds everything), `disk-c2fs-replay` (one file synced, the
+  power cut without closing; the next boot replays and finds it whole),
+  `disk-c2fs-stress` (8 threads on 4 CPUs through the VFS), `disk-c2fs-full`
+  (fill to `ENOSPC`, every byte back after), `disk-c2fs-crash` (20 power
+  cuts on the crash disk, a copy of a 2 MiB volume: replay, whole
+  files no older than their sync, orphans finished).
 - Mutation checks: `tests/boot/disk_mutate.py`, 55 mutants: 46 caught, 5 equivalent (a second guard refuses the same thing), 3 not reachable with QEMU or today's callers, 1 timing (details in docs/state.md).
 
 ## Traps
@@ -298,6 +381,9 @@ journal (D5), `/data` at boot (D6) and the exFAT exchange partition (D8).
 - `kfmt.h` has no `extern "C"`: include it inside one from C++.
 
 ## Not yet
+- c2fs: one writer per volume (no parallel writes to different files),
+  `fsync` syncs the whole volume, no `atime` updates, no quotas, no
+  online check, no growing a volume; `tools/c2fs.py` has no `put`.
 - `/dev/vdN` says mode 0600, but nothing checks modes until users exist
   (sysplan U1): any program can write the raw disk today.
 - `disk-persist` ends both boots cleanly, so the host's page cache holds

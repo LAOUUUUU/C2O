@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Disk lane D1 mutation checks (virtio-blk, block devices). Our own code.
+"""Disk lane mutation checks (D1 virtio-blk and block devices, D2-D4, D5 c2fs
+writing). Our own code.
 Run in a scratch copy, never the worktree, at low priority:
     rsync -a --exclude .git --exclude /build ./ SCRATCH/ && cp -cR build SCRATCH/build
     cd SCRATCH && nice -n 15 python3 -u tests/boot/disk_mutate.py SCRATCH [ids...]
@@ -24,6 +25,11 @@ HB = "rm -f build/host/test_bcache && nice -n 15 make build/host/test_bcache >/d
 BOOT3 = "ONLY='^disk-(cache|crash|timeout)' nice -n 15 sh tests/boot/run.sh build/c2o.img"
 HF = "rm -f build/host/test_c2fs && nice -n 15 make build/host/test_c2fs >/dev/null 2>&1 && build/host/test_c2fs"
 BOOT4 = "ONLY='^disk-c2fs' nice -n 15 sh tests/boot/run.sh build/c2o.img"
+HW = "rm -f build/host/test_c2fs_rw.bin && nice -n 15 make build/host/test_c2fs_rw >/dev/null 2>&1 && build/host/test_c2fs_rw quick"
+HWT = HW + " && rm -f build/host/test_c2fs_tool && nice -n 15 make build/host/test_c2fs_tool >/dev/null 2>&1 && build/host/test_c2fs_tool"
+BOOT5 = "ONLY='^disk-c2fs-(persist|replay|stress|full|crash)' nice -n 15 sh tests/boot/run.sh build/c2o.img"
+CJ, CW, CK, VF, SC, MN = ("kernel/fs/c2fs_journal.c", "kernel/fs/c2fs_write.c", "kernel/fs/c2fs_fsck.c",
+                          "kernel/fs/vfs.c", "kernel/core/syscall.c", "kernel/core/main.c")
 P, C, D, V, F, M = ("kernel/blk/vblk_proto.c", "kernel/blk/blk_core.c", "kernel/blk/blkdev.c",
                     "kernel/drivers/virtio_blk.cpp", "kernel/fs/vfs.c", "kernel/core/vmcall.c")
 MM = "kernel/drivers/virtio_mmio.cpp"
@@ -32,14 +38,47 @@ G, CR = "kernel/blk/gpt.c", "kernel/lib/crc32.c"
 CDK, BC, BCK, CDV = "kernel/blk/crashdisk.c", "kernel/blk/bcache.c", "kernel/blk/bcache_k.c", "kernel/blk/crashdev.c"
 CR4, CV4 = "kernel/fs/c2fs_read.c", "kernel/fs/c2fs_vfs.c"
 MUT = [
+    # ---- D5: the c2fs journal, writer and glue ----
+    ("c5-no-pin", CJ, "    bc_pin(w->c, b);\n    w->tx[w->ntx++] = b;", "    w->tx[w->ntx++] = b;", HW),
+    ("c5-no-ordered", CJ, "    /* 1. Ordered data (and metadata committed before): home, flushed. */\n    if (bc_sync(c)) goto fail;", "    /* 1. */", HW),
+    ("c5-no-copy-flush", CJ, "        int r = bc_write_list(c, batch, nb, 1);", "        int r = bc_write_list(c, batch, nb, 0);", HW),
+    ("c5-no-commit-flush", CJ, "        int r = bc_write_list(c, &cb, 1, 1);", "        int r = bc_write_list(c, &cb, 1, 0);", HW),
+    ("c5-body-crc", CJ, " && le32(d->data + 16) == at - off && le32(d->data + 20) == body;", " && le32(d->data + 16) == at - off;", HW),
+    ("c5-commit-count", CJ, " && le32(d->data + 16) == at - off && le32(d->data + 20) == body;", " && le32(d->data + 20) == body;", HW),
+    ("c5-home-ok", CJ, "    return b >= 1 && b < s->blocks - 1 && !(b >= s->jstart && b < s->jstart + s->jlen);", "    return b >= 1 && b < s->blocks;", HW),
+    ("c5-checkpoint-sync", CJ, "    /* Everything committed goes home and is flushed; then the log is empty. */\n    if (bc_sync(w->c)) {", "    if (0) {", HW),
+    ("c5-replay-sync", CJ, "    if (bc_sync(w->c)) return C2O_EIO;\n    /* A replayed superblock", "    /* A replayed superblock", HW),
+    ("c5-replay-sb", CJ, "    if (c2fs_i_check_sb(&t, b->data, 1) == 0) {", "    if (0) {", HW),
+    ("c5-room", CJ, "    if (w->fs.sb.jlen - w->head < w->max_log) return c2j_checkpoint(w);", "", HW),
+    ("c5-busy-off", CW, "    return w->busy[g] && (w->busy[g][i / 8] >> (i % 8) & 1);", "    return 0 && w->busy[g];", HW),
+    ("c5-orphan-add", CW, "    if (!ip->in.nlink) return orphan_add(w, ip);", "    if (!ip->in.nlink) return inode_store(w, ip);", HW),
+    ("c5-recover-bit", CW, "    s->incompat |= INCOMPAT_RECOVER;\n", "", HW),
+    ("c5-reserve", CW, "    return avail(w) >= n ? 0 : C2O_ENOSPC;\n}", "    return 0;\n}", HW),
+    ("c5-fsck-gd-free", CK, "        if (cfb != fb || cfi != fi) problem(", "        if (0) problem(", HWT),
+    ("c5-fsck-dirs", CK, "        if (seen != dirs[g]) problem(", "        if (0) problem(", HWT),
+    ("c5-fsync", CV4, "    int r = c2w_fsync(m->w);", "    int r = 0;", BOOT5),
+    ("c5-power-off", MN, "    c2fs_power_off();", "", BOOT5),
+    ("c5-link-call", SC, "    int r = lb < 0 ? lb : vfs_link(cwd_str(cw), a, (size_t)la, b, (size_t)lb);", "    int r = lb < 0 ? lb : 0;", BOOT5),
+    ("c5-link-dir", VF, "            else if (t->type == C2O_T_DIR) e = C2O_EISDIR;\n", "", BOOT5),
+    ("c5-vfs-sync", VF, "        int e = roots[i]->ops->fsync(roots[i], 0);", "        int e = 0;", BOOT5),
+    ("c5-release-iput", CV4, "        c2w_iput(n->m->w, n->ip);                              /* the last one frees a file with no names */", "", BOOT5),
+    ("c5-leaf-bytes", CR4, "        if ((bytes += 24 + nl) > C2FS_BS - start) return 0;", "        bytes += 24 + nl;", HW),
+    ("c5-settle", CW, "    if (r < 0 && w->changes != c0 && !w->ro) c2j_fail(w);", "    (void)c0;", HW),
+    ("c5-zero-tail-write", CW, "    if (off + n > ip->in.size && (r = zero_tail(w, ip, ip->in.size))) return r;\n", "", HW),
+    ("c5-zero-tail-trunc", CW, "    if (size != old && (r = zero_tail(w, ip, size < old ? size : old))) return r;", "", HW),
+    ("c5-grow-drops", CW, "        if (e->lblk + e->len > (old + C2FS_BS - 1) / C2FS_BS && (r = shrink(w, ip, 0))) return r;", "        (void)e;", HW),
+    ("c5-trunc-orphan", CW, "    if ((r = size < old ? orphan_add(w, ip) : inode_store(w, ip))) return r;", "    if ((r = inode_store(w, ip))) return r;", HW),
+    ("c5-replay-ioerr", CJ, "    if (w->jio) return C2O_EIO;", "    (void)w->jio;", HW),
+    ("c5-fsync-failed", CW, "    if (w->ro) return w->shut ? 0 : C2O_EIO;", "    if (w->ro) return 0;", HW),
+    ("c5-rw-flag", CV4, "    st->flags = !m->w || c2w_readonly(m->w) ? C2O_FS_RDONLY : 0;", "    st->flags = C2O_FS_RDONLY;", BOOT5),
     # ---- D4: the c2fs reader (host) ----
     ("c4-sb-crc", CR4, "    if (c2fs_crc(seed, at, d, 512, 508) != le32(d + 508)) return SB_BAD;\n", "", HF),
     ("c4-sb-layout", CR4, "        s->jlen != l.jlen || s->group0 != l.group0 || s->inodes != l.groups * l.ipg || s->root != C2FS_ROOT)\n        return SB_BAD;", "        s->root != C2FS_ROOT)\n        return SB_BAD;", HF),
     ("c4-sb-jstart", CR4, " || s->jstart != 2 + l.G ||", " ||", HF),
     ("c4-sb-fills", CR4, "    if (s->blocks != fs->nblocks || c2fs_layout(s->blocks, &l)) return SB_BAD;", "    if (s->blocks > fs->nblocks || c2fs_layout(s->blocks, &l)) return SB_BAD;", HF),
     ("c4-sb-backup", CR4, "        r = try_sb(fs, nblocks - 1);", "        r = SB_BAD;", HF),
-    ("c4-sb-busy", CR4, "    if (fs->sb.jtail != fs->sb.jhead) return C2O_EBUSY;   /* records to replay: D5 */\n", "", HF),
-    ("c4-sb-incompat", CR4, "    if ((s->incompat & ~INCOMPAT_JOURNAL) || s->fold_version != 1) return C2O_ENOSYS;", "    if (s->fold_version != 1) return C2O_ENOSYS;", HF),
+    ("c4-sb-busy", CR4, "    if (fs->sb.jtail != fs->sb.jhead || (fs->sb.incompat & INCOMPAT_RECOVER))\n        return C2O_EBUSY;", "    if (0)\n        return C2O_EBUSY;", HF),
+    ("c4-sb-incompat", CR4, "    if ((s->incompat & ~(INCOMPAT_JOURNAL | INCOMPAT_RECOVER)) || s->fold_version != 1) return C2O_ENOSYS;", "    if (s->fold_version != 1) return C2O_ENOSYS;", HF),
     ("c4-sb-nosys-backup", CR4, "    if (r == C2O_ENOSYS) return r;             /* valid but asks for more than we have: never an older backup */\n", "", HF),
     ("c4-sb-nosys-is-bad", CR4, "#define SB_BAD 1 ", "#define SB_BAD C2O_ENOSYS ", HF),
     ("c4-gd-crc", CR4, "    int ok = c2fs_crc(fs->seed, g, d, 64, 60) == le32(d + 60) && le64(d) == gs", "    int ok = le64(d) == gs", HF),
@@ -64,17 +103,17 @@ MUT = [
     ("c4-fold-compare", CR4, "                same = fold_equal(rn, nl, name, len) == 1;", "                same = nl == len;\n                for (size_t b = 0; same && b < len; b++) same = rn[b] == name[b];", HF),
     ("c4-fold-hash", CR4, "    if (fold) {\n        int f = fold_name(name, len, keybuf, sizeof keybuf);", "    if (0) {\n        int f = fold_name(name, len, keybuf, sizeof keybuf);", HF),
     ("c4-next-leaf", CR4, "        if (past) return C2O_ENOENT;\n        leaf = next;", "        (void)next;\n        return C2O_ENOENT;", HF),
-    ("c4-loop-guard", CR4, "        if (++c->seen > leaf_bound(fs, dir)) return C2O_EIO;   /* more leaves than the directory holds */\n", "", HF),
+    ("c4-loop-guard", CR4, "        if (next && ++c->seen > leaf_bound(fs, dir)) return C2O_EIO;   /* more leaves than the directory holds */\n", "", HF),
     ("c4-lookup-chain-keys", CR4, "        if (have_last && !key_lt(last, fk)) {\n            put(fs, &h);\n            return C2O_EIO;\n        }", "        (void)fk;", HF),
-    ("c4-next-chain-keys", CR4, "            if (c->have_last && !key_lt(prev, k)) {             /* keys must keep increasing, leaf to leaf too */", "            if (0 && !key_lt(prev, k)) {", HF),
-    ("c4-next-ino", CR4, "            if (i < 2 || i > fs->sb.inodes) {", "            if (0) {", HF),
+    ("c4-next-chain-keys", CR4, "            if (!key_lt(lk, fk)) return C2O_EIO;\n        }\n        if (next && ++c->seen", "            (void)lk, (void)fk;\n        }\n        if (next && ++c->seen", HF),
+    ("c4-next-ino", CR4, "            if (n < 2 || n > fs->sb.inodes) {", "            if (0) {", HF),
     ("c4-index-child0", CR4, "        if (at >= 0 && !blk) return C2O_EIO;                    /* an index entry pointing nowhere */\n", "", HF),
     ("c4-leftmost-child0", CR4, "        blk = le64(h.d + 40 + 16);\n        put(fs, &h);\n        if (!blk) return C2O_EIO;", "        blk = le64(h.d + 40 + 16);\n        put(fs, &h);", HF),
     ("c4-dir-keys", CR4, "            if (i && !key_lt(prev, ek)) r = C2O_EIO;", "            (void)prev;", HF),
     ("c4-mark-ignored", CR4, "    if (__atomic_load_n(h->mark, __ATOMIC_ACQUIRE) & MARK_LEAF) return 0;\n", "    if (1) return 0;\n", HF),
     ("c4-readlink-cap", CR4, "        mcopy(buf, n->area, n->size < cap ? n->size : cap);", "        mcopy(buf, n->area, n->size);", HF),
     # ---- D4: the VFS glue and the cache's mark (boot / host) ----
-    ("c4-vfs-ro", CV4, "    st->flags = C2O_FS_RDONLY;", "    st->flags = 0;", BOOT4),
+    ("c4-vfs-ro", CV4, "    st->flags = !m->w || c2w_readonly(m->w) ? C2O_FS_RDONLY : 0;", "    st->flags = 0;", BOOT4),
     ("c4-vfs-fold", CV4, " && (root.flags & C2FS_F_FOLD)) st->flags |= C2O_FS_FOLD;", ") st->flags |= 0;", BOOT4),
     ("c4-vfs-kind", CV4, "    st->kind = C2O_FSK_C2FS;", "    st->kind = C2O_FSK_RAM;", BOOT4),
     ("c4-vfs-readdir", CV4, "    if (index == 0 || index != d->next_index) {", "    if (index == 0) {", BOOT4),
@@ -284,7 +323,7 @@ for mid, path, old, new, test in MUT:
     else:
         try:
             open(path, "w").write(src.replace(old, new))
-            if test in (BOOT, BOOT9, BOOTG, BOOT3, BOOT4) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
+            if test in (BOOT, BOOT9, BOOTG, BOOT3, BOOT4, BOOT5) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
                                                env=env, timeout=900).returncode:
                 res = "NOBUILD"
             else:

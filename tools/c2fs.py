@@ -29,6 +29,9 @@ SB_MAGIC, IN_MAGIC, EXTN_MAGIC, DIRN_MAGIC, EX_MAGIC = 0x53463243, 0x4E493243, 0
 T_FILE, T_DIR, T_LINK = 1, 2, 6
 F_APPEND, F_IMMUTABLE, F_FOLD, F_INLINE = 0x100, 0x200, 0x1000, 0x2000
 INCOMPAT_JOURNAL = 1
+INCOMPAT_RECOVER = 2                               # mounted read-write (or crashed): the journal may hold transactions
+JD_MAGIC, JC_MAGIC = 0x444A3243, 0x434A3243         # journal descriptor ("C2JD") and commit ("C2JC") blocks
+JD_TAGS = 508
 ROOT_INO = 2
 EXT_LEAF_MAX, EXT_INDEX_MAX, ROOT_EXT_MAX, ROOT_INDEX_MAX = 169, 254, 6, 9
 DIR_INTERNAL_MAX = 169
@@ -355,7 +358,7 @@ class Writer:
             area, tree = self.extent_root(ino, [(0, b, 1)])
             self.inode(ino, T_LINK, 0o777, node.uid, node.gid, 0, 1, len(t), 1 + tree, node.times, area)
 
-    def put_dir(self, node, ino, fold):
+    def put_dir(self, node, ino, fold, parent):
         g = (ino - 1) // self.lay.ipg
         self.dirs[g] += 1
         flags = (node.flags & ~F_FOLD) | (F_FOLD if fold else 0)
@@ -417,7 +420,7 @@ class Writer:
                     nxt_level.append((chunk[0][0], b))
                 level = nxt_level
             root = level[0][1]
-        area = struct.pack("<QHHIQ", root, depth, 0, 0, len(recs))
+        area = struct.pack("<QHHIQQ", root, depth, 0, 0, len(recs), parent)
         self.inode(ino, T_DIR, node.mode, node.uid, node.gid, flags, 1, len(recs), tree, node.times, area)
 
     def put_tree(self, root):
@@ -432,17 +435,17 @@ class Writer:
                     number(c)
         number(root)
 
-        def emit(n, fold):
+        def emit(n, fold, parent):
             fold = fold or bool(n.flags & F_FOLD)  # a folding directory's subdirectories fold too
             for c in n.children.values():
                 if c.kind == T_DIR:
-                    emit(c, fold)
+                    emit(c, fold, n.ino)
                 elif c.kind == T_FILE:
                     self.put_file(c, c.ino)
                 else:
                     self.put_link(c, c.ino)
-            self.put_dir(n, n.ino, fold)
-        emit(root, self.fold or bool(root.flags & F_FOLD))
+            self.put_dir(n, n.ino, fold, parent)
+        emit(root, self.fold or bool(root.flags & F_FOLD), ROOT_INO)
 
     def finish(self):
         lay = self.lay
@@ -527,12 +530,72 @@ class Volume:
         if sb is None:
             raise C2fsError("no valid superblock")
         self.sb = sb
-        if sb["jtail"] != sb["jhead"] and not allow_journal:
-            raise C2fsError("the journal has records to replay (a kernel with D5 mounts it first)")
+        self.overlay = {}                          # home block -> bytes replayed from the journal
+        self.replayed = 0
+        if sb["incompat"] & INCOMPAT_RECOVER or sb["jtail"] != sb["jhead"]:
+            if not allow_journal:
+                raise C2fsError("the volume wasn't unmounted cleanly: its journal may hold transactions "
+                                "(mount it read-write in C2O first, or use fsck)")
+            self.replay()
+
+    def replay(self):
+        """Format section 8: every valid transaction from the tail, into memory (nothing is written)."""
+        sb, L = self.sb, self.sb["L"]
+        J, jlen = sb["jstart"], sb["jlen"]
+        off, seq = sb["jtail"], sb["jseq"]
+
+        def home_ok(h):
+            return 1 <= h < L - 1 and not J <= h < J + jlen
+
+        def jblock(o):
+            return bytes(self.block(J + o)) if 0 <= o < jlen else None
+
+        while True:
+            at, body, copies, ok = off, [], [], False
+            while True:
+                d = jblock(at)
+                if d is None or len(body) >= jlen:
+                    break
+                magic, crc, bseq = struct.unpack_from("<IIQ", d, 0)
+                if bseq != seq or obj_crc(sb["uuid"], seq, d, 4) != crc:
+                    break
+                if magic == JC_MAGIC:
+                    nblocks, bcrc = struct.unpack_from("<II", d, 16)
+                    c = crc32c(struct.pack("<Q", seq), crc32c(sb["uuid"]))
+                    for b in body:
+                        c = crc32c(b, c)
+                    ok = body != [] and nblocks == len(body) and bcrc == c
+                    at += 1
+                    break
+                if magic != JD_MAGIC:
+                    break
+                count = struct.unpack_from("<I", d, 16)[0]
+                tags = struct.unpack_from(f"<{min(count, JD_TAGS)}Q", d, 32) if 1 <= count <= JD_TAGS else ()
+                if not tags or not all(home_ok(t) for t in tags) or at + 1 + count >= jlen:
+                    break
+                body.append(d)
+                for k, t in enumerate(tags):
+                    c = jblock(at + 1 + k)
+                    body.append(c)
+                    copies.append((t, c))
+                at += 1 + count
+            if not ok:
+                break
+            for t, c in copies:
+                self.overlay[t] = c
+            self.replayed += 1
+            off, seq = at, seq + 1
+        if 1 in self.overlay:                      # the superblock as the last transaction left it
+            sb2 = self._sb(1)
+            if isinstance(sb2, dict):
+                sb2["jseq"], sb2["jtail"], sb2["jhead"] = seq, 0, 0
+                self.sb = sb2
 
     def block(self, n):
         if not 0 <= n < self.nblocks:
             raise C2fsError(f"block {n} outside the volume")
+        if n in getattr(self, "overlay", {}):
+            return self.overlay[n]
         self.f.seek(self.base + n * BS)
         d = self.f.read(BS)
         return d + bytes(BS - len(d))
@@ -562,7 +625,7 @@ class Volume:
                     inodes=lay.inodes, group0=lay.group0, root=ROOT_INO)
         if any(sb[k] != v for k, v in want.items()):
             return None
-        if sb["incompat"] & ~INCOMPAT_JOURNAL or sb["fold"] != 1:
+        if sb["incompat"] & ~(INCOMPAT_JOURNAL | INCOMPAT_RECOVER) or sb["fold"] != 1:
             return "nosys"
         return sb
 
@@ -702,6 +765,7 @@ class Volume:
             return
         if count < 1 or 40 + 2 * count > start or start > BS:
             raise C2fsError(f"directory {owner}: leaf {blk} empty or overlapping itself")
+        used = 0
         for k in range(count):
             o = struct.unpack_from("<H", d, 40 + 2 * k)[0]
             if o < start or o + 24 > BS:
@@ -709,6 +773,9 @@ class Volume:
             h, s, t, ln, ino = struct.unpack_from("<QIHHQ", d, o)
             if not 1 <= ln <= 255 or o + 24 + ln > BS:
                 raise C2fsError(f"directory {owner}: a bad name length in leaf {blk}")
+            used += 24 + ln
+            if used > BS - start:
+                raise C2fsError(f"directory {owner}: leaf {blk}'s records overlap")
             name = d[o + 24:o + 24 + ln]
             if t not in (T_FILE, T_DIR, T_LINK):
                 raise C2fsError(f"directory {owner}: {name!r} has an unknown type {t}")
@@ -802,7 +869,7 @@ def fsck(v):
             own(gs + b, f"group {g} metadata")
     reach, nlinks = set(), {}
 
-    def walk(ino, kind_expected):
+    def walk(ino, kind_expected, parent=None):
         try:
             n = v.inode(ino)
         except C2fsError as e:
@@ -810,7 +877,12 @@ def fsck(v):
             return
         if n["type"] != kind_expected:
             bad.append(f"inode {ino}: type {n['type']}, its entry says {kind_expected}")
-        nlinks[ino] = nlinks.get(ino, 0) + 1
+        if parent is not None:
+            nlinks[ino] = nlinks.get(ino, 0) + 1
+        if n["type"] == T_DIR and parent is not None:
+            p = struct.unpack_from("<Q", n["area"], 24)[0]
+            if p != parent:
+                bad.append(f"directory {ino}: parent {p}, but directory {parent} names it")
         if ino in reach:
             return
         reach.add(ino)
@@ -829,7 +901,7 @@ def fsck(v):
                         for k in range(cnt):
                             stack.append((struct.unpack_from("<Q", d, 40 + 24 * k + 16)[0], dpt - 1))
                 for nm, cino, t in v.entries(n):
-                    walk(cino, t)
+                    walk(cino, t, ino)
             elif n["type"] == T_LINK and n["flags"] & F_INLINE:
                 if not 1 <= n["size"] <= INLINE_MAX:
                     bad.append(f"link {ino}: inline length")
@@ -856,8 +928,32 @@ def fsck(v):
         except C2fsError as e:
             bad.append(str(e))
 
-    walk(sb["root"], T_DIR)
-    if (free_b_total[0], free_i_total[0]) != (sb["free_blocks"], sb["free_inodes"]):
+    walk(sb["root"], T_DIR, sb["root"])
+    nlinks[sb["root"]] = 1                         # the root's one name is the volume's
+    # The orphan list: inodes with no names, waiting for their last close (format section 7).
+    o, steps = sb["orphan"], 0
+    while o and steps <= sb["inodes"]:
+        steps += 1
+        try:
+            on = v.inode(o)
+        except C2fsError as e:
+            bad.append(f"orphan list: {e}")
+            break
+        if on["nlink"] == 0:
+            if o in reach:
+                bad.append(f"orphan list: inode {o} has names but says 0")
+                break
+            walk(o, on["type"])
+            nlinks[o] = 0
+        elif o not in reach:                       # a file part-way through shrinking keeps its names
+            bad.append(f"orphan list: inode {o} says {on['nlink']} names, none found")
+            break
+        o = on["orphan"]
+    if o:
+        bad.append("orphan list: a loop")
+    # The hints are written at a clean unmount; a volume left mounted (RECOVER) may have older ones.
+    if not sb["incompat"] & INCOMPAT_RECOVER and \
+            (free_b_total[0], free_i_total[0]) != (sb["free_blocks"], sb["free_inodes"]):
         bad.append(f"superblock says {sb['free_blocks']} blocks, {sb['free_inodes']} inodes free; "
                    f"the descriptors say {free_b_total[0]}, {free_i_total[0]}")
     dirs_seen = {}

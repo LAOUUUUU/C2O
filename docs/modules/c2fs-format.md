@@ -115,7 +115,11 @@ bytes, number = the block it is in (1 or L-1).
 | 508 | u32 | checksum |
 
 Features in version 1: incompat bit 0 `JOURNAL` (always set: the journal
-area exists). No others.
+area exists) and incompat bit 1 `RECOVER` (section 8: set while the
+volume is mounted read-write, and so still set after a crash; the journal
+may hold transactions to replay). No others. A reader that can't replay
+the journal refuses a volume with `RECOVER` set, as it refuses any unknown
+incompat bit.
 
 **Which superblock:** the primary if its magic, version and checksum are
 right and its sizes are the layout's; else the backup (in the partition's
@@ -206,7 +210,10 @@ whose target is in the data area).
 **The data area:**
 - *File:* an extent root (section 5.1).
 - *Directory:* `u64 root block` (0: empty), `u16 depth` (0: the root is a
-  leaf), `u16 reserved`, `u32 reserved`, `u64 entries`; the rest zero.
+  leaf), `u16 reserved`, `u32 reserved`, `u64 entries`, `u64 parent` (the
+  inode of the directory naming it; the root's is 2, itself); the rest
+  zero. A directory has exactly one name (`links` is 1), so its parent is
+  well defined; a rename moving it changes `parent`.
 - *Link:* with `INLINE`, the target's bytes (at most 152); without, an
   extent root whose one block holds the target (at most 4095 bytes).
 
@@ -285,7 +292,11 @@ A directory's entries are a B+tree keyed by **(hash, seq)**:
 | 40 | | leaf: `count` u16 record offsets, in key order; internal: entries |
 
 A leaf is never empty: a directory with no entries has root 0, and a
-delete that empties a leaf takes the leaf out of the tree (D5).
+delete that empties a leaf takes the leaf out of the tree (and an
+internal node left with no entries with it). Nodes are never merged; a
+full node splits in two. An internal entry's key is always its child's
+smallest key: changing a subtree's first key changes the separators
+above it.
 
 **A leaf record** (at its offset; records may be in any order in the
 record area, the offset array gives the key order):
@@ -299,8 +310,10 @@ record area, the offset array gives the key order):
 | 16 | u64 | inode |
 | 24 | | name bytes |
 
-The offset array and the records must not overlap, and every record lies
-inside the block. Keys strictly increase along the offset array, and from
+The offset array and the records must not overlap, no two records
+overlap, and every record lies inside the block (so the records' sizes,
+24 + name length each, add up to at most 4096 - start, and a leaf holds
+at most 150 records). Keys strictly increase along the offset array, and from
 one leaf to the next.
 
 **An internal entry** (24 bytes, from offset 40, `count` of them, at most
@@ -315,18 +328,108 @@ the same), comparing names (folded in a `FOLD` directory).
 
 ## 7. The orphan list
 
-A file removed while still open keeps its inode and blocks until the last
-close. While it waits it is on the orphan list: the superblock's head,
-then each inode's `next on the orphan list`. A mount after a crash frees
-everything on the list (D5).
+A file (or an empty directory) whose last name is removed while it is
+still open keeps its inode and blocks until the last close. While it
+waits, `links` is 0 and it is on the **orphan list**: the superblock's
+head, then each inode's `next on the orphan list` (0 ends it). Putting an
+inode on the list and taking it off happen in the same transaction as the
+change that caused them (the superblock block is journaled like any other
+metadata block). The list has a second use: a file being
+shrunk by more than one transaction is on it (with its `links` unchanged
+and its new, smaller size already set) until the last of its blocks past
+the size is freed.
+
+A read-write mount, after replaying the journal, walks the list: an
+inode in use with `links` 0 is freed (its blocks, its tree, the inode
+itself); an inode in use with `links` above 0 loses every block past its
+size (an extent that crosses the size is shortened) and leaves the list.
+A list entry that is a free inode ends the walk (a list read from an
+older superblock copy may name inodes freed since: fsck reports what that
+leaks). The walk stops after `inodes` steps. Blocks of a file past its
+size are allowed (fsck doesn't count them as wrong).
 
 ## 8. The journal area
 
-Blocks `J .. J+jlen-1`. Version 1 defines the area and the three
-superblock fields; the record format comes with D5. A volume whose
-journal tail differs from its head has records to replay: a reader that
-can't replay them must not mount it (`tools/c2fs.py` and the D4 kernel
-reader refuse it).
+Blocks `J .. J+jlen-1`, used as a log of 4096-byte journal blocks at
+offsets `0 .. jlen-1`. Every change to metadata (superblock, group
+descriptors, bitmaps, inode table blocks, extent and directory nodes) is
+made in a **transaction**; file data is not journaled. A transaction is
+written to the log, made durable, and only then may its blocks be
+written to their home places ("checkpoint").
+
+**A transaction** in the log, starting at an offset:
+1. one or more groups of a **descriptor block** and the copies it lists:
+
+   | Off | Type | Field |
+   |---|---|---|
+   | 0 | u32 | magic `0x444A3243` ("C2JD") |
+   | 4 | u32 | checksum (section 2 over the 4096 bytes, number = the transaction's sequence number) |
+   | 8 | u64 | sequence number |
+   | 16 | u32 | count: tags in this block, 1 .. 508 |
+   | 20 .. 31 | | reserved |
+   | 32 | u64[count] | tags: the home block of each copy, in order |
+
+   followed by `count` blocks: the full 4096-byte contents each home block
+   gets, in tag order;
+2. a **commit block**:
+
+   | Off | Type | Field |
+   |---|---|---|
+   | 0 | u32 | magic `0x434A3243` ("C2JC") |
+   | 4 | u32 | checksum (section 2 over the 4096 bytes, number = the sequence number) |
+   | 8 | u64 | sequence number |
+   | 16 | u32 | blocks: the transaction's log blocks before this one |
+   | 20 | u32 | body checksum: CRC-32C over the UUID, the sequence number as a u64, and those blocks' 4096 bytes each, in log order |
+   | 24 .. 4095 | | zero |
+
+A home block is 1 (the superblock), a descriptor table block, or a block
+of a group (bitmaps, inode table, or a tree node in the data area); never
+block 0, the backup superblock, or the journal. A home block may appear
+more than once in a transaction; the last copy wins.
+
+**Superblock fields:** `tail` is the offset of the oldest transaction
+not yet checkpointed and `seq` its sequence number (when nothing is
+waiting, `seq` is the next transaction's number and `tail` where it will
+go); `head` is the offset after the last transaction the superblock knows
+of. A writer in version 1 uses the log linearly: after each checkpoint it
+sets `tail` = `head` = 0, and starts a checkpoint whenever the next
+transaction would not fit before offset `jlen`. Sequence numbers only
+grow, across checkpoints too, so a transaction left from before a
+checkpoint never has the number replay expects.
+
+**Writing a transaction** (ordered mode):
+1. every file data block newly allocated in it, and its descriptor and
+   copy blocks, are written; then a **flush**;
+2. its commit block is written; then a **flush**. The transaction is
+   durable.
+3. Its metadata blocks may now be written home (in any order, at any
+   time); before that, never.
+4. A block a transaction frees is not reused for file data while the log
+   still holds a copy of it (until a checkpoint): replay would otherwise
+   write old metadata over the new data.
+
+**Checkpoint:** every transaction is durable; every block they changed
+is written home; a **flush**; then the superblock with `tail` = `head` =
+0 and `seq` = the next number, and the backup superblock (the same
+fields); a **flush**.
+
+**Replay** (a read-write mount with `RECOVER` set, or a reader that
+replays into memory): from offset `tail`, expecting sequence number
+`seq`: read a descriptor (valid magic, checksum, sequence number, count
+1 .. 508, every tag a home block as above), its copies, then either
+another descriptor with the same sequence number or the commit (valid
+magic, checksum, sequence number, `blocks` equal to what was read, body
+checksum right). A valid transaction's copies are written home; the next
+one is expected right after its commit with sequence number + 1. The
+first transaction that isn't valid, or would pass offset `jlen`, ends
+replay; it and everything after it are ignored (it never committed).
+Then a flush, and the superblock as after a checkpoint. A replayed
+superblock copy brings back the orphan head and the free-count hints of
+its time; its `seq`, `tail` and `head` are replaced by replay's own.
+
+`RECOVER` is set (in both superblocks, then a flush) before a volume's
+first transaction after a read-write mount, and cleared after the
+checkpoint of a clean unmount.
 
 ## 9. What a reader checks
 
@@ -347,4 +450,5 @@ Before trusting anything:
 
 A failed check is `C2O_EIO` for that operation and marks the volume
 `ERRORS` the next time it is written; the reader never follows a pointer
-it hasn't checked.
+it hasn't checked. A read-write mount that finds a check failing during
+replay or the orphan walk mounts read-only instead.

@@ -311,3 +311,79 @@ run_case disk-c2fs-backup "virt,gic-version=3" 2 \
   "c2o: user: c2fstest: read the volume" \
   "c2o: test: disk-c2fs-ro: all pages back"
 APPEND="" QEMU_EXTRA=""
+
+# D5: c2fs read-write. Two boots on one image are one case (shards keep
+# the pair together; seen moves by 2 in every shard either way), with
+# tools/c2fs.py fsck between them. c2fs_two name image append1 wants1
+# unwanted1 append2 wants2...: wants1 is a |-separated list; unwanted1 a
+# line boot 1 must not print ("" for none).
+c2fs_two() {
+  name=$1 I=$2 a1=$3 w1=$4 n1=$5 a2=$6; shift 6
+  if [ -n "$ONLY" ] && ! echo "$name" | grep -qE "$ONLY"; then return; fi
+  if ! shard_take; then seen=$((seen + 1)); return; fi
+  log1="$OUT/$name-boot1.log"
+  timeout $((20 * ${BOOT_SLOW:-1})) qemu-system-aarch64 -machine "virt,gic-version=3" -cpu "$CPU" -smp 4 -m "$MEM" \
+    -nographic -monitor none -serial stdio -nic none -kernel "$IMG" -append "$a1" \
+    $(disk_dev "$I" d0) </dev/null >"$log1" 2>&1
+  st=$? bad=0
+  [ $st -ne 0 ] && { echo "FAIL $name: boot 1: qemu exit (124 = timed out)"; bad=1; }
+  oifs=$IFS; IFS='|'
+  for w in $w1; do grep -qF -- "$w" "$log1" || { echo "FAIL $name: boot 1 missing \"$w\""; bad=1; }; done
+  IFS=$oifs
+  [ -n "$n1" ] && grep -qF -- "$n1" "$log1" && { echo "FAIL $name: boot 1 printed \"$n1\""; bad=1; }
+  grep -qE "PANIC|EXCEPTION" "$log1" && { echo "FAIL $name: boot 1: the kernel reported a problem"; bad=1; }
+  if ! python3 "$(dirname "$0")/../../tools/c2fs.py" fsck "$I" --part 4 >"$OUT/$name-fsck.log" 2>&1; then
+    echo "FAIL $name: tools/c2fs.py fsck after boot 1"; sed 's/^/     | /' "$OUT/$name-fsck.log"; bad=1
+  fi
+  if [ $bad = 1 ]; then
+    fails=$((fails + 1)); cases=$((cases + 1)); sed 's/^/     | /' "$log1"; seen=$((seen + 1)); return
+  fi
+  si=$shard_i sn=$shard_n; shard_i=0 shard_n=1
+  APPEND="$a2" QEMU_EXTRA=$(disk_dev "$I" d0)
+  run_case "$name" "virt,gic-version=3" 4 "$@"
+  shard_i=$si shard_n=$sn
+}
+# Every change, a clean power-off, the next boot finds it all.
+I=$(c2fs_img rw)
+c2fs_two disk-c2fs-persist "$I" "c2o.test=disk-c2fs-rw" \
+  "c2o: c2fs: /data is /dev/vd0p4, read-write (\"c2fs-rw\", 16 MiB, 1 group)|c2o: user: c2fsrw: files of 0-300000 bytes, overwrite, append, truncate, a sparse file, rename, link, an open removed file, 400 names, fsync, sync ok|c2o: test: disk-c2fs-rw: the volume checks clean|c2o: test: disk-c2fs-rw: all pages back|c2o: c2fs: /dev/vd0p4 closed cleanly" \
+  "" "c2o.test=disk-c2fs-again" \
+  "c2o: user: c2fsrw: the last boot's files are all here ok" \
+  "c2o: test: disk-c2fs-again: the volume checks clean" \
+  "c2o: test: disk-c2fs-again: all pages back" \
+  "c2o: c2fs: /dev/vd0p4 closed cleanly"
+# The power goes off without the volume being closed: the next mount
+# replays the journal; what was synced is whole.
+I=$(c2fs_img dirty)
+c2fs_two disk-c2fs-replay "$I" "c2o.test=disk-c2fs-dirty" \
+  "c2o: user: c2fsrw: one file synced, one not ok|c2o: test: disk-c2fs-dirty: powering off without closing the volume" \
+  "closed cleanly" "c2o.test=disk-c2fs-replayed" \
+  "transaction" "replayed" \
+  "c2o: user: c2fsrw: the synced file came back whole; the volume takes changes ok" \
+  "c2o: test: disk-c2fs-replayed: the volume checks clean" \
+  "c2o: test: disk-c2fs-replayed: all pages back" \
+  "c2o: c2fs: /dev/vd0p4 closed cleanly"
+# 8 threads on 4 CPUs through the VFS.
+I=$(c2fs_img stress)
+APPEND="c2o.test=disk-c2fs-stress" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-c2fs-stress "virt,gic-version=3" 4 \
+  "c2o: test: disk-c2fs-stress: 8 threads" \
+  "c2o: test: disk-c2fs-stress: the volume checks clean" \
+  "c2o: test: disk-c2fs-stress: all pages back" \
+  "c2o: c2fs: /dev/vd0p4 closed cleanly"
+# The volume filled up.
+I=$(c2fs_img full)
+APPEND="c2o.test=disk-c2fs-full" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-c2fs-full "virt,gic-version=3" 2 \
+  "then ENOSPC; still read-write; all the space back after removing" \
+  "c2o: test: disk-c2fs-full: the volume checks clean" \
+  "c2o: test: disk-c2fs-full: all pages back" \
+  "c2o: c2fs: /dev/vd0p4 closed cleanly"
+# 20 power cuts on the crash disk: a copy of a 2 MiB volume (vd0, no table).
+CD=$(host_dir c2fs-crash-src) && rm -rf "$CD"/* && I="$OUT/c2fs-crash.img" &&
+  python3 "$(dirname "$0")/../../tools/c2fs.py" mkfs "$I" --from "$CD" --size 2M --seed 21 >/dev/null 2>&1
+APPEND="c2o.test=disk-c2fs-crash" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-c2fs-crash "virt,gic-version=3" 2 \
+  "c2o: test: disk-c2fs-crash: 20 power cuts: every volume replayed clean" \
+  "c2o: test: disk-c2fs-crash: all pages back"
+APPEND="" QEMU_EXTRA=""

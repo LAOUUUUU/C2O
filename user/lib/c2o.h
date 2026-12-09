@@ -127,6 +127,11 @@ static inline long sys_rename(const char *a, size_t al, const char *b, size_t bl
 static inline long sys_symlink(const char *target, size_t tl, const char *path, size_t pl) {
     return c2o_syscall4(SYS_SYMLINK, (long)target, (long)tl, (long)path, (long)pl);
 }
+static inline long sys_link(const char *old, size_t ol, const char *path, size_t pl) {
+    return c2o_syscall4(SYS_LINK, (long)old, (long)ol, (long)path, (long)pl);
+}
+static inline long sys_fsync(long fd, long flags) { return c2o_syscall(SYS_FSYNC, fd, flags, 0); }
+static inline long sys_sync(void) { return c2o_syscall(SYS_SYNC, 0, 0, 0); }
 static inline long sys_readlink(const char *path, size_t len, char *buf, size_t cap) {
     return c2o_syscall4(SYS_READLINK, (long)path, (long)len, (long)buf, (long)cap);
 }

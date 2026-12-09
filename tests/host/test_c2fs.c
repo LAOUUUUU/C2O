@@ -327,7 +327,7 @@ static void test_damage(void) {
     CHECK(open_fs() == C2O_EBUSY);
     /* An unknown incompat feature: refused. */
     fresh();
-    sb[24] |= 2;
+    sb[24] |= 4;
     crc = c2fs_crc(crc32c(0, sb + 136, 16), 1, sb, 512, 508);
     memcpy(sb + 508, &crc, 4);
     mem[(small_blocks - 1) * C2FS_BS + 50] ^= 1;     /* and no backup to fall back on */
@@ -458,7 +458,7 @@ static void test_targeted(void) {
     uint16_t t;
     /* A valid primary asking for a feature we lack: refused, the backup never tried. */
     fresh();
-    mem[C2FS_BS + 24] |= 2;
+    mem[C2FS_BS + 24] |= 4;
     seal_sb(1);
     CHECK(open_fs() == C2O_ENOSYS);
     /* A primary whose checksum is right but whose layout isn't: the backup. */

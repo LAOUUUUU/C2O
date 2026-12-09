@@ -7,7 +7,7 @@ passed over for the backup); a volume must fill its partition; a non-empty
 journal stops ls/get; WTF-8 names in a folding directory; and fsck finds
 each planted problem (every change sealed again, so only fsck's own rules
 can see it). Our own code."""
-import io, os, struct, sys
+import io, os, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
@@ -56,7 +56,7 @@ check(fsck(v0) == [], "the fixture is clean")
 
 # A valid primary asking for a feature we lack: refused, the backup never used.
 img = bytearray(ORIG)
-img[BS + 24] |= 2
+img[BS + 24] |= 4
 seal_sb(img, 1)
 raises(lambda: vol(img), "unknown incompat feature", "features")
 # ...and a fold version we lack.
@@ -98,6 +98,24 @@ def seal_gd(img, g):
     struct.pack_into("<I", img, o + 60, obj_crc(uuid, g, bytes(img[o:o + 64]), 60))
 
 
+# D5: the kernel's checker (c2fs_fsck, through test_c2fs_rw.bin fsck IMG)
+# must find every planted problem too, and nothing on the clean fixture.
+CFSCK = sys.argv[2] if len(sys.argv) > 2 else None
+TMP = os.path.join(os.path.dirname(os.path.abspath(sys.argv[1])), "planted.img")
+
+
+def c_fsck(img):
+    with open(TMP, "wb") as f:
+        f.write(bytes(img))
+    p = subprocess.run([CFSCK, "fsck", TMP], capture_output=True, text=True)
+    return p.returncode, p.stdout
+
+
+if CFSCK:
+    rc, out = c_fsck(ORIG)
+    check(rc == 0, f"c2fs_fsck: the fixture is clean (got {out[:200]})")
+
+
 def planted(name, change, needle):
     img = bytearray(ORIG)
     change(img)
@@ -107,6 +125,9 @@ def planted(name, change, needle):
         bad = [str(e)]
     hit = any(needle in b for b in bad)
     check(hit, f"fsck finds {name} (got {bad[:3]})")
+    if CFSCK:
+        rc, out = c_fsck(img)
+        check(rc != 0 and out.strip() != "", f"c2fs_fsck finds {name} (got {out[:200]!r})")
 
 
 def free_count(img):

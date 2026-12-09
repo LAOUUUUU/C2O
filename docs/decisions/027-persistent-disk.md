@@ -66,6 +66,30 @@ plan (`research/system-services/RESEARCH.md` §3.1, P8).
 - 512-byte alignment on raw devices keeps the device files a thin layer
   over the driver; the cache (D3) is where partial blocks are handled.
 
+## D5 as built (2026-12-09)
+- The writer is single-threaded behind one lock per volume; the journal
+  logs whole metadata blocks (no deltas), linear from the log's start,
+  checkpointed when half full. Freed blocks wait for the next checkpoint
+  before reuse. `fsync` commits the whole volume. A change reserves its
+  space first, so only a device error can stop one midway, and that
+  turns the volume read-only.
+- Crash semantics as decided: after a power cut the volume holds exactly
+  the last transaction whose commit block reached the disk; anything
+  `fsync` or `sync` returned for is in it; ordered data makes "write new,
+  then rename" safe. Tested on the host (1,000 crash sequences with
+  kept, lost and torn writes) and at boot (20 power cuts).
+- Opus review (2026-12-09), fixed: records in a directory leaf must not
+  overlap (a crafted leaf of 400 overlapping records overran the
+  writer's 200-entry table); directory buffers are made at mount, and
+  any operation that fails after changing something fails the volume, so
+  half a rename or link is never committed; a smaller size goes on the
+  orphan list in the same transaction; `fsync` after a failure returns
+  EIO; a journal block that can't be read during replay refuses the
+  mount instead of ending the log there. The tests added for it found
+  one more: old bytes could show past a file's size after a crash once
+  the file grew, so growing now zeroes the old last block and drops
+  blocks mapped past the size.
+
 ## Consequences
 - The UTM tester preview also needs G-utm's PCIe + virtio-pci (pulled
   forward by Lao; its own milestone).

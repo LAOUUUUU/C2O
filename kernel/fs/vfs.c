@@ -879,6 +879,58 @@ int vfs_symlink(const char *cwd, const char *target, size_t tlen, const char *pa
     return e;
 }
 
+int vfs_link(const char *cwd, const char *old, size_t olen, const char *path, size_t len) {
+    struct res a, b;
+    LOCK();
+    int e = resolve(cwd, old, olen, 0, &a);
+    if (!e) {
+        e = resolve(cwd, path, len, R_PARENT, &b);
+        if (!e) {
+            struct vnode *t = a.real.v;
+            if (!b.name || busy(b.abs)) e = C2O_EBUSY;
+            else if (winner(&b)->v) e = C2O_EEXIST;
+            else if (from_overlay(&a) || (!b.preal.v && b.povl.v)) e = C2O_EROFS;
+            else if (!t || !b.preal.v) e = C2O_ENOENT;
+            else if (t->type == C2O_T_DIR) e = C2O_EISDIR;
+            else if (b.want_dir) e = C2O_ENOTDIR;                /* "new/": a directory it can't be */
+            else if (a.real.dev != b.preal.dev) e = C2O_EXDEV;
+            else if (!b.preal.v->ops->link) e = C2O_EROFS;
+            else e = b.preal.v->ops->link(b.preal.v, b.name, b.nlen, t);
+            res_free(&b);
+        }
+        res_free(&a);
+    }
+    UNLOCK();
+    return e;
+}
+
+int vfs_fsync(struct file *f, unsigned flags) {
+    if (flags & ~(unsigned)C2O_FSYNC_DATA) return C2O_EINVAL;
+    struct vnode *v = f->v;
+    if ((f->flags & FILE_OVERLAY) || !v->ops->fsync) return 0;   /* nothing kept to flush */
+    return v->ops->fsync(v, flags);                              /* the open file keeps v */
+}
+
+int vfs_sync(void) {
+    struct vnode *roots[VFS_MOUNTS];
+    int n = 0, r = 0;
+    LOCK();
+    for (int i = 0; i < nmounts; i++)
+        if (mounts[i].root->ops->fsync) {
+            vnode_get(mounts[i].root);
+            roots[n++] = mounts[i].root;
+        }
+    UNLOCK();
+    for (int i = 0; i < n; i++) {
+        int e = roots[i]->ops->fsync(roots[i], 0);
+        if (e && !r) r = e;
+    }
+    LOCK();
+    for (int i = 0; i < n; i++) vnode_put(roots[i]);
+    UNLOCK();
+    return r;
+}
+
 long vfs_readlink(const char *cwd, const char *path, size_t len, char *buf, size_t cap) {
     struct res r;
     LOCK();

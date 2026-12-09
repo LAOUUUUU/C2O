@@ -624,6 +624,33 @@ static long sys_symlink(struct process *p, struct trap_frame *f) {
     return r;
 }
 
+/* D5: link(old, olen, new, nlen). */
+static long sys_link(struct process *p, struct trap_frame *f) {
+    char *a, *b;
+    int la = get_path(p, f->x[0], f->x[1], &a);
+    if (la < 0) return la;
+    int lb = get_path(p, f->x[2], f->x[3], &b);
+    struct cwd *cw = process_cwd_get(p);
+    int r = lb < 0 ? lb : vfs_link(cwd_str(cw), a, (size_t)la, b, (size_t)lb);
+    cwd_put(cw);
+    path_put(a);
+    if (lb >= 0) path_put(b);
+    return r;
+}
+
+static long sys_fsync(struct process *p, struct trap_frame *f) {
+    struct file *fl = fd_get(&p->fds, (long)f->x[0]);
+    if (!fl) return C2O_EBADF;
+    int r = f->x[1] > 0xffffffffu ? C2O_EINVAL : vfs_fsync(fl, (unsigned)f->x[1]);
+    vfs_close(fl);
+    return r;
+}
+
+static long sys_sync(struct process *p, struct trap_frame *f) {
+    (void)p;
+    return f->x[0] ? C2O_EINVAL : vfs_sync();
+}
+
 static long sys_readlink(struct process *p, struct trap_frame *f) {
     char *path, *buf = path_get();
     if (!buf) return C2O_ENOMEM;
@@ -752,6 +779,8 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_CHANNEL_CREATE] = sys_channel_create, [SYS_CHANNEL_WRITE] = sys_channel_write,
     [SYS_CHANNEL_READ] = sys_channel_read,   [SYS_THREAD_CLASS] = sys_thread_class,
     [SYS_TIMER_CREATE] = sys_timer_create,   [SYS_TIMER_SET] = sys_timer_set,
+    [SYS_FSYNC] = sys_fsync,                 [SYS_SYNC] = sys_sync,
+    [SYS_LINK] = sys_link,
 };
 
 long svc_native(struct trap_frame *f, uint64_t nr) {

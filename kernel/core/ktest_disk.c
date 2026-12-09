@@ -33,12 +33,27 @@
  *   disk-c2fs-ro D4: the c2o-data partition's c2fs volume (tools/c2fs.py)
  *                mounted read-only at /data; user/c2fstest reads it all
  *   disk-c2fs-fold the same made with --fold: other spellings
+ *   disk-c2fs-rw D5: the volume mounted read-write; user/c2fsrw changes
+ *                it every way, then it checks clean (c2fs_fsck)
+ *   disk-c2fs-again the next boot on that disk: c2fsrw again finds it all
+ *   disk-c2fs-dirty c2fsrw dirty syncs one file, then the power goes off
+ *                without the volume being closed
+ *   disk-c2fs-replayed the boot after that: the journal replayed, the
+ *                synced file whole
+ *   disk-c2fs-stress 8 threads changing and checking files through the VFS
+ *   disk-c2fs-full fill the volume: ENOSPC, the space back after
+ *   disk-c2fs-crash 20 power cuts on a copy of vd0 (a 2 MiB volume) on
+ *                the crash disk: replay, whole files, orphans finished
  *   disk-two     two disks: each keeps its own data
  *   disk-none    no disk: no /dev/vd0
  * Each prints "c2o: test: ..." lines for tests/boot/cases.d/disk.sh (or
  * panics) and checks that every page comes back. Our own code. */
 #include "bcache.h"
 #include "c2fs.h"
+#include "c2fs_rw.h"
+#include "clock.h"
+#include "kmalloc.h"
+#include "psci.h"
 #include "blk.h"
 #include "timer.h"
 #include "gpt.h"
@@ -687,15 +702,331 @@ static struct blkdev *data_dev(void) {
     return disk(0);
 }
 
-static void run_c2fstest(const char *mode) {
-    char args[32] = "c2fstest";
-    size_t ml = mode ? strlen(mode) : 0;
-    if (mode) memcpy(args + 9, mode, ml + 1);
-    int pid = process_spawn("/bin/c2fstest", args, 9 + (mode ? ml + 1 : 0), 0);
-    if (pid <= 0) FAIL("can't start c2fstest (%d)", pid);
+/* /bin/<prog> [mode]: prog is "c2fstest" (8 bytes) or "c2fsrw" (6). */
+static void run_prog(const char *prog, const char *mode) {
+    char args[48], bin[24] = "/bin/";
+    size_t pl = strlen(prog), ml = mode ? strlen(mode) : 0;
+    memcpy(args, prog, pl + 1);
+    if (mode) memcpy(args + pl + 1, mode, ml + 1);
+    memcpy(bin + 5, prog, pl + 1);
+    int pid = process_spawn(bin, args, pl + 1 + (mode ? ml + 1 : 0), 0);
+    if (pid <= 0) FAIL("can't start %s (%d)", prog, pid);
     int st = 999;
-    if (process_wait(pid, &st, 0) != pid || st) FAIL("c2fstest %s ended with %d", mode ? mode : "", st);
+    if (process_wait(pid, &st, 0) != pid || st) FAIL("%s %s ended with %d", prog, mode ? mode : "", st);
 }
+static void run_c2fstest(const char *mode) { run_prog("c2fstest", mode); }
+
+/* ---- D5: c2fs, read-write ---- */
+static const char *const rw_names[] = { "disk-c2fs-rw", "disk-c2fs-again", "disk-c2fs-dirty",
+                                        "disk-c2fs-replayed", "disk-c2fs-stress", "disk-c2fs-full" };
+static int rw_name(const char *name) {
+    for (unsigned i = 0; i < sizeof rw_names / sizeof rw_names[0]; i++)
+        if (!strcmp(name, rw_names[i])) return 1;
+    return 0;
+}
+
+static void c2fs_clean(const char *name) {
+    static char msgs[512];
+    int p = c2fs_check("/data", msgs, sizeof msgs);
+    if (p) FAIL("%s: the volume has %d problem(s): %s", name, p, msgs);
+    kprintf("c2o: test: %s: the volume checks clean\n", name);
+}
+
+static uint8_t spat(uint64_t t, uint64_t k, uint64_t gen, uint64_t i) {
+    return (uint8_t)((i * 13 + (i >> 12) + gen * 7 + k * 3 + t * 101) & 0xff);
+}
+
+/* 8 threads through the VFS, each in its own directory, with a table of
+ * what each of its files must hold. */
+#define ST 8
+#define SFILES 12
+#define SOPS 160
+static volatile int stress_bad;
+static volatile uint64_t stress_ops;
+
+static int stress_worker(void *arg) {
+    uint64_t t = (uint64_t)(uintptr_t)arg, x = t * 2654435761u + 17;
+    uint8_t *b = kmalloc(65536);
+    struct { uint32_t gen, size; } tab[SFILES];
+    memset(tab, 0, sizeof tab);
+    char dir[16] = "/data/st0", path[24];
+    dir[8] = (char)('0' + t);
+    if (!b || vfs_mkdir("/", dir, 9)) { stress_bad = 1; kfree(b); return 0; }
+    memcpy(path, dir, 9);
+    path[9] = '/', path[10] = 'f';
+    for (int i = 0; i < SOPS && !stress_bad; i++) {
+        x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+        int k = (int)((x >> 8) % SFILES), op = (int)((x >> 20) % 10);
+        path[11] = (char)('a' + k), path[12] = 0;
+        struct file *f;
+        int r = 0;
+        if (op <= 3) {                                    /* write a new generation, read it back */
+            uint32_t size = (uint32_t)((x >> 30) % 65536), gen = tab[k].gen + 1;
+            if ((r = vfs_open_mode("/", path, 12, C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC, 0644, &f))) goto bad;
+            for (uint32_t j = 0; j < size; j++) b[j] = spat(t, (uint64_t)k, gen, j);
+            struct iobuf io = IOBUF_KERNEL(b);
+            long w = vfs_write(f, &io, size);
+            vfs_close(f);
+            if (w != (long)size) { r = (int)w; goto bad; }
+            tab[k].gen = gen, tab[k].size = size;
+            op = 4;
+        }
+        if (op == 4 && tab[k].gen) {                      /* read back */
+            if ((r = vfs_open("/", path, 12, C2O_O_READ, &f))) goto bad;
+            memset(b, 0, 65536);
+            struct iobuf io = IOBUF_KERNEL(b);
+            long n = vfs_read(f, &io, 65536);
+            vfs_close(f);
+            if (n != (long)tab[k].size) { r = (int)n; goto bad; }
+            for (uint32_t j = 0; j < tab[k].size; j++)
+                if (b[j] != spat(t, (uint64_t)k, tab[k].gen, j)) { r = -1000 - (int)j; goto bad; }
+        } else if (op == 5 && tab[k].gen) {               /* rename over another */
+            int k2 = (k + 1 + (int)((x >> 40) % (SFILES - 1))) % SFILES;
+            char p2[24];
+            memcpy(p2, path, 13);
+            p2[11] = (char)('a' + k2);
+            if ((r = vfs_rename("/", path, 12, p2, 12, 0))) goto bad;
+            tab[k2] = tab[k];
+            tab[k].gen = tab[k].size = 0;
+            /* the content still says k: remember it under k2 by rewriting it */
+            if ((r = vfs_open_mode("/", p2, 12, C2O_O_WRITE | C2O_O_TRUNC, 0644, &f))) goto bad;
+            tab[k2].gen++;
+            for (uint32_t j = 0; j < tab[k2].size; j++) b[j] = spat(t, (uint64_t)k2, tab[k2].gen, j);
+            struct iobuf io = IOBUF_KERNEL(b);
+            long w = vfs_write(f, &io, tab[k2].size);
+            vfs_close(f);
+            if (w != (long)tab[k2].size) { r = (int)w; goto bad; }
+        } else if (op == 6 && tab[k].gen) {
+            if ((r = vfs_unlink("/", path, 12))) goto bad;
+            tab[k].gen = tab[k].size = 0;
+        } else if (op == 7 && tab[k].gen) {               /* truncate down */
+            uint32_t size = tab[k].size / 2;
+            if ((r = vfs_open("/", path, 12, C2O_O_WRITE, &f))) goto bad;
+            r = vfs_ftruncate(f, size);
+            vfs_close(f);
+            if (r) goto bad;
+            tab[k].size = size;
+        } else if (op == 8) {
+            if ((r = (x >> 50) & 1 ? vfs_sync() : 0)) goto bad;
+            if (tab[k].gen) {
+                if ((r = vfs_open("/", path, 12, C2O_O_READ, &f))) goto bad;
+                r = vfs_fsync(f, 0);
+                vfs_close(f);
+                if (r) goto bad;
+            }
+        } else if (op == 9) {                             /* list our directory: the table's names */
+            if ((r = vfs_open("/", dir, 9, C2O_O_READ, &f))) goto bad;
+            struct c2o_dirent e;
+            int n = 0, want = 0;
+            while ((r = vfs_readdir(f, &e)) == 1) n++;
+            vfs_close(f);
+            for (int j = 0; j < SFILES; j++) want += tab[j].gen != 0;
+            if (r || n != want) { r = r ? r : -2000 - n; goto bad; }
+        }
+        __atomic_add_fetch(&stress_ops, 1, __ATOMIC_RELAXED);
+        continue;
+    bad:
+        kprintf("c2o: test: disk-c2fs-stress: thread %lu op %d (kind %d, file %d): %d\n", (unsigned long)t, i, op, k, r);
+        stress_bad = 1;
+    }
+    kfree(b);
+    return 0;
+}
+
+static void c2fs_stress(void) {
+    struct thread *th[ST];
+    for (int i = 0; i < ST; i++)
+        if (!(th[i] = thread_create("c2fs stress", stress_worker, (void *)(uintptr_t)i, THREAD_ANY_CPU))) FAIL("thread");
+    for (int i = 0; i < ST; i++) thread_join(th[i], 0);
+    if (stress_bad) FAIL("disk-c2fs-stress: a thread failed");
+    kprintf("c2o: test: disk-c2fs-stress: %d threads, %lu changes and checks through the VFS, every file as its thread left it\n",
+            ST, (unsigned long)stress_ops);
+}
+
+/* Fill the volume: ENOSPC, not EIO; still read-write; the space comes back. */
+static void c2fs_full(void) {
+    struct c2o_statfs s0, s1, s2;
+    if (vfs_statfs("/", "/data", 5, &s0) || vfs_mkdir("/", "/data/full", 10)) FAIL("full: setup");
+    uint8_t *b = kmalloc(65536);
+    if (!b) FAIL("full: memory");
+    memset(b, 0x5a, 65536);
+    struct iobuf io = IOBUF_KERNEL(b);
+    char path[24] = "/data/full/f000";
+    int files = 0, err = 0;
+    uint64_t bytes = 0;
+    for (; files < 1000 && !err; files++) {
+        path[12] = (char)('0' + files / 100 % 10), path[13] = (char)('0' + files / 10 % 10), path[14] = (char)('0' + files % 10);
+        struct file *f;
+        int r = vfs_open_mode("/", path, 15, C2O_O_WRITE | C2O_O_CREATE, 0644, &f);
+        if (r) { err = r; break; }
+        for (int i = 0; i < 32; i++) {                    /* 2 MiB each */
+            long w = vfs_write(f, &io, 65536);
+            if (w > 0) bytes += (uint64_t)w;
+            if (w != 65536) { err = w < 0 ? (int)w : C2O_ENOSPC; break; }
+        }
+        vfs_close(f);
+    }
+    if (err != C2O_ENOSPC) FAIL("full: the volume filled with %d, not ENOSPC", err);
+    if (vfs_statfs("/", "/data", 5, &s1) || (s1.flags & C2O_FS_RDONLY) || s1.free_bytes > s0.free_bytes / 8)
+        FAIL("full: statfs after filling (%lu bytes free, flags %x)", (unsigned long)s1.free_bytes, s1.flags);
+    for (int i = 0; i <= files && i < 1000; i++) {
+        path[12] = (char)('0' + i / 100 % 10), path[13] = (char)('0' + i / 10 % 10), path[14] = (char)('0' + i % 10);
+        int r = vfs_unlink("/", path, 15);
+        if (r && r != C2O_ENOENT) FAIL("full: unlink %d: %d", i, r);
+    }
+    if (vfs_unlink("/", "/data/full", 10)) FAIL("full: rmdir");
+    kfree(b);
+    c2fs_clean("disk-c2fs-full");
+    if (vfs_statfs("/", "/data", 5, &s2) || s2.free_bytes != s0.free_bytes || s2.files != s0.files)
+        FAIL("full: %lu bytes free after, %lu before", (unsigned long)s2.free_bytes, (unsigned long)s0.free_bytes);
+    kprintf("c2o: test: disk-c2fs-full: %lu MiB written, then ENOSPC; still read-write; all the space back after removing\n",
+            (unsigned long)(bytes >> 20));
+}
+
+/* Power cuts on c2fs: the crash disk holds a copy of vd0 (a 2 MiB volume).
+ * Files are replaced whole (written as t, renamed over dK); after a cut
+ * the volume replays clean, each dK is one whole version no older than
+ * the last sync, and an open removed file's blocks come back. */
+#define CK 6
+#define CCUTS 20
+static void *cz_alloc(void *c, size_t n) {
+    (void)c;
+    void *p = kmalloc(n);
+    if (p) memset(p, 0, n);
+    return p;
+}
+static void cz_free(void *c, void *p) {
+    (void)c;
+    kfree(p);
+}
+static int64_t cz_now(void *c) {
+    (void)c;
+    return (int64_t)clock_monotonic_ns();
+}
+static int cz_in(void *c, uint64_t at, void *dst, size_t n) {
+    memcpy(dst, (const uint8_t *)c + at, n);
+    return 0;
+}
+static int cz_out(void *c, uint64_t at, const void *src, size_t n) {
+    memcpy((uint8_t *)c + at, src, n);
+    return 0;
+}
+static uint32_t c_written[CK], c_durable[CK];
+
+static void crash_verify(struct c2w *w, struct c2ino *root, uint8_t *b, int cut) {
+    struct c2fs *fs = c2w_fs(w);
+    static char msgs[512];
+    int p;
+    if (c2w_checkpoint(w) || (p = c2fs_fsck(fs, kmalloc, kfree, msgs, sizeof msgs)))
+        FAIL("c2fs crash %d: the volume after the cut: %s", cut, msgs);
+    for (int k = 0; k < CK; k++) {
+        char nm[3] = { 'd', (char)('0' + k), 0 };
+        uint64_t ino;
+        uint16_t type;
+        int r = c2fs_lookup(fs, &root->in, nm, 2, &ino, &type);
+        if (r == C2O_ENOENT && !c_durable[k]) { c_written[k] = 0; continue; }
+        struct c2ino *ip;
+        if (r || (r = c2w_iget(w, ino, &ip))) FAIL("c2fs crash %d: d%d: %d (synced gen %u)", cut, k, r, c_durable[k]);
+        long n = c2fs_read(fs, &ip->in, 0, 65536, cz_out, b);
+        uint32_t *h = (uint32_t *)b;
+        if (n < 16 || h[0] != 0xC2F5C2F5u || h[1] != (uint32_t)k || h[2] < c_durable[k] || h[2] > c_written[k] ||
+            h[3] != (uint32_t)n)
+            FAIL("c2fs crash %d: d%d: %ld bytes, gen %u (synced %u, written %u)", cut, k, n, n >= 16 ? h[2] : 0,
+                 c_durable[k], c_written[k]);
+        for (long i = 16; i < n; i++)
+            if (b[i] != spat(9, (uint64_t)k, h[2], (uint64_t)i)) FAIL("c2fs crash %d: d%d torn at %ld", cut, k, i);
+        c_written[k] = c_durable[k] = h[2];               /* what survived is the floor now */
+        c2w_iput(w, ip);
+    }
+}
+
+static void c2fs_crash(void) {
+    struct blkdev *src = disk(0);
+    if (src->sectors != 4096) FAIL("c2fs crash: vd0 should be the 2 MiB volume (%lu sectors)", (unsigned long)src->sectors);
+    if (!(xdev = crashdev_new(2 << 20))) FAIL("crash disk");
+    uint8_t *b = kmalloc(65536);
+    if (!b) FAIL("memory");
+    for (uint64_t s = 0; s < 4096; s += 128)
+        if (blk_read(src, s, b, 128) || blk_write(xdev, s, b, 128)) FAIL("copy vd0");
+    if (blk_flush(xdev)) FAIL("flush");
+    struct c2w_env env = { 0, cz_alloc, cz_free, cz_now, 0 };
+    uint64_t x = 0x5eed, replays = 0, orphans = 0;
+    for (int cut = 0; cut <= CCUTS; cut++) {
+        struct bcache *c = bcache_open(xdev, 256);
+        struct c2w *w;
+        struct c2ino *root;
+        int r;
+        if (!c) FAIL("cache");
+        if ((r = c2w_mount(&w, c, 512, env, 0)) || c2w_readonly(w)) FAIL("c2fs crash %d: mount: %d", cut, r);
+        struct c2w_stats st;
+        c2w_stats(w, &st);
+        replays += st.replayed, orphans += st.orphans_done;
+        if ((r = c2w_iget(w, C2FS_ROOT, &root))) FAIL("root: %d", r);
+        crash_verify(w, root, b, cut);
+        if (cut == CCUTS) {
+            c2w_iput(w, root);
+            if ((r = c2w_unmount(w))) FAIL("c2fs crash: unmount: %d", r);
+            bcache_close(c);
+            break;
+        }
+        /* Work, then a cut somewhere in it. */
+        int nops = 10 + (int)(x % 40);
+        struct c2ino *held = 0;
+        for (int i = 0; i < nops; i++) {
+            x ^= x << 13, x ^= x >> 7, x ^= x << 17;
+            int k = (int)((x >> 8) % CK);
+            uint32_t gen = ++c_written[k], size = 16 + (uint32_t)((x >> 16) % 40000);
+            uint32_t *h = (uint32_t *)b;
+            h[0] = 0xC2F5C2F5u, h[1] = (uint32_t)k, h[2] = gen, h[3] = size;
+            for (uint32_t j = 16; j < size; j++) b[j] = spat(9, (uint64_t)k, gen, j);
+            struct c2w_new nw = { C2O_T_FILE, 0644, 0, 0, 0, 0 };
+            struct c2ino *ip;
+            r = c2w_remove(w, root, "t", 1);
+            if (r && r != C2O_ENOENT) FAIL("c2fs crash: remove t: %d", r);
+            if ((r = c2w_create(w, root, "t", 1, &nw, &ip))) FAIL("c2fs crash: create: %d", r);
+            uint32_t half = size / 2;
+            if (c2w_write(w, ip, 0, half, cz_in, b) != (long)half ||
+                c2w_write(w, ip, half, size - half, cz_in, b + half) != (long)(size - half))
+                FAIL("c2fs crash: write");
+            c2w_iput(w, ip);
+            char nm[3] = { 'd', (char)('0' + k), 0 };
+            if ((r = c2w_rename(w, root, "t", 1, root, nm, 2, 0))) FAIL("c2fs crash: rename: %d", r);
+            if ((x >> 40) % 7 == 0) {
+                if ((r = c2w_sync(w))) FAIL("c2fs crash: sync: %d", r);
+                for (int j = 0; j < CK; j++) c_durable[j] = c_written[j];
+            } else if ((x >> 40) % 7 == 1) {
+                if ((r = c2w_commit(w))) FAIL("c2fs crash: commit: %d", r);
+            }
+            if (i == nops / 2 && !held && (x >> 50) % 2 == 0) {
+                /* an open file with no names: left for the next mount */
+                if ((r = c2w_create(w, root, "o", 1, &nw, &held))) FAIL("c2fs crash: create o: %d", r);
+                if (c2w_write(w, held, 0, 30000, cz_in, b) != 30000 || c2w_remove(w, root, "o", 1) || c2w_commit(w))
+                    FAIL("c2fs crash: orphan");
+            }
+        }
+        uint32_t pending = crashdev_pending(xdev);
+        c2w_abandon(w);                                   /* held inodes go with it: nothing written */
+        bcache_close(c);                                  /* dirty buffers die with the power */
+        if (crashdev_crash(xdev, 7000 + (uint64_t)cut)) FAIL("crash");
+        (void)pending;
+    }
+    /* Closed cleanly: the read-only reader takes it (no journal, no recovery bit). */
+    struct bcache *c = bcache_open(xdev, 256);
+    struct c2w *w;
+    if (!c || c2w_mount(&w, c, 512, env, 0)) FAIL("c2fs crash: the last mount");
+    struct c2w_stats st;
+    c2w_stats(w, &st);
+    if (st.replayed || st.orphans_done) FAIL("c2fs crash: a clean volume replayed %lu", (unsigned long)st.replayed);
+    c2w_unmount(w);
+    bcache_close(c);
+    crashdev_free(xdev);
+    kfree(b);
+    if (!replays || !orphans) FAIL("c2fs crash: %lu replays, %lu orphans: the cuts missed", (unsigned long)replays, (unsigned long)orphans);
+    kprintf("c2o: test: disk-c2fs-crash: %d power cuts: every volume replayed clean (%lu transactions, %lu orphans finished), "
+            "every file one whole version no older than its sync\n",
+            CCUTS, (unsigned long)replays, (unsigned long)orphans);
+}
+
 
 /* Kernel stack tables are made the first time a range of stack slots is
  * used and stay (see ktest_k11a.c): made here first, so the page count
@@ -712,8 +1043,8 @@ void ktest_disk(const char *name) {
         if (!(warm[i] = thread_create("warm", nap, 0, THREAD_ANY_CPU))) FAIL("warm-up thread %d", i);
     for (int i = 0; i < WORKERS_MAX + 4; i++) thread_join(warm[i], 0);
     /* A mount stays (its cache too): made before the pages are counted. */
-    if (!strncmp(name, "disk-c2fs-", 10)) {
-        int r = c2fs_mount_ro(data_dev(), "/data");
+    if (!strncmp(name, "disk-c2fs-", 10) && strcmp(name, "disk-c2fs-crash")) {
+        int r = rw_name(name) ? c2fs_mount(data_dev(), "/data", 0) : c2fs_mount_ro(data_dev(), "/data");
         if (r) FAIL("mount /data: %d", r);
     }
     uint64_t free0 = pmm_free_pages();
@@ -762,6 +1093,26 @@ void ktest_disk(const char *name) {
         run_c2fstest(0);
     } else if (!strcmp(name, "disk-c2fs-fold")) {
         run_c2fstest("fold");
+    } else if (!strcmp(name, "disk-c2fs-rw")) {
+        run_prog("c2fsrw", 0);
+        c2fs_clean(name);
+    } else if (!strcmp(name, "disk-c2fs-again")) {
+        run_prog("c2fsrw", "again");
+        c2fs_clean(name);
+    } else if (!strcmp(name, "disk-c2fs-dirty")) {
+        run_prog("c2fsrw", "dirty");
+        kprintf("c2o: test: disk-c2fs-dirty: powering off without closing the volume\n");
+        psci_system_off();
+    } else if (!strcmp(name, "disk-c2fs-replayed")) {
+        run_prog("c2fsrw", "replayed");
+        c2fs_clean(name);
+    } else if (!strcmp(name, "disk-c2fs-stress")) {
+        c2fs_stress();
+        c2fs_clean(name);
+    } else if (!strcmp(name, "disk-c2fs-full")) {
+        c2fs_full();
+    } else if (!strcmp(name, "disk-c2fs-crash")) {
+        c2fs_crash();
     } else if (!strcmp(name, "disk-gpt-backup")) {
         gpt_parts();
     } else if (!strcmp(name, "disk-gpt-gap")) {

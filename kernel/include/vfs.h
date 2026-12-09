@@ -102,6 +102,13 @@ struct vnode_ops {
     /* Disk lane D7, optional: the file's size, or an error if the file
      * system can't tell right now (appends use it; without it, stat's). */
     int (*size)(struct vnode *v, uint64_t *out);
+    /* Disk lane D5, optional. link: another name (in dir, a directory of
+     * this file system) for target, not a directory (C2O_EISDIR). fsync:
+     * v's changes durable (flags C2O_FSYNC_*); a file system without it
+     * keeps nothing to flush. Both run without vfs_lock for fsync (it
+     * waits for the disk); link runs under it like create. */
+    int (*link)(struct vnode *dir, const char *name, size_t len, struct vnode *target);
+    int (*fsync)(struct vnode *v, unsigned flags);
 };
 
 struct vnode {
@@ -157,6 +164,12 @@ int vfs_setattr(const char *cwd, const char *path, size_t len, unsigned flags, c
 int vfs_fsetattr(struct file *f, const struct c2o_setattr *a);
 int vfs_rename(const char *cwd, const char *old, size_t olen, const char *new_, size_t nlen, unsigned flags);
 int vfs_symlink(const char *cwd, const char *target, size_t tlen, const char *path, size_t len);
+/* D5: path becomes another name of old (old's last component not followed). */
+int vfs_link(const char *cwd, const char *old, size_t olen, const char *path, size_t len);
+/* D5: f's file durable (vfs_lock not held while waiting). */
+int vfs_fsync(struct file *f, unsigned flags);
+/* D5: every mounted file system's changes durable: 0 or the first error. */
+int vfs_sync(void);
 /* The target's length; at most cap bytes of it copied to buf (no NUL). */
 long vfs_readlink(const char *cwd, const char *path, size_t len, char *buf, size_t cap);
 int vfs_statfs(const char *cwd, const char *path, size_t len, struct c2o_statfs *st);

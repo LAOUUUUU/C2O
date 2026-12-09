@@ -59,10 +59,33 @@ $(C2FS_FIX)/small.img: tests/host/c2fs_fixture.py tools/c2fs.py
 	python3 tests/host/c2fs_fixture.py small $@
 	python3 tools/c2fs.py fsck $@
 # tools/c2fs.py's own reader and fsck (a Python test, run by a small script like the others).
-HOST_TESTS += $(B)/host/test_c2fs_tool
-$(B)/host/test_c2fs_tool: tests/host/test_c2fs_tool.py tools/c2fs.py $(C2FS_FIX)/small.img
+# D5: c2fs read-write: the writer, journal, orphans and checker, on empty
+# volumes the tool makes (random operations against a model, crashes on the
+# crash disk; the tool's fsck checks what the C writes).
+HOST_TESTS += $(B)/host/test_c2fs_rw
+C2FS_RW_SRC := kernel/fs/c2fs_write.c kernel/fs/c2fs_journal.c kernel/fs/c2fs_fsck.c kernel/fs/c2fs_read.c \
+               kernel/blk/bcache.c kernel/blk/crashdisk.c kernel/lib/crc32.c kernel/lib/fold.c kernel/lib/crypto/sha512.c
+$(B)/host/test_c2fs_rw.bin: tests/host/test_c2fs_rw.c $(C2FS_RW_SRC) kernel/fs/c2fs_int.h kernel/include/c2fs.h \
+                            kernel/include/c2fs_rw.h kernel/include/bcache.h kernel/include/crashdisk.h \
+                            kernel/include/c2o_abi.h kernel/lib/fold_table.h
 	@mkdir -p $(dir $@)
-	printf '#!/bin/sh\nexec python3 tests/host/test_c2fs_tool.py %s\n' $(C2FS_FIX)/small.img > $@ && chmod +x $@
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@
+$(C2FS_FIX)/rw512.img: tools/c2fs.py 
+	@rm -rf $@ $@.empty && mkdir -p $@.empty
+	python3 tools/c2fs.py mkfs $@ --from $@.empty --size 2M --seed 11 >/dev/null
+$(C2FS_FIX)/rwfold.img: tools/c2fs.py 
+	@rm -rf $@ $@.empty && mkdir -p $@.empty
+	python3 tools/c2fs.py mkfs $@ --from $@.empty --size 24M --seed 12 --fold >/dev/null
+$(C2FS_FIX)/rwbig.img: tools/c2fs.py 
+	@rm -rf $@ $@.empty && mkdir -p $@.empty
+	python3 tools/c2fs.py mkfs $@ --from $@.empty --size 136M --seed 13 >/dev/null
+$(B)/host/test_c2fs_rw: $(B)/host/test_c2fs_rw.bin $(C2FS_FIX)/rw512.img $(C2FS_FIX)/rwfold.img $(C2FS_FIX)/rwbig.img
+	printf '#!/bin/sh\nexec %s %s "$$@"\n' $(B)/host/test_c2fs_rw.bin $(C2FS_FIX) > $@ && chmod +x $@
+
+HOST_TESTS += $(B)/host/test_c2fs_tool
+$(B)/host/test_c2fs_tool: tests/host/test_c2fs_tool.py tools/c2fs.py $(C2FS_FIX)/small.img $(B)/host/test_c2fs_rw.bin
+	@mkdir -p $(dir $@)
+	printf '#!/bin/sh\nexec python3 tests/host/test_c2fs_tool.py %s %s\n' $(C2FS_FIX)/small.img $(B)/host/test_c2fs_rw.bin > $@ && chmod +x $@
 $(C2FS_FIX)/layouts.txt: tests/host/c2fs_fixture.py tools/c2fs.py
 	@mkdir -p $(dir $@)
 	python3 tests/host/c2fs_fixture.py layouts $@
