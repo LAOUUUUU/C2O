@@ -1,6 +1,6 @@
 # State
 
-**Updated:** 2026-12-09 (disk lane D6, /data at boot + packs on it + mount/umount/df/sync, on branch claude/amazing-kepler-8b5120 after D5 5daeb2d, not merged; D1-D5 and D7 in dev; see their entries)
+**Updated:** 2026-12-09 (disk lane D0-D7 in dev 8510617, D8 exFAT parked by Lao; G-utm part 1 research brief started on claude/g-utm-pci)
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
@@ -9,6 +9,7 @@
 - **CI and leak checks** (2026-12-01, branch `claude/ci-security-8c678e`, not merged, not pushed, nothing switched on at GitHub): workflows for leaks (gitleaks + `tools/ci/check-private.sh`, full history), build (host, K7 and boot suites on ARM64 runners), website (no deploy), CodeQL, Scorecard; Dependabot; `SECURITY.md`; local pre-commit/commit-msg hooks; settings proposal in `research/ci-security/SETTINGS.md`. Checked locally: the checker over all published history (clean) and 67 planted-leak cases, gitleaks 8.30.1 and actionlint 1.7.12 clean, website typecheck and tests. Not run: the workflows themselves (first run may need fixes: see docs/modules/ci.md). See decision 013.
 
 ## Parked
+- **Disk lane D8, exFAT exchange partition `/xfer`** (parked by Lao 2026-12-09, option A): the licence read was not clean ([research/persistent-disk/EXFAT-LICENCE.md](../research/persistent-disk/EXFAT-LICENCE.md): no rights for a non-Linux kernel, OIN covers listed Linux packages only). The exFAT patents look live until about 2027-2028 (unofficial list); **recheck the dates on USPTO before un-parking**. Meanwhile files move through `/host` (D7, virtio-9p).
 - Phase 1 (parked by Lao 2026-11-30, "logo later"): Lao picked direction 1, Twin hex, from brand/logo-directions.png. Still to do: final mark (white C inside the dark overlap of the two hexagons; draw the overlap as its own path, not a multiply blend, so SVG exports match), wordmark lockup, 16 px check, exported sizes.
 
 - Kernel brief approved by Lao (2026-11-30), with the Hub / support-pack goal (K7).
