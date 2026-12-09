@@ -521,10 +521,18 @@ static void r_release(struct vnode *v) {
     if (!R(v)->linked) free_node(R(v));
 }
 
+/* D6: an empty ramfs mount nobody uses goes away; anything else stays. */
+static int r_unmount(struct vnode *root) {
+    struct rnode *r = R(root);
+    if (r->child || r->fs->nodes != 1 || r->v.refs != 1) return C2O_EBUSY;
+    ramfs_free_empty(root);
+    return 0;
+}
+
 static const struct vnode_ops ramfs_ops = {
     .lookup = r_lookup, .create = r_create, .remove = r_remove, .rename = r_rename, .readdir = r_readdir,
     .read = r_read, .write = r_write, .truncate = r_truncate, .stat = r_stat, .statx = r_statx,
-    .setattr = r_setattr, .readlink = r_readlink, .statfs = r_statfs, .release = r_release,
+    .setattr = r_setattr, .readlink = r_readlink, .statfs = r_statfs, .release = r_release, .unmount = r_unmount,
 };
 
 struct vnode *ramfs_new_flags(unsigned flags) {

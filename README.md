@@ -76,7 +76,11 @@ D5, writes them: a journal makes every change all-or-nothing across a
 power cut, a removed file that is still open is finished at the next
 mount, `fsync` (call 72) and `sync` (73) wait for the disk, `link` (76)
 gives a file a second name, and volumes are closed cleanly at power-off.
-Mounting `/data` at boot comes next (D6). The kernel is
+Since D6 the kernel mounts the disk's `c2o-data` partition at `/data`
+before the shell starts (`c2o.data=` picks another device or none),
+installed packs live there and come back after a reboot, and
+`mount`/`umount` (calls 74/75), `df`, `sync` and `/dev/mounts` manage
+and show the mounts. The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where
 the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).

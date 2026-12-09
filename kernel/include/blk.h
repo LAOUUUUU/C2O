@@ -10,6 +10,7 @@
 #define C2O_BLK_H
 #include <stddef.h>
 #include <stdint.h>
+struct vnode;
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -112,6 +113,13 @@ long blk_devctl_check(const struct blkdev *d, uint32_t op, uint64_t len, struct 
 #ifdef C2O_KERNEL
 /* Add a device (boot only): /dev/<name> appears. 0 or an error. */
 int blk_register(struct blkdev *d);
+/* D6: a file system takes d. C2O_EBUSY if d, its disk or a partition of
+ * it is taken already or open; while taken, opening any of them for
+ * writing is refused (C2O_EBUSY). */
+int blk_claim(struct blkdev *d);
+void blk_unclaim(struct blkdev *d);
+/* D6: the block device a /dev node is, or 0. */
+struct blkdev *blk_of_vnode(struct vnode *v);
 int blk_count(void);
 struct blkdev *blk_get(int i);
 /* Kernel-side I/O on a buffer in the linear map (contiguous): nsect

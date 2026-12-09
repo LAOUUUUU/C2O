@@ -132,6 +132,12 @@ static inline long sys_link(const char *old, size_t ol, const char *path, size_t
 }
 static inline long sys_fsync(long fd, long flags) { return c2o_syscall(SYS_FSYNC, fd, flags, 0); }
 static inline long sys_sync(void) { return c2o_syscall(SYS_SYNC, 0, 0, 0); }
+static inline long sys_mount(const char *src, size_t sl, const char *path, size_t pl, long kind, long flags) {
+    return c2o_syscall6(SYS_MOUNT, (long)src, (long)sl, (long)path, (long)pl, kind, flags);
+}
+static inline long sys_umount(const char *path, size_t pl, long flags) {
+    return c2o_syscall(SYS_UMOUNT, (long)path, (long)pl, flags);
+}
 static inline long sys_readlink(const char *path, size_t len, char *buf, size_t cap) {
     return c2o_syscall4(SYS_READLINK, (long)path, (long)len, (long)buf, (long)cap);
 }

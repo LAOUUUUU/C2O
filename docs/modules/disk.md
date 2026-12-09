@@ -5,10 +5,11 @@ plan in [research/persistent-disk/RESEARCH.md](../../research/persistent-disk/RE
 (milestones D0-D9). This page covers **D1**, the virtio-blk driver and
 raw block devices, **D2**, GPT partitions and `tools/mkdisk.py`, and
 **D3**, the buffer cache, the crash disk and request timeouts, and **D4**,
-c2fs read-only, and **D5**, c2fs read-write with the journal. The shared
-folder `/host` (D7) has its own page, [host-folder.md](host-folder.md);
-c2fs's on-disk format is [c2fs-format.md](c2fs-format.md). Later
-milestones add `/data` at boot (D6) and the exFAT exchange partition (D8).
+c2fs read-only, **D5**, c2fs read-write with the journal, and **D6**,
+`/data` at boot, packs kept on it, and `mount`/`umount`/`df`/`sync`. The
+shared folder `/host` (D7) has its own page, [host-folder.md](host-folder.md);
+c2fs's on-disk format is [c2fs-format.md](c2fs-format.md). The exFAT
+exchange partition (D8) comes later.
 
 ## What D1 gives
 - Every virtio block device QEMU (or Apple's hypervisor through QEMU)
@@ -217,7 +218,54 @@ milestones add `/data` at boot (D6) and the exFAT exchange partition (D8).
 | 73 | `sync(flags)` | flags 0: every mounted file system's changes on the disk; the first error |
 | 76 | `link(old, olen, new, nlen)` | `new` names `old`'s file (a link itself, not followed); `EISDIR`, `EXDEV`, `EEXIST`, `EROFS` |
 
-74 and 75 are kept for `mount` and `umount` (D6).
+
+## What D6 gives
+- **`/data` at boot.** Before init starts, the kernel mounts the first
+  partition of type `c2o-data` read-write at `/data` (its journal
+  replayed, its orphans finished); `c2o.data=vd0p4` on the command line
+  names another device, `c2o.data=none` mounts nothing. No disk: nothing
+  changes (no line printed). Power-off closes it cleanly (D5).
+- **Packs survive a reboot.** With `/data` writable, `/packs` is a link
+  to `/data/packs`. Every pack `hub install` puts in is also kept, as
+  checked, in `/data/packs/.store/<name>.c2pack`, and the highest serial
+  seen for each name in `/data/packs/.serials` (both written as
+  `.new` then renamed, then synced, so a crash leaves the old or the new
+  one). At boot the saved packs are installed again, in passes so a pack
+  comes after the packs it needs, each checked against the keys again
+  and its files rewritten from the pack (a file changed on the disk
+  while C2O was off is put back). `hub remove` deletes the saved pack;
+  its serial stays, so an older pack stays refused after a reboot. A
+  pack names its own store file: one under another name, a bad
+  signature or an older serial is set aside as `<name>.refused` (logged,
+  not tried again). Any other tree under `/data/packs` (a crash between
+  writing files and saving the pack, files dropped on the disk) is
+  removed at boot: nothing there that wasn't checked stays. An
+  unreadable `.serials` is logged. While packs live on `/data`, the
+  volume can't be unmounted (`C2O_EBUSY`).
+- **Mounts from programs:** `mount(source, path, kind, flags)` puts a
+  block device's c2fs volume on an existing directory (read-only with
+  `C2O_MOUNT_RDONLY`); `umount(path)` makes its changes durable and
+  takes it away. A device holds one file system at a time, and while it
+  does, neither it, its disk nor its partitions can be opened for
+  writing or mounted again (`C2O_EBUSY`); a device that is open can't be
+  mounted. `umount` is refused (`C2O_EBUSY`) for `/`, a mount with
+  another below it, or one whose files are open; `/dev` and `/host`
+  can't be unmounted (`C2O_EINVAL`); an empty ramfs mount can. The
+  mount's slot (its device number) stays empty until the next mount, so
+  open files elsewhere keep their numbers.
+- **`/dev/mounts`**: one line per mount, `PATH KIND SOURCE rw|ro`
+  (`/data c2fs /dev/vd0p4 rw`); a space, tab, newline or backslash in a
+  path is written `\ooo`. `rw|ro` is as mounted (a volume that fails
+  later shows in `df`/`statfs`, not here): reading the table takes no
+  file system's lock.
+- **Commands**: `mount` (the table), `mount [-r] DEVICE DIR`, `umount
+  DIR...`, `df [DIR...]` (size, used and free in KiB, use %), `sync`.
+
+## Native system calls added in D6
+| # | Call | Result |
+|---|---|---|
+| 74 | `mount(source, slen, path, plen, kind, flags)` | kind `C2O_FSK_C2FS` (3); flags 0 or `C2O_MOUNT_RDONLY` (1); `source` a block device (`EINVAL` if not), `path` an existing directory; `EBUSY` for a device in use; `EIO` for no valid volume |
+| 75 | `umount(path, plen, flags)` | flags 0; `EINVAL` if not a mount point or not one that can go; `EBUSY` for `/`, a mount below, or files in use; else 0 (or the error closing it met: it is gone either way) |
 
 ## Files
 | File | What |
@@ -249,6 +297,12 @@ milestones add `/data` at boot (D6) and the exFAT exchange partition (D8).
 | `kernel/fs/c2fs_vfs.c` | D5: read-write mounts, the per-volume lock, the commit thread, `c2fs_power_off`, `c2fs_check`. |
 | `kernel/fs/vfs.c`, `kernel/core/syscall.c` | D5: `vfs_link`, `vfs_fsync`, `vfs_sync`; calls 72-73, 76. |
 | `user/c2fsrw.c` | D5: boot test program for a read-write volume. |
+| `kernel/core/disk_boot.c`, `include/disk_boot.h` | D6: `c2o.data=`, `/data` at boot, the mount call. |
+| `kernel/fs/vfs.c` | D6: `vfs_umount` (the `unmount` vnode op), mount slots with sources, `/dev/mounts`. |
+| `kernel/fs/c2fs_vfs.c`, `ramfs.c`, `devfs.c` | D6: c2fs and ramfs unmount; devfs says its kind. |
+| `kernel/blk/blkdev.c` | D6: `blk_claim` (one file system per device, no writers under it), `blk_of_vnode`. |
+| `kernel/module/pack.c` | D6: `pack_boot`, the store and the serials on `/data`. |
+| `user/mount.c`, `umount.c`, `df.c`, `sync.c`, `mounts.h` | D6: the commands. |
 
 ## How a request goes
 1. `blk_read(d, sector, buf, n)` checks the range and alignment, then
@@ -364,9 +418,30 @@ milestones add `/data` at boot (D6) and the exFAT exchange partition (D8).
   (fill to `ENOSPC`, every byte back after), `disk-c2fs-crash` (20 power
   cuts on the crash disk, a copy of a 2 MiB volume: replay, whole
   files no older than their sync, orphans finished).
+- D6: boot `disk-mnt-df` (`/data` mounted at boot, `/packs` a link
+  to it, `/dev/mounts`, `df` and `mount` typed into the shell),
+  `disk-mnt-busy` (the pack store, an open file, a mount below and a
+  ramfs that isn't empty keep their mounts; a failed mount lets the
+  device go; `/`, `/dev`, a file and a missing path can't
+  be unmounted; a mount and unmount give every page back; the same
+  device twice, its disk, an open device, raw writes under a mount, a
+  partition without c2fs, a file as source or directory, a wrong kind
+  or flag: each refused; read-only mounts), `disk-mnt-cmds`
+  (`c2o.data=none`, then `mount`, `umount`, `mount -r`, `df`, `sync`
+  typed into the shell), `disk-boot-data` (a plain boot with a disk: init
+  sees `/data`), `disk-packs` (three boots on one image: two packs
+  installed; both back, `pkdep` after the pack it needs, `pkdep`
+  removed, and planted for the next boot: a store file under another
+  pack's name, a stray tree, hostile `.serials` lines; only `pktest`
+  back, the planted file set aside, the tree gone, `pkdep`'s serial
+  remembered, an older `pktest` refused). Host `test_vfs_dev`:
+  `/dev/mounts`'s text and size.
+- Mutation checks for D6: 32 `d6-*` mutants in `tests/boot/disk_mutate.py`, 27 caught, 1 equivalent, 4 not observable (details in docs/state.md).
 - Mutation checks: `tests/boot/disk_mutate.py`, 55 mutants: 46 caught, 5 equivalent (a second guard refuses the same thing), 3 not reachable with QEMU or today's callers, 1 timing (details in docs/state.md).
 
 ## Traps
+- A boot test that types into the shell (`typed_init`) must not also
+  get run.sh's `INPUT` (`exit` typed early ends it): set `INPUT=""`.
 - **Test names are matched as substrings** of the command line
   (`c2o.test=disk-gpt` would also start for `disk-gpt-bad`): no test
   name may begin another (`disk-gpt-ok`, `disk-9p-rw`).
@@ -385,7 +460,19 @@ milestones add `/data` at boot (D6) and the exFAT exchange partition (D8).
   `fsync` syncs the whole volume, no `atime` updates, no quotas, no
   online check, no growing a volume; `tools/c2fs.py` has no `put`.
 - `/dev/vdN` says mode 0600, but nothing checks modes until users exist
-  (sysplan U1): any program can write the raw disk today.
+  (sysplan U1): any program can write the raw disk (except under a
+  mount) and any program can mount and unmount today.
+- A process's working directory is a path, not a reference: it doesn't
+  keep a mount busy (after `umount` it names the directory underneath).
+- The pack store and serials are as trustworthy as the disk: with C2O
+  off, anyone with the image can delete them (packs are still checked
+  against the keys when they come back; no disk encryption yet).
+- `mount` knows c2fs only (exFAT with D8); no `remount`, no forced
+  unmount.
+- The serials table holds 32 names (`PACK_MAX`), removed packs
+  included, and they now last across reboots: after 32 different pack
+  names, installs get `C2O_ENOSPC`. Every boot rewrites each kept pack's
+  files (simple, but disk wear and boot time grow with the packs).
 - `disk-persist` ends both boots cleanly, so the host's page cache holds
   the data either way: it proves the guest's flush path, not that a
   flushed write survives a host power cut (macOS `fsync` doesn't force

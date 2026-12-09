@@ -88,7 +88,16 @@ Error codes are in `module.h` (`MOD_E*`) and `c2pack.h` (`C2PACK_E*`).
 - **Removing** (`pack_remove`, call 21, `hub remove`): refused while
   another installed pack depends on it or its module is in use
   (`C2O_EBUSY`); otherwise the module is unloaded and the tree deleted.
-  The highest serial stays known (anti-rollback, this boot).
+  The highest serial stays known (anti-rollback; with a disk, across
+  reboots too).
+- **Packs on the disk** (disk lane D6, `pack_boot`): when `/data` is
+  mounted read-write at boot, `/packs` is a link to `/data/packs`; each
+  install also keeps the checked pack as `/data/packs/.store/<name>.c2pack`
+  and the serials in `/data/packs/.serials` (written by way of `.new` and
+  a rename, then synced); a remove deletes the stored pack. At boot the
+  stored packs are installed again (checked against the keys again,
+  files rewritten from the pack) in passes until no more can go in, so a
+  pack comes after those it needs. See docs/modules/disk.md.
 - **Listing** (`pack_list`, call 22, `hub list`): every pack known this
   boot, installed or remembered, as `struct c2o_packinfo`.
 - **Lock order:** pack lock, then module lock (both sleeping), then the

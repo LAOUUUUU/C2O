@@ -74,29 +74,39 @@ static void put0(struct vnode *v) {
     if (v) vnode_put(v);
 }
 
+/* The mount table. A slot's index is its mounts' device number (dev - 1),
+ * held by open files, so an unmount leaves its slot empty (root 0) for
+ * the next mount instead of moving the others (D6). */
 struct mount {
     char *path;                  /* canonical, heap */
     size_t len;
-    struct vnode *root;
+    struct vnode *root;          /* 0: a free slot */
+    uint32_t kind;               /* C2O_FSK_*, from statfs at mount (0 if none) */
+    int ro;                      /* read-only as mounted (statfs at mount; /dev/mounts takes no fs lock) */
+    char src[24];                /* what it came from ("/dev/vd0p4"), or "" */
 };
 static struct mount mounts[VFS_MOUNTS];
-static int nmounts;
+static int nmounts;              /* slots used so far, free ones included */
 
 /* The mount whose path is exactly abs[0..n), or -1. */
 static int mount_at(const char *abs, size_t n) {
     for (int i = 0; i < nmounts; i++)
-        if (mounts[i].len == n && !memcmp(mounts[i].path, abs, n)) return i;
+        if (mounts[i].root && mounts[i].len == n && !memcmp(mounts[i].path, abs, n)) return i;
     return -1;
 }
 
-/* A mount point at abs or somewhere below it. */
-static int busy(const char *abs) {
+/* A mount point below abs (not at it). */
+static int mount_below(const char *abs) {
     size_t n = strlen(abs);
     for (int i = 0; i < nmounts; i++)
-        if (!strncmp(mounts[i].path, abs, n) && (mounts[i].path[n] == 0 || mounts[i].path[n] == '/' || n == 1))
+        if (mounts[i].root && mounts[i].len > n && !strncmp(mounts[i].path, abs, n) &&
+            (mounts[i].path[n] == '/' || n == 1))
             return 1;
     return 0;
 }
+
+/* A mount point at abs or somewhere below it. */
+static int busy(const char *abs) { return mount_at(abs, strlen(abs)) >= 0 || mount_below(abs); }
 
 /* ---- overlays (vfs_overlay_add) ---- */
 
@@ -327,13 +337,21 @@ static int resolve(const char *cwd, const char *path, size_t len, unsigned how, 
     return resolve_in(vfs_view(), cwd, path, len, how, r);
 }
 
-int vfs_mount(const char *path, struct vnode *root) {
+int vfs_mount(const char *path, struct vnode *root) { return vfs_mount_src(path, root, 0); }
+
+int vfs_mount_src(const char *path, struct vnode *root, const char *src) {
     int r = 0;
     size_t n = strlen(path);
-    if (n >= C2O_PATH_MAX || path[0] != '/') return C2O_EINVAL;
+    if (n >= C2O_PATH_MAX || path[0] != '/' || (src && strlen(src) >= sizeof mounts[0].src)) return C2O_EINVAL;
     char *p = 0;
+    struct c2o_statfs st;
+    memset(&st, 0, sizeof st);
     LOCK();
-    if (nmounts == VFS_MOUNTS) {
+    if (root->ops->statfs) root->ops->statfs(root, &st);
+    int slot = nmounts;
+    for (int i = 1; i < nmounts && slot == nmounts; i++)    /* slot 0 is "/" for good */
+        if (!mounts[i].root) slot = i;
+    if (slot == VFS_MOUNTS) {
         r = C2O_ENOMEM;
     } else if (!nmounts) {
         if (n != 1) r = C2O_ENOENT;            /* "/" comes first */
@@ -352,14 +370,106 @@ int vfs_mount(const char *path, struct vnode *root) {
         }
     }
     if (!r) {
-        mounts[nmounts].path = p;
-        mounts[nmounts].len = strlen(p);
-        mounts[nmounts].root = root;
-        nmounts++;
+        struct mount *m = &mounts[slot];
+        m->path = p;
+        m->len = strlen(p);
+        m->root = root;
+        m->kind = st.kind;
+        m->ro = !!(st.flags & C2O_FS_RDONLY);
+        memset(m->src, 0, sizeof m->src);
+        if (src) memcpy(m->src, src, strlen(src));
+        if (slot == nmounts) nmounts++;
     }
     UNLOCK();
     return r;
 }
+
+int vfs_umount(const char *cwd, const char *path, size_t len, unsigned flags) {
+    if (flags) return C2O_EINVAL;
+    struct res res;
+    LOCK();
+    int r = resolve(cwd, path, len, R_FOLLOW, &res);
+    if (r) {
+        UNLOCK();
+        return r;
+    }
+    int m = mount_at(res.abs, strlen(res.abs));
+    if (m < 0) r = C2O_EINVAL;                               /* not a mount point */
+    else if (m == 0 || mount_below(res.abs)) r = C2O_EBUSY;   /* "/", or something mounted below it */
+    res_free(&res);
+    if (!r) {
+        struct vnode *root = mounts[m].root;
+        if (!root->ops->unmount) r = C2O_EINVAL;            /* devfs, 9p: there for good */
+        else if (root->refs != 1) r = C2O_EBUSY;            /* someone holds the root (a sync, a lookup) */
+        /* unmount: C2O_EBUSY and nothing done (files in it in use), or the
+         * file system gone, root and all (0, or the error closing it met). */
+        else if ((r = root->ops->unmount(root)) != C2O_EBUSY) {
+            kfree(mounts[m].path);
+            memset(&mounts[m], 0, sizeof mounts[m]);
+        }
+    }
+    UNLOCK();
+    return r;
+}
+
+/* ---- /dev/mounts: the table as text (D6) ---- */
+static size_t put_esc(char *out, size_t at, size_t cap, const char *s) {
+    for (; *s; s++) {
+        char c = *s;
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\\') {
+            char e[4] = { '\\', (char)('0' + ((uint8_t)c >> 6)), (char)('0' + (((uint8_t)c >> 3) & 7)),
+                          (char)('0' + ((uint8_t)c & 7)) };
+            for (int k = 0; k < 4; k++, at++)
+                if (at < cap) out[at] = e[k];
+        } else {
+            if (at < cap) out[at] = c;
+            at++;
+        }
+    }
+    return at;
+}
+
+/* "PATH KIND SOURCE rw|ro\n" per mount; its length (out holds the first cap bytes). Under vfs_lock. */
+static size_t mounts_text(char *out, size_t cap) {
+    static const char *const kinds[] = { "?", "ram", "dev", "c2fs", "9p", "exfat" };
+    size_t at = 0;
+    for (int i = 0; i < nmounts; i++) {
+        struct mount *m = &mounts[i];
+        if (!m->root) continue;
+        const char *kind = m->kind < sizeof kinds / sizeof kinds[0] ? kinds[m->kind] : "?";
+        at = put_esc(out, at, cap, m->path);
+        if (at < cap) out[at] = ' ';
+        at++;
+        at = put_esc(out, at, cap, kind);
+        if (at < cap) out[at] = ' ';
+        at++;
+        at = put_esc(out, at, cap, m->src[0] ? m->src : kind);
+        const char *o = m->ro ? " ro\n" : " rw\n";
+        for (int k = 0; k < 4; k++, at++)
+            if (at < cap) out[at] = o[k];
+    }
+    return at;
+}
+static void mt_stat(struct vnode *v, struct c2o_stat *st) {
+    (void)v;
+    memset(st, 0, sizeof *st);
+    st->type = C2O_T_FILE;
+    st->size = mounts_text(0, 0);
+}
+static long mt_read(struct vnode *v, uint64_t off, const struct iobuf *io, size_t n) {
+    (void)v;
+    size_t len = mounts_text(0, 0);
+    if (off >= len) return 0;
+    char *t = kmalloc(len);
+    if (!t) return C2O_ENOMEM;
+    mounts_text(t, len);
+    if (n > len - off) n = (size_t)(len - off);
+    int e = io_out(io, 0, t + off, n);
+    kfree(t);
+    return e ? e : (long)n;
+}
+static const struct vnode_ops mounts_ops = { .read = mt_read, .stat = mt_stat };
+struct vnode vfs_mounts_node = { &mounts_ops, 1, C2O_T_FILE };
 
 int vfs_mount_ram(const char *path, unsigned flags) {
     if (flags & ~(unsigned)RAMFS_FOLD) return C2O_EINVAL;
@@ -916,7 +1026,7 @@ int vfs_sync(void) {
     int n = 0, r = 0;
     LOCK();
     for (int i = 0; i < nmounts; i++)
-        if (mounts[i].root->ops->fsync) {
+        if (mounts[i].root && mounts[i].root->ops->fsync) {
             vnode_get(mounts[i].root);
             roots[n++] = mounts[i].root;
         }
@@ -989,6 +1099,25 @@ int vfs_rename(const char *cwd, const char *old, size_t olen, const char *new_, 
     }
     UNLOCK();
     return e;
+}
+
+int vfs_vnode(const char *cwd, const char *path, size_t len, struct vnode **out) {
+    struct res r;
+    LOCK();
+    int e = resolve(cwd, path, len, R_FOLLOW, &r);
+    if (!e) {
+        *out = winner(&r)->v;
+        vnode_get(*out);
+        res_free(&r);
+    }
+    UNLOCK();
+    return e;
+}
+
+void vfs_vnode_put(struct vnode *v) {
+    LOCK();
+    vnode_put(v);
+    UNLOCK();
 }
 
 int vfs_resolve_dir(const char *cwd, const char *path, size_t len, char *out) {

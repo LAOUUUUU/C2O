@@ -1,5 +1,6 @@
 /* C2O kernel entry from start.S. */
 #include "c2fs.h"
+#include "disk_boot.h"
 #include "display.h"
 #include "input.h"
 #include "driver.h"
@@ -209,7 +210,8 @@ static int run_test_hooks(const struct fdt *f) {
                                                  "disk-timeout", "disk-c2fs-ro", "disk-c2fs-fold",
                                                  "disk-c2fs-rw", "disk-c2fs-again", "disk-c2fs-dirty",
                                                  "disk-c2fs-replayed", "disk-c2fs-stress", "disk-c2fs-full",
-                                                 "disk-c2fs-crash",
+                                                 "disk-c2fs-crash", "disk-mnt-df", "disk-mnt-busy",
+                                                 "disk-mnt-cmds", "disk-pk-1", "disk-pk-2", "disk-pk-3",
                                                  "disk-gpt-ok" };
     for (unsigned i = 0; i < sizeof disk_tests / sizeof disk_tests[0]; i++) {
         char want[40] = "c2o.test=";
@@ -309,7 +311,11 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     virtio_blk_start_all();    /* disk lane D1: /dev/vd0... (decision 027) */
     virtio_9p_start_all();     /* disk lane D7: the host's folder at /host */
 
-    if (!run_test_hooks(&boot_fdt)) run_init();
+    disk_boot_option(&boot_fdt);
+    if (!run_test_hooks(&boot_fdt)) {
+        disk_boot();           /* disk lane D6: /data from the c2o-data partition, packs on it */
+        run_init();
+    }
 
     c2fs_power_off();          /* disk lane D5: every read-write c2fs volume closed cleanly */
     irq_disable_local();

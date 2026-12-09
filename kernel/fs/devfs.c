@@ -110,7 +110,16 @@ static int dir_readdir(struct vnode *dir, uint64_t index, struct c2o_dirent *e) 
     return 0;
 }
 
-static const struct vnode_ops dir_ops = { .lookup = dir_lookup, .readdir = dir_readdir, .stat = dev_stat };
+/* D6: what the directories are for the mount table (as vfs_statfs says
+ * of any node without statfs). */
+static void dir_statfs(struct vnode *v, struct c2o_statfs *st) {
+    (void)v;
+    st->kind = C2O_FSK_DEV;
+    st->name_max = C2O_NAME_MAX;
+}
+
+static const struct vnode_ops dir_ops = { .lookup = dir_lookup, .readdir = dir_readdir, .stat = dev_stat,
+                                          .statfs = dir_statfs };
 static struct vnode dev_root = { &dir_ops, 1, C2O_T_DIR };
 
 static int name_ok(const char *n) {
@@ -165,6 +174,7 @@ void vfs_init(void) {
     if (n < 0) panic("vfs: the initfs archive is damaged (%d)", n);
     int r = vfs_mount("/dev", &dev_root);
     if (r) panic("vfs: can't mount devfs at /dev (%d)", r);
+    if (devfs_add(0, "mounts", &vfs_mounts_node)) panic("vfs: no /dev/mounts");
     kprintf("c2o: vfs: ramfs at /, %d entries from the initfs (%lu KiB in %lu pages), devfs at /dev\n", n,
             (unsigned long)(bytes / 1024), (unsigned long)(free0 - pmm_free_pages()));
 }

@@ -85,12 +85,17 @@
 #define SYS_CHANNEL_WRITE 69  /* channel_write(fd, const struct c2o_msg *, flags): 0 */
 #define SYS_CHANNEL_READ  70  /* channel_read(fd, struct c2o_msg *, flags 0): 0 */
 #define SYS_THREAD_CLASS 71   /* thread_class(tid 0, C2O_CLASS_*): the calling thread's old class */
-/* Disk lane D5 (decision 027). 74 and 75 are kept for D6's mount and umount. */
+/* Disk lane D5-D6 (decision 027). */
 #define SYS_FSYNC     72      /* fsync(fd, flags C2O_FSYNC_*): 0 once the file (and on c2fs everything before it) is durable */
 #define SYS_SYNC      73      /* sync(flags 0): 0 once every file system's changes are durable */
+#define SYS_MOUNT     74      /* mount(source, slen, path, plen, kind C2O_FSK_*, flags C2O_MOUNT_*): a block device's
+                               * file system on an existing directory (D6: kind C2O_FSK_C2FS) */
+#define SYS_UMOUNT    75      /* umount(path, plen, flags 0): changes made durable, the mount gone (C2O_EBUSY while
+                               * a file in it is open or something is mounted below it) */
 #define SYS_LINK      76      /* link(old, olen, new, nlen): another name for a file (old's link itself if a link) */
 #define SYS_COUNT     77
 #define C2O_FSYNC_DATA 1      /* fsync: the data and the size only (c2fs: the same as 0) */
+#define C2O_MOUNT_RDONLY 1    /* mount: read-only */
 
 /* Arguments for spawn and exec: args_len bytes of NUL-terminated strings
  * back to back (argv[0] first), at most C2O_ARGS_MAX bytes and

@@ -317,31 +317,38 @@ APPEND="" QEMU_EXTRA=""
 # tools/c2fs.py fsck between them. c2fs_two name image append1 wants1
 # unwanted1 append2 wants2...: wants1 is a |-separated list; unwanted1 a
 # line boot 1 must not print ("" for none).
+c2fs_pre() {  # name image append wants nots boot-number: one boot before the case's last, then fsck; 1 if it failed
+  log1="$OUT/$1-boot$6.log"
+  timeout $((20 * ${BOOT_SLOW:-1})) qemu-system-aarch64 -machine "virt,gic-version=3" -cpu "$CPU" -smp 4 -m "$MEM" \
+    -nographic -monitor none -serial stdio -nic none -kernel "$IMG" -append "$3" \
+    $(disk_dev "$2" d0) </dev/null >"$log1" 2>&1
+  st=$? bad=0
+  [ $st -ne 0 ] && { echo "FAIL $1: boot $6: qemu exit (124 = timed out)"; bad=1; }
+  oifs=$IFS; IFS='|'
+  for w in $4; do grep -qF -- "$w" "$log1" || { echo "FAIL $1: boot $6 missing \"$w\""; bad=1; }; done
+  IFS=$oifs
+  [ -n "$5" ] && grep -qF -- "$5" "$log1" && { echo "FAIL $1: boot $6 printed \"$5\""; bad=1; }
+  grep -qE "PANIC|EXCEPTION" "$log1" && { echo "FAIL $1: boot $6: the kernel reported a problem"; bad=1; }
+  grep -q "c2o: user: .*FAIL" "$log1" && { echo "FAIL $1: boot $6: a user program failed a check"; bad=1; }
+  if ! python3 "$(dirname "$0")/../../tools/c2fs.py" fsck "$2" --part 4 >"$OUT/$1-fsck.log" 2>&1; then
+    echo "FAIL $1: tools/c2fs.py fsck after boot $6"; sed 's/^/     | /' "$OUT/$1-fsck.log"; bad=1
+  fi
+  if [ $bad = 1 ]; then fails=$((fails + 1)); cases=$((cases + 1)); sed 's/^/     | /' "$log1"; fi
+  return $bad
+}
+c2fs_last() {  # name append expected...: the case's last boot, on $I, in this shard
+  name=$1 a=$2; shift 2
+  si=$shard_i sn=$shard_n; shard_i=0 shard_n=1
+  APPEND="$a" QEMU_EXTRA=$(disk_dev "$I" d0)
+  run_case "$name" "virt,gic-version=3" 4 "$@"
+  shard_i=$si shard_n=$sn
+}
 c2fs_two() {
   name=$1 I=$2 a1=$3 w1=$4 n1=$5 a2=$6; shift 6
   if [ -n "$ONLY" ] && ! echo "$name" | grep -qE "$ONLY"; then return; fi
   if ! shard_take; then seen=$((seen + 1)); return; fi
-  log1="$OUT/$name-boot1.log"
-  timeout $((20 * ${BOOT_SLOW:-1})) qemu-system-aarch64 -machine "virt,gic-version=3" -cpu "$CPU" -smp 4 -m "$MEM" \
-    -nographic -monitor none -serial stdio -nic none -kernel "$IMG" -append "$a1" \
-    $(disk_dev "$I" d0) </dev/null >"$log1" 2>&1
-  st=$? bad=0
-  [ $st -ne 0 ] && { echo "FAIL $name: boot 1: qemu exit (124 = timed out)"; bad=1; }
-  oifs=$IFS; IFS='|'
-  for w in $w1; do grep -qF -- "$w" "$log1" || { echo "FAIL $name: boot 1 missing \"$w\""; bad=1; }; done
-  IFS=$oifs
-  [ -n "$n1" ] && grep -qF -- "$n1" "$log1" && { echo "FAIL $name: boot 1 printed \"$n1\""; bad=1; }
-  grep -qE "PANIC|EXCEPTION" "$log1" && { echo "FAIL $name: boot 1: the kernel reported a problem"; bad=1; }
-  if ! python3 "$(dirname "$0")/../../tools/c2fs.py" fsck "$I" --part 4 >"$OUT/$name-fsck.log" 2>&1; then
-    echo "FAIL $name: tools/c2fs.py fsck after boot 1"; sed 's/^/     | /' "$OUT/$name-fsck.log"; bad=1
-  fi
-  if [ $bad = 1 ]; then
-    fails=$((fails + 1)); cases=$((cases + 1)); sed 's/^/     | /' "$log1"; seen=$((seen + 1)); return
-  fi
-  si=$shard_i sn=$shard_n; shard_i=0 shard_n=1
-  APPEND="$a2" QEMU_EXTRA=$(disk_dev "$I" d0)
-  run_case "$name" "virt,gic-version=3" 4 "$@"
-  shard_i=$si shard_n=$sn
+  c2fs_pre "$name" "$I" "$a1" "$w1" "$n1" 1 || { seen=$((seen + 1)); return; }
+  c2fs_last "$name" "$a2" "$@"
 }
 # Every change, a clean power-off, the next boot finds it all.
 I=$(c2fs_img rw)
@@ -386,4 +393,83 @@ APPEND="c2o.test=disk-c2fs-crash" QEMU_EXTRA=$(disk_dev "$I" d0)
 run_case disk-c2fs-crash "virt,gic-version=3" 2 \
   "c2o: test: disk-c2fs-crash: 20 power cuts: every volume replayed clean" \
   "c2o: test: disk-c2fs-crash: all pages back"
+APPEND="" QEMU_EXTRA=""
+
+# D6: /data mounted at boot from the c2o-data partition, /packs on it,
+# mount/umount/df/sync, packs that survive reboots. The shell runs as
+# init with lines typed into it (no INPUT from here).
+INPUT=""
+I=$(c2fs_img mnt-df)
+APPEND="c2o.test=disk-mnt-df" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-mnt-df "virt,gic-version=3" 4 \
+  "c2o: c2fs: /data is /dev/vd0p4, read-write (\"c2fs-mnt-df\", 16 MiB, 1 group)" \
+  "c2o: pack: packs live in /data/packs (0 reloaded)" \
+  "Mounted on       Kind          KiB        Used        Free  Use" \
+  "/data            c2fs        16384" \
+  "/dev/vd0p4 on /data (c2fs, rw)" \
+  "ram on / (ram, rw)" \
+  "df: /nope: no such file or directory" \
+  "c2o: test: disk-mnt-df: /data mounted at boot, /packs on it, df and mount show it" \
+  "c2o: c2fs: /dev/vd0p4 closed cleanly"
+I=$(c2fs_img mnt-busy)
+APPEND="c2o.test=disk-mnt-busy c2o.data=vd0p4" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-mnt-busy "virt,gic-version=3" 4 \
+  "c2o: c2fs: /data is /dev/vd0p4, read-write" \
+  "c2o: c2fs: /data unmounted (/dev/vd0p4 closed cleanly)" \
+  "c2o: c2fs: /data is /dev/vd0p4, read-only" \
+  "c2o: test: disk-mnt-busy: a mount and unmount give every page back" \
+  "c2o: test: disk-mnt-busy: the volume checks clean" \
+  "c2o: test: disk-mnt-busy: open files and mounts below keep a mount; / and devfs stay" \
+  "c2o: test: disk-mnt-busy: all pages back" \
+  "c2o: c2fs: /dev/vd0p4 closed cleanly"
+I=$(c2fs_img mnt-cmds)
+APPEND="c2o.test=disk-mnt-cmds c2o.data=none" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-mnt-cmds "virt,gic-version=3" 4 \
+  "c2o: disk: c2o.data=none: /data not mounted" \
+  "c2o: c2fs: /data is /dev/vd0p4, read-write (" \
+  "mount: /dev/vd0p4 on /data: in use" \
+  "c2o: c2fs: /data unmounted (/dev/vd0p4 closed cleanly)" \
+  "c2o: c2fs: /data is /dev/vd0p4, read-only (" \
+  "mount: /dev/vd0p4 on /data (read-only)" \
+  "c2o: test: disk-mnt-cmds: the note came back" \
+  "sh: echo: /data/n2: read-only file system" \
+  "umount: /: in use" \
+  "/data            c2fs" \
+  "usage: mount | mount [-r] DEVICE DIR" \
+  "c2o: test: disk-mnt-cmds ok"
+# A plain boot (no test hook) with a disk: init's shell sees /data.
+I=$(c2fs_img boot)
+INPUT=$(printf 'df /data\rexit\r') APPEND="" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-boot-data "virt,gic-version=3" 4 \
+  "c2o: c2fs: /data is /dev/vd0p4, read-write (\"c2fs-boot\", 16 MiB, 1 group)" \
+  "c2o: pack: packs live in /data/packs (0 reloaded)" \
+  "/data            c2fs        16384" \
+  "c2o: init: ended with status 0" \
+  "c2o: c2fs: /dev/vd0p4 closed cleanly"
+INPUT=""
+# Packs on /data across three boots: installed; reloaded (pkdep after the
+# pack it needs), pkdep removed; only pktest back, pkdep's serial kept.
+pk_three() {
+  name=disk-packs
+  if [ -n "$ONLY" ] && ! echo "$name" | grep -qE "$ONLY"; then return; fi
+  if ! shard_take; then seen=$((seen + 1)); return; fi
+  I=$(c2fs_img packs)
+  c2fs_pre $name "$I" "c2o.test=disk-pk-1" \
+    "hub: installed /share/packs/pktest-2.c2pack|hub: installed /share/packs/pkdep.c2pack|pktest: hello through the pack's personality|c2o: test: disk-pk-1: two packs saved on /data|c2o: c2fs: /dev/vd0p4 closed cleanly" \
+    "" 1 || { seen=$((seen + 1)); return; }
+  c2fs_pre $name "$I" "c2o.test=disk-pk-2" \
+    "c2o: pack: reloaded pktest 2.0 (serial 2, 3 files, module loaded)|c2o: pack: reloaded pkdep 1.0 (serial 1, 1 file)|c2o: pack: packs live in /data/packs (2 reloaded)|pkdep 1.0 (serial 1, 1 file)|pktest: hello through the pack's personality|hub: removed pkdep|c2o: test: disk-pk-2: both packs came back; pkdep removed" \
+    "" 2 || { seen=$((seen + 1)); return; }
+  c2fs_last $name "c2o.test=disk-pk-3" \
+    "c2o: pack: packs live in /data/packs (1 reloaded)" \
+    "c2o: pack: /data/packs/ghost isn't a kept pack's: removed" \
+    "c2o: pack: other not reloaded (" \
+    "set aside as .refused" \
+    "c2o: test: disk-pk-3: pkdep's serial 1 is remembered though it was removed" \
+    "hub: removed pktest" \
+    "hub: /share/packs/pktest-1.c2pack: this pack or a newer one was installed before (no going back)" \
+    "c2o: test: disk-pk-3: an older pack stays refused after a reboot" \
+    "c2o: c2fs: /dev/vd0p4 closed cleanly"
+}
+pk_three
 APPEND="" QEMU_EXTRA=""

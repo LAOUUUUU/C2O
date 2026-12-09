@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include "c2o_abi.h"
+#include "kmalloc.h"
 #include "kmutex.h"
 #include "pmm.h"
 #include "vfs.h"
@@ -101,7 +102,7 @@ static int names(const char *dir, char *out, size_t cap) {
     while (vfs_readdir(f, &e) == 1) {
         if (n++) strncat(out, " ", cap - strlen(out) - 1);
         strncat(out, e.name, cap - strlen(out) - 1);
-        CHECK(e.type == C2O_T_DEV || e.type == C2O_T_DIR);
+        CHECK(e.type == C2O_T_DEV || e.type == C2O_T_DIR || (e.type == C2O_T_FILE && !strcmp(e.name, "mounts")));
     }
     vfs_close(f);
     return n;
@@ -127,8 +128,18 @@ int main(void) {
     CHECK(devfs_add("a/b", "x", &in0) == C2O_EINVAL);
     CHECK(devfs_add(0, "x", 0) == C2O_EINVAL);
     char buf[512];
-    CHECK(names("/dev", buf, sizeof buf) == 3);
-    CHECK_STR(buf, "console display0 input");
+    CHECK(names("/dev", buf, sizeof buf) == 4);
+    CHECK_STR(buf, "console mounts display0 input");
+    /* D6: the mount table as text, its size what a read gives. */
+    {
+        void *t;
+        size_t len;
+        CHECK(vfs_read_file("/", S("/dev/mounts"), 4096, &t, &len) == 0);
+        CHECK(len == 29 && !memcmp(t, "/ ram ram rw\n/dev dev dev rw\n", 29));
+        kfree(t);
+        struct c2o_stat ms;
+        CHECK(vfs_stat("/", S("/dev/mounts"), &ms) == 0 && ms.type == C2O_T_FILE && ms.size == 29);
+    }
     CHECK(names("/dev/input", buf, sizeof buf) == 2);
     CHECK_STR(buf, "0 1");
     struct c2o_stat st;

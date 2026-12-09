@@ -108,6 +108,11 @@ struct vnode_ops {
      * keeps nothing to flush. Both run without vfs_lock for fsync (it
      * waits for the disk); link runs under it like create. */
     int (*link)(struct vnode *dir, const char *name, size_t len, struct vnode *target);
+    /* Disk lane D6, optional, mount roots only, under vfs_lock: close the
+     * file system root and all, or C2O_EBUSY (anything in it still in
+     * use) with nothing done. An error after that means it is gone but
+     * didn't close cleanly. */
+    int (*unmount)(struct vnode *root);
     int (*fsync)(struct vnode *v, unsigned flags);
 };
 
@@ -126,6 +131,17 @@ void vnode_put(struct vnode *v);
 /* Attach a file system's root at path ("/" first; later ones on an
  * existing directory). The mount table keeps the reference passed in. */
 int vfs_mount(const char *path, struct vnode *root);
+/* D6: the same, recording what it came from (src, under 24 bytes, for
+ * /dev/mounts; 0 for none). */
+int vfs_mount_src(const char *path, struct vnode *root, const char *src);
+/* D6: take the mount at path away (flags 0): C2O_EINVAL if it isn't a
+ * mount point or its file system can't be unmounted, C2O_EBUSY for "/",
+ * a mount below it, or files in it in use; else 0 (or the error closing
+ * it met: it is gone either way). */
+int vfs_umount(const char *cwd, const char *path, size_t len, unsigned flags);
+/* D6: /dev/mounts ("PATH KIND SOURCE rw|ro" per line; a space, tab,
+ * newline or backslash in PATH or SOURCE as \ooo). */
+extern struct vnode vfs_mounts_node;
 
 /* An open file. */
 struct file {
@@ -177,6 +193,10 @@ int vfs_ftruncate(struct file *f, uint64_t size);
 /* Resolve path to a directory and write its canonical form to
  * out[C2O_PATH_MAX] (for chdir). */
 int vfs_resolve_dir(const char *cwd, const char *path, size_t len, char *out);
+/* D6: the vnode at path (links followed), with a reference; give it back
+ * with vfs_vnode_put. */
+int vfs_vnode(const char *cwd, const char *path, size_t len, struct vnode **out);
+void vfs_vnode_put(struct vnode *v);
 /* A whole regular file in one kmalloc'd buffer (for exec): 0 and *buf,
  * *size (kfree it), C2O_E2BIG over max bytes, or another error. */
 int vfs_read_file(const char *cwd, const char *path, size_t len, size_t max, void **buf, size_t *size);

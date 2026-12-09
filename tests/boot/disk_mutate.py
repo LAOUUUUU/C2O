@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Disk lane mutation checks (D1 virtio-blk and block devices, D2-D4, D5 c2fs
-writing). Our own code.
+writing, D6 mounts and packs on the disk). Our own code.
 Run in a scratch copy, never the worktree, at low priority:
     rsync -a --exclude .git --exclude /build ./ SCRATCH/ && cp -cR build SCRATCH/build
     cd SCRATCH && nice -n 15 python3 -u tests/boot/disk_mutate.py SCRATCH [ids...]
@@ -28,6 +28,9 @@ BOOT4 = "ONLY='^disk-c2fs' nice -n 15 sh tests/boot/run.sh build/c2o.img"
 HW = "rm -f build/host/test_c2fs_rw.bin && nice -n 15 make build/host/test_c2fs_rw >/dev/null 2>&1 && build/host/test_c2fs_rw quick"
 HWT = HW + " && rm -f build/host/test_c2fs_tool && nice -n 15 make build/host/test_c2fs_tool >/dev/null 2>&1 && build/host/test_c2fs_tool"
 BOOT5 = "ONLY='^disk-c2fs-(persist|replay|stress|full|crash)' nice -n 15 sh tests/boot/run.sh build/c2o.img"
+BOOT6 = "ONLY='^disk-(mnt|packs|boot-data)' nice -n 15 sh tests/boot/run.sh build/c2o.img"
+HD = "rm -f build/host/test_vfs_dev && nice -n 15 make build/host/test_vfs_dev >/dev/null 2>&1 && build/host/test_vfs_dev"
+BLD, DB, PK, RF = "kernel/blk/blkdev.c", "kernel/core/disk_boot.c", "kernel/module/pack.c", "kernel/fs/ramfs.c"
 CJ, CW, CK, VF, SC, MN = ("kernel/fs/c2fs_journal.c", "kernel/fs/c2fs_write.c", "kernel/fs/c2fs_fsck.c",
                           "kernel/fs/vfs.c", "kernel/core/syscall.c", "kernel/core/main.c")
 P, C, D, V, F, M = ("kernel/blk/vblk_proto.c", "kernel/blk/blk_core.c", "kernel/blk/blkdev.c",
@@ -38,6 +41,39 @@ G, CR = "kernel/blk/gpt.c", "kernel/lib/crc32.c"
 CDK, BC, BCK, CDV = "kernel/blk/crashdisk.c", "kernel/blk/bcache.c", "kernel/blk/bcache_k.c", "kernel/blk/crashdev.c"
 CR4, CV4 = "kernel/fs/c2fs_read.c", "kernel/fs/c2fs_vfs.c"
 MUT = [
+    # ---- D6: /data at boot, mount/umount, claims, /dev/mounts, packs on the disk ----
+    ("d6-taken", BLD, "        if (overlap(nodes[i].d, d) && (nodes[i].claimed || (opened && nodes[i].opens))) return 1;", "        if (overlap(nodes[i].d, d) && (nodes[i].claimed || (opened && nodes[i].opens))) return 0;", BOOT6),
+    ("d6-overlap", BLD, "    return a == b || a->parent == b || b->parent == a;", "    return a == b;", BOOT6),
+    ("d6-write-claimed", BLD, "    if ((flags & C2O_O_WRITE) && taken(b->d, 0)) {", "    if ((flags & C2O_O_WRITE) && 0 && taken(b->d, 0)) {", BOOT6),
+    ("d6-claim-open", BLD, "    int r = taken(d, 1) ? C2O_EBUSY : 0;", "    int r = taken(d, 0) ? C2O_EBUSY : 0;", BOOT6),
+    ("d6-unclaim", CV4, "    blk_unclaim(m->dev);\n    kprintf(", "    kprintf(", BOOT6),
+    ("d6-below", VF, " || mount_below(res.abs)) r = C2O_EBUSY;", ") r = C2O_EBUSY;", BOOT6),
+    ("d6-root-refs", VF, "        else if (root->refs != 1) r = C2O_EBUSY;", "        else if (0) r = C2O_EBUSY;", BOOT6),
+    ("d6-not-mount", VF, "    if (m < 0) r = C2O_EINVAL;                               /* not a mount point */", "    if (m < 0) m = 0;", BOOT6),
+    ("d6-c2fs-nodes", CV4, "    if (__atomic_load_n(&m->nodes, __ATOMIC_RELAXED) != 1) return C2O_EBUSY;", "    if (__atomic_load_n(&m->nodes, __ATOMIC_RELAXED) < 1) return C2O_EBUSY;", BOOT6),
+    ("d6-ramfs-busy", RF, "    if (r->child || r->fs->nodes != 1 || r->v.refs != 1) return C2O_EBUSY;", "    if (r->fs->nodes != 1 || r->v.refs != 1) return C2O_EBUSY;", BOOT6),
+    ("d6-free-slot", VF, "        if (!m->root) continue;", "", BOOT6),
+    ("d6-slot-reuse", VF, "    for (int i = 1; i < nmounts && slot == nmounts; i++)", "    for (int i = 1; 0; i++)", BOOT6),
+    ("d6-escape", VF, "        if (c == ' ' || c == '\\t' || c == '\\n' || c == '\\\\') {", "        if (c == '\\t') {", BOOT6),
+    ("d6-ro", VF, "        m->ro = !!(st.flags & C2O_FS_RDONLY);", "        m->ro = 0;", BOOT6),
+    ("d6-mounts-size", VF, "    st->size = mounts_text(0, 0);", "    st->size = 0;", HD),
+    ("d6-ebusy-map", CV4, "        if (r == C2O_EBUSY) r = C2O_EIO;", "", BOOT6),
+    ("d6-join", CV4, "        thread_join(m->commit, 0);\n        m->commit = 0;", "        m->commit = 0;", BOOT6),
+    ("d6-data-type", DB, "b->parent && !memcmp(b->type, want, 16)) return b;", "b->parent && (!memcmp(b->type, want, 16) || 1)) return b;", BOOT6),
+    ("d6-pin", DB, "    if (vfs_vnode(\"/\", \"/data/packs\", 11, &pin)) pin = 0;", "    pin = 0;", BOOT6),
+    ("d6-mount-ro", DB, "flags & C2O_MOUNT_RDONLY ? C2FS_MOUNT_RO : 0", "0", BOOT6),
+    ("d6-sys-mount", SC, ": disk_mount(cwd_str(cw), a, (size_t)la, b, (size_t)lb, (unsigned)f->x[4], (unsigned)f->x[5]);", ": 0;", BOOT6),
+    ("d6-sys-umount", SC, "    int r = vfs_umount(cwd_str(cw), a, (size_t)la, 0);", "    int r = 0;", BOOT6),
+    ("d6-persist", PK, "    if (!want && (r = persist(rec->name, buf, len)))", "    if (0 && (r = persist(rec->name, buf, len)))", BOOT6),
+    ("d6-remove-persist", PK, "        int k = persist(name, 0, 0);", "        int k = 0;", BOOT6),
+    ("d6-want-name", PK, "    if (want && strcmp(want, p.name)) r = C2O_EBADPACK;", "    if (0) r = C2O_EBADPACK;", BOOT6),
+    ("d6-stray", PK, "            if (!kept) memcpy(stray", "            if (0) memcpy(stray", BOOT6),
+    ("d6-passes", PK, "            if (r == C2O_ENOENT) continue;                  /* needs a pack not back yet: next pass */", "", BOOT6),
+    ("d6-serials-load", PK, "        if (ok) {", "        if (0) {", BOOT6),
+    ("d6-serial-digit", PK, "            if (*d < '0' || *d > '9' || serial > (~0ull - 9) / 10) ok = 0;", "            if (serial > (~0ull - 9) / 10) ok = 0;", BOOT6),
+    ("d6-save-rename", PK, "    if (!r) r = vfs_rename(\"/\", tmp, strlen(tmp), path, n, 0);", "", BOOT6),
+    ("d6-save-sync", PK, "    r2 = vfs_sync();", "    r2 = 0;", BOOT6),
+    ("d6-quarantine", PK, "                if (!k) k = vfs_rename(\"/\", path, strlen(path), bad, strlen(bad), 0);", "", BOOT6),
     # ---- D5: the c2fs journal, writer and glue ----
     ("c5-no-pin", CJ, "    bc_pin(w->c, b);\n    w->tx[w->ntx++] = b;", "    w->tx[w->ntx++] = b;", HW),
     ("c5-no-ordered", CJ, "    /* 1. Ordered data (and metadata committed before): home, flushed. */\n    if (bc_sync(c)) goto fail;", "    /* 1. */", HW),
@@ -323,7 +359,7 @@ for mid, path, old, new, test in MUT:
     else:
         try:
             open(path, "w").write(src.replace(old, new))
-            if test in (BOOT, BOOT9, BOOTG, BOOT3, BOOT4, BOOT5) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
+            if test in (BOOT, BOOT9, BOOTG, BOOT3, BOOT4, BOOT5, BOOT6) and subprocess.run("nice -n 15 make -j3 build/c2o.img", shell=True, capture_output=True,
                                                env=env, timeout=900).returncode:
                 res = "NOBUILD"
             else:

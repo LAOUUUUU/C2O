@@ -17,6 +17,7 @@
 #include "c2o_abi.h"
 #include "chan.h"
 #include "clock.h"
+#include "disk_boot.h"
 #include "exec.h"
 #include "futex.h"
 #include "kernel.h"
@@ -624,6 +625,34 @@ static long sys_symlink(struct process *p, struct trap_frame *f) {
     return r;
 }
 
+/* D6: mount(source, slen, path, plen, kind, flags), umount(path, plen, flags). */
+static long sys_mount(struct process *p, struct trap_frame *f) {
+    if (f->x[4] > 0xffffffffu || f->x[5] > 0xffffffffu) return C2O_EINVAL;
+    char *a, *b;
+    int la = get_path(p, f->x[0], f->x[1], &a);
+    if (la < 0) return la;
+    int lb = get_path(p, f->x[2], f->x[3], &b);
+    struct cwd *cw = process_cwd_get(p);
+    int r = lb < 0 ? lb
+                   : disk_mount(cwd_str(cw), a, (size_t)la, b, (size_t)lb, (unsigned)f->x[4], (unsigned)f->x[5]);
+    cwd_put(cw);
+    path_put(a);
+    if (lb >= 0) path_put(b);
+    return r;
+}
+
+static long sys_umount(struct process *p, struct trap_frame *f) {
+    if (f->x[2]) return C2O_EINVAL;
+    char *a;
+    int la = get_path(p, f->x[0], f->x[1], &a);
+    if (la < 0) return la;
+    struct cwd *cw = process_cwd_get(p);
+    int r = vfs_umount(cwd_str(cw), a, (size_t)la, 0);
+    cwd_put(cw);
+    path_put(a);
+    return r;
+}
+
 /* D5: link(old, olen, new, nlen). */
 static long sys_link(struct process *p, struct trap_frame *f) {
     char *a, *b;
@@ -780,6 +809,8 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_CHANNEL_READ] = sys_channel_read,   [SYS_THREAD_CLASS] = sys_thread_class,
     [SYS_TIMER_CREATE] = sys_timer_create,   [SYS_TIMER_SET] = sys_timer_set,
     [SYS_FSYNC] = sys_fsync,                 [SYS_SYNC] = sys_sync,
+    [SYS_MOUNT] = sys_mount,
+    [SYS_UMOUNT] = sys_umount,
     [SYS_LINK] = sys_link,
 };
 

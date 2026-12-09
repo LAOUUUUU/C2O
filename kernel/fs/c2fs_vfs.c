@@ -17,6 +17,7 @@
 #include "c2o_abi.h"
 #include "clock.h"
 #include "kernel.h"
+#include "kfmt.h"
 #include "kmalloc.h"
 #include "kmutex.h"
 #include "thread.h"
@@ -32,6 +33,10 @@ struct c2mount {
     struct blkdev *dev;
     struct kmutex lock;           /* read-write: every call into the writer */
     struct c2mount *next;         /* read-write volumes, for power-off */
+    char *path;                   /* where it is mounted (messages) */
+    uint64_t nodes;               /* D6: vnodes alive (atomic); 1 = the root alone */
+    struct thread *commit;        /* read-write: the commit thread */
+    volatile int stop;            /* D6: the commit thread ends */
 };
 
 static struct c2mount *rw_mounts;
@@ -100,6 +105,7 @@ static struct vnode *node_new(struct c2mount *m, const struct c2fs_inode *in, st
     n->ip = ip;
     if (!ip) n->in = *in;
     n->lock = (struct kmutex)KMUTEX_INIT("c2node");
+    __atomic_add_fetch(&m->nodes, 1, __ATOMIC_RELAXED);
     return &n->v;
 }
 
@@ -355,8 +361,10 @@ static void c_release(struct vnode *v) {
         c2w_iput(n->m->w, n->ip);                              /* the last one frees a file with no names */
         munlock(n->m);
     }
+    __atomic_sub_fetch(&n->m->nodes, 1, __ATOMIC_RELAXED);
     kfree(v);
 }
+static int c_unmount(struct vnode *root);
 
 /* Read-only volumes: files read without any lock but the cache's. */
 static const struct vnode_ops ro_file_ops = {
@@ -366,7 +374,7 @@ static const struct vnode_ops ro_file_ops = {
 };
 static const struct vnode_ops ro_other_ops = {
     .lookup = c_lookup, .readdir = c_readdir, .stat = c_stat, .statx = c_statx, .readlink = c_readlink,
-    .statfs = c_statfs, .release = c_release, .fsync = c_fsync,
+    .statfs = c_statfs, .release = c_release, .fsync = c_fsync, .unmount = c_unmount,
 };
 static const struct vnode_ops file_ops = {
     .flags = VOPS_UNLOCKED_IO | VOPS_POSITIONED,
@@ -376,14 +384,15 @@ static const struct vnode_ops file_ops = {
 static const struct vnode_ops other_ops = {
     .lookup = c_lookup, .create = c_create, .remove = c_remove, .rename = c_rename, .link = c_link,
     .readdir = c_readdir, .stat = c_stat, .statx = c_statx, .setattr = c_setattr, .readlink = c_readlink,
-    .statfs = c_statfs, .release = c_release, .fsync = c_fsync,
+    .statfs = c_statfs, .release = c_release, .fsync = c_fsync, .unmount = c_unmount,
 };
 
 /* ---- the commit thread ---- */
 static int committer(void *arg) {
     struct c2mount *m = arg;
-    for (;;) {
-        thread_sleep_ms(COMMIT_MS);
+    while (!m->stop) {
+        thread_sleep_intr(COMMIT_MS);                          /* an unmount interrupts it */
+        if (m->stop) break;
         kmutex_lock(&m->lock);
         if (!c2w_readonly(m->w) && c2w_commit(m->w))
             kprintf("c2o: c2fs: /dev/%s: a commit failed: read-only now\n", m->dev->name);
@@ -421,16 +430,33 @@ int c2fs_check(const char *path, char *msgs, size_t cap) {
 }
 
 /* ---- mounting ---- */
+static void stop_commit(struct c2mount *m);
+static void mount_line(struct c2mount *m, struct blkdev *d, const char *path, int rw, char *out, size_t cap);
+
 int c2fs_mount(struct blkdev *d, const char *path, unsigned flags) {
     struct c2mount *m = kmalloc(sizeof *m);
     if (!m) return C2O_ENOMEM;
     memset(m, 0, sizeof *m);
     m->dev = d;
     m->lock = (struct kmutex)KMUTEX_INIT("c2fs volume");
+    size_t pl = strlen(path);
+    if (!(m->path = kmalloc(pl + 1))) {
+        kfree(m);
+        return C2O_ENOMEM;
+    }
+    memcpy(m->path, path, pl + 1);
+    int claim = blk_claim(d);                                  /* one file system per device (D6) */
+    if (claim) {
+        kfree(m->path);
+        kfree(m);
+        return claim;
+    }
     int rw = !(flags & C2FS_MOUNT_RO) && !d->ro;
     uint32_t nbuf = bcache_default_bufs();
     if (rw && nbuf < 512) nbuf = 512;                          /* room for the largest transaction, pinned */
     if (!(m->cache = bcache_open(d, nbuf))) {
+        blk_unclaim(d);
+        kfree(m->path);
         kfree(m);
         return C2O_ENOMEM;
     }
@@ -450,27 +476,42 @@ int c2fs_mount(struct blkdev *d, const char *path, unsigned flags) {
     if (!r && root.type != C2O_T_DIR) r = C2O_EIO;
     struct vnode *rv = r ? 0 : node_new(m, &root, rip);
     if (!r && !rv) r = C2O_ENOMEM;
-    if (!r) {
-        int made = vfs_mkdir("/", path, strlen(path));
-        r = made == 0 || made == C2O_EEXIST ? vfs_mount(path, rv) : made;
-        if (r && made == 0) vfs_unlink("/", path, strlen(path));   /* we made it: take it away again */
-        if (r) kfree(rv);
-    }
-    if (r) {
-        if (rip) c2w_iput(m->w, rip);
-        if (m->w) c2w_unmount(m->w);
-        bcache_close(m->cache);
-        kfree(m);
-        return r;
-    }
-    if (rw) {
+    /* Everything the volume needs is in place before vfs_mount_src makes it
+     * visible: from then on an umount may free m at any moment (review D6). */
+    if (!r && rw) {
         kmutex_lock(&rw_list);
         m->next = rw_mounts;
         rw_mounts = m;
         kmutex_unlock(&rw_list);
-        if (!thread_create("c2fs commit", committer, m, THREAD_ANY_CPU))
+        if (!(m->commit = thread_create("c2fs commit", committer, m, THREAD_ANY_CPU)))
             kprintf("c2o: c2fs: no commit thread: changes are durable at sync and power-off only\n");
     }
+    char line[160];
+    if (!r) mount_line(m, d, path, rw, line, sizeof line);
+    if (!r) {
+        char src[24] = "/dev/";
+        memcpy(src + 5, d->name, strlen(d->name) + 1);
+        int made = vfs_mkdir("/", path, strlen(path));
+        r = made == 0 || made == C2O_EEXIST ? vfs_mount_src(path, rv, src) : made;
+        if (r && made == 0) vfs_unlink("/", path, strlen(path));   /* we made it: take it away again */
+        if (r) kfree(rv);
+    }
+    if (r) {
+        if (m->w) stop_commit(m);
+        if (rip) c2w_iput(m->w, rip);
+        if (m->w) c2w_unmount(m->w);
+        bcache_close(m->cache);
+        blk_unclaim(d);
+        kfree(m->path);
+        kfree(m);
+        return r;
+    }
+    kprintf("%s", line);                                       /* m may be gone already: only the copy */
+    return 0;
+}
+
+/* The mount's console lines, made before it is visible. */
+static void mount_line(struct c2mount *m, struct blkdev *d, const char *path, int rw, char *out, size_t cap) {
     struct c2fs *fs = FS(m);
     char label[33];                                            /* the volume's words on the console: printable only */
     for (int i = 0; i < 33; i++) {
@@ -481,15 +522,59 @@ int c2fs_mount(struct blkdev *d, const char *path, unsigned flags) {
     label[32] = 0;
     struct c2w_stats st = { 0 };
     if (m->w) c2w_stats(m->w, &st);
-    kprintf("c2o: c2fs: %s is /dev/%s, %s (\"%s\", %lu MiB, %u group%s%s)\n", path, d->name,
-            !rw ? "read-only" : c2w_readonly(m->w) ? "read-only after a failed check" : "read-write", label,
-            (unsigned long)(fs->sb.blocks / 256), fs->sb.groups, fs->sb.groups == 1 ? "" : "s",
-            fs->used_backup ? ", from the backup superblock" : "");
-    if (st.replayed || st.orphans_done)
+    if (st.replayed || st.orphans_done)                         /* before the mount line, as it always came */
         kprintf("c2o: c2fs: /dev/%s: %lu transaction%s replayed, %lu orphan%s finished\n", d->name,
                 (unsigned long)st.replayed, st.replayed == 1 ? "" : "s", (unsigned long)st.orphans_done,
                 st.orphans_done == 1 ? "" : "s");
-    return 0;
+    ksnprintf(out, cap, "c2o: c2fs: %s is /dev/%s, %s (\"%s\", %lu MiB, %u group%s%s)\n", path, d->name,
+              !rw ? "read-only" : c2w_readonly(m->w) ? "read-only after a failed check" : "read-write", label,
+              (unsigned long)(fs->sb.blocks / 256), fs->sb.groups, fs->sb.groups == 1 ? "" : "s",
+              fs->used_backup ? ", from the backup superblock" : "");
 }
 
 int c2fs_mount_ro(struct blkdev *d, const char *path) { return c2fs_mount(d, path, C2FS_MOUNT_RO); }
+
+/* Out of power-off's sight, the commit thread stopped and joined. */
+static void stop_commit(struct c2mount *m) {
+    kmutex_lock(&rw_list);
+    for (struct c2mount **p = &rw_mounts; *p; p = &(*p)->next)
+        if (*p == m) {
+            *p = m->next;
+            break;
+        }
+    kmutex_unlock(&rw_list);
+    if (m->commit) {
+        m->stop = 1;
+        thread_interrupt(m->commit);
+        thread_join(m->commit, 0);
+        m->commit = 0;
+    }
+}
+
+/* D6, under vfs_lock (the VFS checked nobody holds the root): close the
+ * volume, or C2O_EBUSY if any other vnode of it is alive (an open file, a
+ * cwd's lookup in flight). */
+static int c_unmount(struct vnode *root) {
+    struct c2node *rn = N(root);
+    struct c2mount *m = rn->m;
+    if (__atomic_load_n(&m->nodes, __ATOMIC_RELAXED) != 1) return C2O_EBUSY;
+    int r = 0;
+    if (m->w) {
+        stop_commit(m);
+        kmutex_lock(&m->lock);
+        c2w_iput(m->w, rn->ip);
+        int failed = c2w_failed(m->w);
+        r = c2w_unmount(m->w);                                 /* a checkpoint, CLEAN, both superblocks */
+        if (failed && !r) r = C2O_EIO;
+        if (r == C2O_EBUSY) r = C2O_EIO;                       /* the volume is gone: EBUSY would tell the VFS "nothing done" */
+        kmutex_unlock(&m->lock);
+    }
+    kfree(rn);
+    bcache_close(m->cache);
+    blk_unclaim(m->dev);
+    kprintf("c2o: c2fs: %s unmounted (/dev/%s %s)\n", m->path, m->dev->name,
+            !m->w ? "was read-only" : r ? "failed to close cleanly" : "closed cleanly");
+    kfree(m->path);
+    kfree(m);
+    return r;
+}

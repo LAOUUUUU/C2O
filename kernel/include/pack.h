@@ -17,6 +17,13 @@ int pack_install(const char *cwd, const char *path);
 int pack_remove(const char *name);
 /* Fill out[0..max) (kernel memory); returns how many packs are known. */
 int pack_list(struct c2o_packinfo *out, int max);
+/* D6: keep packs under root (a directory on a disk; PACK_ROOT links to
+ * it): load the serials, install the saved packs again. How many came
+ * back, or a negative error. */
+int pack_boot(const char *root);
+
+/* Stop keeping packs on the disk (tests, before /data is unmounted). */
+void pack_detach(void);
 
 /* The keyring (keyring.c): release keys plus this build's key. */
 extern const struct c2sig_key *const pack_keys;

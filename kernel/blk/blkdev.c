@@ -26,9 +26,38 @@ struct bnode {
     uint64_t bounce;                     /* physical, made on first use, freed at the last close */
     unsigned bounce_order;
     uint32_t opens;                      /* open files on it */
+    int claimed;                         /* D6: a file system is on it */
 };
 static struct bnode nodes[BLK_MAX];
 static int nblk;
+static struct kmutex claim_lock = KMUTEX_INIT("blk claims");   /* claimed, opens' changes; before a node's lock */
+
+/* D6: a and b share sectors (the same device, or a disk and its partition). */
+static int overlap(const struct blkdev *a, const struct blkdev *b) {
+    return a == b || a->parent == b || b->parent == a;
+}
+/* Something sharing d's sectors is claimed (or, with opened, open at all). */
+static int taken(const struct blkdev *d, int opened) {
+    for (int i = 0; i < nblk; i++)
+        if (overlap(nodes[i].d, d) && (nodes[i].claimed || (opened && nodes[i].opens))) return 1;
+    return 0;
+}
+
+int blk_claim(struct blkdev *d) {
+    kmutex_lock(&claim_lock);
+    int r = taken(d, 1) ? C2O_EBUSY : 0;
+    for (int i = 0; i < nblk && !r; i++)
+        if (nodes[i].d == d) nodes[i].claimed = 1;
+    kmutex_unlock(&claim_lock);
+    return r;
+}
+
+void blk_unclaim(struct blkdev *d) {
+    kmutex_lock(&claim_lock);
+    for (int i = 0; i < nblk; i++)
+        if (nodes[i].d == d) nodes[i].claimed = 0;
+    kmutex_unlock(&claim_lock);
+}
 
 int blk_count(void) { return nblk; }
 struct blkdev *blk_get(int i) { return i >= 0 && i < nblk ? nodes[i].d : 0; }
@@ -136,22 +165,35 @@ static long dev_devctl(struct vnode *v, uint32_t op, const struct iobuf *io, uin
 /* The bounce buffer lives while files are open (32 devices x 64 KiB would
  * otherwise sit there for nothing). */
 static int dev_open(struct vnode *v, unsigned flags) {
-    (void)flags;
     struct bnode *b = node_of(v);
+    kmutex_lock(&claim_lock);
+    if ((flags & C2O_O_WRITE) && taken(b->d, 0)) {         /* D6: not under a mounted file system */
+        kmutex_unlock(&claim_lock);
+        return C2O_EBUSY;
+    }
     kmutex_lock(&b->lock);
     b->opens++;
     kmutex_unlock(&b->lock);
+    kmutex_unlock(&claim_lock);
     return 0;
 }
 
 static void dev_close(struct vnode *v) {
     struct bnode *b = node_of(v);
+    kmutex_lock(&claim_lock);
     kmutex_lock(&b->lock);
     if (b->opens && !--b->opens && b->bounce) {
         pmm_free(b->bounce, b->bounce_order);
         b->bounce = 0;
     }
     kmutex_unlock(&b->lock);
+    kmutex_unlock(&claim_lock);
+}
+
+struct blkdev *blk_of_vnode(struct vnode *v) {
+    for (int i = 0; i < nblk; i++)
+        if (&nodes[i].v == v) return nodes[i].d;
+    return 0;
 }
 
 static const struct vnode_ops blk_ops = {

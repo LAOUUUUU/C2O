@@ -3,9 +3,13 @@
  *
  * One sleeping lock covers the pack table. Order: pack lock, then the
  * module lock (kmodule.c), then the VFS lock (taken inside each vfs_*
- * call). The highest serial seen per name lives in this table in RAM
- * until C2O has a disk; it outlives a remove. A pack is read whole (v1: up
- * to kmalloc_max(), 4 MiB). */
+ * call). The highest serial seen per name lives in this table; it
+ * outlives a remove. A pack is read whole (v1: up to kmalloc_max(), 4 MiB).
+ *
+ * D6: with /data mounted (pack_boot), /packs links to /data/packs and every
+ * installed pack is kept as /data/packs/.store/<name>.c2pack, with the
+ * serials in /data/packs/.serials ("name serial" lines), so a reboot
+ * installs them again, checked again, files rewritten from the pack. */
 #include "c2pack.h"
 #include "kernel.h"
 #include "kmalloc.h"
@@ -25,6 +29,8 @@ struct packrec {
 
 static struct kmutex lock = KMUTEX_INIT("packs");
 static struct packrec packs[PACK_MAX];
+static char store_dir[64];               /* D6: ".../.store", or "" (no disk) */
+static char serials_path[64];
 
 static struct packrec *find(const char *name) {
     for (int i = 0; i < PACK_MAX; i++)
@@ -120,28 +126,89 @@ static int remove_tree(const char *dir) {
 
 static int pack_dir(char *out, const char *name) { return join(out, PACK_ROOT, name); }
 
-int pack_install(const char *cwd, const char *path) {
-    void *buf;
-    size_t len;
-    int r = vfs_read_file(cwd, path, strlen(path), kmalloc_max(), &buf, &len);
-    if (r) return r == C2O_EINVAL || r == C2O_EISDIR ? C2O_EBADPACK : r;   /* a directory or device */
+/* ---- D6: what survives a reboot ---- */
+static int store_path(char *out, const char *name, const char *ext) {
+    size_t a = strlen(store_dir), b = strlen(name), c = strlen(ext);
+    if (a + 1 + b + c >= PACK_FS_PATH) return C2O_ENAMETOOLONG;
+    memcpy(out, store_dir, a);
+    out[a] = '/';
+    memcpy(out + a + 1, name, b);
+    memcpy(out + a + 1 + b, ext, c + 1);
+    return 0;
+}
 
+/* Write data to path by way of path + ".new" and a rename: the old one or
+ * the new one, whole, whatever happens. */
+static int save_file(const char *path, const void *data, size_t size) {
+    char tmp[PACK_FS_PATH];
+    size_t n = strlen(path);
+    if (n + 5 > PACK_FS_PATH) return C2O_ENAMETOOLONG;
+    memcpy(tmp, path, n);
+    memcpy(tmp + n, ".new", 5);
+    vfs_unlink("/", tmp, strlen(tmp));
+    int r = write_file(tmp, data, size);
+    if (!r) r = vfs_rename("/", tmp, strlen(tmp), path, n, 0);
+    if (r) vfs_unlink("/", tmp, strlen(tmp));
+    return r;
+}
+
+static int save_serials(void) {
+    char *t = kmalloc(PACK_MAX * (C2PACK_NAME_MAX + 24));
+    if (!t) return C2O_ENOMEM;
+    size_t at = 0;
+    for (int i = 0; i < PACK_MAX; i++) {
+        if (!packs[i].known) continue;
+        size_t l = strlen(packs[i].name);
+        memcpy(t + at, packs[i].name, l);
+        at += l;
+        t[at++] = ' ';
+        char d[24];
+        int k = 0;
+        uint64_t v = packs[i].serial;
+        do d[k++] = (char)('0' + v % 10); while ((v /= 10));
+        while (k) t[at++] = d[--k];
+        t[at++] = '\n';
+    }
+    int r = save_file(serials_path, t, at);
+    kfree(t);
+    return r;
+}
+
+/* Under the lock, after an install or a remove: the store and serials
+ * updated and on the disk. */
+static int persist(const char *name, const void *pack, size_t len) {
+    if (!store_dir[0]) return 0;
+    char path[PACK_FS_PATH];
+    int r = store_path(path, name, ".c2pack");
+    if (!r) r = pack ? save_file(path, pack, len) : vfs_unlink("/", path, strlen(path));
+    if (r == C2O_ENOENT && !pack) r = 0;
+    int r2 = save_serials();
+    if (!r) r = r2;
+    r2 = vfs_sync();
+    return r ? r : r2;
+}
+
+/* Check and install the pack in buf (freed here). want: the name it must
+ * have (a reload from the store), or 0. */
+static int install_buf(void *buf, size_t len, const char *what, const char *want) {
+    int r;
     struct c2pack p;
     r = c2pack_open(&p, buf, len, pack_keys, pack_nkeys);
     if (r == C2PACK_ESIG || r == C2PACK_EKEY) {
-        kprintf("c2o: pack: %s: not signed by a trusted key\n", path);
+        kprintf("c2o: pack: %s: not signed by a trusted key\n", what);
         kfree(buf);
         return C2O_ESIG;
     }
     if (r || (r = c2pack_check_payload(&p))) {
-        kprintf("c2o: pack: %s: refused (%d)\n", path, r);
+        kprintf("c2o: pack: %s: refused (%d)\n", what, r);
         kfree(buf);
         return C2O_EBADPACK;
     }
 
     kmutex_lock(&lock);
     struct packrec *rec = find(p.name);
-    if (rec && rec->installed) r = C2O_EEXIST;
+    if (want && strcmp(want, p.name)) r = C2O_EBADPACK;      /* a store file under another pack's name */
+    else if (rec && rec->installed) r = C2O_EEXIST;
     else if (rec && p.serial < rec->serial) {   /* the same one again is fine */
         kprintf("c2o: pack: %s serial %lu is older than %lu\n", p.name, (unsigned long)p.serial,
                 (unsigned long)rec->serial);
@@ -207,11 +274,160 @@ int pack_install(const char *cwd, const char *path) {
         c2pack_dep(&p, i, &d);
         memcpy(rec->deps[i], d.name, sizeof rec->deps[i]);
     }
-    kprintf("c2o: pack: installed %s %s (serial %lu, %d files%s)\n", rec->name, rec->version,
-            (unsigned long)rec->serial, rec->nfiles, mod ? ", module loaded" : "");
+    kprintf("c2o: pack: %s %s %s (serial %lu, %d file%s%s)\n", want ? "reloaded" : "installed", rec->name,
+            rec->version, (unsigned long)rec->serial, rec->nfiles, rec->nfiles == 1 ? "" : "s",
+            mod ? ", module loaded" : "");
+    if (!want && (r = persist(rec->name, buf, len)))
+        kprintf("c2o: pack: %s is installed, but not kept for the next boot (%d)\n", rec->name, r);
     kmutex_unlock(&lock);
     kfree(buf);
     return 0;
+}
+
+int pack_install(const char *cwd, const char *path) {
+    void *buf;
+    size_t len;
+    int r = vfs_read_file(cwd, path, strlen(path), kmalloc_max(), &buf, &len);
+    if (r) return r == C2O_EINVAL || r == C2O_EISDIR ? C2O_EBADPACK : r;   /* a directory or device */
+    return install_buf(buf, len, path, 0);
+}
+
+/* "name serial" lines: the highest serial seen for each name. */
+static void load_serials(void) {
+    void *buf;
+    size_t len;
+    int r = vfs_read_file("/", serials_path, strlen(serials_path), 65536, &buf, &len);
+    if (r) {
+        if (r != C2O_ENOENT)
+            kprintf("c2o: pack: %s unreadable (%d): older packs aren't refused until it is written again\n",
+                    serials_path, r);
+        return;
+    }
+    const char *t = buf, *end = t + len;
+    while (t < end) {
+        const char *nl = t;
+        while (nl < end && *nl != '\n') nl++;
+        const char *sp = t;
+        while (sp < nl && *sp != ' ') sp++;
+        size_t n = (size_t)(sp - t);
+        uint64_t serial = 0;
+        int ok = n > 0 && n < C2PACK_NAME_MAX && sp < nl && sp + 1 < nl;
+        for (const char *d = sp + 1; ok && d < nl; d++) {
+            if (*d < '0' || *d > '9' || serial > (~0ull - 9) / 10) ok = 0;
+            else serial = serial * 10 + (uint64_t)(*d - '0');
+        }
+        if (ok) {
+            char name[C2PACK_NAME_MAX];
+            memcpy(name, t, n);
+            name[n] = 0;
+            struct packrec *rec = find(name);
+            for (int i = 0; i < PACK_MAX && !rec; i++)
+                if (!packs[i].known) {
+                    rec = &packs[i];
+                    memset(rec, 0, sizeof *rec);
+                    memcpy(rec->name, name, n + 1);
+                    rec->known = 1;
+                }
+            if (rec && serial > rec->serial) rec->serial = serial;
+        }
+        t = nl + 1;
+    }
+    kfree(buf);
+}
+
+void pack_detach(void) {
+    kmutex_lock(&lock);
+    store_dir[0] = 0;
+    kmutex_unlock(&lock);
+}
+
+int pack_boot(const char *root) {
+    size_t n = strlen(root);
+    if (n + 10 > sizeof store_dir) return C2O_ENAMETOOLONG;
+    kmutex_lock(&lock);
+    memcpy(store_dir, root, n);
+    memcpy(store_dir + n, "/.store", 8);
+    memcpy(serials_path, root, n);
+    memcpy(serials_path + n, "/.serials", 10);
+    int r = vfs_mkdir("/", store_dir, strlen(store_dir));
+    if (r && r != C2O_EEXIST) {
+        store_dir[0] = 0;
+        kmutex_unlock(&lock);
+        return r;
+    }
+    load_serials();
+    kmutex_unlock(&lock);
+    /* The saved packs, by name; installed in passes until none is left
+     * that can go in (a pack after the packs it needs). */
+    static char names[PACK_MAX][C2PACK_NAME_MAX];
+    int count = 0, done = 0;
+    struct file *f;
+    if (vfs_open("/", store_dir, strlen(store_dir), C2O_O_READ, &f) == 0) {
+        struct c2o_dirent e;
+        while (count < PACK_MAX && vfs_readdir(f, &e) == 1) {
+            size_t l = strlen(e.name);
+            if (l > 7 && l - 7 < C2PACK_NAME_MAX && !strcmp(e.name + l - 7, ".c2pack")) {
+                memcpy(names[count], e.name, l - 7);
+                names[count++][l - 7] = 0;
+            }
+        }
+        vfs_close(f);
+    }
+    /* Only what a stored pack puts there may stay under root: any other
+     * tree (a crash between writing files and saving the pack, a half
+     * remove, files dropped on the disk) was never checked: it goes. */
+    static char stray[PACK_MAX][C2PACK_NAME_MAX];
+    int nstray = 0;
+    if (vfs_open("/", root, n, C2O_O_READ, &f) == 0) {
+        struct c2o_dirent e;
+        while (nstray < PACK_MAX && vfs_readdir(f, &e) == 1) {
+            if (e.name[0] == '.' || strlen(e.name) >= C2PACK_NAME_MAX) continue;
+            int kept = 0;
+            for (int i = 0; i < count && !kept; i++) kept = !strcmp(names[i], e.name);
+            if (!kept) memcpy(stray[nstray++], e.name, strlen(e.name) + 1);
+        }
+        vfs_close(f);
+    }
+    for (int i = 0; i < nstray; i++) {
+        char dir[PACK_FS_PATH];
+        if (join(dir, root, stray[i]) == 0) {
+            r = remove_tree(dir);
+            kprintf("c2o: pack: %s/%s isn't a kept pack's: %s\n", root, stray[i], r ? "can't remove it" : "removed");
+        }
+    }
+    int left = count, last = -1;
+    while (left && left != last) {
+        last = left;
+        for (int i = 0; i < count; i++) {
+            if (!names[i][0]) continue;
+            char path[PACK_FS_PATH];
+            void *buf;
+            size_t len;
+            r = store_path(path, names[i], ".c2pack");
+            if (!r) r = vfs_read_file("/", path, strlen(path), kmalloc_max(), &buf, &len);
+            if (!r) r = install_buf(buf, len, path, names[i]);
+            if (r == C2O_ENOENT) continue;                  /* needs a pack not back yet: next pass */
+            if (r == C2O_ESIG || r == C2O_EBADPACK || r == C2O_ESTALE) {
+                /* It will never load: set aside (no longer *.c2pack), so hub
+                 * isn't stuck with it and the next boot doesn't try again. */
+                char bad[PACK_FS_PATH];
+                int k = store_path(bad, names[i], ".refused");
+                if (!k) vfs_unlink("/", bad, strlen(bad));
+                if (!k) k = vfs_rename("/", path, strlen(path), bad, strlen(bad), 0);
+                kprintf("c2o: pack: %s not reloaded (%d): %s\n", names[i], r,
+                        k ? "left in the store" : "set aside as .refused");
+            } else if (r) {
+                kprintf("c2o: pack: %s not reloaded (%d)\n", names[i], r);
+            } else {
+                done++;
+            }
+            names[i][0] = 0;
+            left--;
+        }
+    }
+    for (int i = 0; i < count; i++)
+        if (names[i][0]) kprintf("c2o: pack: %s not reloaded: a pack it needs isn't there\n", names[i]);
+    return done;
 }
 
 int pack_remove(const char *name) {
@@ -240,6 +456,8 @@ int pack_remove(const char *name) {
         if (!r) r = remove_tree(dir);
         if (r) kprintf("c2o: pack: removed %s, but some of its files stay (%d)\n", name, r);
         else kprintf("c2o: pack: removed %s\n", name);
+        int k = persist(name, 0, 0);
+        if (k) kprintf("c2o: pack: %s may come back at the next boot (%d)\n", name, k);
     }
     kmutex_unlock(&lock);
     return r;

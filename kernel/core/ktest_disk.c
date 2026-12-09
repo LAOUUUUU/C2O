@@ -58,8 +58,10 @@
 #include "timer.h"
 #include "gpt.h"
 #include "c2o_abi.h"
+#include "disk_boot.h"
 #include "kernel.h"
 #include "ktest.h"
+#include "pack.h"
 #include "pmm.h"
 #include "process.h"
 #include "thread.h"
@@ -1037,6 +1039,247 @@ static int nap(void *arg) {
     return 0;
 }
 
+
+/* ---- D6: /data at boot, mount and umount, packs that survive a reboot ---- */
+struct typing { const char *const *lines; int n; int delay_ms; };
+
+static int typist(void *arg) {
+    struct typing *ty = arg;
+    for (int i = 0; i < ty->n; i++) {
+        thread_sleep_ms((uint64_t)ty->delay_ms);
+        for (const char *c = ty->lines[i]; *c; c++) console_input(*c);
+    }
+    return 0;
+}
+
+/* /bin/sh as init (as at a real boot) with these lines typed into it. */
+static void typed_init(const char *const *lines, int n) {
+    struct typing ty = { lines, n, 400 };
+    struct thread *t = thread_create("typist", typist, &ty, THREAD_ANY_CPU);
+    if (!t) FAIL("typist thread");
+    run_init();
+    if (thread_join(t, 0)) FAIL("join typist");
+}
+
+#define S(p) (p), strlen(p)
+static char *read_text(const char *path) {
+    void *buf;
+    size_t len;
+    int r = vfs_read_file("/", S(path), 65536, &buf, &len);
+    if (r) FAIL("read %s: %d", path, r);
+    char *t = kmalloc(len + 1);
+    if (!t) FAIL("memory for %s", path);
+    memcpy(t, buf, len);
+    t[len] = 0;
+    kfree(buf);
+    return t;
+}
+static int has(const char *hay, const char *needle) {
+    size_t n = strlen(needle);
+    for (const char *p = hay; *p; p++)
+        if (!strncmp(p, needle, n)) return 1;
+    return 0;
+}
+static void mounts_have(const char *line, int want) {
+    char *t = read_text("/dev/mounts");
+    int got = has(t, line);
+    kfree(t);
+    if (got != want) FAIL("/dev/mounts %s \"%s\"", want ? "lacks" : "still has", line);
+}
+static void expect(int got, int want, const char *what) {
+    if (got != want) FAIL("%s: %d, want %d", what, got, want);
+}
+static int um(const char *path) { return vfs_umount("/", S(path), 0); }
+static int mnt(const char *src, const char *path, unsigned flags) {
+    return disk_mount("/", S(src), S(path), C2O_FSK_C2FS, flags);
+}
+
+static void mnt_df(void) {
+    mounts_have("/ ram ram rw\n", 1);
+    mounts_have("/dev dev dev rw\n", 1);
+    mounts_have("/data c2fs /dev/vd0p4 rw\n", 1);
+    char t[32];
+    long n = vfs_readlink("/", S("/packs"), t, sizeof t);
+    if (n != 11 || memcmp(t, "/data/packs", 11)) FAIL("/packs isn't a link to /data/packs (%ld)", n);
+    static const char *const script[] = { "df\r", "mount\r", "sync\r", "df /data /nope\r", "exit\r" };
+    typed_init(script, sizeof script / sizeof script[0]);
+    kprintf("c2o: test: disk-mnt-df: /data mounted at boot, /packs on it, df and mount show it\n");
+}
+
+static void mnt_busy(void) {
+    struct file *f;
+    expect(um("/data"), C2O_EBUSY, "umount while the packs live there");
+    disk_unpin();
+    if (vfs_open_mode("/", S("/data/f"), C2O_O_WRITE | C2O_O_CREATE, 0644, &f)) FAIL("create /data/f");
+    expect(um("/data"), C2O_EBUSY, "umount with a file open");
+    vfs_close(f);
+    /* Something mounted below it (a ramfs; its path has a space: escaped). */
+    if (vfs_mkdir("/", S("/data/a b")) || vfs_mount_ram("/data/a b", 0)) FAIL("ramfs at /data/a b");
+    mounts_have("/data/a\\040b ram ram rw\n", 1);
+    expect(um("/data"), C2O_EBUSY, "umount with a mount below");
+    if (vfs_open_mode("/", S("/data/a b/x"), C2O_O_WRITE | C2O_O_CREATE, 0644, &f)) FAIL("create in the ramfs");
+    vfs_close(f);
+    expect(um("/data/a b"), C2O_EBUSY, "umount a ramfs that isn't empty");
+    if (vfs_unlink("/", S("/data/a b/x"))) FAIL("unlink in the ramfs");
+    expect(um("/data/a b"), 0, "umount the empty ramfs");
+    for (int i = 0; i < 2 * VFS_MOUNTS; i++) {               /* a freed slot is used again: the table never fills */
+        if (vfs_mount_ram("/data/a b", 0)) FAIL("ramfs mount %d after unmounts", i);
+        expect(um("/data/a b"), 0, "umount a ramfs again");
+    }
+    mounts_have("/data/a\\040b", 0);
+    if (vfs_unlink("/", S("/data/a b"))) FAIL("rmdir /data/a b");
+    /* What can't be unmounted. */
+    expect(um("/"), C2O_EBUSY, "umount /");
+    expect(um("/dev"), C2O_EINVAL, "umount /dev");
+    expect(um("/nope"), C2O_ENOENT, "umount a missing path");
+    expect(um("/data/f"), C2O_EINVAL, "umount a file");
+    expect(vfs_umount("/", S("/data"), 1), C2O_EINVAL, "umount flags");
+    /* Away and back: every page returns. */
+    uint64_t pages = pmm_free_pages();
+    expect(um("/data"), 0, "umount /data");
+    mounts_have("/data c2fs", 0);
+    struct c2o_statfs st;
+    if (vfs_statfs("/", S("/data"), &st) || st.kind != C2O_FSK_RAM) FAIL("/data after umount isn't the ramfs dir");
+    if (pmm_free_pages() <= pages) FAIL("umount gave no pages back");
+    uint64_t gone = pmm_free_pages();
+    expect(mnt("/dev/vd0p4", "/data", 0), 0, "mount again");
+    if (vfs_mkdir("/", S("/data2"))) FAIL("mkdir /data2");
+    expect(mnt("/dev/vd0p4", "/data2", 0), C2O_EBUSY, "the same device twice");
+    expect(mnt("/dev/vd0", "/data2", 0), C2O_EBUSY, "the disk of a mounted partition");
+    expect(vfs_open("/", S("/dev/vd0p4"), C2O_O_WRITE, &f), C2O_EBUSY, "writing a mounted device");
+    expect(vfs_open("/", S("/dev/vd0"), C2O_O_WRITE, &f), C2O_EBUSY, "writing the disk of a mounted partition");
+    if (vfs_open("/", S("/dev/vd0p3"), C2O_O_WRITE, &f)) FAIL("writing another partition");
+    expect(mnt("/dev/vd0p3", "/data2", 0), C2O_EBUSY, "mounting an open device");
+    vfs_close(f);
+    expect(mnt("/dev/vd0p3", "/data2", 0), C2O_EIO, "a partition with no c2fs on it");
+    if (vfs_open("/", S("/dev/vd0p3"), C2O_O_WRITE, &f)) FAIL("a failed mount kept its claim");
+    vfs_close(f);
+    expect(mnt("/bin/sh", "/data2", 0), C2O_EINVAL, "a file as the source");
+    expect(mnt("/dev/vd9", "/data2", 0), C2O_ENOENT, "a missing source");
+    expect(mnt("/dev/vd0p3", "/nope", 0), C2O_ENOENT, "a missing directory");
+    expect(mnt("/dev/vd0p3", "/data/f", 0), C2O_ENOTDIR, "a file as the directory");
+    expect(disk_mount("/", S("/dev/vd0p3"), S("/data2"), C2O_FSK_9P, 0), C2O_EINVAL, "kind 9p");
+    expect(mnt("/dev/vd0p3", "/data2", 2), C2O_EINVAL, "mount flags");
+    if (vfs_stat("/", S("/data/f"), &(struct c2o_stat){ 0 })) FAIL("/data/f after the remount");
+    expect(um("/data"), 0, "umount again");
+    if (pmm_free_pages() != gone) FAIL("a mount and unmount kept %ld pages", (long)(gone - pmm_free_pages()));
+    kprintf("c2o: test: disk-mnt-busy: a mount and unmount give every page back\n");
+    /* Read-only. */
+    expect(mnt("/dev/vd0p4", "/data", C2O_MOUNT_RDONLY), 0, "mount read-only");
+    mounts_have("/data c2fs /dev/vd0p4 ro\n", 1);
+    if (vfs_statfs("/", S("/data"), &st) || !(st.flags & C2O_FS_RDONLY)) FAIL("statfs of a read-only mount");
+    expect(vfs_open_mode("/", S("/data/g"), C2O_O_WRITE | C2O_O_CREATE, 0644, &f), C2O_EROFS, "create read-only");
+    expect(um("/data"), 0, "umount the read-only mount");
+    expect(mnt("/dev/vd0p4", "/data", 0), 0, "mount for the end");
+    if (vfs_unlink("/", S("/data2"))) FAIL("rmdir /data2");
+    c2fs_clean("disk-mnt-busy");
+    kprintf("c2o: test: disk-mnt-busy: open files and mounts below keep a mount; / and devfs stay\n");
+}
+
+static void mnt_cmds(void) {
+    static const char *const script[] = {
+        "mount\r", "mkdir /data\r", "mount /dev/vd0p4 /data\r", "mount /dev/vd0p4 /data\r", "echo note-kept-d6 > /data/note\r",
+        "umount /data\r", "ls /data\r", "mount -r /dev/vd0p4 /data\r", "cat /data/note\r", "echo x > /data/n2\r",
+        "umount /\r", "sync\r", "df /data\r", "mount /dev/vd0p4\r", "exit\r",
+    };
+    typed_init(script, sizeof script / sizeof script[0]);
+    mounts_have("/data c2fs /dev/vd0p4 ro\n", 1);
+    char *t = read_text("/data/note");
+    if (!t || strcmp(t, "note-kept-d6\n")) FAIL("/data/note after umount and mount: \"%s\"", t ? t : "(none)");
+    kfree(t);
+    kprintf("c2o: test: disk-mnt-cmds: the note came back\n");
+    expect(um("/data"), 0, "umount after the shell");
+    kprintf("c2o: test: disk-mnt-cmds ok\n");
+}
+
+static void pk_saved(const char *name, int want) {
+    char path[64] = "/data/packs/.store/";
+    size_t l = strlen(path), n = strlen(name);
+    memcpy(path + l, name, n);
+    memcpy(path + l + n, ".c2pack", 8);
+    struct c2o_stat st;
+    int r = vfs_stat("/", S(path), &st);
+    if (want ? r != 0 : r != C2O_ENOENT) FAIL("%s %s (%d)", path, want ? "missing" : "still there", r);
+}
+static void pk_serials(void) {
+    char *t = read_text("/data/packs/.serials");
+    int ok = has(t, "pktest 2\n") && has(t, "pkdep 1\n");
+    kfree(t);
+    if (!ok) FAIL("/data/packs/.serials lacks a serial");
+}
+
+/* A whole file written from the kernel (truncated first). */
+static void put_file(const char *path, const void *data, size_t len) {
+    struct file *f;
+    if (vfs_open_mode("/", S(path), C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC, 0644, &f)) FAIL("create %s", path);
+    struct iobuf io = IOBUF_KERNEL(data);
+    if (vfs_write(f, &io, len) != (long)len) FAIL("write %s", path);
+    vfs_close(f);
+}
+
+static void pk(int boot) {
+    if (boot == 1) {
+        static const char *const script[] = {
+            "hub install /share/packs/pktest-2.c2pack\r", "hub install /share/packs/pkdep.c2pack\r", "hub list\r",
+            "/packs/pktest/bin/pktest\r", "exit\r",
+        };
+        typed_init(script, sizeof script / sizeof script[0]);
+        pk_saved("pktest", 1);
+        pk_saved("pkdep", 1);
+        pk_serials();
+        struct c2o_stat st;
+        if (vfs_stat("/", S("/data/packs/pkdep/share/dep.txt"), &st)) FAIL("pkdep's file isn't on /data");
+        kprintf("c2o: test: disk-pk-1: two packs saved on /data\n");
+    } else if (boot == 2) {
+        static const char *const script[] = { "hub list\r", "/packs/pktest/bin/pktest\r", "hub remove pkdep\r", "exit\r" };
+        typed_init(script, sizeof script / sizeof script[0]);
+        pk_saved("pkdep", 0);
+        pk_saved("pktest", 1);
+        pk_serials();
+        kprintf("c2o: test: disk-pk-2: both packs came back; pkdep removed\n");
+        /* For the next boot: a store file under another pack's name, a tree
+         * no kept pack owns, and hostile lines in the serials. */
+        void *buf;
+        size_t len;
+        if (vfs_read_file("/", S("/data/packs/.store/pktest.c2pack"), 4 << 20, &buf, &len)) FAIL("read pktest's store");
+        put_file("/data/packs/.store/other.c2pack", buf, len);
+        kfree(buf);
+        if (vfs_mkdir("/", S("/data/packs/ghost")) || vfs_mkdir("/", S("/data/packs/ghost/bin"))) FAIL("mkdir ghost");
+        put_file("/data/packs/ghost/bin/x", "#!", 2);
+        char *t = read_text("/data/packs/.serials");
+        static const char junk[] = "bad\n x 1\nzz 99999999999999999999999\npkdep 1x\n\n \npkdep\n";
+        size_t tl = strlen(t);
+        char *all = kmalloc(tl + sizeof junk);
+        if (!all) FAIL("memory");
+        memcpy(all, junk, sizeof junk - 1);
+        memcpy(all + sizeof junk - 1, t, tl);
+        put_file("/data/packs/.serials", all, tl + sizeof junk - 1);
+        kfree(all);
+        kfree(t);
+    } else {
+        struct c2o_packinfo info[PACK_MAX];
+        int n = pack_list(info, PACK_MAX), dep = 0;
+        for (int i = 0; i < n; i++)
+            if (!strcmp(info[i].name, "pkdep")) dep = !info[i].installed && info[i].serial == 1;
+        if (!dep) FAIL("pkdep's serial wasn't remembered");
+        struct c2o_stat st;
+        if (!vfs_stat("/", S("/data/packs/ghost"), &st)) FAIL("a tree no pack owns stayed");
+        if (!vfs_stat("/", S("/data/packs/.store/other.c2pack"), &st) ||
+            vfs_stat("/", S("/data/packs/.store/other.refused"), &st))
+            FAIL("a store file under another pack's name wasn't set aside");
+        for (int i = 0; i < n; i++)
+            if (!strcmp(info[i].name, "other") || !strcmp(info[i].name, "zz") || !strcmp(info[i].name, "bad"))
+                FAIL("pack %s known after a bad store or serials line", info[i].name);
+        kprintf("c2o: test: disk-pk-3: pkdep's serial 1 is remembered though it was removed\n");
+        static const char *const script[] = {
+            "hub list\r", "hub remove pktest\r", "hub install /share/packs/pktest-1.c2pack\r", "exit\r",
+        };
+        typed_init(script, sizeof script / sizeof script[0]);
+        pk_saved("pktest", 0);
+        kprintf("c2o: test: disk-pk-3: an older pack stays refused after a reboot\n");
+    }
+}
+
 void ktest_disk(const char *name) {
     struct thread *warm[WORKERS_MAX + 4];
     for (int i = 0; i < WORKERS_MAX + 4; i++)
@@ -1046,6 +1289,14 @@ void ktest_disk(const char *name) {
     if (!strncmp(name, "disk-c2fs-", 10) && strcmp(name, "disk-c2fs-crash")) {
         int r = rw_name(name) ? c2fs_mount(data_dev(), "/data", 0) : c2fs_mount_ro(data_dev(), "/data");
         if (r) FAIL("mount /data: %d", r);
+    }
+    int d6 = !strncmp(name, "disk-mnt-", 9) || !strncmp(name, "disk-pk-", 8);
+    if (d6) {
+        int want = strcmp(name, "disk-mnt-cmds") != 0;          /* that one boots with c2o.data=none */
+        if (disk_boot() != want) FAIL("/data %smounted at boot", want ? "not " : "");
+        if (!strncmp(name, "disk-pk-", 8)) {                   /* the K7 tests' warm-up: pack pages come and go */
+            process_reap_kernel_children();
+        }
     }
     uint64_t free0 = pmm_free_pages();
     if (!strcmp(name, "disk-none")) {
@@ -1113,6 +1364,18 @@ void ktest_disk(const char *name) {
         c2fs_full();
     } else if (!strcmp(name, "disk-c2fs-crash")) {
         c2fs_crash();
+    } else if (!strcmp(name, "disk-mnt-df")) {
+        mnt_df();
+    } else if (!strcmp(name, "disk-mnt-busy")) {
+        mnt_busy();
+    } else if (!strcmp(name, "disk-mnt-cmds")) {
+        mnt_cmds();
+    } else if (!strcmp(name, "disk-pk-1")) {
+        pk(1);
+    } else if (!strcmp(name, "disk-pk-2")) {
+        pk(2);
+    } else if (!strcmp(name, "disk-pk-3")) {
+        pk(3);
     } else if (!strcmp(name, "disk-gpt-backup")) {
         gpt_parts();
     } else if (!strcmp(name, "disk-gpt-gap")) {
@@ -1161,6 +1424,12 @@ void ktest_disk(const char *name) {
     process_reap_kernel_children();
     if (process_count()) FAIL("%d processes left", process_count());
     uint64_t now = pmm_free_pages();
+    if (!strncmp(name, "disk-pk-", 8) || !strcmp(name, "disk-mnt-df") || !strcmp(name, "disk-mnt-cmds")) {
+        /* Packs load modules (their pages stay); the shell's runs keep
+         * what init keeps (pack-shell's rule): not counted here. */
+        kprintf("c2o: test: %s ok\n", name);
+        return;
+    }
     if (!strcmp(name, "disk-dead") || !strcmp(name, "disk-timeout")) {
         /* The dead device's queue memory came back too (the reset finished). */
         if (now <= free0) FAIL("%s: the queue memory wasn't given back (%ld)", name, (long)(now - free0));

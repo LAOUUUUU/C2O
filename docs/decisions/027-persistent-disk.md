@@ -90,6 +90,34 @@ plan (`research/system-services/RESEARCH.md` §3.1, P8).
   the file grew, so growing now zeroes the old last block and drops
   blocks mapped past the size.
 
+## D6 as built (2026-12-09)
+- `/data` is mounted by the kernel before init, from the first `c2o-data`
+  partition or the one `c2o.data=` names (`none` for none). Packs keep
+  their files under `/data/packs` (`/packs` is a link), and each verified
+  `.c2pack` is kept in `/data/packs/.store` with the serials in
+  `.serials`; at boot every stored pack is installed again through the
+  same checks (signature, payload, serial, dependencies), so a file
+  changed on the disk while C2O was off is rewritten from the signed
+  pack. The store itself is only as safe as the disk (no encryption
+  yet).
+- The mount table keeps fixed slots: a slot's index is the device number
+  in every open file and `stat`, so unmount leaves a hole instead of
+  moving other mounts. The table is shown as `/dev/mounts` (text, no new
+  call); `mount`/`umount` are calls 74/75, c2fs only for now.
+- One file system per block device: a mounted device, its disk and its
+  partitions can't be opened for writing, and an open device can't be
+  mounted. Unmount needs every vnode of the mount but the root released
+  (c2fs counts them), and stops the commit thread before closing.
+- The working directory is a path, so it never holds a mount busy.
+- Review (2026-12-09, Sonnet high), fixed: a mount is made visible only
+  once its commit thread and power-off entry exist (an early umount
+  could free it under them); an unmount error after the volume is
+  closed is never `EBUSY` (which means "nothing done"); `/data` can't be
+  unmounted while the packs live there; trees under `/data/packs` that
+  no kept pack owns are removed at boot, and store files that will
+  never load are set aside; `/dev/mounts` no longer takes file systems'
+  locks under the VFS lock.
+
 ## Consequences
 - The UTM tester preview also needs G-utm's PCIe + virtio-pci (pulled
   forward by Lao; its own milestone).
