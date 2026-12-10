@@ -1,7 +1,12 @@
 /* Host tests for the pure PCI core (kernel/drivers/pci_core.cpp, decision
  * 028) on a model of configuration space: BARs that keep their type bits
  * and drop the address bits below their size, a Command register with the
- * writable bits QEMU showed (docs/CLEANROOM.md), capability lists. */
+ * writable bits QEMU showed (docs/CLEANROOM.md), capability lists, and
+ * bridges (type 1) that route configuration requests by their bus numbers
+ * the way QEMU was seen to: a request for a bridge's secondary bus reaches
+ * the functions behind it, one for a bus above that and up to its
+ * subordinate goes on to the bridges behind it; the first bridge that
+ * claims a bus wins. */
 #include "check.h"
 #include <stdint.h>
 #include <stdlib.h>
@@ -18,15 +23,73 @@ struct mfunc {
     uint32_t bar[6];
     uint8_t bytes[256];        /* everything else (capabilities) */
     int sized_decoding;        /* a BAR got all ones while decoding was on */
+    /* Bridges (header type 1): dwords 0x18-0x2c as observed. */
+    uint32_t d18, d1c, d20, d24, d28, d2c;
+    int pf64;                  /* prefetchable window low nibbles 1 (64-bit) */
+    int no_pf;                 /* no prefetchable window (reads 0) */
+    int no_mem;                /* no memory window (reads 0) */
+    int bus_ro;                /* dword 0x18 can't be written */
+    int b3;                    /* dword 0x18's fourth byte is writable (the PCI bridge) */
+    /* Functions behind a bridge (deep[] only). */
+    struct mfunc *upb;
+    int dev, fn;
 };
 
-static struct mfunc model[32][8];
+static struct mfunc model[32][8];          /* bus 0 */
+static struct mfunc deep[96];              /* behind bridges */
+static int ndeep;
+
+static int is_br(const struct mfunc *m) { return m->present && (m->hdr & 0x7f) == 1; }
+static uint32_t sec_of(const struct mfunc *m) { return m->d18 >> 8 & 0xff; }
+static uint32_t sub_of(const struct mfunc *m) { return m->d18 >> 16 & 0xff; }
+
+static struct mfunc *behind(const struct mfunc *br, uint32_t dev, uint32_t fn) {
+    for (int i = 0; i < ndeep; i++)
+        if (deep[i].present && deep[i].upb == br && (uint32_t)deep[i].dev == dev && (uint32_t)deep[i].fn == fn)
+            return &deep[i];
+    return NULL;
+}
+
+/* A function that exists: function 0, or one of a device whose function 0
+ * says it has more (a "function 3" of a single-function device is not
+ * there at all, so it claims no bus either). */
+static int visible(const struct mfunc *m, const struct mfunc *parent) {
+    if (!parent) {
+        int d = (int)((m - &model[0][0]) / 8), f = (int)((m - &model[0][0]) % 8);
+        return f == 0 || (model[d][0].present && (model[d][0].hdr & PCI_HDR_MULTI));
+    }
+    if (m->fn == 0) return 1;
+    const struct mfunc *z = behind(parent, (uint32_t)m->dev, 0);
+    return z && (z->hdr & PCI_HDR_MULTI);
+}
+
+/* A request for bus `bus` arriving below `parent` (NULL: the first bus):
+ * the bridge there that claims it takes it. Two bridges claiming one bus
+ * is a numbering bug (real hardware would see two answers). */
+static struct mfunc *route(const struct mfunc *parent, uint32_t bus, uint32_t dev, uint32_t fn) {
+    int n = parent ? ndeep : 32 * 8;
+    struct mfunc *claim = NULL;
+    int claims = 0;
+    for (int i = 0; i < n; i++) {
+        struct mfunc *x = parent ? &deep[i] : &model[i / 8][i % 8];
+        if (!is_br(x) || (parent && x->upb != parent) || !visible(x, parent)) continue;
+        if (sec_of(x) == bus || (sec_of(x) < bus && bus <= sub_of(x))) {
+            if (!claims++) claim = x;
+        }
+    }
+    CHECK(claims <= 1);
+    if (!claim) return NULL;
+    return sec_of(claim) == bus ? behind(claim, dev, fn) : route(claim, bus, dev, fn);
+}
 
 static struct mfunc *at(uint32_t bdf) {
-    if (PCI_BUS(bdf) != 0) return NULL;
+    if (PCI_BUS(bdf) != 0) return route(NULL, PCI_BUS(bdf), PCI_DEV(bdf), PCI_FN(bdf));
     struct mfunc *m = &model[PCI_DEV(bdf)][PCI_FN(bdf)];
     return m->present ? m : NULL;
 }
+
+/* The number of BARs a function has: 6, or 2 for a bridge. */
+static int nbars(const struct mfunc *m) { return is_br(m) ? 2 : 6; }
 
 static uint32_t m_read(void *ctx, uint32_t bdf, uint32_t off) {
     (void)ctx;
@@ -40,7 +103,17 @@ static uint32_t m_read(void *ctx, uint32_t bdf, uint32_t off) {
     case PCI_HDR_DWORD: return (uint32_t)m->hdr << 16;
     case PCI_INT_DWORD: return (uint32_t)m->pin << 8;
     }
-    if (off >= PCI_BAR0 && off < PCI_BAR0 + 24) return m->bar[(off - PCI_BAR0) / 4];
+    if (is_br(m)) {
+        switch (off) {
+        case 0x18: return m->d18;
+        case 0x1c: return m->d1c;
+        case 0x20: return m->d20;
+        case 0x24: return m->d24;
+        case 0x28: return m->d28;
+        case 0x2c: return m->d2c;
+        }
+    }
+    if (off >= PCI_BAR0 && off < PCI_BAR0 + 4u * (uint32_t)nbars(m)) return m->bar[(off - PCI_BAR0) / 4];
     if (off < 256) return m->bytes[off] | m->bytes[off + 1] << 8 | m->bytes[off + 2] << 16 | (uint32_t)m->bytes[off + 3] << 24;
     return 0;
 }
@@ -51,7 +124,18 @@ static void m_write(void *ctx, uint32_t bdf, uint32_t off, uint32_t v) {
     struct mfunc *m = at(bdf);
     if (!m) return;
     if (off == PCI_CMD_STATUS) { m->cmd = (uint16_t)(v & 0x0507); return; }
-    if (off >= PCI_BAR0 && off < PCI_BAR0 + 24) {
+    if (is_br(m)) {
+        uint32_t lo = m->pf64 ? 0x00010001u : 0;
+        switch (off) {
+        case 0x18: if (!m->bus_ro) m->d18 = v & (m->b3 ? 0xffffffffu : 0x00ffffffu); return;
+        case 0x1c: m->d1c = v & 0xf0f0u; return;
+        case 0x20: m->d20 = m->no_mem ? 0 : v & 0xfff0fff0u; return;
+        case 0x24: m->d24 = m->no_pf ? 0 : (v & 0xfff0fff0u) | lo; return;
+        case 0x28: m->d28 = m->pf64 && !m->no_pf ? v : 0; return;
+        case 0x2c: m->d2c = m->pf64 && !m->no_pf ? v : 0; return;
+        }
+    }
+    if (off >= PCI_BAR0 && off < PCI_BAR0 + 4u * (uint32_t)nbars(m)) {
         int i = (int)(off - PCI_BAR0) / 4;
         if (v == 0xffffffffu && (m->cmd & PCI_CMD_MEMORY)) m->sized_decoding = 1;
         m->bar[i] = (v & m->amask[i]) | m->ro[i];
@@ -89,6 +173,31 @@ static struct mfunc *add(int dev, int fn, uint16_t vendor, uint16_t device, int 
     m->class_rev = 0x00ff0001;
     m->hdr = multi ? PCI_HDR_MULTI : 0;
     return m;
+}
+
+/* A bridge on bus 0 or behind another (up), with a 64-bit prefetchable
+ * window, as both QEMU bridges are. */
+static void make_bridge(struct mfunc *m) {
+    m->hdr = 1;
+    m->pf64 = 1;
+    m->d24 = 0x00010001u;
+    m->class_rev = 0x06040000;
+}
+static struct mfunc *add_deep(struct mfunc *up, int dev, int fn, uint16_t vendor, uint16_t device) {
+    struct mfunc *m = &deep[ndeep++];
+    memset(m, 0, sizeof *m);
+    m->present = 1;
+    m->id = vendor | (uint32_t)device << 16;
+    m->class_rev = 0x00ff0001;
+    m->upb = up;
+    m->dev = dev;
+    m->fn = fn;
+    return m;
+}
+static void reset_model(void) {
+    memset(model, 0, sizeof model);
+    memset(deep, 0, sizeof deep);
+    ndeep = 0;
 }
 
 static uint64_t bar_reg(const struct mfunc *m, int i, int is64) {
@@ -171,9 +280,11 @@ static void test_scan_and_size(void) {
     CHECK(f[6].bar[5].kind == PCI_BAR_BAD);
     CHECK(pci_size_bars(&cfg, &f[0]) == 0);
     for (int i = 0; i < 6; i++) CHECK(f[0].bar[i].kind == PCI_BAR_NONE);
-    CHECK(pci_size_bars(&cfg, &f[7]) == 0);                /* type 1: none here */
-    for (int i = 0; i < 6; i++) CHECK(f[7].bar[i].kind == PCI_BAR_NONE);
-    CHECK(pci_program(&cfg, &f[7]) == 0 && !f[7].decode);  /* and no decoding: P2 */
+    CHECK(pci_size_bars(&cfg, &f[7]) == 0);                /* type 1: BARs 0-1 only */
+    CHECK(f[7].bar[0].kind == PCI_BAR_MEM32 && f[7].bar[0].size == 0x1000);
+    for (int i = 1; i < 6; i++) CHECK(f[7].bar[i].kind == PCI_BAR_NONE);
+    CHECK(f[7].win_cap[0] == 1 && f[7].win_cap[1] == 1);   /* a 32-bit prefetchable window */
+    CHECK(pci_program(&cfg, &f[7]) == 0 && !f[7].decode);  /* its BAR isn't placed */
     CHECK(!(br->cmd & (PCI_CMD_MEMORY | PCI_CMD_IO)));
     CHECK(pci_size_bars(&cfg, &f[8]) == 0);                /* I/O BARs are never BAD */
     CHECK(f[8].bar[0].kind == PCI_BAR_IO && f[8].bar[0].size == 0x80);
@@ -424,10 +535,522 @@ static void test_fuzz(void) {
     }
 }
 
+/* Where a bridge's window registers say it forwards: [lo, hi] inclusive,
+ * or lo > hi when closed. */
+static void np_window(const struct mfunc *m, uint64_t *lo, uint64_t *hi) {
+    *lo = (uint64_t)(m->d20 & 0xfff0) << 16;
+    *hi = (uint64_t)(m->d20 >> 16 & 0xfff0) << 16 | 0xfffff;
+}
+static void pf_window(const struct mfunc *m, uint64_t *lo, uint64_t *hi) {
+    *lo = (uint64_t)(m->d24 & 0xfff0) << 16 | (uint64_t)m->d28 << 32;
+    *hi = ((uint64_t)(m->d24 >> 16 & 0xfff0) << 16 | 0xfffff) | (uint64_t)m->d2c << 32;
+}
+static int find(const struct pci_func *f, int n, uint32_t bdf) {
+    for (int i = 0; i < n; i++)
+        if (f[i].bdf == bdf) return i;
+    return -1;
+}
+static int inside(const struct pci_bar *b, uint64_t lo, uint64_t hi) {
+    return b->placed && lo <= hi && b->pci >= lo && b->pci + b->size - 1 <= hi;
+}
+/* Do bridge br's registers forward [lo, hi] (memory decoding on, one of
+ * its windows covering it)? */
+static int forwards(const struct mfunc *br, uint64_t lo, uint64_t hi) {
+    uint64_t a, b;
+    if (!(br->cmd & PCI_CMD_MEMORY)) return 0;
+    if (!br->no_mem) { np_window(br, &a, &b); if (a <= b && lo >= a && hi <= b) return 1; }
+    if (!br->no_pf) { pf_window(br, &a, &b); if (a <= b && lo >= a && hi <= b) return 1; }
+    return 0;
+}
+
+/* Bridges: bus numbers depth-first, windows through the bridges. The QEMU
+ * layout of the boot case pci-bridge: an rng-like device on bus 0; a root
+ * port with one behind it; a root port with a PCI bridge behind it and two
+ * devices behind that (one with a 32-bit prefetchable BAR); an empty root
+ * port with stale bus numbers. */
+static struct mfunc *rng_like(struct mfunc *m) {
+    bar32(m, 1, 0x1000, 0);
+    bar64(m, 4, 0x4000, 1);
+    m->pin = 1;
+    return m;
+}
+static void build_tree(struct mfunc **rp1, struct mfunc **rp2, struct mfunc **pb, struct mfunc **rp3) {
+    reset_model();
+    rng_like(add(1, 0, 0x1af4, 0x1044, 0));
+    *rp1 = add(4, 0, 0x1b36, 0x000c, 0);
+    make_bridge(*rp1);
+    bar32(*rp1, 0, 0x1000, 0);
+    rng_like(add_deep(*rp1, 0, 0, 0x1af4, 0x1044));
+    *rp2 = add(5, 0, 0x1b36, 0x000c, 0);
+    make_bridge(*rp2);
+    bar32(*rp2, 0, 0x1000, 0);
+    *pb = add_deep(*rp2, 0, 0, 0x1b36, 0x000e);
+    make_bridge(*pb);
+    bar64(*pb, 0, 0x100, 0);
+    (*pb)->b3 = 1;
+    (*pb)->d18 = 0x40000000;                                /* its fourth byte, to be kept */
+    rng_like(add_deep(*pb, 1, 0, 0x1af4, 0x1044));
+    struct mfunc *t = add_deep(*pb, 2, 0, 0x1b36, 0x0005);
+    bar32(t, 0, 0x200000, 1);                              /* 2 MiB, 32-bit prefetchable */
+    *rp3 = add(6, 0, 0x1b36, 0x000c, 0);
+    make_bridge(*rp3);
+    (*rp3)->d18 = 0x00050100;                              /* stale: secondary 1, subordinate 5 */
+}
+
+static void test_bridges(void) {
+    struct mfunc *rp1, *rp2, *pb, *rp3;
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    struct pci_func f[PCI_MAX_FUNCS];
+    int n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+    CHECK(n == 8);
+    int i1 = find(f, n, PCI_BDF(0, 4, 0)), i2 = find(f, n, PCI_BDF(0, 5, 0)), i3 = find(f, n, PCI_BDF(0, 6, 0));
+    int c1 = find(f, n, PCI_BDF(1, 0, 0)), ipb = find(f, n, PCI_BDF(2, 0, 0));
+    int d1 = find(f, n, PCI_BDF(3, 1, 0)), d2 = find(f, n, PCI_BDF(3, 2, 0)), r0 = find(f, n, PCI_BDF(0, 1, 0));
+    CHECK(i1 >= 0 && i2 >= 0 && i3 >= 0 && c1 >= 0 && ipb >= 0 && d1 >= 0 && d2 >= 0 && r0 >= 0);
+    if (i1 < 0 || i2 < 0 || i3 < 0 || c1 < 0 || ipb < 0 || d1 < 0 || d2 < 0 || r0 < 0) return;
+    /* Depth first: 00:04.0 -> 1, 00:05.0 -> 2 with its PCI bridge -> 3, 00:06.0 -> 4. */
+    CHECK(f[i1].sec == 1 && f[i1].sub == 1 && sec_of(rp1) == 1 && sub_of(rp1) == 1 && (rp1->d18 & 0xff) == 0);
+    CHECK(f[i2].sec == 2 && f[i2].sub == 3 && sec_of(rp2) == 2 && sub_of(rp2) == 3);
+    CHECK(f[ipb].sec == 3 && f[ipb].sub == 3 && sec_of(pb) == 3 && (pb->d18 & 0xff) == 2);
+    CHECK(pb->d18 >> 24 == 0x40);
+    CHECK(f[i3].sec == 4 && f[i3].sub == 4 && sec_of(rp3) == 4 && sub_of(rp3) == 4);
+    /* Who sits behind whom (up = 1 + the bridge's index); parents first. */
+    CHECK(f[r0].up == 0 && f[i1].up == 0 && f[i2].up == 0 && f[i3].up == 0);
+    CHECK(f[c1].up == i1 + 1 && f[ipb].up == i2 + 1 && f[d1].up == ipb + 1 && f[d2].up == ipb + 1);
+    for (int i = 0; i < n; i++) CHECK(f[i].up <= i);
+    CHECK(f[i1].hdr_type == 1 && f[c1].hdr_type == 0);
+
+    for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+    CHECK(f[i1].bar[0].kind == PCI_BAR_MEM32 && f[i1].bar[0].size == 0x1000);
+    CHECK(f[ipb].bar[0].kind == PCI_BAR_MEM64 && f[ipb].bar[0].size == 0x100);
+    CHECK(f[i1].win_cap[0] == 1 && f[i1].win_cap[1] == 2);
+    struct pci_alloc a;
+    pci_alloc_init(&a, qemu_w, 3);
+    CHECK(pci_assign(&a, f, n) == 0);
+    /* 00:04.0: a 1 MiB memory window for the 4 KiB BAR, a 1 MiB 64-bit
+     * prefetchable one for the 16 KiB BAR. */
+    CHECK(f[i1].win[0].placed && f[i1].win[0].kind == PCI_BAR_MEM32 && f[i1].win[0].size == 0x100000);
+    CHECK(f[i1].win[1].placed && f[i1].win[1].kind == PCI_BAR_MEM64 && f[i1].win[1].prefetch &&
+          f[i1].win[1].size == 0x100000 && f[i1].win[1].pci >= 0x8000000000ull);
+    CHECK(inside(&f[c1].bar[1], f[i1].win[0].pci, f[i1].win[0].pci + f[i1].win[0].size - 1));
+    CHECK(inside(&f[c1].bar[4], f[i1].win[1].pci, f[i1].win[1].pci + f[i1].win[1].size - 1));
+    CHECK(f[c1].bar[1].cpu == f[c1].bar[1].pci && f[c1].bar[4].cpu == f[c1].bar[4].pci);
+    /* 00:05.0: the PCI bridge's 64-bit non-prefetchable BAR goes in the
+     * memory window (32-bit); the 32-bit prefetchable BAR makes the
+     * prefetchable windows 32-bit, below 4 GiB. */
+    CHECK(inside(&f[ipb].bar[0], f[i2].win[0].pci, f[i2].win[0].pci + f[i2].win[0].size - 1));
+    CHECK(f[ipb].win[1].kind == PCI_BAR_MEM32 && f[ipb].win[1].prefetch && f[ipb].win[1].size == 0x300000);
+    CHECK(f[i2].win[1].kind == PCI_BAR_MEM32 && f[i2].win[1].pci + f[i2].win[1].size <= 0x100000000ull);
+    CHECK(inside(&f[d2].bar[0], f[ipb].win[1].pci, f[ipb].win[1].pci + f[ipb].win[1].size - 1));
+    CHECK(inside(&f[d1].bar[4], f[ipb].win[1].pci, f[ipb].win[1].pci + f[ipb].win[1].size - 1));
+    CHECK(inside(&f[ipb].win[1], f[i2].win[1].pci, f[i2].win[1].pci + f[i2].win[1].size - 1));
+    CHECK(inside(&f[ipb].win[0], f[i2].win[0].pci, f[i2].win[0].pci + f[i2].win[0].size - 1));
+    CHECK(f[d2].bar[0].pci % 0x200000 == 0);
+    /* 00:06.0: nothing behind it, no windows. */
+    CHECK(f[i3].win[0].size == 0 && f[i3].win[1].size == 0 && !f[i3].win[0].placed);
+
+    int on = 0;
+    for (int i = 0; i < n; i++) on += pci_program(&cfg, &f[i]);
+    CHECK(on == n);
+    uint64_t lo, hi;
+    np_window(rp1, &lo, &hi);
+    CHECK(lo == f[i1].win[0].pci && hi == f[i1].win[0].pci + 0xfffff);
+    pf_window(rp1, &lo, &hi);
+    CHECK(lo == f[i1].win[1].pci && hi == f[i1].win[1].pci + 0xfffff);
+    pf_window(pb, &lo, &hi);
+    CHECK(lo == f[ipb].win[1].pci && hi == f[ipb].win[1].pci + 0x2fffff);
+    np_window(rp3, &lo, &hi);
+    CHECK(lo > hi);                                         /* closed */
+    pf_window(rp3, &lo, &hi);
+    CHECK(lo > hi);
+    CHECK((rp1->d1c & 0xf0) > (rp1->d1c >> 8 & 0xf0));      /* I/O window closed */
+    CHECK((rp1->cmd & PCI_CMD_MEMORY) && !(rp1->cmd & PCI_CMD_IO) && (pb->cmd & PCI_CMD_MEMORY));
+    CHECK(bar_reg(rp1, 0, 0) == f[i1].bar[0].pci && bar_reg(pb, 0, 1) == f[ipb].bar[0].pci);
+    CHECK(bar_reg(behind(pb, 2, 0), 0, 0) == f[d2].bar[0].pci);
+    CHECK(forwards(rp2, f[d2].bar[0].pci, f[d2].bar[0].pci + 0x1fffff) &&
+          forwards(pb, f[d2].bar[0].pci, f[d2].bar[0].pci + 0x1fffff));
+
+    /* A host window whose CPU and bus addresses differ: what is behind a
+     * bridge gets the same offset. */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+    for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+    const struct fdt_pci_window moved[1] = { { FDT_PCI_MEM32, 0, 0x40000000, 0x7000000000ull, 0x10000000 } };
+    pci_alloc_init(&a, moved, 1);
+    CHECK(pci_assign(&a, f, n) == 0);
+    for (int i = 0; i < n; i++)
+        for (int b = 0; b < 6; b++)
+            if (f[i].bar[b].placed) CHECK(f[i].bar[b].cpu == f[i].bar[b].pci - 0x40000000 + 0x7000000000ull);
+
+    /* Buses run out: only buses 0-2. 00:05.0's PCI bridge gets none, so
+     * nothing behind it is found; 00:06.0 gets none either. */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    n = pci_enumerate(&cfg, 0, 2, f, PCI_MAX_FUNCS);
+    CHECK(n == 6);
+    ipb = find(f, n, PCI_BDF(2, 0, 0));
+    i3 = find(f, n, PCI_BDF(0, 6, 0));
+    CHECK(ipb >= 0 && i3 >= 0);
+    if (ipb < 0 || i3 < 0) return;
+    CHECK(f[ipb].sec == 0 && f[ipb].sub == 0 && sec_of(pb) == 0 && sub_of(pb) == 0);
+    CHECK(f[i3].sec == 0 && sec_of(rp3) == 0 && sub_of(rp3) == 0);   /* stale numbers cleared */
+    CHECK(find(f, n, PCI_BDF(3, 1, 0)) < 0);
+    /* A first bus other than 0 numbers from there. */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    CHECK(pci_enumerate(&cfg, 0, 0, f, PCI_MAX_FUNCS) == 4);   /* no bus for any bridge */
+    CHECK(sec_of(rp1) == 0 && sec_of(rp2) == 0);
+
+    /* Capacity: the array fills up; nothing is written past it. */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    struct pci_func g[4];
+    memset(g, 0xa5, sizeof g);
+    CHECK(pci_enumerate(&cfg, 0, 255, g, 3) == 3);
+    CHECK(g[3].bdf == 0xa5a5a5a5u);
+    CHECK(sec_of(rp3) == 0 && sub_of(rp3) == 0);           /* not stored, but its stale numbers cleared */
+    CHECK(sec_of(rp1) == 1);
+    CHECK(pci_enumerate(&cfg, 0, 255, g, 0) == 0);
+
+    /* A bridge stuck with numbers that claim buses: nobody else on that bus
+     * gets numbers (they would clash). */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    rp3->bus_ro = 1;                                       /* stuck at secondary 1, subordinate 5 */
+    n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+    CHECK(n == 4 && sec_of(rp1) == 0 && sec_of(rp2) == 0);
+    for (int i = 0; i < n; i++) CHECK(f[i].sec == 0);
+    /* A bridge without a memory window: nothing non-prefetchable behind it
+     * is placed; a 64-bit BAR in a bridge's last BAR is bad. */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    rp1->no_mem = 1;
+    rp3->ro[0] = 0; rp3->amask[0] = 0; rp3->bar[0] = 0;
+    rp3->ro[1] = 4; rp3->amask[1] = 0xfffff000; rp3->bar[1] = 4;
+    n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+    for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+    i1 = find(f, n, PCI_BDF(0, 4, 0));
+    c1 = find(f, n, PCI_BDF(1, 0, 0));
+    i3 = find(f, n, PCI_BDF(0, 6, 0));
+    CHECK(i1 >= 0 && c1 >= 0 && i3 >= 0);
+    if (i1 < 0 || c1 < 0 || i3 < 0) return;
+    CHECK(f[i1].win_cap[0] == 0 && f[i3].bar[1].kind == PCI_BAR_BAD);
+    pci_alloc_init(&a, qemu_w, 3);
+    pci_assign(&a, f, n);
+    CHECK(!f[c1].bar[1].placed && f[c1].bar[4].placed && f[i1].win[0].kind == PCI_BAR_NONE);
+    CHECK(pci_program(&cfg, &f[c1]) == 0 && pci_program(&cfg, &f[i3]) == 0);
+
+    /* A bridge without a prefetchable window: prefetchable BARs behind it go
+     * in its memory window. */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    rp1->no_pf = 1;
+    rp1->d24 = 0;
+    n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+    for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+    i1 = find(f, n, PCI_BDF(0, 4, 0));
+    c1 = find(f, n, PCI_BDF(1, 0, 0));
+    CHECK(i1 >= 0 && c1 >= 0);
+    if (i1 < 0 || c1 < 0) return;
+    CHECK(f[i1].win_cap[1] == 0);
+    pci_alloc_init(&a, qemu_w, 3);
+    CHECK(pci_assign(&a, f, n) == 0);
+    CHECK(inside(&f[c1].bar[4], f[i1].win[0].pci, f[i1].win[0].pci + f[i1].win[0].size - 1));
+    CHECK(f[i1].win[1].kind == PCI_BAR_NONE);
+
+    /* Alignment inside a window: a 5 MiB window aligned to 4 MiB, then a
+     * 2 MiB BAR beside it, behind the same bridge. */
+    reset_model();
+    {
+        struct mfunc *p = add(4, 0, 0x1b36, 0x000c, 0);
+        make_bridge(p);
+        struct mfunc *q = add_deep(p, 0, 0, 0x1b36, 0x000e);
+        make_bridge(q);
+        bar64(q, 0, 0x200000, 1);                          /* the bridge's own 2 MiB prefetchable BAR */
+        struct mfunc *e = add_deep(q, 1, 0, 0x1234, 0x0001);
+        bar64(e, 0, 0x400000, 1);
+        bar64(e, 2, 0x100000, 1);
+        n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+        for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+        pci_alloc_init(&a, qemu_w, 3);
+        CHECK(pci_assign(&a, f, n) == 0);
+        int iq = find(f, n, PCI_BDF(1, 0, 0));
+        CHECK(iq >= 0);
+        if (iq < 0) return;
+        CHECK(f[iq].win[1].size == 0x500000 && f[iq].win[1].align == 0x400000);
+        CHECK(f[iq].bar[0].placed && f[iq].bar[0].pci % 0x200000 == 0);
+        CHECK(f[iq].win[1].pci % 0x400000 == 0);
+    }
+    /* A window that would wrap: two 2^63 BARs behind a bridge. */
+    reset_model();
+    {
+        struct mfunc *p = add(4, 0, 0x1b36, 0x000c, 0);
+        make_bridge(p);
+        struct mfunc *e = add_deep(p, 0, 0, 0x1234, 0x0001);
+        bar64(e, 0, 1ull << 63, 1);
+        bar64(e, 2, 1ull << 63, 1);
+        n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+        for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+        pci_alloc_init(&a, qemu_w, 3);
+        CHECK(pci_assign(&a, f, n) == 2);
+        CHECK(f[0].win[1].kind == PCI_BAR_BAD && !f[0].win[1].placed);
+    }
+    /* Header type 2: no BARs, never decoding. A broken `up` (pointing
+     * forward, or at a function that isn't a bridge): never placed. */
+    reset_model();
+    {
+        struct mfunc *t = add(3, 0, 0x1234, 0x0002, 0);
+        t->hdr = 2;
+        bar32(t, 0, 0x1000, 0);
+        rng_like(add(5, 0, 0x1af4, 0x1044, 0));
+        rng_like(add(6, 0, 0x1af4, 0x1044, 0));
+        n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+        CHECK(n == 3);
+        for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+        CHECK(f[0].bar[0].kind == PCI_BAR_NONE);
+        f[1].up = 3;                                       /* forward */
+        f[2].up = 1;                                       /* at the type 2 function */
+        pci_alloc_init(&a, qemu_w, 3);
+        CHECK(pci_assign(&a, f, n) == 4);
+        CHECK(pci_program(&cfg, &f[0]) == 0 && pci_program(&cfg, &f[1]) == 0);
+    }
+
+    /* An `up` pointing forward at a real bridge: never placed. */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+    for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+    r0 = find(f, n, PCI_BDF(0, 1, 0));
+    i1 = find(f, n, PCI_BDF(0, 4, 0));
+    CHECK(r0 >= 0 && i1 > r0);
+    if (r0 < 0 || i1 <= r0) return;
+    f[r0].up = (uint16_t)(i1 + 1);
+    pci_alloc_init(&a, qemu_w, 3);
+    pci_assign(&a, f, n);
+    CHECK(!f[r0].bar[1].placed && !f[r0].bar[4].placed);
+
+    /* A bridge whose bus numbers don't stick is not walked. */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    rp1->bus_ro = 1;
+    n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+    i1 = find(f, n, PCI_BDF(0, 4, 0));
+    CHECK(n == 7 && i1 >= 0 && f[i1].sec == 0);
+    CHECK(find(f, n, PCI_BDF(1, 0, 0)) >= 0 && f[find(f, n, PCI_BDF(1, 0, 0))].up == find(f, n, PCI_BDF(0, 5, 0)) + 1);
+
+    /* A bridge whose own BAR finds no room stays off, and so does everything
+     * behind it: its windows are closed. Only 2 MiB of 32-bit space and no
+     * 64-bit window. */
+    build_tree(&rp1, &rp2, &pb, &rp3);
+    bar32(rp1, 0, 0x1000000, 0);                           /* 16 MiB: bigger than the window */
+    n = pci_enumerate(&cfg, 0, 255, f, PCI_MAX_FUNCS);
+    for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+    const struct fdt_pci_window small[1] = { { FDT_PCI_MEM32, 0, 0x10000000, 0x10000000, 0x800000 } };
+    pci_alloc_init(&a, small, 1);
+    pci_assign(&a, f, n);
+    i1 = find(f, n, PCI_BDF(0, 4, 0));
+    c1 = find(f, n, PCI_BDF(1, 0, 0));
+    CHECK(i1 >= 0 && c1 >= 0);
+    if (i1 < 0 || c1 < 0) return;
+    CHECK(!f[i1].bar[0].placed && !f[c1].bar[1].placed && !f[c1].bar[4].placed);
+    CHECK(pci_program(&cfg, &f[i1]) == 0 && pci_program(&cfg, &f[c1]) == 0);
+    np_window(rp1, &lo, &hi);
+    CHECK(lo > hi);
+    CHECK(!(rp1->cmd & PCI_CMD_MEMORY));
+}
+
+/* Random trees of bridges with random registers: enumeration ends, finds
+ * each function once, numbers buses so ranges nest and don't overlap;
+ * every placed BAR lies inside its bridges' windows, windows nest, and the
+ * registers say so. */
+static void rand_func(struct mfunc *m) {
+    m->status = (uint16_t)rand();
+    m->cmd = (uint16_t)rand() & 0x0507;
+    for (int i = 0; i < 6; i++) {
+        m->ro[i] = (uint32_t)rand() & 0xf;
+        int sh = 4 + rand() % 26;
+        m->amask[i] = rand() % 4 ? 0 : rand() % 8 ? (~0u << sh) & ~0xfu : (uint32_t)rand();
+        m->bar[i] = ((uint32_t)rand() & m->amask[i]) | m->ro[i];
+    }
+    if (rand() % 3 == 0) {
+        m->hdr = 1;
+        m->pf64 = rand() % 2;
+        m->no_pf = rand() % 5 == 0;
+        m->no_mem = rand() % 10 == 0;
+        m->bus_ro = rand() % 20 == 0;
+    }
+    m->b3 = rand() % 2;
+    m->d18 = (uint32_t)rand() & (m->b3 ? 0xffffffffu : 0x00ffffffu);   /* stale bus numbers */
+    if (m->bus_ro) {                                       /* stuck: at 0, or (once a round) claiming a range */
+        static int stuck_round = -1;
+        extern int fuzz_round;
+        if (stuck_round != fuzz_round && rand() % 2) { stuck_round = fuzz_round; m->d18 = 0x00080400; }
+        else m->d18 = 0;
+    }
+    m->d20 = m->no_mem ? 0 : (uint32_t)rand() & 0xfff0fff0u;
+    m->d24 = m->no_pf ? 0 : ((uint32_t)rand() & 0xfff0fff0u) | (m->pf64 ? 0x00010001u : 0);
+    m->d28 = m->pf64 ? (uint32_t)rand() : 0;
+    m->d2c = m->pf64 ? (uint32_t)rand() : 0;
+}
+
+int fuzz_round;
+static void test_bridge_fuzz(void) {
+    srand(2028);
+    for (int round = 0; round < 20000; round++) {
+        fuzz_round = round;
+        reset_model();
+        struct mfunc *nodes[96];
+        int nn = 0;
+        for (int d = 0; d < 32; d++) {
+            if (rand() % 4) continue;
+            struct mfunc *m = add(d, 0, 0x1af4, (uint16_t)rand(), 0);
+            rand_func(m);
+            nodes[nn++] = m;
+        }
+        int extra = rand() % 8 ? 40 : 90;                  /* sometimes past PCI_MAX_FUNCS */
+        for (int k = 0; k < extra && nn && nn < 96; k++) {
+            struct mfunc *up = nodes[rand() % nn];
+            if (!is_br(up) || ndeep >= 96) continue;
+            int dev = rand() % 4, fn = rand() % 2 ? 0 : rand() % 8;
+            if (behind(up, (uint32_t)dev, (uint32_t)fn)) continue;
+            struct mfunc *m = add_deep(up, dev, fn, 0x1af4, (uint16_t)rand());
+            rand_func(m);
+            if (fn == 0 && rand() % 3 == 0) m->hdr |= PCI_HDR_MULTI;
+            nodes[nn++] = m;
+        }
+        uint32_t snap[96 + 256][6], snap18[96 + 256];
+        for (int x = 0; x < 256 + ndeep; x++) {
+            struct mfunc *m = x < 256 ? &model[x / 8][x % 8] : &deep[x - 256];
+            memcpy(snap[x], m->bar, sizeof snap[x]);
+            snap18[x] = m->d18;
+        }
+        uint32_t last = rand() % 4 ? 255 : (uint32_t)rand() % 8;
+        struct pci_func f[PCI_MAX_FUNCS];
+        int max = rand() % 5 ? PCI_MAX_FUNCS : rand() % PCI_MAX_FUNCS;
+        int n = pci_enumerate(&cfg, 0, last, f, max);
+        CHECK(n >= 0 && n <= max);
+        for (int x = 0; x < 256 + ndeep; x++) {                 /* only bridges' bus numbers change */
+            struct mfunc *m = x < 256 ? &model[x / 8][x % 8] : &deep[x - 256];
+            CHECK(!memcmp(snap[x], m->bar, sizeof snap[x]));
+            if (is_br(m)) CHECK(m->d18 >> 24 == snap18[x] >> 24);
+            else CHECK(m->d18 == snap18[x]);
+        }
+        struct mfunc *who[PCI_MAX_FUNCS];
+        for (int i = 0; i < n; i++) {
+            who[i] = at(f[i].bdf);
+            CHECK(who[i] != NULL);                               /* found where it is */
+            if (!who[i]) return;
+            for (int j = 0; j < i; j++) CHECK(who[j] != who[i]);  /* once */
+            CHECK(f[i].up <= i);
+            if (f[i].up) {
+                const struct pci_func *b = &f[f[i].up - 1];
+                CHECK(b->hdr_type == 1 && b->sec && PCI_BUS(f[i].bdf) == b->sec);
+                CHECK(who[i]->upb == who[f[i].up - 1]);
+            } else {
+                CHECK(PCI_BUS(f[i].bdf) == 0 && who[i]->upb == NULL);
+            }
+            if (f[i].hdr_type == 1 && f[i].sec) {
+                CHECK(PCI_BUS(f[i].bdf) < f[i].sec && f[i].sec <= f[i].sub && f[i].sub <= last);
+                CHECK(sec_of(who[i]) == f[i].sec && sub_of(who[i]) == f[i].sub);
+                for (int j = 0; j < i; j++)                     /* sibling ranges apart */
+                    if (f[j].hdr_type == 1 && f[j].sec && f[j].up == f[i].up)
+                        CHECK(f[j].sub < f[i].sec || f[i].sub < f[j].sec);
+                if (f[i].up) CHECK(f[f[i].up - 1].sec < f[i].sec && f[i].sub <= f[f[i].up - 1].sub);
+            }
+        }
+        /* With room and buses enough, every function behind a numbered
+         * bridge is found. */
+        if (n < max && last == 255)
+            for (int x = 0; x < ndeep; x++) {
+                int up = -1;
+                for (int i = 0; i < n; i++) if (who[i] == deep[x].upb) up = i;
+                if (up < 0 || !f[up].sec) continue;
+                int found = 0;
+                for (int i = 0; i < n; i++) found |= who[i] == &deep[x];
+                int f0 = 0;                                     /* function 0 says more, or it is 0 */
+                struct mfunc *z = behind(deep[x].upb, (uint32_t)deep[x].dev, 0);
+                f0 = deep[x].fn == 0 || (z && (z->hdr & PCI_HDR_MULTI));
+                if (z && f0) CHECK(found);
+            }
+        for (int i = 0; i < n; i++) pci_size_bars(&cfg, &f[i]);
+        struct pci_alloc a;
+        pci_alloc_init(&a, qemu_w, 3);
+        pci_assign(&a, f, n);
+        int on[PCI_MAX_FUNCS];
+        for (int i = 0; i < n; i++) {
+            on[i] = pci_program(&cfg, &f[i]);
+            CHECK(!!(who[i]->cmd & PCI_CMD_MEMORY) == on[i] && !(who[i]->cmd & PCI_CMD_IO));
+            if (on[i] && f[i].up) CHECK(on[f[i].up - 1]);       /* never on behind a bridge that is off */
+        }
+        /* Every BAR of a decoding function is forwarded by every bridge
+         * above it, by their registers. */
+        for (int i = 0; i < n; i++) {
+            if (!on[i]) continue;
+            for (int b = 0; b < 6; b++) {
+                const struct pci_bar *bar = &f[i].bar[b];
+                if (!bar->placed) continue;
+                for (int j = f[i].up; j; j = f[j - 1].up) CHECK(forwards(who[j - 1], bar->pci, bar->pci + bar->size - 1));
+            }
+        }
+        /* Every placed BAR and window: in a host window, aligned, and inside
+         * each window above it that it went through. */
+        for (int i = 0; i < n; i++) {
+            for (int b = 0; b < 8; b++) {
+                const struct pci_bar *bar = b < 6 ? &f[i].bar[b] : &f[i].win[b - 6];
+                if (!bar->placed) continue;
+                uint64_t al = b < 6 ? bar->size : 0x100000;
+                CHECK(bar->size && bar->pci % al == 0);
+                int in = 0;
+                for (int w = 1; w < 3; w++)
+                    in |= bar->pci >= qemu_w[w].pci && bar->pci + bar->size <= qemu_w[w].pci + qemu_w[w].size;
+                CHECK(in);
+                if (bar->kind == PCI_BAR_MEM32) CHECK(bar->pci + bar->size <= 0x100000000ull);
+                if (f[i].up) {
+                    const struct pci_func *p = &f[f[i].up - 1];
+                    int ok = inside(bar, p->win[0].pci, p->win[0].pci + p->win[0].size - 1) ||
+                             inside(bar, p->win[1].pci, p->win[1].pci + p->win[1].size - 1);
+                    CHECK(ok && (p->win[0].placed || p->win[1].placed));
+                    if (bar->prefetch == 0 && b < 6) CHECK(inside(bar, p->win[0].pci, p->win[0].pci + p->win[0].size - 1));
+                }
+            }
+            if (f[i].hdr_type == 1 && on[i]) {                  /* the registers say what was placed */
+                uint64_t lo, hi;
+                np_window(who[i], &lo, &hi);
+                if (f[i].win[0].placed) CHECK(lo == f[i].win[0].pci && hi == f[i].win[0].pci + f[i].win[0].size - 1);
+                else if (!who[i]->no_mem) CHECK(lo > hi);
+                if (!who[i]->no_pf) {
+                    pf_window(who[i], &lo, &hi);
+                    if (f[i].win[1].placed) {
+                        if (who[i]->pf64) CHECK(lo == f[i].win[1].pci && hi == f[i].win[1].pci + f[i].win[1].size - 1);
+                        else CHECK((uint32_t)lo == (uint32_t)f[i].win[1].pci);
+                    } else if (who[i]->pf64) CHECK(lo > hi);
+                    else CHECK((lo & 0xffffffffu) > (hi & 0xffffffffu));
+                }
+            }
+            if (f[i].hdr_type == 1 && !on[i]) {                  /* off: closed */
+                uint64_t lo, hi;
+                if (!who[i]->no_mem) { np_window(who[i], &lo, &hi); CHECK(lo > hi); }
+                if (!who[i]->no_pf) {
+                    pf_window(who[i], &lo, &hi);
+                    CHECK(who[i]->pf64 ? lo > hi : (lo & 0xffffffffu) > (hi & 0xffffffffu));
+                }
+            }
+        }
+        /* No two placed endpoint BARs overlap; nor two windows of siblings. */
+        for (int i = 0; i < n; i++)
+            for (int b = 0; b < 8; b++) {
+                const struct pci_bar *x = b < 6 ? &f[i].bar[b] : &f[i].win[b - 6];
+                if (!x->placed) continue;
+                for (int j = i; j < n; j++)
+                    for (int c = j == i ? b + 1 : 0; c < 8; c++) {
+                        const struct pci_bar *y = c < 6 ? &f[j].bar[c] : &f[j].win[c - 6];
+                        if (!y->placed) continue;
+                        int nested = (c >= 6 && inside(x, y->pci, y->pci + y->size - 1)) ||
+                                     (b >= 6 && inside(y, x->pci, x->pci + x->size - 1));
+                        if (!nested) CHECK(x->pci + x->size <= y->pci || y->pci + y->size <= x->pci);
+                    }
+            }
+    }
+}
+
 int main(void) {
     test_scan_and_size();
     test_assign();
     test_caps();
+    test_bridges();
     test_fuzz();
+    test_bridge_fuzz();
     CHECK_DONE("pci");
 }

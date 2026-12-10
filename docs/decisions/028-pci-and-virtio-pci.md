@@ -149,3 +149,73 @@ above 4, a 64-bit BAR in slot 5 with an answering dword after it, a
 reserved BAR type, a window one byte short, and a bad BAR beside a placed
 one. Two size checks turned out to be implied by the power-of-two test
 and were removed.
+
+## P2 as built (2026-12-09)
+Bridges ([docs/modules/pci.md](../modules/pci.md)):
+- **Clean room.** The type 1 registers were measured by
+  `c2o.test=bridge-observe` on a pcie-root-port and a pcie-pci-bridge
+  behind another root port, and recorded in
+  [CLEANROOM.md](../CLEANROOM.md):
+  - the secondary and subordinate bytes, found by which bus the device
+    behind the bridge answers on;
+  - the memory and prefetchable windows (1 MiB units, limit inclusive,
+    upper halves for 64-bit), found by whether a BAR behind the bridge
+    answers.
+  QEMU sends requests for the secondary bus to what is behind a bridge
+  whatever the subordinate says.
+- **Bus numbers depth first** (`pci_enumerate`):
+  - every bridge on a bus is cleared before any is numbered, including
+    those past the 64-function cap;
+  - a bridge stuck with numbers stops all numbering;
+  - a bridge whose numbers don't stick, or one met after the buses run
+    out, is not walked.
+- **Windows bottom up, placement top down** (`pci_assign`):
+  - a prefetchable item goes in the prefetchable window when there is one,
+    anything else in the 32-bit memory window;
+  - windows are whole MiB, aligned to 1 MiB or their largest item;
+  - a prefetchable window is 64-bit only if the bridge and everything in it
+    are;
+  - a bridge whose own BARs don't fit stays off, and what is behind it is
+    `blocked`.
+- **Programming:** a window that isn't placed is closed (base above limit),
+  and so is the I/O window; I/O decoding is never on.
+- **ECAM:** mapped per bus while `pci_init` walks, under `pci_lock`;
+  nothing new is mapped afterwards.
+- **Memory:** the function list is on the heap, as long as what was found
+  (a static 64-entry list cost `small-ram` its shell).
+- **Left for P3:** bus mastering on bridges (needed for DMA from behind
+  them), INTx through bridges (the swizzle).
+
+**Tests:**
+- Host `test_pci`, about 49M checks, on a model whose bridges route
+  configuration requests by bus number and fail on any bus claimed twice.
+  It covers fixed trees (two levels, buses running out, capacity, a stuck
+  bridge, a bridge with no memory or no prefetchable window, alignment
+  inside a window, wrap, CPU and bus addresses that differ, broken `up`)
+  and 20,000 random trees, which check:
+  - every BAR of a decoding function is forwarded by the registers of
+    every bridge above it;
+  - only bus numbers change during the walk.
+- Boot cases:
+  - `bridge-observe`;
+  - `pci-bridge`: two levels; `num_queues` is read through both;
+  - `pci-bridge-buses`: `highmem=off`, 17 root ports, 15 buses.
+
+**Review (Opus).** Fixed:
+- stuck bridges and bridges past the cap could keep stale numbers that
+  claim buses;
+- ECAM buses were mapped on first use outside `pci_lock`;
+- a bridge that is off had its windows logged as "no room";
+- a `last` below `first` from the device tree wasn't rejected.
+
+**Mutation checks** (scratch copy): 45 mutants of the core, all caught.
+Getting there took new tests for:
+- the end-to-end forwarding check;
+- alignment inside a window;
+- wrap;
+- CPU and bus offsets that differ;
+- the fourth bus byte being kept;
+- header type 2;
+- a forward `up`.
+
+Five pieces of code were found to make no difference and were removed.

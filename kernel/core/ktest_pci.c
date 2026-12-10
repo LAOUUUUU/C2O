@@ -128,6 +128,180 @@ static void observe(const struct fdt *f) {
     kprintf("c2o: pci-observe: done\n");
 }
 
+/* c2o.test=bridge-observe: the type 1 (bridge) registers, measured.
+ * Run with a pcie-root-port at 00:04.0 with a virtio-rng-pci behind it, and
+ * a second one at 00:05.0 with a pcie-pci-bridge behind it and a
+ * virtio-rng-pci at device 1 behind that (tests/boot/cases.d/pci.sh). Only the type 1 layout in AMD PG213 Table 1
+ * says where to look; which byte does what is decided by what reaches the
+ * device behind the bridge. Buses 0-3 of ECAM are mapped. */
+static uint32_t rdb(unsigned bus, unsigned dev, unsigned fn, unsigned off) {
+    return mmio_read32(ecam + ((uintptr_t)bus << 20 | (uintptr_t)dev << 15 | (uintptr_t)fn << 12 | off));
+}
+static void wrb(unsigned bus, unsigned dev, unsigned fn, unsigned off, uint32_t v) {
+    mmio_write32(ecam + ((uintptr_t)bus << 20 | (uintptr_t)dev << 15 | (uintptr_t)fn << 12 | off), v);
+}
+/* Which of buses 1-3 shows a function at device 0 or 1 (bit n-1 for bus n). */
+static unsigned seen_buses(void) {
+    unsigned m = 0;
+    for (unsigned b = 1; b <= 3; b++)
+        m |= (rdb(b, 0, 0, 0) != 0xffffffffu || rdb(b, 1, 0, 0) != 0xffffffffu) << (b - 1);
+    return m;
+}
+
+static void observe_bridge(const struct fdt *f) {
+    int host = fdt_find_compatible(f, "pci-host-ecam-generic", -1);
+    uint64_t base, size;
+    struct fdt_pci_window w[4];
+    int nw;
+    if (host < 0 || fdt_reg(f, host, 0, &base, &size) || (nw = fdt_pci_windows(f, host, w, 4)) < 0) {
+        kprintf("c2o: pci-observe: no host bridge\n");
+        return;
+    }
+    ecam = ioremap(base, 4u << 20);                     /* buses 0-3 */
+    const unsigned B = 4;                               /* the bridge at 00:04.0 */
+    /* pci_init has numbered the buses: back to 0 first (the PCI bridge,
+     * found behind 00:05.0, then both root ports). */
+    for (unsigned b = 1; b <= 3; b++)
+        if ((rdb(b, 0, 0, 0xc) >> 16 & 0x7f) == 1) wrb(b, 0, 0, 0x18, 0);
+    for (unsigned d = B; d <= 5; d++) {                 /* and both root ports off, windows closed */
+        wrb(0, d, 0, 4, 0);
+        wrb(0, d, 0, 0x18, 0);
+        wrb(0, d, 0, 0x20, 0x0000fff0u);
+        wrb(0, d, 0, 0x24, 0x0000fff0u);
+    }
+    kprintf("c2o: pci-observe: 00:04.0 id 0x%08x header type byte 0x%02x\n", rdb(0, B, 0, 0),
+            (rdb(0, B, 0, 0xc) >> 16) & 0xff);
+    /* Every header dword: its value, then all ones and all zeros written. */
+    uint32_t ones[16], zeros[16];
+    for (unsigned d = 1; d < 16; d++) {
+        unsigned off = 4 * d;
+        uint32_t old = rdb(0, B, 0, off);
+        wrb(0, B, 0, off, 0xffffffffu);
+        ones[d] = rdb(0, B, 0, off);
+        wrb(0, B, 0, off, 0);
+        zeros[d] = rdb(0, B, 0, off);
+        wrb(0, B, 0, off, old);
+        kprintf("c2o: pci-observe: bridge dword %02x was 0x%08x, after ones 0x%08x, after zeros 0x%08x\n", off, old,
+                ones[d], zeros[d]);
+    }
+    /* Bus numbers: dword 0x18. Set one byte at a time to 1 and see which
+     * bus shows the device behind the bridge; then, with that byte at 2,
+     * which other byte must reach 2 for bus 2 to answer. */
+    unsigned sec = 9, sub = 9;
+    for (unsigned k = 0; k < 4; k++) {
+        wrb(0, B, 0, 0x18, 1u << (8 * k));
+        unsigned m = seen_buses();
+        kprintf("c2o: pci-observe: dword18 0x%08x: device seen on buses mask 0x%x\n", 1u << (8 * k), m);
+        if (m == 1 && sec == 9) sec = k;
+    }
+    /* One level deeper: 00:05.0 with secondary 1 reaches the PCI bridge at
+     * 01:00.0; that one with secondary 2 has the rng at 02:01.0. Bus 2 is
+     * reached through 00:05.0 only when the right byte of its dword 0x18
+     * reaches 2. */
+    const unsigned B2 = 5;
+    wrb(0, B, 0, 0x18, 0);
+    if (sec < 4) {
+        wrb(0, B2, 0, 0x18, 1u << (8 * sec));
+        kprintf("c2o: pci-observe: 01:00.0 id 0x%08x header type byte 0x%02x\n", rdb(1, 0, 0, 0),
+                (rdb(1, 0, 0, 0xc) >> 16) & 0xff);
+        wrb(1, 0, 0, 0x18, 2u << (8 * sec));
+        for (unsigned off = 0x10; off <= 0x24; off += 4) {
+            uint32_t old = rdb(1, 0, 0, off);
+            wrb(1, 0, 0, off, 0xffffffffu);
+            uint32_t o = rdb(1, 0, 0, off);
+            wrb(1, 0, 0, off, old);
+            kprintf("c2o: pci-observe: 01:00.0 dword %02x was 0x%08x, after ones 0x%08x\n", off, old, o);
+        }
+        for (unsigned k = 0; k < 4; k++) {
+            if (k == sec) continue;
+            wrb(0, B2, 0, 0x18, 1u << (8 * sec));
+            unsigned lo = seen_buses();
+            wrb(0, B2, 0, 0x18, 1u << (8 * sec) | 2u << (8 * k));
+            unsigned hi = seen_buses();
+            kprintf("c2o: pci-observe: 00:05.0 secondary 1, byte %u at 0 then 2: buses mask 0x%x then 0x%x\n", k,
+                    lo, hi);
+            if (!(lo & 2) && (hi & 2) && sub == 9) sub = k;
+        }
+        wrb(1, 0, 0, 0x18, 0);
+        wrb(0, B2, 0, 0x18, 0);
+    }
+    kprintf("c2o: pci-observe: secondary bus = byte 0x%02x, subordinate bus = byte 0x%02x\n", 0x18 + sec, 0x18 + sub);
+    if (sec > 3 || sub > 3) return;
+    wrb(0, B, 0, 0x18, 1u << (8 * sec) | 1u << (8 * sub));     /* the device at 01:00.0 */
+    /* A 32-bit non-prefetchable BAR behind the bridge: virtio-rng-pci's
+     * BAR1 (4 KiB). Put it at the 32-bit window's start + 1 MiB, turn its
+     * memory decoding on, and read it through the bridge as the bridge's
+     * Command and its window dword 0x20 change. */
+    uint64_t w32 = 0, c32 = 0;
+    for (int i = 0; i < nw; i++)
+        if (w[i].space == FDT_PCI_MEM32) { w32 = w[i].pci; c32 = w[i].cpu; }
+    uint64_t at = w32 + 0x100000;
+    wrb(1, 0, 0, 0x14, (uint32_t)at);
+    wrb(1, 0, 0, 4, PCI_CMD_MEMORY);
+    uintptr_t va = ioremap(c32 + (at - w32), 0x1000);
+    uint32_t mb = (uint32_t)(at >> 20);
+    struct { const char *what; uint32_t cmd, d20; } t[] = {
+        { "window off, Command 0", 0, 0x0000fff0u },
+        { "window at the BAR's MiB, Command 0", 0, (mb << 4) | (mb << 20) },
+        { "window at the BAR's MiB, Command memory", PCI_CMD_MEMORY, (mb << 4) | (mb << 20) },
+        { "window one MiB above, Command memory", PCI_CMD_MEMORY, ((mb + 1) << 4) | ((mb + 1) << 20) },
+        { "window one MiB below, Command memory", PCI_CMD_MEMORY, ((mb - 1) << 4) | ((mb - 1) << 20) },
+        { "window from one MiB below to the BAR's MiB", PCI_CMD_MEMORY, ((mb - 1) << 4) | (mb << 20) },
+        { "base above limit", PCI_CMD_MEMORY, ((mb + 1) << 4) | ((mb - 1) << 20) },
+    };
+    unsigned reach = 0;
+    for (unsigned i = 0; i < sizeof t / sizeof t[0]; i++) {
+        wrb(0, B, 0, 0x20, t[i].d20);
+        wrb(0, B, 0, 4, t[i].cmd);
+        uint32_t v = mmio_read32(va);
+        int ok = v != 0xffffffffu;
+        reach |= (unsigned)ok << i;
+        kprintf("c2o: pci-observe: %s (dword20 0x%08x): BAR reads 0x%08x\n", t[i].what, t[i].d20, v);
+    }
+    /* Reached only in cases 2 and 5: the bridge's memory decoding is the same
+     * Command bit, base bits 15:4 and limit bits 31:20 are address bits
+     * 31:20, the limit inclusive, base above limit closed. */
+    kprintf("c2o: pci-observe: memory window %s\n",
+            reach == (1u << 2 | 1u << 5) ? "= dword 0x20, base in bits 15:4, limit in bits 31:20, 1 MiB units, limit inclusive"
+                                         : "not as expected");
+    /* The prefetchable window, dword 0x24 (+ upper halves 0x28, 0x2c): the
+     * rng's BAR4 (64-bit prefetchable, 16 KiB) at the 64-bit window's start
+     * + 1 MiB, reached only when both halves say so. */
+    uint64_t w64 = 0, c64 = 0;
+    for (int i = 0; i < nw; i++)
+        if (w[i].space == FDT_PCI_MEM64) { w64 = w[i].pci; c64 = w[i].cpu; }
+    if (!w64) { kprintf("c2o: pci-observe: no 64-bit window\n"); kprintf("c2o: pci-observe: done\n"); return; }
+    at = w64 + 0x100000;
+    wrb(0, B, 0, 0x20, 0x0000fff0u);                    /* memory window closed (base above limit) */
+    wrb(1, 0, 0, 0x20, (uint32_t)at | 0xc);
+    wrb(1, 0, 0, 0x24, (uint32_t)(at >> 32));
+    va = ioremap(c64 + (at - w64), 0x4000);
+    mb = (uint32_t)(at >> 20) & 0xfff;
+    uint32_t up = (uint32_t)(at >> 32);
+    struct { const char *what; uint32_t d24, d28, d2c; } p[] = {
+        { "prefetch window at the BAR's MiB, upper halves 0", (mb << 4) | (mb << 20), 0, 0 },
+        { "prefetch window at the BAR's MiB, upper halves set", (mb << 4) | (mb << 20), up, up },
+        { "prefetch window one MiB above", ((mb + 1) << 4) | ((mb + 1) << 20), up, up },
+        { "prefetch window, upper limit one below", (mb << 4) | (mb << 20), up, up - 1 },
+    };
+    reach = 0;
+    for (unsigned i = 0; i < sizeof p / sizeof p[0]; i++) {
+        wrb(0, B, 0, 0x24, p[i].d24);
+        wrb(0, B, 0, 0x28, p[i].d28);
+        wrb(0, B, 0, 0x2c, p[i].d2c);
+        uint32_t v = mmio_read32(va);
+        reach |= (unsigned)(v != 0xffffffffu) << i;
+        kprintf("c2o: pci-observe: %s (0x%08x 0x%08x 0x%08x): BAR reads 0x%08x\n", p[i].what, p[i].d24, p[i].d28,
+                p[i].d2c, v);
+    }
+    kprintf("c2o: pci-observe: prefetchable window %s, 64-bit bits 0x%x\n",
+            reach == 2u ? "= dword 0x24 like 0x20, upper address halves 0x28 (base) and 0x2c (limit)"
+                        : "not as expected",
+            zeros[9] & 0xf);
+    wrb(0, B, 0, 4, 0);
+    kprintf("c2o: pci-observe: done\n");
+}
+
 static uint16_t read16(uintptr_t a) {
     uint32_t v;
     __asm__ volatile("ldrh %w0, [%1]" : "=r"(v) : "r"(a) : "memory");
@@ -170,5 +344,6 @@ static void enumerate(void) {
 
 void ktest_pci(const struct fdt *f, const char *name) {
     if (!strcmp(name, "pci-observe")) observe(f);
+    if (!strcmp(name, "bridge-observe")) observe_bridge(f);
     if (!strcmp(name, "pci-enum")) enumerate();
 }

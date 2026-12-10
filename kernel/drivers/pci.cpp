@@ -1,14 +1,16 @@
 // The PCI host bridge (G-utm part 1, decision 028): a generic ECAM bridge
 // from the device tree ("pci-host-ecam-generic", ECAM formula from Arm
-// BSA 1.0C), its windows, bus 0 enumerated, BARs placed by us (nobody runs
-// firmware before C2O with -kernel or UTM's kernel drive) and memory
-// decoding turned on. Bridges (P2), interrupts (P3, P4) come later. Every
+// BSA 1.0C), its windows, every bus enumerated through bridges (P2), BARs
+// and bridge windows placed by us (nobody runs firmware before C2O with
+// -kernel or UTM's kernel drive) and memory decoding turned on. Interrupts
+// (P3, P4) come later. Every
 // configuration access is a plain 32-bit LDR/STR (mmio.h, for HVF). Our own
 // code.
 #include "pci.h"
 #include "kernel.h"
 extern "C" {
 #include "kfmt.h"
+#include "kmalloc.h"
 #include "kmutex.h"
 }
 #include "mmio.h"
@@ -20,23 +22,33 @@ namespace {
 // boot and probe, nothing at rank 33 or below held, may allocate inside.
 kmutex pci_lock = KMUTEX_INIT("pci");
 
-uintptr_t ecam_va;          // bus `bus_first` only (1 MiB)
-uint32_t bus_first;
-pci_func funcs[PCI_MAX_FUNCS];
+// ECAM, one 1 MiB mapping per bus, made when a bus is first reached. The
+// `reg` base is bus `bus_first` (the bridge's first bus), not bus 0.
+uint64_t ecam_pa;
+uint32_t bus_first, bus_last;
+uintptr_t bus_va[256];
+bool ecam_fixed;            // after pci_init: no new mappings (the walk made them under pci_lock)
+pci_func *funcs;            // on the heap, as many as were found (small-ram has 9 MiB)
 int nfuncs;
 
+// The configuration address of bdf/off, or 0 off the bridge's buses.
 uintptr_t cfg_addr(uint32_t bdf, uint32_t off) {
-    return ecam_va + (static_cast<uintptr_t>(bdf & 0xff) << 12) + (off & 0xffcu);
+    uint32_t bus = PCI_BUS(bdf);
+    if (!ecam_pa || bus < bus_first || bus > bus_last) return 0;
+    if (!bus_va[bus] && !ecam_fixed)
+        bus_va[bus] = ioremap(ecam_pa + (static_cast<uint64_t>(bus - bus_first) << 20), 1u << 20);
+    if (!bus_va[bus]) return 0;
+    return bus_va[bus] + (static_cast<uintptr_t>(bdf & 0xff) << 12) + (off & 0xffcu);
 }
 
 uint32_t ecam_read(void *, uint32_t bdf, uint32_t off) {
-    if (!ecam_va || PCI_BUS(bdf) != bus_first) return 0xffffffffu;
-    return mmio_read32(cfg_addr(bdf, off));
+    uintptr_t a = cfg_addr(bdf, off);
+    return a ? mmio_read32(a) : 0xffffffffu;
 }
 
 void ecam_write(void *, uint32_t bdf, uint32_t off, uint32_t v) {
-    if (!ecam_va || PCI_BUS(bdf) != bus_first) return;
-    mmio_write32(cfg_addr(bdf, off), v);
+    uintptr_t a = cfg_addr(bdf, off);
+    if (a) mmio_write32(a, v);
 }
 
 const pci_cfg ecam = { ecam_read, ecam_write, nullptr };
@@ -76,6 +88,33 @@ void log_func(const pci_func &f) {
             kprintf("c2o: pci: %02x:%02x.%u BAR%d %s%s %s: no room, decoding off\n", PCI_BUS(f.bdf), PCI_DEV(f.bdf),
                     PCI_FN(f.bdf), i, b.kind == PCI_BAR_MEM64 ? "64-bit" : "32-bit", pf, sz);
     }
+    if (f.hdr_type != 1) return;
+    if (!f.sec) {
+        kprintf("c2o: pci: %02x:%02x.%u bridge: no bus number, nothing behind it scanned\n", PCI_BUS(f.bdf),
+                PCI_DEV(f.bdf), PCI_FN(f.bdf));
+        return;
+    }
+    kprintf("c2o: pci: %02x:%02x.%u bridge to buses %u-%u%s\n", PCI_BUS(f.bdf), PCI_DEV(f.bdf), PCI_FN(f.bdf), f.sec,
+            f.sub, f.blocked || !f.decode ? ", off" : "");
+    for (int g = 0; g < 2; g++) {
+        const pci_bar &w = f.win[g];
+        if (w.kind == PCI_BAR_NONE) continue;
+        char sz[32];
+        size_text(w.size, sz);
+        const char *what = g ? (w.kind == PCI_BAR_MEM64 ? "prefetchable 64-bit" : "prefetchable 32-bit") : "32-bit";
+        if (w.kind == PCI_BAR_BAD)
+            kprintf("c2o: pci: %02x:%02x.%u window %s: too big\n", PCI_BUS(f.bdf), PCI_DEV(f.bdf), PCI_FN(f.bdf),
+                    g ? "prefetchable" : "32-bit");
+        else if (!f.decode)
+            kprintf("c2o: pci: %02x:%02x.%u window %s %s: off, the bridge is off\n", PCI_BUS(f.bdf),
+                    PCI_DEV(f.bdf), PCI_FN(f.bdf), what, sz);
+        else if (w.placed)
+            kprintf("c2o: pci: %02x:%02x.%u window %s %s at 0x%lx\n", PCI_BUS(f.bdf), PCI_DEV(f.bdf), PCI_FN(f.bdf),
+                    what, sz, static_cast<unsigned long>(w.cpu));
+        else
+            kprintf("c2o: pci: %02x:%02x.%u window %s %s: no room\n", PCI_BUS(f.bdf), PCI_DEV(f.bdf), PCI_FN(f.bdf),
+                    what, sz);
+    }
 }
 
 }  // namespace
@@ -88,16 +127,19 @@ extern "C" void pci_init(const struct fdt *f) {
     fdt_pci_window w[4];
     int nw;
     if (fdt_reg(f, host, 0, &base, &size) || fdt_pci_bus_range(f, host, &first, &last) ||
-        (nw = fdt_pci_windows(f, host, w, 4)) < 0 || size < (1u << 20)) {
+        (nw = fdt_pci_windows(f, host, w, 4)) < 0 || size < (1u << 20) || last < first || first > 255) {
         kprintf("c2o: pci: host bridge with a damaged device tree node: not used\n");
         return;
     }
     uint64_t buses = size >> 20;
+    if (last > 255) last = 255;
     if (last - first + 1 > buses) last = first + static_cast<uint32_t>(buses) - 1;
     kmutex_lock(&pci_lock);
+    ecam_pa = base;
     bus_first = first;
-    ecam_va = ioremap(base, 1u << 20);
-    if (!ecam_va) {
+    bus_last = last;
+    if (!cfg_addr(PCI_BDF(first, 0, 0), 0)) {
+        ecam_pa = 0;
         kmutex_unlock(&pci_lock);
         kprintf("c2o: pci: can't map ECAM at 0x%lx\n", static_cast<unsigned long>(base));
         return;
@@ -109,7 +151,14 @@ extern "C" void pci_init(const struct fdt *f) {
         kprintf("c2o: pci: window %s%s 0x%lx, %s\n", space_name(w[i].space), w[i].prefetch ? " prefetchable" : "",
                 static_cast<unsigned long>(w[i].cpu), sz);
     }
-    nfuncs = pci_scan_bus(&ecam, first, funcs, PCI_MAX_FUNCS);
+    // Walk into a scratch array of PCI_MAX_FUNCS, then keep only what was found.
+    pci_func *scratch = static_cast<pci_func *>(kmalloc(sizeof(pci_func) * PCI_MAX_FUNCS));
+    int found = scratch ? pci_enumerate(&ecam, first, last, scratch, PCI_MAX_FUNCS) : 0;
+    funcs = found ? static_cast<pci_func *>(kmalloc(sizeof(pci_func) * static_cast<size_t>(found))) : nullptr;
+    nfuncs = funcs ? found : 0;
+    for (int i = 0; i < nfuncs; i++) funcs[i] = scratch[i];
+    kfree(scratch);
+    if (found && !funcs) kprintf("c2o: pci: out of memory for %d functions\n", found);
     for (int i = 0; i < nfuncs; i++) pci_size_bars(&ecam, &funcs[i]);
     pci_alloc alloc;
     pci_alloc_init(&alloc, w, nw);
@@ -119,6 +168,7 @@ extern "C" void pci_init(const struct fdt *f) {
         decoding += pci_program(&ecam, &funcs[i]);
         log_func(funcs[i]);
     }
+    ecam_fixed = true;          // every bus with a function was scanned, so mapped, under the lock
     kmutex_unlock(&pci_lock);
     kprintf("c2o: pci: %d function%s, %d decoding\n", nfuncs, nfuncs == 1 ? "" : "s", decoding);
 }

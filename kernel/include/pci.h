@@ -23,6 +23,16 @@ extern "C" {
 #define PCI_CAP_PTR    0x34      /* low byte */
 #define PCI_INT_DWORD  0x3c      /* line byte 0x3c, pin byte 0x3d: observed */
 
+/* Type 1 (bridge) header (AMD PG213 says where; observed what, boot case
+ * bridge-observe, docs/CLEANROOM.md). Two BARs, 0x10 and 0x14. */
+#define PCI_BR_BUSES   0x18      /* primary 0x18, secondary 0x19, subordinate 0x1a: observed */
+#define PCI_BR_IO      0x1c      /* I/O base bits 7:4, limit bits 15:12 (closed, never used) */
+#define PCI_BR_MEM     0x20      /* base bits 15:4, limit bits 31:20 = address bits 31:20: observed */
+#define PCI_BR_PF      0x24      /* the same for the prefetchable window; low nibble 1 = 64-bit: observed */
+#define PCI_BR_PF_BASE_HI  0x28  /* address bits 63:32 of the prefetchable base: observed */
+#define PCI_BR_PF_LIMIT_HI 0x2c  /* and of its limit: observed */
+#define PCI_BR_WINDOW_UNIT 0x100000ull   /* windows are whole MiB, the limit inclusive: observed */
+
 #define PCI_CMD_IO      0x0001u  /* observed writable; I/O decoding (IEEE 1275 space 01): never turned on */
 #define PCI_CMD_MEMORY  0x0002u  /* observed: memory decoding */
 #define PCI_STATUS_CAPS 0x0010u  /* observed: a capability list exists (in the Status half) */
@@ -47,7 +57,8 @@ struct pci_bar {
     uint8_t kind;          /* PCI_BAR_*; the upper half of a 64-bit BAR is NONE */
     uint8_t prefetch;
     uint8_t placed;        /* pci/cpu are valid */
-    uint64_t size;         /* a power of two */
+    uint64_t size;         /* a power of two (a window: whole MiB) */
+    uint64_t align;        /* a window's alignment; 0 = size (a BAR) */
     uint64_t pci, cpu;     /* bus address and CPU address */
 };
 
@@ -60,7 +71,13 @@ struct pci_func {
     uint8_t hdr_type;      /* without the multi-function bit */
     uint8_t pin;           /* 1-4 = INTA-INTD, 0 = none */
     uint8_t decode;        /* memory decoding turned on by pci_program */
-    struct pci_bar bar[6];
+    uint8_t blocked;       /* behind a bridge that stays off (set by pci_assign) */
+    uint16_t up;           /* 1 + index of the bridge it sits behind, 0 = first bus */
+    struct pci_bar bar[6]; /* bridges: 0-1 only */
+    /* Bridges (hdr_type 1): */
+    uint8_t sec, sub;      /* secondary and subordinate bus, 0 if it got none */
+    uint8_t win_cap[2];    /* memory / prefetchable window: 0 none, 1 32-bit, 2 64-bit */
+    struct pci_bar win[2]; /* the two windows, sized and placed by pci_assign */
 };
 
 /* The functions on one bus, in device/function order: function 0 of every
@@ -69,13 +86,26 @@ struct pci_func {
  * stored (at most max). */
 int pci_scan_bus(const struct pci_cfg *c, uint32_t bus, struct pci_func *out, int max);
 
+/* Every function from bus `first` down: the bus is scanned, then each
+ * bridge on it, in order, is given the next free bus number as its
+ * secondary (depth first) and the subordinate `last` while what is behind
+ * it is scanned, then the deepest bus found. Every bridge on a bus (stored
+ * or past `max`) gets its old numbers cleared before any is given new
+ * ones, so stale numbers never claim a bus; if one stays stuck with
+ * numbers, no bus numbers are given out from then on. A bridge whose
+ * numbers don't stick, or that comes when the buses up to `last` are used
+ * up, gets sec = 0 and nothing behind it is scanned. A function's `up` names its bridge; bridges come before what is
+ * behind them. Returns how many were stored (at most max). */
+int pci_enumerate(const struct pci_cfg *c, uint32_t first, uint32_t last, struct pci_func *out, int max);
+
 /* Size the BARs of a type 0 function. Memory and I/O decoding are turned
  * off first and left off (pci_program turns memory decoding back on); the
  * other Command bits and every BAR's old value are put back. A memory BAR
  * whose size isn't a power of two, or a 64-bit BAR in the last slot, is
  * PCI_BAR_BAD; I/O BARs are never BAD (unused; size 0 if odd; a BAR that
- * decodes 16 bits only is sized in 16 bits). Type 1 (bridges) and others
- * get no BARs here (P2). 0 on success, -1 if any BAR is BAD. */
+ * decodes 16 bits only is sized in 16 bits). Bridges have BARs 0-1 only,
+ * and their windows are probed (win_cap); other header types get none.
+ * 0 on success, -1 if any BAR is BAD. */
 int pci_size_bars(const struct pci_cfg *c, struct pci_func *f);
 
 /* Bus addresses from the host bridge's windows: one cursor per window. */
@@ -87,17 +117,30 @@ struct pci_alloc {
 void pci_alloc_init(struct pci_alloc *a, const struct fdt_pci_window *w, int n);
 
 /* Place every memory BAR of fs[0..n) (I/O BARs are left unplaced: modern
- * virtio needs none), the largest first so each lands aligned to its size
- * with no gaps. A 32-bit BAR goes only in a 32-bit window; a 64-bit one in
- * a 64-bit window when one fits, else a 32-bit one; a BAR that isn't
- * prefetchable never goes in a prefetchable window. Returns how many
- * memory BARs found no room. */
+ * virtio needs none). Not reentrant (the kernel holds pci_lock).
+ * - Behind a bridge (up != 0), BARs go in the bridge's windows: a
+ *   prefetchable one in its prefetchable window when it has one, any
+ *   other in its memory window (32-bit). Each window is sized from what it
+ *   holds (whole MiB, aligned to at least 1 MiB and to its largest item);
+ *   a prefetchable window is 64-bit only if the bridge can be and all it
+ *   holds is 64-bit.
+ * - On the first bus the BARs and the bridges' windows are placed in the
+ *   host bridge's windows, the largest alignment first, each aligned. A
+ *   32-bit BAR or window goes only in a 32-bit window below 4 GiB; a 64-bit
+ *   one in a 64-bit window when one fits, else a 32-bit one; nothing that
+ *   isn't prefetchable goes in a prefetchable window.
+ * - What a window holds is placed with it. A bridge whose own BARs aren't
+ *   all placed stays off: its windows are dropped and everything behind it
+ *   is `blocked`.
+ * Returns how many memory BARs found no room. */
 int pci_assign(struct pci_alloc *a, struct pci_func *fs, int n);
 
-/* Turn memory and I/O decoding off; then, for a type 0 function whose
- * memory BARs were all placed (none BAD), write the BARs and turn memory
- * decoding back on. Other header types stay off (bridges: P2). I/O
- * decoding is never turned on. Returns 1 if memory decoding is on. */
+/* Turn memory and I/O decoding off; then, for a type 0 or 1 function that
+ * isn't blocked and whose memory BARs were all placed (none BAD), write
+ * the BARs and turn memory decoding back on. A bridge's windows are written
+ * as placed, or closed (base above limit), and its I/O window is closed,
+ * whether it goes on or not. Other header types stay off. I/O decoding is
+ * never turned on. Returns 1 if memory decoding is on. */
 int pci_program(const struct pci_cfg *c, struct pci_func *f);
 
 /* The capability after the one at offset `at` (0 = the first), *id its ID.

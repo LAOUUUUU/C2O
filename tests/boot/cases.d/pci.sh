@@ -13,6 +13,17 @@ run_case pci-observe "virt,gic-version=3" 1 \
   "c2o: pci-observe: 00:02.0 writable Command bits 0x0507" \
   "c2o: pci-observe: memory decoding = Command bits 0x0002" \
   "c2o: pci-observe: done"
+# The type 1 header: a root port with an rng behind it, and a second root
+# port with a PCI bridge behind it and an rng behind that.
+PCI_BRIDGES="-device pcie-root-port,id=rp1,chassis=1,addr=4.0 -device virtio-rng-pci,bus=rp1,addr=0.0 -device pcie-root-port,id=rp2,chassis=2,addr=5.0 -device pcie-pci-bridge,id=pb,bus=rp2,addr=0.0 -device virtio-rng-pci,bus=pb,addr=1.0"
+APPEND="c2o.test=bridge-observe" QEMU_EXTRA="$PCI_BRIDGES"
+run_case bridge-observe "virt,gic-version=3" 1 \
+  "c2o: pci-observe: 00:04.0 id 0x000c1b36 header type byte 0x01" \
+  "c2o: pci-observe: 01:00.0 id 0x000e1b36 header type byte 0x01" \
+  "c2o: pci-observe: secondary bus = byte 0x19, subordinate bus = byte 0x1a" \
+  "c2o: pci-observe: memory window = dword 0x20, base in bits 15:4, limit in bits 31:20, 1 MiB units, limit inclusive" \
+  "c2o: pci-observe: prefetchable window = dword 0x24 like 0x20, upper address halves 0x28 (base) and 0x2c (limit), 64-bit bits 0x1" \
+  "c2o: pci-observe: done"
 APPEND= QEMU_EXTRA=
 
 # Enumeration and BARs: a transitional block device (I/O + 32-bit + 64-bit
@@ -80,4 +91,41 @@ run_case pci-full "virt,gic-version=3" 1 \
   "c2o: pci: 00:1f.0 BAR4 64-bit prefetchable 16 KiB at 0x8000078000" \
   "c2o: pci: 32 functions, 32 decoding" \
   "c2o: test: pci-enum: 31 virtio functions, bounds ok"
+
+# Bridges (P2): a root port with an rng behind it; a root port with a PCI
+# bridge behind it, an rng and a pci-testdev (2 MiB 64-bit prefetchable
+# BAR) behind that; an empty root port. Bus numbers depth first, windows
+# through both levels, num_queues read through them.
+PCI_TREE="-device virtio-rng-pci,addr=1.0 -device pcie-root-port,id=rp1,chassis=1,addr=4.0 -device virtio-rng-pci,bus=rp1,addr=0.0 -device pcie-root-port,id=rp2,chassis=2,addr=5.0 -device pcie-pci-bridge,id=pb,bus=rp2,addr=0.0 -device virtio-rng-pci,bus=pb,addr=1.0 -device pci-testdev,bus=pb,addr=2.0,membar=2M -device pcie-root-port,id=rp3,chassis=3,addr=6.0"
+APPEND="c2o.test=pci-enum" QEMU_EXTRA="$PCI_TREE"
+run_case pci-bridge "virt,gic-version=3" 2 \
+  "c2o: pci: 00:04.0 bridge to buses 1-1" \
+  "c2o: pci: 00:04.0 window 32-bit 1 MiB at 0x10000000" \
+  "c2o: pci: 00:04.0 window prefetchable 64-bit 1 MiB at 0x8000300000" \
+  "c2o: pci: 00:05.0 bridge to buses 2-3" \
+  "c2o: pci: 00:05.0 window 32-bit 2 MiB at 0x10100000" \
+  "c2o: pci: 00:05.0 window prefetchable 64-bit 3 MiB at 0x8000000000" \
+  "c2o: pci: 00:06.0 bridge to buses 4-4" \
+  "c2o: pci: 01:00.0 BAR4 64-bit prefetchable 16 KiB at 0x8000300000" \
+  "c2o: pci: 02:00.0 1b36:000e class 060400 pin A" \
+  "c2o: pci: 02:00.0 BAR0 64-bit 256 bytes at 0x10200000" \
+  "c2o: pci: 02:00.0 bridge to buses 3-3" \
+  "c2o: pci: 03:01.0 BAR4 64-bit prefetchable 16 KiB at 0x8000200000" \
+  "c2o: pci: 03:02.0 BAR2 64-bit prefetchable 2 MiB at 0x8000000000" \
+  "c2o: pci: 9 functions, 9 decoding" \
+  "c2o: test: pci-enum: 01:00.0 1af4:1044 common config in BAR4, num_queues 1" \
+  "c2o: test: pci-enum: 03:01.0 1af4:1005 common config in BAR4, num_queues 1" \
+  "c2o: test: pci-enum: 3 virtio functions, bounds ok"
+# Buses run out: highmem=off gives buses 0-15; 17 root ports, each with an
+# rng. The 16th and 17th get no bus number; everything else works.
+PCI_PORTS=""; for s in $(seq 1 17); do PCI_PORTS="$PCI_PORTS -device pcie-root-port,id=r$s,chassis=$s,addr=$(printf %x "$s").0 -device virtio-rng-pci,bus=r$s,addr=0.0"; done
+QEMU_EXTRA="$PCI_PORTS"
+run_case pci-bridge-buses "virt,gic-version=3,highmem=off" 1 \
+  "c2o: pci: host bridge: ECAM at 0x3f000000, buses 0-15" \
+  "c2o: pci: 00:0f.0 bridge to buses 15-15" \
+  "c2o: pci: 00:10.0 bridge: no bus number, nothing behind it scanned" \
+  "c2o: pci: 00:11.0 bridge: no bus number, nothing behind it scanned" \
+  "c2o: pci: 33 functions, 33 decoding" \
+  "c2o: test: pci-enum: 0f:00.0 1af4:1044 common config in BAR4, num_queues 1" \
+  "c2o: test: pci-enum: 15 virtio functions, bounds ok"
 APPEND= QEMU_EXTRA=

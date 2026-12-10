@@ -222,6 +222,7 @@ static int run_test_hooks(const struct fdt *f) {
     }
     if (contains(args, len, "c2o.test=pci-observe")) ktest_pci(f, "pci-observe");
     if (contains(args, len, "c2o.test=pci-enum")) ktest_pci(f, "pci-enum");
+    if (contains(args, len, "c2o.test=bridge-observe")) ktest_pci(f, "bridge-observe");
     return 1;
 }
 

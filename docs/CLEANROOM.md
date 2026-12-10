@@ -109,6 +109,27 @@ Research briefs under `research/` record the sources read.
     virtio common configuration reads back real fields; every other
     writable bit alone leaves all ones): memory decoding;
   - byte 0x3d is the interrupt pin (1 = INTA on virtio-pci), 0x3c the line.
+  Type 1 (bridge) header, P2: only PG213's type 1 table said where to look.
+  Observed by `c2o.test=bridge-observe` (boot case `bridge-observe`: a
+  pcie-root-port with virtio-rng-pci behind it, and a second root port
+  with a pcie-pci-bridge and an rng behind that):
+  - header type byte 0x0e is 1 on both bridges; their dword 0x04 has the
+    same writable Command bits 0x0507;
+  - dword 0x18: byte 0x19 alone set to N makes the device behind the bridge
+    answer on bus N (secondary); a bus deeper than that answers only when
+    byte 0x1a reaches it (subordinate); byte 0x18 is writable with no
+    effect seen (PG213: primary), byte 0x1b too on the PCI bridge;
+  - memory window, dword 0x20: writable bits 0xfff0fff0; the device behind
+    is reached only with the bridge's Command bit 1 on and its address's
+    bits 31:20 between bits 15:4 (base) and bits 31:20 (limit) inclusive,
+    1 MiB units; base above limit reaches nothing;
+  - prefetchable window, dword 0x24, the same layout, with low nibble 1
+    (read-only) on both bridges, and dwords 0x28/0x2c holding address bits
+    63:32 of base and limit (the 64-bit BAR is reached only when they
+    match);
+  - I/O base/limit in dword 0x1c bits 7:4 and 15:12 (writable 0xf0f0, not
+    used); bridge BARs at 0x10/0x14 (root port: 32-bit 4 KiB; PCI bridge:
+    64-bit 256 bytes).
   Still to observe when their milestone needs them: the bus-master bit (P3,
-  by DMA working or not), the type 1 header (P2), capability IDs for MSI-X
-  and its control fields, and the GICv2m registers (P4).
+  by DMA working or not), capability IDs for MSI-X and its control fields,
+  and the GICv2m registers (P4).
