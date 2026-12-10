@@ -4,6 +4,7 @@
 
 HOST_TESTS += $(B)/host/test_pci
 $(DISP_HB)/pci_core.o: kernel/include/pci.h kernel/include/fdt.h
-$(DISP_HB)/test_pci.o: kernel/include/pci.h kernel/include/fdt.h
-$(B)/host/test_pci: $(DISP_HB)/test_pci.o $(DISP_HB)/pci_core.o
+$(DISP_HB)/virtio_pci_core.o: kernel/include/virtio_pci.h kernel/include/pci.h kernel/include/fdt.h
+$(DISP_HB)/test_pci.o: kernel/include/pci.h kernel/include/fdt.h kernel/include/virtio_pci.h
+$(B)/host/test_pci: $(DISP_HB)/test_pci.o $(DISP_HB)/pci_core.o $(DISP_HB)/virtio_pci_core.o
 	$(HOSTCXX) -fsanitize=address,undefined $^ -o $@

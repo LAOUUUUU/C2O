@@ -251,7 +251,7 @@ int start(virtio_dev *v) {
     ndisks++;
     char sz[24];
     kprintf("c2o: disk: /dev/%s: virtio-blk (%s), %s, %u-byte blocks, %s%s, %u KiB per request\n", bd->name,
-            v->version == 1 ? "legacy" : "modern", size_text(bd->sectors * 512, sz), bd->block_size,
+            virtio_transport(v), size_text(bd->sectors * 512, sz), bd->block_size,
             bd->ro ? "read-only" : bd->writeback ? "write-back cache" : "write-through",
             d->g.flush ? ", flush" : "", bd->max_sectors / 2);
     return 0;

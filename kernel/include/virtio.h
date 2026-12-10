@@ -1,6 +1,9 @@
-/* virtio core (G2): the MMIO transport (legacy version 1 and modern
- * versions 2-3; QEMU's virt machine defaults to legacy) and split
- * virtqueues. Written from the OASIS virtio specification (the virtio-spec
+/* virtio core (G2): split virtqueues and the device core, over two
+ * transports behind an ops table (G-utm P3, decision 028): MMIO (legacy
+ * version 1 and modern versions 2-3; QEMU's virt machine defaults to
+ * legacy; virtio_mmio.cpp) and PCI (modern, virtio 1.3 4.1;
+ * virtio_pci.cpp). MMIO devices are found first, so device indexes and
+ * names stay as they were. Split virtqueues. Written from the OASIS virtio specification (the virtio-spec
  * sources, sections 2.7 "Split Virtqueues", 4.2 "Virtio Over MMIO" and its
  * legacy interface, read 2026-12-01). Shared by virtio-gpu, virtio-input and
  * later virtio-blk/net. See docs/modules/display.md. Our own code. */
@@ -70,7 +73,7 @@ int virtq_add(struct virtq *q, const struct vbuf *b, int n, void *cookie);
 int virtq_get_used(struct virtq *q, void **cookie, uint32_t *len);
 unsigned virtq_in_flight(const struct virtq *q);
 
-/* ---- MMIO transport (virtio_mmio.cpp) ---- */
+/* ---- Devices and transports (virtio_core.cpp, virtio_mmio.cpp, virtio_pci.cpp) ---- */
 #define VIRTIO_MAX_DEVICES 32
 #define VIRTIO_MAX_QUEUES 2
 #define VIRTIO_ID_GPU 16
@@ -81,10 +84,31 @@ struct fdt;
 struct virtio_dev;
 typedef void (*virtio_handler)(struct virtio_dev *d);
 
+/* What a transport does; the core (virtio_core.cpp) does the rest. */
+struct virtio_ops {
+    uint32_t (*get_status)(struct virtio_dev *d);
+    void (*set_status)(struct virtio_dev *d, uint32_t s);
+    uint64_t (*get_features)(struct virtio_dev *d);           /* what the device offers */
+    void (*set_features)(struct virtio_dev *d, uint64_t f);
+    uint32_t (*queue_max)(struct virtio_dev *d, int qi);      /* 0: no such queue */
+    int (*queue_program)(struct virtio_dev *d, int qi, const struct virtq *q);   /* 0 or -1 */
+    void (*notify)(struct virtio_dev *d, int qi);
+    uint32_t (*isr)(struct virtio_dev *d);                    /* pending causes (1 used, 2 config), acknowledged */
+    uint32_t (*generation)(struct virtio_dev *d);             /* 0 where the transport has none */
+    uint8_t (*cfg8)(struct virtio_dev *d, uint32_t off);
+    uint32_t (*cfg32)(struct virtio_dev *d, uint32_t off);
+    void (*cfg_write8)(struct virtio_dev *d, uint32_t off, uint8_t v);
+    void (*cfg_write32)(struct virtio_dev *d, uint32_t off, uint32_t v);
+    int (*irq)(struct virtio_dev *d, void (*h)(void *ctx));   /* route the interrupt to h(d): 0 or -1 */
+    int (*start)(struct virtio_dev *d);                       /* after the reset in virtio_begin (PCI: bus mastering) */
+    void (*stop)(struct virtio_dev *d);                       /* after the reset in virtio_abandon */
+};
+
 struct virtio_dev {
-    uintptr_t base;
-    uint64_t phys;
-    uint32_t version;               /* 1 legacy, 2 or 3 modern */
+    const struct virtio_ops *ops;
+    uintptr_t base;                 /* MMIO: the register block */
+    uint64_t phys;                  /* MMIO: its address; PCI: the common structure's */
+    uint32_t version;               /* MMIO: 1 legacy, 2 or 3 modern; PCI: 2 (modern rules) */
     uint32_t device_id;
     uint32_t intid;
     int edge;
@@ -101,11 +125,27 @@ struct virtio_dev {
 #ifdef C2O_KERNEL
     struct spinlock lock;
 #endif
-    volatile uint64_t interrupts;
+    volatile uint64_t interrupts;   /* interrupts that had a cause for this device */
     int needs_reset;                /* DEVICE_NEEDS_RESET seen: queues marked broken */
+    /* PCI (virtio_pci.cpp). */
+    int pci;                        /* 1 + index in pci_get(), 0 for MMIO */
+    uintptr_t common, isr_reg, notify_base, devcfg;
+    uint32_t notify_len, notify_mult, devcfg_len;
+    uintptr_t qnotify[VIRTIO_MAX_QUEUES];
 };
 
-/* Find every "virtio,mmio" node and read its ids (once). */
+/* "legacy", "modern" (MMIO) or "pci", for log lines. */
+const char *virtio_transport(const struct virtio_dev *d);
+
+/* For the transports: a free slot (zeroed), then commit it once filled
+ * (ops, device_id, ...): the index among its type and the lock are set. */
+struct virtio_dev *virtio_slot(void);
+void virtio_commit(struct virtio_dev *d);
+int virtio_mmio_probe(const struct fdt *f);   /* devices found */
+int virtio_pci_probe(void);
+
+/* Find every device (once): "virtio,mmio" nodes in DTB order, then virtio
+ * functions in PCI order (after pci_init). */
 void virtio_probe(const struct fdt *f);
 /* The nth unclaimed-or-not device with this id (DTB order), or 0. */
 struct virtio_dev *virtio_find(uint32_t device_id, int nth);

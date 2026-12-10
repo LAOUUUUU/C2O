@@ -11,6 +11,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include "pci.h"
+#include "virtio_pci.h"
 
 struct mfunc {
     int present;
@@ -21,7 +22,7 @@ struct mfunc {
     uint32_t ro[6];            /* read-only low bits of each BAR (type bits) */
     uint32_t amask[6];         /* writable address bits */
     uint32_t bar[6];
-    uint8_t bytes[256];        /* everything else (capabilities) */
+    uint8_t bytes[512];        /* everything else (capabilities; 0x100 on is extended space) */
     int sized_decoding;        /* a BAR got all ones while decoding was on */
     /* Bridges (header type 1): dwords 0x18-0x2c as observed. */
     uint32_t d18, d1c, d20, d24, d28, d2c;
@@ -114,7 +115,7 @@ static uint32_t m_read(void *ctx, uint32_t bdf, uint32_t off) {
         }
     }
     if (off >= PCI_BAR0 && off < PCI_BAR0 + 4u * (uint32_t)nbars(m)) return m->bar[(off - PCI_BAR0) / 4];
-    if (off < 256) return m->bytes[off] | m->bytes[off + 1] << 8 | m->bytes[off + 2] << 16 | (uint32_t)m->bytes[off + 3] << 24;
+    if (off < 512) return m->bytes[off] | m->bytes[off + 1] << 8 | m->bytes[off + 2] << 16 | (uint32_t)m->bytes[off + 3] << 24;
     return 0;
 }
 
@@ -507,6 +508,7 @@ static void test_fuzz(void) {
             int on = pci_program(&cfg, &f[i]);
             CHECK(on == f[i].decode);
             CHECK(!(m->cmd & PCI_CMD_IO));                      /* I/O decoding never on */
+            CHECK(m->cmd & PCI_CMD_INTX_OFF);                   /* INTx off until a driver registers */
             CHECK(!!(m->cmd & PCI_CMD_MEMORY) == on);           /* memory decoding exactly when reported */
             if (!on) CHECK(!memcmp(before, m->bar, sizeof before));   /* nothing written */
             for (int b = 0; on && b < 6; b++) {                 /* the registers hold what was placed */
@@ -972,6 +974,7 @@ static void test_bridge_fuzz(void) {
         for (int i = 0; i < n; i++) {
             on[i] = pci_program(&cfg, &f[i]);
             CHECK(!!(who[i]->cmd & PCI_CMD_MEMORY) == on[i] && !(who[i]->cmd & PCI_CMD_IO));
+            CHECK(who[i]->cmd & PCI_CMD_INTX_OFF);
             if (on[i] && f[i].up) CHECK(on[f[i].up - 1]);       /* never on behind a bridge that is off */
         }
         /* Every BAR of a decoding function is forwarded by every bridge
@@ -1045,6 +1048,306 @@ static void test_bridge_fuzz(void) {
     }
 }
 
+/* ---- INTx through bridges (P3) ---- */
+
+static struct pci_func pf(uint32_t bdf, int hdr, int pin, int up) {
+    struct pci_func f;
+    memset(&f, 0, sizeof f);
+    f.bdf = bdf;
+    f.hdr_type = (uint8_t)hdr;
+    f.pin = (uint8_t)pin;
+    f.up = (uint16_t)up;
+    return f;
+}
+
+static void test_intx_route(void) {
+    /* The tree of boot case intx-observe. */
+    struct pci_func f[16];
+    int n = 0;
+    f[n++] = pf(PCI_BDF(0, 2, 0), 0, 1, 0);                 /* 0 */
+    f[n++] = pf(PCI_BDF(0, 4, 0), 1, 0, 0);                 /* 1: root port */
+    f[n++] = pf(PCI_BDF(1, 0, 0), 0, 1, 2);                 /* 2 */
+    f[n++] = pf(PCI_BDF(0, 5, 0), 1, 0, 0);                 /* 3: root port */
+    f[n++] = pf(PCI_BDF(2, 0, 0), 1, 1, 4);                 /* 4: PCI bridge */
+    for (int s = 1; s <= 5; s++) f[n++] = pf(PCI_BDF(3, s, 0), 0, 1, 5);   /* 5-9 */
+    f[n++] = pf(PCI_BDF(3, 3, 1), 0, 2, 5);                 /* 10: function 1, pin B */
+    f[n++] = pf(PCI_BDF(3, 1, 0), 0, 4, 5);                 /* 11: pin D at slot 1 */
+    int top = -1;
+    uint8_t pin = 0;
+    CHECK(pci_intx_route(f, n, 0, &top, &pin) == 0 && top == 0 && pin == 1);
+    CHECK(pci_intx_route(f, n, 2, &top, &pin) == 0 && top == 1 && pin == 1);
+    static const uint8_t want[5] = { 2, 3, 4, 1, 2 };       /* observed: slots 1-5 -> B C D A B */
+    for (int s = 1; s <= 5; s++) {
+        top = -1;
+        CHECK(pci_intx_route(f, n, 4 + s, &top, &pin) == 0 && top == 3 && pin == want[s - 1]);
+    }
+    CHECK(pci_intx_route(f, n, 10, &top, &pin) == 0 && top == 3 && pin == 1);   /* B at device 3 -> A */
+    CHECK(pci_intx_route(f, n, 11, &top, &pin) == 0 && top == 3 && pin == 1);   /* D at device 1 -> A */
+    CHECK(pci_intx_route(f, n, 4, &top, &pin) == 0 && top == 3 && pin == 1);    /* the PCI bridge's own pin */
+    /* No pin, a bad pin, out of range. */
+    CHECK(pci_intx_route(f, n, 1, &top, &pin) == -1);
+    f[0].pin = 5;
+    CHECK(pci_intx_route(f, n, 0, &top, &pin) == -1);
+    f[0].pin = 1;
+    f[n] = pf(PCI_BDF(0, 9, 0), 0, 1, 0);                   /* valid, but past n */
+    CHECK(pci_intx_route(f, n, -1, &top, &pin) == -1 && pci_intx_route(f, n, n, &top, &pin) == -1);
+    /* A broken `up`: forward, at itself, past the end, at a non-bridge. */
+    f[2].up = 3;
+    CHECK(pci_intx_route(f, n, 2, &top, &pin) == -1);
+    f[2].up = 3 + 1;                                        /* index 3: a bridge, but later */
+    CHECK(pci_intx_route(f, n, 2, &top, &pin) == -1);
+    f[2].up = 2;
+    CHECK(pci_intx_route(f, n, 2, &top, &pin) == 0 && top == 1);
+    f[5].up = 6;                                            /* index 5: itself */
+    CHECK(pci_intx_route(f, n, 5, &top, &pin) == -1);
+    f[5].up = 100;
+    CHECK(pci_intx_route(f, n, 5, &top, &pin) == -1);
+    f[5].up = 1;                                            /* index 0: not a bridge */
+    CHECK(pci_intx_route(f, n, 5, &top, &pin) == -1);
+    f[5].up = 5;
+    f[4].up = 5;                                            /* a bridge pointing at itself */
+    CHECK(pci_intx_route(f, n, 5, &top, &pin) == -1);
+
+    /* Random chains: a result is a first-bus function and a pin 1-4, and
+     * it matches walking the chain by hand. */
+    for (int round = 0; round < 20000; round++) {
+        struct pci_func g[24];
+        int m = 1 + rand() % 24;
+        for (int k = 0; k < m; k++) {
+            int up = rand() % 3 ? rand() % (k + 1) : rand() % 26;
+            g[k] = pf(PCI_BDF(rand() % 4, rand() % 32, rand() % 8), rand() % 3, rand() % 6, up);
+        }
+        int k = rand() % m;
+        if (pci_intx_route(g, m, k, &top, &pin) != 0) continue;
+        CHECK(top >= 0 && top < m && g[top].up == 0 && pin >= 1 && pin <= 4);
+        int p = g[k].pin, c = k;
+        while (g[c].up) {
+            p = (p - 1 + (int)PCI_DEV(g[c].bdf)) % 4 + 1;
+            CHECK(g[c].up - 1 < c && g[g[c].up - 1].hdr_type == 1);
+            c = g[c].up - 1;
+        }
+        CHECK(c == top && p == pin && g[k].pin >= 1 && g[k].pin <= 4);
+    }
+}
+
+/* ---- virtio over PCI (P3) ---- */
+
+/* One virtio capability at p in m: cfg_type, bar, offset, length, next;
+ * notify ones get the multiplier too (cap_len 20). */
+static void vcap(struct mfunc *m, uint32_t p, uint8_t type, uint8_t bar, uint32_t off, uint32_t len, uint8_t next,
+                 uint32_t mult) {
+    uint8_t *b = &m->bytes[p];
+    memset(b, 0, 20);
+    b[0] = VIRTIO_PCI_CAP_ID;
+    b[1] = next;
+    b[2] = type == VIRTIO_PCI_NOTIFY ? 20 : 16;
+    b[3] = type;
+    b[4] = bar;
+    memcpy(b + 8, &off, 4);
+    memcpy(b + 12, &len, 4);
+    if (type == VIRTIO_PCI_NOTIFY) memcpy(b + 16, &mult, 4);
+}
+
+/* QEMU's layout (pci-enum saw it): everything in a 16 KiB BAR4, common at
+ * 0, ISR 0x1000, device 0x2000, notify 0x3000 with multiplier 4. */
+static struct mfunc *virtio_fn(struct pci_func *f) {
+    memset(model, 0, sizeof model);
+    struct mfunc *m = add(2, 0, 0x1af4, 0x1041, 0);
+    m->status = PCI_STATUS_CAPS;
+    m->bytes[0x34] = 0x40;
+    vcap(m, 0x40, VIRTIO_PCI_COMMON, 4, 0x0000, 0x1000, 0x50, 0);
+    vcap(m, 0x50, VIRTIO_PCI_ISR, 4, 0x1000, 0x1000, 0x60, 0);
+    vcap(m, 0x60, VIRTIO_PCI_DEVICE, 4, 0x2000, 0x1000, 0x70, 0);
+    vcap(m, 0x70, VIRTIO_PCI_NOTIFY, 4, 0x3000, 0x1000, 0x00, 4);
+    memset(f, 0, sizeof *f);
+    f->bdf = PCI_BDF(0, 2, 0);
+    f->bar[4].kind = PCI_BAR_MEM64;
+    f->bar[4].placed = 1;
+    f->bar[4].size = 0x4000;
+    return m;
+}
+
+static void test_virtio_pci(void) {
+    /* Device types (4.1.2). */
+    CHECK(virtio_pci_type(0x1af4, 0x1041) == 1 && virtio_pci_type(0x1af4, 0x1050) == 16);
+    CHECK(virtio_pci_type(0x1af4, 0x1052) == 18 && virtio_pci_type(0x1af4, 0x107f) == 63);
+    CHECK(virtio_pci_type(0x1af4, 0x1040) == 0 && virtio_pci_type(0x1af4, 0x1080) == 0);
+    CHECK(virtio_pci_type(0x1af4, 0x1000) == 1 && virtio_pci_type(0x1af4, 0x1001) == 2);
+    CHECK(virtio_pci_type(0x1af4, 0x1002) == 5 && virtio_pci_type(0x1af4, 0x1003) == 3);
+    CHECK(virtio_pci_type(0x1af4, 0x1004) == 8 && virtio_pci_type(0x1af4, 0x1005) == 4);
+    CHECK(virtio_pci_type(0x1af4, 0x1009) == 9);
+    CHECK(virtio_pci_type(0x1af4, 0x1006) == 0 && virtio_pci_type(0x1af4, 0x103f) == 0);
+    CHECK(virtio_pci_type(0x1af4, 0x0fff) == 0 && virtio_pci_type(0x1b36, 0x1041) == 0);
+
+    struct pci_func f;
+    struct virtio_pci_layout l;
+    struct mfunc *m = virtio_fn(&f);
+    CHECK(virtio_pci_find(&cfg, &f, &l) == 0);
+    CHECK(l.common.bar == 4 && l.common.off == 0 && l.common.len == 0x1000);
+    CHECK(l.isr.bar == 4 && l.isr.off == 0x1000 && l.isr.len == 0x1000);
+    CHECK(l.device.bar == 4 && l.device.off == 0x2000 && l.has_device);
+    CHECK(l.notify.bar == 4 && l.notify.off == 0x3000 && l.notify_mult == 4);
+    uint32_t at = 0;
+    CHECK(virtio_pci_notify_at(&l, 0, &at) == 0 && at == 0x3000);
+    CHECK(virtio_pci_notify_at(&l, 1, &at) == 0 && at == 0x3004);
+    CHECK(virtio_pci_notify_at(&l, 1023, &at) == 0 && at == 0x3ffc);    /* the last 2 bytes fit */
+    CHECK(virtio_pci_notify_at(&l, 1024, &at) == -1);
+    CHECK(virtio_pci_notify_at(&l, 0xffff, &at) == -1);
+    CHECK(virtio_pci_notify_at(&l, 0x4000, &at) == -1);     /* 0x10000: not cut to 16 bits */
+    l.notify_mult = 0;
+    CHECK(virtio_pci_notify_at(&l, 0xffff, &at) == 0 && at == 0x3000);  /* one address for all */
+    l.notify.len = 1;
+    CHECK(virtio_pci_notify_at(&l, 0, &at) == -1);
+
+    /* No device structure: still usable. */
+    m = virtio_fn(&f);
+    m->bytes[0x63] = 9;                                     /* an unknown type: ignored */
+    CHECK(virtio_pci_find(&cfg, &f, &l) == 0 && !l.has_device);
+    m->bytes[0x63] = 5;                                     /* PCI configuration access: ignored */
+    CHECK(virtio_pci_find(&cfg, &f, &l) == 0 && !l.has_device);
+    /* Each required one missing. */
+    for (uint32_t p = 0x40; p <= 0x70; p += 0x10) {
+        m = virtio_fn(&f);
+        if (p == 0x60) continue;
+        m->bytes[p + 3] = 7;
+        CHECK(virtio_pci_find(&cfg, &f, &l) == -1);
+    }
+    /* Not a vendor capability: not read. */
+    m = virtio_fn(&f);
+    m->bytes[0x50] = 0x11;
+    CHECK(virtio_pci_find(&cfg, &f, &l) == -1);
+
+    /* Unusable first instances are passed over for a later one. Each case:
+     * break the first common structure, add a good one at 0x80. */
+    for (int k = 0; k < 10; k++) {
+        m = virtio_fn(&f);
+        m->bytes[0x71] = 0x90;
+        vcap(m, 0x90, VIRTIO_PCI_COMMON, 4, 0x0800, 0x100, 0, 0);
+        uint8_t *c = &m->bytes[0x40];
+        uint32_t v;
+        switch (k) {
+        case 0: c[4] = 6; break;                            /* no BAR 6 */
+        case 1: c[4] = 2; break;                            /* BAR2 isn't there */
+        case 2: c[2] = 15; break;                           /* cap_len too short */
+        case 3: v = 0x3f80; memcpy(c + 8, &v, 4); v = 0x100; memcpy(c + 12, &v, 4); break;   /* past the BAR */
+        case 4: v = 0xffffff00u; memcpy(c + 8, &v, 4); v = 0x200; memcpy(c + 12, &v, 4); break;   /* wraps */
+        case 5: v = 2; memcpy(c + 8, &v, 4); break;         /* not 4-aligned */
+        case 6: v = VPC_MIN_LEN - 1; memcpy(c + 12, &v, 4); break;   /* too short for what we use */
+        case 7: f.bar[4].placed = 0; c[4] = 4;              /* the BAR isn't placed: neither is usable */
+            CHECK(virtio_pci_find(&cfg, &f, &l) == -1);
+            continue;
+        case 9: v = 0x3fc8; memcpy(c + 8, &v, 4); v = VPC_MIN_LEN + 1; memcpy(c + 12, &v, 4); break;   /* one byte past the BAR */
+        case 8: f.bar[4].kind = PCI_BAR_IO;                 /* an I/O BAR */
+            CHECK(virtio_pci_find(&cfg, &f, &l) == -1);
+            continue;
+        }
+        CHECK(virtio_pci_find(&cfg, &f, &l) == 0);
+        CHECK(l.common.off == 0x0800 && l.common.len == 0x100);
+    }
+    /* Two good common structures: the first wins. */
+    m = virtio_fn(&f);
+    m->bytes[0x71] = 0x90;
+    vcap(m, 0x90, VIRTIO_PCI_COMMON, 4, 0x0800, 0x100, 0, 0);
+    CHECK(virtio_pci_find(&cfg, &f, &l) == 0 && l.common.off == 0);
+    /* Exactly to the end of the BAR is fine. */
+    m = virtio_fn(&f);
+    {
+        uint32_t v = 0x3fc8, len = VPC_MIN_LEN;
+        memcpy(&m->bytes[0x48], &v, 4);
+        memcpy(&m->bytes[0x4c], &len, 4);
+    }
+    CHECK(virtio_pci_find(&cfg, &f, &l) == 0 && l.common.off == 0x3fc8);
+    /* Notify: odd offset, short cap_len, bad multipliers. */
+    for (int k = 0; k < 6; k++) {
+        m = virtio_fn(&f);
+        m->bytes[0x71] = 0x90;
+        vcap(m, 0x90, VIRTIO_PCI_NOTIFY, 4, 0x3800, 0x100, 0, 2);
+        uint8_t *c = &m->bytes[0x70];
+        uint32_t v;
+        switch (k) {
+        case 0: v = 0x3001; memcpy(c + 8, &v, 4); v = 0x100; memcpy(c + 12, &v, 4); break;
+        case 1: c[2] = 19; break;
+        case 2: v = 3; memcpy(c + 16, &v, 4); break;
+        case 3: v = 1; memcpy(c + 16, &v, 4); break;        /* odd: not an even power of two */
+        case 4: v = 6; memcpy(c + 16, &v, 4); break;
+        case 5: v = 1; memcpy(c + 12, &v, 4); break;        /* no room for one 2-byte write */
+        }
+        CHECK(virtio_pci_find(&cfg, &f, &l) == 0);
+        CHECK(l.notify.off == 0x3800 && l.notify_mult == 2);
+    }
+    m = virtio_fn(&f);
+    {
+        uint32_t v = 0;
+        memcpy(&m->bytes[0x70 + 16], &v, 4);
+    }
+    CHECK(virtio_pci_find(&cfg, &f, &l) == 0 && l.notify_mult == 0);
+    m = virtio_fn(&f);
+    {
+        uint32_t v = 0x3002;                                /* 2-aligned is enough */
+        memcpy(&m->bytes[0x78], &v, 4);
+        v = 2;
+        memcpy(&m->bytes[0x7c], &v, 4);
+    }
+    CHECK(virtio_pci_find(&cfg, &f, &l) == 0 && l.notify.off == 0x3002);
+    /* ISR: no alignment rule; length 0 is unusable. A device structure that
+     * isn't 4-aligned is not used. */
+    m = virtio_fn(&f);
+    {
+        uint32_t v = 0x1003;
+        memcpy(&m->bytes[0x58], &v, 4);
+        v = 0x2002;
+        memcpy(&m->bytes[0x68], &v, 4);
+    }
+    CHECK(virtio_pci_find(&cfg, &f, &l) == 0 && l.isr.off == 0x1003 && !l.has_device);
+    m = virtio_fn(&f);
+    {
+        uint32_t v = 0;
+        memcpy(&m->bytes[0x5c], &v, 4);
+    }
+    CHECK(virtio_pci_find(&cfg, &f, &l) == -1);
+    /* A capability whose 16 bytes run past 0xff: not read (its offset and
+     * length would come from extended space). */
+    m = virtio_fn(&f);
+    m->bytes[0x71] = 0xf8;
+    m->bytes[0xf8] = VIRTIO_PCI_CAP_ID;
+    m->bytes[0xfa] = 16;
+    m->bytes[0xfb] = VIRTIO_PCI_DEVICE;
+    m->bytes[0xfc] = 4;
+    m->bytes[0x101] = 0x20;                                 /* offset 0x2000 */
+    m->bytes[0x105] = 0x01;                                 /* length 0x100 */
+    m->bytes[0x63] = 9;
+    CHECK(virtio_pci_find(&cfg, &f, &l) == 0 && !l.has_device);
+
+    /* Random capability bytes: whatever is found lies inside its BAR with
+     * the alignment and length rules kept. */
+    for (int round = 0; round < 20000; round++) {
+        m = virtio_fn(&f);
+        for (int i = 0x40; i < 0x100; i++)
+            if (rand() % 6 == 0) m->bytes[i] = (uint8_t)rand();
+        for (int b = 0; b < 6; b++) {
+            f.bar[b].kind = (uint8_t)(rand() % 5);
+            f.bar[b].placed = rand() % 4 != 0;
+            f.bar[b].size = 1ull << (rand() % 20);
+        }
+        if (virtio_pci_find(&cfg, &f, &l) != 0) continue;
+        const struct virtio_pci_region *r[4] = { &l.common, &l.notify, &l.isr, &l.device };
+        for (int i = 0; i < 4; i++) {
+            if (i == 3 && !l.has_device) continue;
+            const struct pci_bar *b = &f.bar[r[i]->bar];
+            CHECK(r[i]->bar < 6 && b->placed && (b->kind == PCI_BAR_MEM32 || b->kind == PCI_BAR_MEM64));
+            CHECK((uint64_t)r[i]->off + r[i]->len <= b->size && r[i]->len > 0);
+        }
+        CHECK(l.common.off % 4 == 0 && l.common.len >= VPC_MIN_LEN && l.notify.off % 2 == 0 && l.notify.len >= 2);
+        CHECK(!l.has_device || l.device.off % 4 == 0);
+        CHECK(l.notify_mult == 0 || (l.notify_mult % 2 == 0 && (l.notify_mult & (l.notify_mult - 1)) == 0));
+        for (int q = 0; q < 4; q++) {
+            uint32_t o;
+            if (virtio_pci_notify_at(&l, (uint16_t)rand(), &o) == 0)
+                CHECK(o >= l.notify.off && (uint64_t)o + 2 <= (uint64_t)l.notify.off + l.notify.len);
+        }
+    }
+}
+
 int main(void) {
     test_scan_and_size();
     test_assign();
@@ -1052,5 +1355,7 @@ int main(void) {
     test_bridges();
     test_fuzz();
     test_bridge_fuzz();
+    test_intx_route();
+    test_virtio_pci();
     CHECK_DONE("pci");
 }

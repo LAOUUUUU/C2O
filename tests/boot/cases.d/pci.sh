@@ -129,3 +129,26 @@ run_case pci-bridge-buses "virt,gic-version=3,highmem=off" 1 \
   "c2o: test: pci-enum: 0f:00.0 1af4:1044 common config in BAR4, num_queues 1" \
   "c2o: test: pci-enum: 15 virtio functions, bounds ok"
 APPEND= QEMU_EXTRA=
+
+# Bus mastering and INTx through bridges (P3), before any driver: rngs on
+# the first bus, behind a root port, at slots 1-4 behind a PCI bridge
+# under a root port, at slot 5 behind a second pair (docs/CLEANROOM.md).
+INTX_TREE="-device virtio-rng-pci,addr=2.0 -device virtio-rng-pci,addr=3.0 -device pcie-root-port,id=rp1,chassis=1,addr=4.0 -device virtio-rng-pci,bus=rp1,addr=0.0 -device pcie-root-port,id=rp2,chassis=2,addr=5.0 -device pcie-pci-bridge,id=pb,bus=rp2,addr=0.0 -device virtio-rng-pci,bus=pb,addr=1.0 -device virtio-rng-pci,bus=pb,addr=2.0 -device virtio-rng-pci,bus=pb,addr=3.0 -device virtio-rng-pci,bus=pb,addr=4.0 -device pcie-root-port,id=rp3,chassis=3,addr=7.0 -device pcie-pci-bridge,id=pb2,bus=rp3,addr=0.0 -device virtio-rng-pci,bus=pb2,addr=5.0"
+APPEND="c2o.test=intx-observe" QEMU_EXTRA="$INTX_TREE"
+run_case intx-observe "virt,gic-version=3" 1 \
+  "c2o: intx-observe: 00:02.0 (0 bridges above, their bit 2 off): bit 2 never written: done 1, status 0x0f; written off: status 0x0b, done 0; on before the start: done 1, status 0x0f" \
+  "c2o: intx-observe: 03:01.0 (2 bridges above, their bit 2 off): bit 2 never written: done 1, status 0x0f; written off: status 0x0b, done 0; on before the start: done 1, status 0x0f" \
+  "c2o: intx-observe: 00:02.0 pin A: pending SPI 37; bit 10 on: 0; off again: 37; ISR 0x01, then: 0; status bit 3: on, with bit 10 on, after the ISR read off" \
+  "c2o: intx-observe: 00:02.0: first-bus device 02: interrupt-map A 37 B 38 C 35 D 36" \
+  "c2o: intx-observe: 00:03.0 pin A: pending SPI 38;" \
+  "c2o: intx-observe: 01:00.0 pin A: pending SPI 35;" \
+  "c2o: intx-observe: 01:00.0: first-bus device 04: interrupt-map A 35 B 36 C 37 D 38" \
+  "c2o: intx-observe: 03:01.0 pin A: pending SPI 37;" \
+  "c2o: intx-observe: 03:02.0 pin A: pending SPI 38;" \
+  "c2o: intx-observe: 03:03.0 pin A: pending SPI 35;" \
+  "c2o: intx-observe: 03:04.0 pin A: pending SPI 36;" \
+  "c2o: intx-observe: 03:04.0: first-bus device 05: interrupt-map A 36 B 37 C 38 D 35" \
+  "c2o: intx-observe: 05:05.0 pin A: pending SPI 35;" \
+  "c2o: intx-observe: 05:05.0: first-bus device 07: interrupt-map A 38 B 35 C 36 D 37" \
+  "c2o: intx-observe: done"
+APPEND= QEMU_EXTRA=

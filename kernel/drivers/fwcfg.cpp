@@ -24,10 +24,6 @@ bool ready;
 alignas(64) volatile uint8_t access[16];
 alignas(64) uint8_t bounce[64];
 
-inline void mmio_write16(uintptr_t addr, uint16_t v) {
-    __asm__ volatile("strh %w0, [%1]" : : "r"(v), "r"(addr) : "memory");
-}
-
 inline uint64_t phys_of(const volatile void *p) {
     return virt_to_phys(static_cast<uint64_t>(reinterpret_cast<uintptr_t>(p)));
 }

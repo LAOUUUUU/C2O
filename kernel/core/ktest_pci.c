@@ -16,9 +16,15 @@
  * vendor capability (virtio 1.3, 4.1.4). Everything else is measured. */
 #include "fdt.h"
 #include "kernel.h"
+#include "kfmt.h"
+#include "kmalloc.h"
 #include "ktest.h"
 #include "mmio.h"
 #include "pci.h"
+#include "pmm.h"
+#include "thread.h"
+#include "virtio.h"
+#include "virtio_pci.h"
 #include "vm.h"
 
 static uintptr_t ecam;
@@ -342,8 +348,226 @@ static void enumerate(void) {
             bad ? "FAILED the bounds" : "bounds ok");
 }
 
+/* ---- intx-observe (P3): bus mastering and INTx through bridges ----
+ * Every virtio-rng function is driven by hand (virtio 1.3 4.1.4-4.1.5,
+ * split queues 2.7) with one 16-byte request, before any driver starts.
+ * Measured: whether the request completes with the function's Command
+ * bit 2 never written, written off while running, and on before the
+ * start (the bridges' bit 2 is only read back: C2O never wrote it); which GIC SPI
+ * goes pending (GICD_ISPENDR, Arm IHI 0069, offset 0x200) when the device
+ * raises its interrupt; what Command bit 10 does to that; what the Status
+ * half's bit 3 shows; and that reading the ISR byte lowers it again. Also
+ * printed: the interrupt-map answer (fdt_pci_intx) for the first-bus
+ * device above the function, for pins A-D. */
+static uintptr_t gicd;
+
+static void pending_spis(uint32_t *out) {
+    for (unsigned i = 1; i < 32; i++) out[i] = mmio_read32(gicd + 0x200 + 4 * i);
+}
+
+/* The one SPI pending in now and not in before; 0 for none, ~0 for more. */
+static uint32_t new_spi(const uint32_t *before, const uint32_t *now) {
+    uint32_t got = 0;
+    for (unsigned i = 1; i < 32; i++)
+        for (unsigned b = 0; b < 32; b++)
+            if ((now[i] >> b & 1) && !(before[i] >> b & 1)) got = got ? ~0u : 32 * i + b;
+    return got;
+}
+
+static int wait_used(struct virtq *q) {
+    for (int t = 0; t < 100; t++) {
+        void *ck;
+        uint32_t len;
+        int r = virtq_get_used(q, &ck, &len);
+        if (r) return r;
+        thread_sleep_ms(1);
+    }
+    return 0;
+}
+
+static void set_cmd(uint32_t bdf, uint32_t set, uint32_t clear) {
+    uint32_t v = pci_cfg_read(bdf, PCI_CMD_STATUS) & 0xffff;
+    pci_cfg_write(bdf, PCI_CMD_STATUS, (v | set) & ~clear);
+}
+
+struct vdev {
+    uintptr_t common, isr, notify;
+    uint64_t page;
+    unsigned n;
+};
+static struct virtq *qp;                                    /* 3.6 KiB: on the heap */
+#define q (*qp)
+
+/* Reset, then up to DRIVER_OK with queue 0 of at most 4 entries in an
+ * 8 KiB block (virtq_bytes: the used ring starts at 4096). */
+static void up(struct vdev *v, const struct virtio_pci_layout *l) {
+    mmio_write8(v->common + VPC_STATUS, 0);
+    for (int t = 0; t < 1000 && mmio_read8(v->common + VPC_STATUS); t++) {}
+    mmio_read8(v->isr);
+    mmio_write8(v->common + VPC_STATUS, 1 | 2);
+    mmio_write32(v->common + VPC_GFSELECT, 0);
+    mmio_write32(v->common + VPC_GF, 0);
+    mmio_write32(v->common + VPC_GFSELECT, 1);
+    mmio_write32(v->common + VPC_GF, 1);                    /* VIRTIO_F_VERSION_1 */
+    mmio_write8(v->common + VPC_STATUS, 1 | 2 | 8);
+    mmio_write16(v->common + VPC_Q_SELECT, 0);
+    v->n = mmio_read16(v->common + VPC_Q_SIZE) < 4 ? 1 : 4;
+    memset((void *)phys_to_virt(v->page), 0, 8192);
+    virtq_init(&q, v->n, (void *)phys_to_virt(v->page), v->page);
+    mmio_write16(v->common + VPC_Q_SIZE, (uint16_t)v->n);
+    uint64_t a[3] = { v->page, v->page + virtq_avail_off(v->n), v->page + virtq_used_off(v->n) };
+    for (int k = 0; k < 3; k++) {
+        mmio_write32(v->common + VPC_Q_DESC + 8 * k, (uint32_t)a[k]);
+        mmio_write32(v->common + VPC_Q_DESC + 8 * k + 4, (uint32_t)(a[k] >> 32));
+    }
+    uint32_t qn = 0;
+    if (virtio_pci_notify_at(l, mmio_read16(v->common + VPC_Q_NOTIFY_OFF), &qn) != 0)
+        kprintf("c2o: intx-observe: queue 0's notify address is outside the structure\n");
+    v->notify = v->notify - l->notify.off + qn;             /* notify was the structure's start */
+    mmio_write16(v->common + VPC_Q_ENABLE, 1);
+    __asm__ volatile("dsb sy" ::: "memory");
+    mmio_write8(v->common + VPC_STATUS, 1 | 2 | 8 | 4);
+}
+
+/* One 16-byte request; 1 if it came back within 100 ms. */
+static int request(struct vdev *v) {
+    struct vbuf b = { v->page + 6144, 16, 1 };
+    if (virtq_add(&q, &b, 1, &q) < 0) return -1;
+    __asm__ volatile("dsb sy" ::: "memory");
+    mmio_write16(v->notify, 0);
+    return wait_used(&q);
+}
+
+static void observe_one(const struct fdt *f, int host, int i) {
+    const struct pci_func *fn = pci_get(i);
+    struct virtio_pci_layout l;
+    char where[16];
+    ksnprintf(where, sizeof where, "%02x:%02x.%u", PCI_BUS(fn->bdf), PCI_DEV(fn->bdf), PCI_FN(fn->bdf));
+    if (virtio_pci_find(pci_kcfg(), fn, &l) != 0) {
+        kprintf("c2o: intx-observe: %s: no virtio structures\n", where);
+        return;
+    }
+    uintptr_t bars[6] = { 0 };                              /* each BAR mapped once (ioremap space is finite) */
+    const struct virtio_pci_region *rs[3] = { &l.common, &l.isr, &l.notify };
+    for (int k = 0; k < 3; k++)
+        if (!bars[rs[k]->bar] && !(bars[rs[k]->bar] = pci_bar_map(fn, rs[k]->bar))) {
+            kprintf("c2o: intx-observe: %s: can't map BAR%u\n", where, rs[k]->bar);
+            return;
+        }
+    struct vdev v = { bars[l.common.bar] + l.common.off, bars[l.isr.bar] + l.isr.off,
+                      bars[l.notify.bar] + l.notify.off, pmm_alloc(1), 0 };
+    if (!v.page) {
+        kprintf("c2o: intx-observe: %s: out of memory\n", where);
+        return;
+    }
+    uintptr_t notify0 = v.notify;
+    int bridges = 0;
+    uint32_t br_master = 0;                                  /* bit 2 as read back from every bridge above */
+    for (int j = fn->up; j; j = pci_get(j - 1)->up) {
+        bridges++;
+        br_master |= pci_cfg_read(pci_get(j - 1)->bdf, PCI_CMD_STATUS) & 4;
+    }
+    set_cmd(fn->bdf, 0, 0x400);                             /* pci_program leaves INTx off */
+
+    /* Bus mastering. (1) Command bit 2 never written. (2) Then Command
+     * written with bit 2 off while running. (3) A fresh start with bit 2
+     * on in the function only. */
+    up(&v, &l);
+    int never = request(&v);
+    uint8_t st1 = mmio_read8(v.common + VPC_STATUS);
+    set_cmd(fn->bdf, 0, 4);
+    uint8_t st2 = mmio_read8(v.common + VPC_STATUS);
+    int written_off = request(&v);
+    v.notify = notify0;
+    set_cmd(fn->bdf, 4, 0);
+    up(&v, &l);
+    uint32_t before[32], now[32];
+    pending_spis(before);
+    int fn_on = request(&v);
+    uint8_t st3 = mmio_read8(v.common + VPC_STATUS);
+    kprintf("c2o: intx-observe: %s (%d bridge%s above, their bit 2 %s): bit 2 never written: done %d, status 0x%02x; "
+            "written off: status 0x%02x, done %d; on before the start: done %d, status 0x%02x\n", where, bridges,
+            bridges == 1 ? "" : "s", br_master ? "on" : "off", never, st1, st2, written_off, fn_on, st3);
+
+    /* The interrupt of that last request: which SPI, Command bit 10,
+     * Status bit 3, the ISR. */
+    pending_spis(now);
+    uint32_t spi = new_spi(before, now);
+    uint32_t st_on = pci_cfg_read(fn->bdf, PCI_CMD_STATUS) >> 16 & 0x08;
+    set_cmd(fn->bdf, 0x400, 0);
+    pending_spis(now);
+    uint32_t with10 = new_spi(before, now);
+    uint32_t st_10 = pci_cfg_read(fn->bdf, PCI_CMD_STATUS) >> 16 & 0x08;
+    set_cmd(fn->bdf, 0, 0x400);
+    pending_spis(now);
+    uint32_t back = new_spi(before, now);
+    uint8_t isr_v = mmio_read8(v.isr);
+    pending_spis(now);
+    uint32_t after = new_spi(before, now);
+    uint32_t st_off = pci_cfg_read(fn->bdf, PCI_CMD_STATUS) >> 16 & 0x08;
+    kprintf("c2o: intx-observe: %s pin %c: pending SPI %u; bit 10 on: %u; off again: %u; ISR 0x%02x, then: %u; "
+            "status bit 3: %s, with bit 10 %s, after the ISR read %s\n", where, "-ABCD"[fn->pin], spi, with10,
+            back, isr_v, after, st_on ? "on" : "off", st_10 ? "on" : "off", st_off ? "on" : "off");
+    int top = i;
+    while (pci_get(top)->up) top = pci_get(top)->up - 1;
+    uint32_t tb = pci_get(top)->bdf, m[4];
+    for (uint32_t p = 1; p <= 4; p++) {
+        int edge;
+        if (fdt_pci_intx(f, host, tb << 8, p, &m[p - 1], &edge)) m[p - 1] = 0;
+    }
+    kprintf("c2o: intx-observe: %s: first-bus device %02x: interrupt-map A %u B %u C %u D %u\n", where,
+            PCI_DEV(tb), m[0], m[1], m[2], m[3]);
+
+    /* Back as found: reset, bus mastering off again. */
+    mmio_write8(v.common + VPC_STATUS, 0);
+    for (int t = 0; t < 1000 && mmio_read8(v.common + VPC_STATUS); t++) {}
+    mmio_read8(v.isr);
+    set_cmd(fn->bdf, 0, 4);
+    pmm_free(v.page, 1);
+}
+
+static void observe_intx(const struct fdt *f) {
+    int host = fdt_find_compatible(f, "pci-host-ecam-generic", -1);
+    int gic = fdt_find_compatible(f, "arm,gic-v3", -1);
+    uint64_t base, size;
+    if (host < 0 || gic < 0 || fdt_reg(f, gic, 0, &base, &size)) {
+        kprintf("c2o: intx-observe: no host bridge or GICv3\n");
+        return;
+    }
+    gicd = ioremap(base, 0x10000);
+    if (!qp && !(qp = kmalloc(sizeof *qp))) return;
+    for (int i = 0; i < pci_count(); i++) {
+        const struct pci_func *fn = pci_get(i);
+        if (fn->decode && virtio_pci_type(fn->vendor, fn->device) == 4) observe_one(f, host, i);
+    }
+    kprintf("c2o: intx-observe: done\n");
+}
+
+/* virtio-pci (P3): every virtio device on PCI after the drivers started:
+ * its line and whether it took interrupts with a cause of its own (on a
+ * shared line each device checks its ISR, so a count above 0 means its
+ * own interrupts arrived). */
+static void list_virtio_pci(void) {
+    static const uint32_t types[] = { 1, 2, 4, 9, 16, 18 };
+    int n = 0;
+    for (unsigned t = 0; t < sizeof types / sizeof types[0]; t++)
+        for (int k = 0;; k++) {
+            struct virtio_dev *d = virtio_find(types[t], k);
+            if (!d) break;
+            if (!d->pci) continue;
+            const struct pci_func *fn = pci_get(d->pci - 1);
+            kprintf("c2o: test: virtio-pci: %02x:%02x.%u type %u #%d: %s, irq %u, interrupts %s\n", PCI_BUS(fn->bdf),
+                    PCI_DEV(fn->bdf), PCI_FN(fn->bdf), types[t], d->index, d->claimed ? "started" : "not started",
+                    d->intid, d->interrupts ? "yes" : "none");
+            n++;
+        }
+    kprintf("c2o: test: virtio-pci: %d device%s\n", n, n == 1 ? "" : "s");
+}
+
 void ktest_pci(const struct fdt *f, const char *name) {
     if (!strcmp(name, "pci-observe")) observe(f);
     if (!strcmp(name, "bridge-observe")) observe_bridge(f);
     if (!strcmp(name, "pci-enum")) enumerate();
+    if (!strcmp(name, "intx-observe")) observe_intx(f);
+    if (!strcmp(name, "virtio-pci")) list_virtio_pci();
 }

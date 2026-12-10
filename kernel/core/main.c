@@ -49,6 +49,14 @@ static int contains(const char *hay, uint32_t len, const char *needle) {
 
 /* Boot-time test hooks from the kernel command line (c2o.test=...).
  * Returns 1 if any test was asked for (then no init runs). */
+/* Tests that must run before the drivers claim the devices. */
+static void pci_early_hooks(const struct fdt *f) {
+    int chosen = fdt_find_path(f, "/chosen");
+    uint32_t len;
+    const char *args = chosen >= 0 ? fdt_prop(f, chosen, "bootargs", &len) : 0;
+    if (args && contains(args, len, "c2o.test=intx-observe")) ktest_pci(f, "intx-observe");
+}
+
 static int run_test_hooks(const struct fdt *f) {
     int chosen = fdt_find_path(f, "/chosen");
     uint32_t len;
@@ -223,6 +231,7 @@ static int run_test_hooks(const struct fdt *f) {
     if (contains(args, len, "c2o.test=pci-observe")) ktest_pci(f, "pci-observe");
     if (contains(args, len, "c2o.test=pci-enum")) ktest_pci(f, "pci-enum");
     if (contains(args, len, "c2o.test=bridge-observe")) ktest_pci(f, "bridge-observe");
+    if (contains(args, len, "c2o.test=virtio-pci")) ktest_pci(f, "virtio-pci");
     return 1;
 }
 
@@ -310,6 +319,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     process_init();
     vfs_init();
     pci_init(&boot_fdt);       /* G-utm P1: the PCI host bridge, BARs placed (decision 028) */
+    pci_early_hooks(&boot_fdt); /* G-utm P3: c2o.test=intx-observe, before any driver */
     display_init(&boot_fdt);   /* G1-G2: virtio-gpu or ramfb, the boot frame */
     input_init(&boot_fdt);     /* G3: virtio-input keyboards, mice, tablets */
     random_start_devices();    /* K10: virtio-rng, jitter if still unseeded, the boot line */

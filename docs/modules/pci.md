@@ -74,20 +74,58 @@ c2o: pci: 03:01.0 BAR4 64-bit prefetchable 16 KiB at 0x8000200000
 c2o: pci: 9 functions, 9 decoding
 ```
 
+## virtio over PCI and INTx (P3)
+- **Transport.** The virtio core (`virtio_core.cpp`) runs every transport
+  through `struct virtio_ops`. `virtio_pci.cpp` drives modern virtio-pci
+  (virtio 1.3 section 4.1): vendor 0x1af4, the modern ids (0x1040 + type)
+  and the transitional ids from the spec's table, always through the
+  vendor capabilities (`virtio_pci_find`: the first usable common, notify,
+  ISR and device structure, each inside a placed memory BAR, aligned and
+  long enough). A transitional device's legacy I/O BAR is never used. MMIO
+  devices are probed first, so existing names and indexes don't move.
+- **Bus mastering.** `pci_set_master` turns Command bit 2 on for the
+  function and every bridge above it, before DRIVER_OK (from
+  `virtio_begin`); `virtio_abandon` turns it off again on the function
+  after the reset, with INTx.
+- **INTx.** `pci_program` leaves every function's INTx disabled (Command
+  bit 10). `pci_intx_register` routes the pin up through the bridges
+  (`pci_intx_route`, the observed swizzle), looks the first-bus device and
+  pin up in the host bridge's `interrupt-map`, appends the handler to that
+  line's list, registers the line with the GIC the first time, then
+  enables INTx on the function. Every handler on a line is called on each
+  interrupt; a virtio handler reads its ISR byte, which says whether the
+  interrupt was its own and lowers its INTx. Edge-triggered lines are never
+  shared.
+
+```
+c2o: virtio: pci 02:01.0: type 4
+c2o: pci: 00:02.0 INTx: pin A at 00:02.0, irq 37 (level)
+c2o: pci: 02:01.0 INTx: pin B at 00:05.0, irq 37 (level)
+```
+
 ## Register numbers and the clean room
 PCI-SIG's specifications are members-only. The numbers no public document
 we could read states (the Command and Status halves, the memory-decoding
 bit, the capability-list bit, the multi-function bit, the interrupt pin
-byte; for bridges the bus number bytes and the two windows' layout) were
-measured against QEMU by `c2o.test=pci-observe` and `bridge-observe` and
+byte; for bridges the bus number bytes and the two windows' layout; in
+P3 bus mastering, INTx disable, the INTx Status bit and the swizzle) were
+measured against QEMU by `c2o.test=pci-observe`, `bridge-observe` and
+`intx-observe` and
 are recorded in [docs/CLEANROOM.md](../CLEANROOM.md). The boot cases of the
 same names check every conclusion again on each run. pci.h marks each one
 "observed".
 
 ## Locks
 `pci_lock` is a kmutex at rank 33 by a written rule (kmutexes carry no
-lockrank): taken only at boot and probe, with nothing at rank 33 or below
-held, and it may allocate while held.
+lockrank). It is taken in thread context only, never with a spinlock held:
+at boot and probe, by `pci_set_master` and `pci_intx_register` when a
+driver starts, and by `pci_clear_master` from `virtio_abandon` (with the
+block or 9P driver's own kmutex held, never the other way round). Inside it:
+ECAM accesses, `kmalloc` (35) and `irq_register`'s handler table (10).
+The shared-INTx dispatcher takes no lock: entries are only appended, each
+written before the count that covers it is published (release/acquire).
+Decision 028 planned a rank-44 spinlock for the INTx lists; it wasn't
+needed.
 
 ## Files
 | File | What |
@@ -95,9 +133,12 @@ held, and it may allocate while held.
 | `kernel/include/pci.h` | Register offsets and observed bits, `struct pci_cfg/pci_func/pci_bar/pci_alloc`, the pure core and the kernel API |
 | `kernel/drivers/pci_core.cpp` | The pure core (host-tested) |
 | `kernel/drivers/pci.cpp` | The ECAM host bridge driver |
-| `kernel/core/ktest_pci.c` | `c2o.test=pci-observe`, `bridge-observe`, `pci-enum` |
-| `tests/host/test_pci.c` | Model of configuration space with bridges that route by bus number: scan, sizing, placement, programming, capabilities, bridges; 20,000 random buses and 20,000 random trees |
-| `tests/boot/cases.d/pci.sh` | `pci-observe`, `bridge-observe`, `pci-enum` (+ `-el2`), `pci-none`, `pci-multifn`, `pci-64bit`, `pci-lowmem`, `pci-full`, `pci-bridge`, `pci-bridge-buses` |
+| `kernel/include/virtio_pci.h`, `kernel/drivers/virtio_pci_core.cpp` | virtio device types and capabilities (pure, host-tested) |
+| `kernel/drivers/virtio_pci.cpp` | The virtio-pci transport |
+| `kernel/core/ktest_pci.c` | `c2o.test=pci-observe`, `bridge-observe`, `pci-enum`, `intx-observe`, `virtio-pci` |
+| `tests/host/test_pci.c` | Model of configuration space with bridges that route by bus number: scan, sizing, placement, programming, capabilities, bridges, INTx routing, virtio capabilities; random buses, trees, chains and capability bytes |
+| `tests/boot/cases.d/pci.sh` | `pci-observe`, `bridge-observe`, `pci-enum` (+ `-el2`), `pci-none`, `pci-multifn`, `pci-64bit`, `pci-lowmem`, `pci-full`, `pci-bridge`, `pci-bridge-buses`, `intx-observe` |
+| `tests/boot/cases.d/virtio-pci.sh` | Every virtio driver over PCI, shared lines, behind bridges |
 | `mk/pci.mk` | Host test rules |
 
 ## Traps
@@ -145,3 +186,13 @@ held, and it may allocate while held.
 - C2O always places BARs itself and turns decoding off while it sizes
   them. Keeping firmware-assigned BARs comes with a UEFI boot path, which
   is not part of G-utm part 1.
+- **ioremap space is finite.** Map each BAR once per function, not once
+  per structure (`intx-observe` ran out after one device when it mapped
+  the same BAR three times).
+- **A split queue's used ring starts at 4096** (`VQ_ALIGN`): a 4-entry
+  queue needs 8 KiB, not one page (`virtq_bytes`). One page let the device
+  write the used ring into a stranger's page.
+- **Writing Command with bit 2 off stops a running virtio device**
+  (status drops DRIVER_OK); any Command read-modify-write must keep bit 2.
+- **INTx starts disabled**: a test or driver that drives a device by hand
+  must clear Command bit 10 itself (`intx-observe` does).

@@ -355,7 +355,9 @@ extern "C" int pci_program(const struct pci_cfg *c, struct pci_func *f) {
     uint32_t bdf = f->bdf;
     // Whatever happens below, I/O decoding (never placed) and memory
     // decoding start off: a BAR left at a stale address must not answer.
-    uint32_t cmd = rd(c, bdf, PCI_CMD_STATUS) & 0xffff & ~(PCI_CMD_MEMORY | PCI_CMD_IO);
+    // INTx starts off too: a function nobody drives must not hold a shared
+    // level line high (pci_intx_register turns it on for a driver).
+    uint32_t cmd = (rd(c, bdf, PCI_CMD_STATUS) & 0xffff & ~(PCI_CMD_MEMORY | PCI_CMD_IO)) | PCI_CMD_INTX_OFF;
     wr(c, bdf, PCI_CMD_STATUS, cmd);
     if (f->hdr_type > 1) return 0;
     bool on = !f->blocked && all_placed(*f);
@@ -415,4 +417,23 @@ extern "C" uint32_t pci_cap_next(const struct pci_cfg *c, uint32_t bdf, uint32_t
         if (p == at) after = true;
         p = hdr >> 8 & 0xff;
     }
+}
+
+// The swizzle is observed (docs/CLEANROOM.md, boot case intx-observe): each
+// bridge passes pin p of device d on its secondary bus up as pin
+// ((p - 1 + d) mod 4) + 1. `up` always points at an earlier bridge, so the
+// walk ends.
+extern "C" int pci_intx_route(const struct pci_func *fs, int n, int i, int *top, uint8_t *pin) {
+    if (i < 0 || i >= n || fs[i].pin < 1 || fs[i].pin > 4) return -1;
+    unsigned p = fs[i].pin;
+    int c = i;
+    while (fs[c].up) {
+        int b = fs[c].up - 1;
+        if (b >= c || fs[b].hdr_type != 1) return -1;
+        p = (p - 1 + PCI_DEV(fs[c].bdf)) % 4 + 1;
+        c = b;
+    }
+    *top = c;
+    *pin = static_cast<uint8_t>(p);
+    return 0;
 }

@@ -91,7 +91,10 @@ width, height, stride). QEMU reads the RAM itself: there is no flush and no
 vsync. Default mode 1280x800; `c2o.display=WxH` (16-4096 a side) or
 `c2o.display=off`.
 
-### virtio core (`virtio.h`, `virtio_ring.cpp`, `virtio_mmio.cpp`)
+### virtio core (`virtio.h`, `virtio_ring.cpp`, `virtio_core.cpp`, `virtio_mmio.cpp`)
+Since G-utm P3 the core is `virtio_core.cpp` behind `struct virtio_ops`;
+`virtio_mmio.cpp` and `virtio_pci.cpp` are the transports (see
+[pci.md](pci.md)).
 - Probe: every `virtio,mmio` node, magic `virt`, Version 1, 2 or 3, device
   id 0 skipped silently, the interrupt from the DTB.
 - `virtio_begin`: reset (waits for Status 0), ACKNOWLEDGE, DRIVER, features;
@@ -231,7 +234,9 @@ vsync. Default mode 1280x800; `c2o.display=WxH` (16-4096 a side) or
 | `kernel/drivers/fwcfg.h`, `fwcfg.cpp`, `fwcfg_dir.cpp` | fw_cfg over MMIO with DMA; directory and DMA structure (pure). |
 | `kernel/drivers/ramfb.cpp`, `ramfb_cfg.cpp` | ramfb; its configuration bytes (pure). |
 | `kernel/drivers/virtio_ring.cpp` | Split virtqueues (pure). |
-| `kernel/drivers/virtio_mmio.cpp` | The MMIO transport, legacy and modern; the panic restart. |
+| `kernel/drivers/virtio_core.cpp` | The device core behind `struct virtio_ops`: negotiation, queues, the interrupt loop, abandon, the panic restart (G-utm P3). |
+| `kernel/drivers/virtio_mmio.cpp` | The MMIO transport, legacy and modern. |
+| `kernel/drivers/virtio_pci.cpp` | The PCI transport (G-utm P3, docs/modules/pci.md). |
 | `kernel/drivers/virtio_gpu.h`, `virtio_gpu_proto.cpp` | virtio-gpu requests and response parsers (pure). |
 | `kernel/drivers/virtio_gpu.cpp` | The virtio-gpu driver and its boot tests (damage, resize, panic, cursor). |
 | `kernel/drivers/input_core.cpp` | Translation, kinds, lock keys, the ring (pure). |

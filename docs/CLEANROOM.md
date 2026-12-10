@@ -130,6 +130,35 @@ Research briefs under `research/` record the sources read.
   - I/O base/limit in dword 0x1c bits 7:4 and 15:12 (writable 0xf0f0, not
     used); bridge BARs at 0x10/0x14 (root port: 32-bit 4 KiB; PCI bridge:
     64-bit 256 bytes).
-  Still to observe when their milestone needs them: the bus-master bit (P3,
-  by DMA working or not), capability IDs for MSI-X and its control fields,
-  and the GICv2m registers (P4).
+  Bus mastering and INTx, P3. Observed by `c2o.test=intx-observe` (boot
+  case `intx-observe`: virtio-rng-pci on the first bus at slots 2 and 3,
+  behind a root port, at slots 1-4 behind a PCI bridge under a root port,
+  and at slot 5 behind a second such pair). Each function is driven by
+  hand from the virtio 1.3 spec with one 16-byte request; GIC pending
+  state is read from GICD_ISPENDR (Arm IHI 0069):
+  - Command bit 2 (0x0004): with bit 2 on before DRIVER_OK the request is
+    served; writing Command with bit 2 off while the device runs makes it
+    drop DRIVER_OK (device status 0x0f to 0x0b) and serve nothing more:
+    bus mastering. QEMU also serves a device whose bit 2 was never
+    written, so it is set before DRIVER_OK on every device we drive. The
+    bridges' bit 2 was only read back (off: C2O never writes it before a
+    driver starts), and requests from behind one and two bridges were
+    served with it off; whether QEMU needs it on a bridge was not tested.
+    C2O sets it on every bridge above a driven device anyway, as the same
+    writable Command bit;
+  - the device's INTx (pin A on every virtio-pci function) makes one GIC
+    SPI pending, level: it stays pending until the ISR byte is read
+    (virtio 1.3 4.1.4.5), then goes;
+  - INTx through bridges: a function on the first bus uses the
+    interrupt-map entry for its own device and pin; behind a bridge the
+    pin presented upstream is ((pin - 1 + device) mod 4) + 1, device being
+    the function's device number on the bridge's secondary bus (slots 1-5
+    behind PCI bridges gave pins B, C, D, A, B; a root port's device 0
+    passes the pin unchanged), until the first bus is reached, whose
+    device and that pin then pick the interrupt-map entry;
+  - Command bit 10 (0x0400): on, the pending SPI goes; off, it comes back:
+    INTx disable;
+  - Status bit 3 (0x0008, dword 0x04 bit 19): set while the function
+    asserts INTx, whatever bit 10 says; clear after the ISR read.
+  Still to observe when P4 needs them: capability IDs for MSI-X and its
+  control fields, and the GICv2m registers.

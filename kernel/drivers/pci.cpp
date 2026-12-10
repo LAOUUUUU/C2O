@@ -2,8 +2,8 @@
 // from the device tree ("pci-host-ecam-generic", ECAM formula from Arm
 // BSA 1.0C), its windows, every bus enumerated through bridges (P2), BARs
 // and bridge windows placed by us (nobody runs firmware before C2O with
-// -kernel or UTM's kernel drive) and memory decoding turned on. Interrupts
-// (P3, P4) come later. Every
+// -kernel or UTM's kernel drive) and memory decoding turned on. P3: bus
+// mastering and shared INTx lines (MSI-X is P4). Every
 // configuration access is a plain 32-bit LDR/STR (mmio.h, for HVF). Our own
 // code.
 #include "pci.h"
@@ -13,6 +13,7 @@ extern "C" {
 #include "kmalloc.h"
 #include "kmutex.h"
 }
+#include "irq.h"
 #include "mmio.h"
 #include "vm.h"
 
@@ -30,6 +31,26 @@ uintptr_t bus_va[256];
 bool ecam_fixed;            // after pci_init: no new mappings (the walk made them under pci_lock)
 pci_func *funcs;            // on the heap, as many as were found (small-ram has 9 MiB)
 int nfuncs;
+const fdt *pci_fdt;         // the boot tree (static in main.c) and the host node, for interrupt-map
+int pci_host = -1;
+
+// Shared INTx lines (P3). Entries are only added, under pci_lock (thread
+// context); the dispatcher reads them without a lock: an entry is written
+// before the count that covers it is published (release / acquire).
+struct intx_line {
+    uint32_t intid;
+    int n;
+    int edge;
+    struct { irq_handler h; void *ctx; } e[PCI_MAX_FUNCS];
+};
+constexpr int INTX_LINES = 8;
+intx_line *lines;           // on the heap at the first registration (small-ram)
+
+void intx_dispatch(void *ctx) {
+    intx_line *l = static_cast<intx_line *>(ctx);
+    int n = __atomic_load_n(&l->n, __ATOMIC_ACQUIRE);
+    for (int k = 0; k < n; k++) l->e[k].h(l->e[k].ctx);
+}
 
 // The configuration address of bdf/off, or 0 off the bridge's buses.
 uintptr_t cfg_addr(uint32_t bdf, uint32_t off) {
@@ -135,6 +156,8 @@ extern "C" void pci_init(const struct fdt *f) {
     if (last > 255) last = 255;
     if (last - first + 1 > buses) last = first + static_cast<uint32_t>(buses) - 1;
     kmutex_lock(&pci_lock);
+    pci_fdt = f;
+    pci_host = host;
     ecam_pa = base;
     bus_first = first;
     bus_last = last;
@@ -186,6 +209,74 @@ extern "C" uintptr_t pci_bar_map(const struct pci_func *f, int bar) {
     const pci_bar &b = f->bar[bar];
     if (!b.placed) return 0;
     return ioremap(b.cpu, b.size);
+}
+
+extern "C" const struct pci_cfg *pci_kcfg(void) { return &ecam; }
+
+namespace {
+void cmd_rmw(uint32_t bdf, uint32_t set, uint32_t clear) {
+    // The Status half is written as 0: its bits are cleared by writing ones.
+    uint32_t v = ecam_read(nullptr, bdf, PCI_CMD_STATUS) & 0xffffu;
+    ecam_write(nullptr, bdf, PCI_CMD_STATUS, (v | set) & ~clear);
+}
+}  // namespace
+
+extern "C" int pci_set_master(int i) {
+    if (i < 0 || i >= nfuncs || !funcs[i].decode) return -1;
+    kmutex_lock(&pci_lock);
+    // `up` always points at an earlier bridge (pci_enumerate), so this ends.
+    for (int j = i; j >= 0; j = funcs[j].up - 1) cmd_rmw(funcs[j].bdf, PCI_CMD_MASTER, 0);
+    kmutex_unlock(&pci_lock);
+    return 0;
+}
+
+extern "C" void pci_clear_master(int i) {
+    if (i < 0 || i >= nfuncs) return;
+    kmutex_lock(&pci_lock);
+    cmd_rmw(funcs[i].bdf, PCI_CMD_INTX_OFF, PCI_CMD_MASTER);
+    kmutex_unlock(&pci_lock);
+}
+
+extern "C" int pci_intx_register(int i, irq_handler h, void *ctx, uint32_t *intid) {
+    int top;
+    uint8_t pin;
+    uint32_t id;
+    int edge;
+    if (!pci_fdt || pci_intx_route(funcs, nfuncs, i, &top, &pin) != 0 ||
+        fdt_pci_intx(pci_fdt, pci_host, funcs[top].bdf << 8, pin, &id, &edge) != 0)
+        return -1;
+    kmutex_lock(&pci_lock);
+    if (!lines) lines = static_cast<intx_line *>(kmalloc(sizeof(intx_line) * INTX_LINES));
+    intx_line *l = nullptr;
+    for (int k = 0; lines && k < INTX_LINES && !l; k++)
+        if (lines[k].n && lines[k].intid == id) l = &lines[k];
+    for (int k = 0; lines && k < INTX_LINES && !l; k++)
+        if (!lines[k].n) l = &lines[k];
+    int r = -1;
+    if (l && l->n && (edge || l->edge)) l = nullptr;          // an edge can't be shared: one would be lost
+    if (l && l->n < PCI_MAX_FUNCS) {
+        l->e[l->n].h = h;
+        l->e[l->n].ctx = ctx;
+        if (l->n) {
+            __atomic_store_n(&l->n, l->n + 1, __ATOMIC_RELEASE);
+            r = 0;
+        } else {
+            l->intid = id;
+            l->edge = edge;
+            __atomic_store_n(&l->n, 1, __ATOMIC_RELEASE);
+            r = irq_register(id, edge, intx_dispatch, l);
+            if (r != 0) __atomic_store_n(&l->n, 0, __ATOMIC_RELEASE);
+        }
+    }
+    if (r == 0) cmd_rmw(funcs[i].bdf, 0, PCI_CMD_INTX_OFF);
+    kmutex_unlock(&pci_lock);
+    if (r == 0) {
+        *intid = id;
+        kprintf("c2o: pci: %02x:%02x.%u INTx: pin %c at %02x:%02x.%u, irq %u (%s)\n", PCI_BUS(funcs[i].bdf),
+                PCI_DEV(funcs[i].bdf), PCI_FN(funcs[i].bdf), "-ABCD"[pin], PCI_BUS(funcs[top].bdf),
+                PCI_DEV(funcs[top].bdf), PCI_FN(funcs[top].bdf), id, edge ? "edge" : "level");
+    }
+    return r;
 }
 
 extern "C" uint32_t pci_cap_next_k(uint32_t bdf, uint32_t at, uint8_t *id) { return pci_cap_next(&ecam, bdf, at, id); }

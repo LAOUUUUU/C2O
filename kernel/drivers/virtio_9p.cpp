@@ -231,7 +231,7 @@ extern "C" int virtio_9p_start_all(void) {
                 continue;
             }
             kprintf("c2o: host: %s is the host's folder tagged \"%s\" (9P2000.L, %s transport)\n", path, l->tag,
-                    l->v->version == 1 ? "legacy" : "modern");
+                    virtio_transport(l->v));
             mounted++;
         }
     return mounted;

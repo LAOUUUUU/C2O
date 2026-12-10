@@ -413,7 +413,7 @@ extern "C" int virtio_gpu_start(const struct fdt *, uint32_t w, uint32_t h) {
     if (!g.worker) return give_up("no thread for its worker");
     uint32_t scanouts = virtio_cfg32(v, GPU_CFG_NUM_SCANOUTS);
     kprintf("c2o: virtio-gpu at %p: %s transport, %u scanout%s, irq %u\n", (void *)v->phys,
-            v->version == 1 ? "legacy" : "modern", scanouts, scanouts == 1 ? "" : "s", v->intid);
+            virtio_transport(v), scanouts, scanouts == 1 ? "" : "s", v->intid);
     gpu_mode modes[GPU_MAX_SCANOUTS];
     kmutex_lock(&g.mx);
     int n = get_modes(modes);

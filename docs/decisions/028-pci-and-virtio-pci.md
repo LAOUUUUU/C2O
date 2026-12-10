@@ -219,3 +219,71 @@ Getting there took new tests for:
 - a forward `up`.
 
 Five pieces of code were found to make no difference and were removed.
+
+## P3 as built (2026-12-10)
+virtio over PCI with INTx ([docs/modules/pci.md](../modules/pci.md)):
+- **Clean room.** `c2o.test=intx-observe` drives virtio-rng-pci functions
+  by hand from the virtio 1.3 spec before any driver starts (first bus,
+  behind a root port, at slots 1-5 behind PCI bridges), reading GIC pending
+  state from GICD_ISPENDR. Recorded in [CLEANROOM.md](../CLEANROOM.md):
+  Command bit 2 (bus mastering: written off, a running device drops
+  DRIVER_OK), bit 10 (INTx disable), Status bit 3 (INTx asserted), and the
+  swizzle ((pin - 1 + device) mod 4) + 1 per bridge. QEMU serves DMA
+  through bridges whose bit 2 is off; C2O sets it on them anyway (not
+  observable under QEMU; recheck under UTM in P5).
+- **The virtio core is transport-neutral**: `struct virtio_ops` in
+  virtio.h, the core in `virtio_core.cpp`, MMIO in `virtio_mmio.cpp` with the
+  same register sequence as before, PCI in `virtio_pci.cpp` (modern only,
+  through the vendor capabilities, parsed by the pure `virtio_pci_find`).
+  MMIO devices come first, so names and indexes don't move. Drivers are
+  unchanged apart from the transport name in their log lines ("pci").
+- **Bus mastering** on for the function and its bridges before DRIVER_OK;
+  off on the function (with INTx) after `virtio_abandon`'s reset.
+- **INTx.** `pci_program` leaves INTx disabled on every function, so a
+  function nobody drives can't hold a shared level line high.
+  `pci_intx_register` routes (`pci_intx_route`), looks the line up in
+  `interrupt-map`, appends to that line's handler list and enables INTx on
+  the function. Each virtio handler reads its own ISR byte. Edge lines are
+  never shared.
+- **Locks, as built** (replacing the rank-44 plan): the INTx lists are
+  appended under `pci_lock` (kmutex) and read lock-free by the dispatcher
+  (release/acquire on the count). `pci_lock` is now also taken when a
+  driver starts and from `virtio_abandon` (inside the block or 9P driver's
+  kmutex, never the reverse); `irq_register`'s table lock (10) and
+  `kmalloc` (35) are taken inside it. It is never taken with a spinlock
+  held.
+- **Memory:** virtio devices are allocated per device on the heap (32
+  static slots were 240 KiB, which pushed `small-ram`, 9 MiB, out of room
+  for /bin/sh).
+- **Left for later:** MSI-X (P4); 16- and 32-bit device-config reads
+  (virtio 1.3 4.1.3.1 asks for them; `virtio_cfg_read` reads bytes, which
+  QEMU accepts, as MMIO always did); unmapping BARs when a probe fails
+  (ioremap has no unmap yet).
+
+**Tests:**
+- Host `test_pci`: about 50M checks. Adds `test_intx_route` (the observed
+  tree, broken `up` chains, 20,000 random chains checked against a walk by
+  hand), `test_virtio_pci` (device types, QEMU's layout, every rule of
+  `virtio_pci_find`, 20,000 random capability lists) and INTx left disabled
+  by `pci_program`.
+- Boot: `intx-observe`; `virtio-pci.sh`: rng on a shared line (one behind
+  two bridges), rng after MMIO, block (first bus, behind a root port, dying
+  in use), 9P read-write, GPU, GPU panic path, keyboard, and GPU + keyboard
+  + tablet with two devices sharing a line.
+
+**Review (Opus):** no critical findings. Fixed: the lock rules above were
+written down as built; INTx left on by enumeration could let an undriven
+function hold a shared line; CLEANROOM overstated the bridge bus-master
+result (now: read back, not toggled); stale docs. Also taken: edge lines
+not shared, test-only allocation and notify checks, the `irq.h` include.
+
+**Mutation checks** (scratch copy): 39 mutants of `virtio_pci_core.cpp` and
+`pci_intx_route`; 38 caught, 1 equivalent (device 0x1040 is type 0 either
+way). Getting there took tests for one byte past a BAR, an odd notify
+offset and a too-short notify structure that pass every other rule, the
+first of two good structures winning, a notify offset of 0x10000 not cut
+to 16 bits, a capability whose offset and length lie in extended space,
+and an index just past the list; plus UBSan halting on its first report.
+Trap: rsync keeps the source's mtime, so a scratch build can reuse an
+object compiled from the previous run's last mutant; the runner now
+touches every file it writes.

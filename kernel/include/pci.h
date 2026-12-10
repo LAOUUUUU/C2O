@@ -35,7 +35,10 @@ extern "C" {
 
 #define PCI_CMD_IO      0x0001u  /* observed writable; I/O decoding (IEEE 1275 space 01): never turned on */
 #define PCI_CMD_MEMORY  0x0002u  /* observed: memory decoding */
+#define PCI_CMD_MASTER  0x0004u  /* observed (P3): bus mastering; written off, a running virtio device stops */
+#define PCI_CMD_INTX_OFF 0x0400u /* observed (P3): INTx disable */
 #define PCI_STATUS_CAPS 0x0010u  /* observed: a capability list exists (in the Status half) */
+#define PCI_STATUS_INTX 0x0008u  /* observed (P3): the function is asserting INTx (Status half) */
 #define PCI_HDR_MULTI   0x80u    /* observed: function 0 of a multi-function device */
 #define PCI_HDR_TYPE(b) ((b) & 0x7fu)
 
@@ -143,6 +146,13 @@ int pci_assign(struct pci_alloc *a, struct pci_func *fs, int n);
  * never turned on. Returns 1 if memory decoding is on. */
 int pci_program(const struct pci_cfg *c, struct pci_func *f);
 
+/* INTx through bridges (observed, docs/CLEANROOM.md): the first-bus
+ * function above fs[i] (*top, an index into fs) and the pin its INTx
+ * arrives on there. Each bridge on the way turns pin p of a function at
+ * device d on its secondary bus into ((p - 1 + d) mod 4) + 1. 0, or -1
+ * (i out of range, no pin, an `up` that isn't an earlier bridge). */
+int pci_intx_route(const struct pci_func *fs, int n, int i, int *top, uint8_t *pin);
+
 /* The capability after the one at offset `at` (0 = the first), *id its ID.
  * Pointers below 0x40 or not 4-aligned end the list (strict: the low bits
  * are not masked off); so does the first pointer seen twice (a loop), so
@@ -151,6 +161,7 @@ uint32_t pci_cap_next(const struct pci_cfg *c, uint32_t bdf, uint32_t at, uint8_
 
 /* Kernel side (kernel/drivers/pci.cpp). */
 #ifdef C2O_KERNEL
+#include "irq.h"
 void pci_init(const struct fdt *f);
 int pci_count(void);
 const struct pci_func *pci_get(int i);
@@ -160,6 +171,21 @@ uint32_t pci_cfg_read(uint32_t bdf, uint32_t off);
 void pci_cfg_write(uint32_t bdf, uint32_t off, uint32_t v);
 /* Map a placed memory BAR of a decoding function; its virtual address, or 0. */
 uintptr_t pci_bar_map(const struct pci_func *f, int bar);
+/* The host bridge's configuration space, for the pure helpers. */
+const struct pci_cfg *pci_kcfg(void);
+/* Bus mastering on for function i and every bridge above it (a Command
+ * read-modify-write under pci_lock). Before a device's DRIVER_OK. 0 or -1. */
+int pci_set_master(int i);
+/* Bus mastering and INTx off again for function i only (bridges stay on). */
+void pci_clear_master(int i);
+/* Share the INTx line of function i (pci_intx_route, then the host
+ * bridge's interrupt-map): h(ctx) is called on every interrupt of that
+ * line, with every other function on it, so it must check its own device.
+ * INTx disable is cleared on the function. Thread context, never removed.
+ * *intid gets the line. 0, or -1 (no pin, no route, no map entry, full, or
+ * an edge-triggered line, which can't be shared without losing interrupts,
+ * already in use). */
+int pci_intx_register(int i, irq_handler h, void *ctx, uint32_t *intid);
 /* pci_cap_next on the host bridge's configuration space. */
 uint32_t pci_cap_next_k(uint32_t bdf, uint32_t at, uint8_t *id);
 #endif
