@@ -8,6 +8,7 @@
 #include "harden.h"
 #include "kernel.h"
 #include "ktest.h"
+#include "pci.h"
 #include "blk.h"
 #include "p9.h"
 #include "smp.h"
@@ -219,6 +220,8 @@ static int run_test_hooks(const struct fdt *f) {
         memcpy(want + n, disk_tests[i], m + 1);
         if (contains(args, len, want)) ktest_disk(disk_tests[i]);
     }
+    if (contains(args, len, "c2o.test=pci-observe")) ktest_pci(f, "pci-observe");
+    if (contains(args, len, "c2o.test=pci-enum")) ktest_pci(f, "pci-enum");
     return 1;
 }
 
@@ -305,6 +308,7 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     smp_start(&boot_fdt);
     process_init();
     vfs_init();
+    pci_init(&boot_fdt);       /* G-utm P1: the PCI host bridge, BARs placed (decision 028) */
     display_init(&boot_fdt);   /* G1-G2: virtio-gpu or ramfb, the boot frame */
     input_init(&boot_fdt);     /* G3: virtio-input keyboards, mice, tablets */
     random_start_devices();    /* K10: virtio-rng, jitter if still unseeded, the boot line */

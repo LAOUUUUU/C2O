@@ -87,3 +87,28 @@ Research briefs under `research/` record the sources read.
   not Linux's or diod's), and each one D7 uses is confirmed by observation
   against QEMU's 9P server in the `disk-9p-*` boot cases. Details:
   `research/persistent-disk/EXTERNAL-9p.md`, Addendum.
+- **PCI register numbers (G-utm, decision 028, 2026-12-09):** PCI-SIG's
+  specifications are members-only, so the register numbers no public
+  document we could read states are interface facts derived from our own
+  observation against QEMU 11.1.3 (Lao's decision 1, as with 9P). Search
+  results once showed snippets of other projects' PCI source to a research
+  agent; those values were never written down and are not used. Found
+  from public documents only: the ECAM formula (Arm BSA), the type 0
+  header offsets (AMD PG213), BAR sizing and space bits (IEEE 1275 PCI
+  binding), the capability header and vendor capability (virtio 1.3 4.1.4).
+  Observed by `c2o.test=pci-observe` (`kernel/core/ktest_pci.c`, boot case
+  `pci-observe` in `tests/boot/cases.d/pci.sh`, which checks every
+  conclusion again on each run):
+  - dword 0x04: the low half is the writable Command register (bits
+    0x0507 stick on virtio-rng-pci and pci-testdev), the high half Status;
+  - Status bit 4 (0x0010) is set exactly on the functions whose
+    capability pointer (byte 0x34) is not 0;
+  - header type (byte 0x0e) bit 7 is set only on function 0 of a device
+    with more functions;
+  - with a BAR placed, only Command bit 1 alone makes the BAR answer (the
+    virtio common configuration reads back real fields; every other
+    writable bit alone leaves all ones): memory decoding;
+  - byte 0x3d is the interrupt pin (1 = INTA on virtio-pci), 0x3c the line.
+  Still to observe when their milestone needs them: the bus-master bit (P3,
+  by DMA working or not), the type 1 header (P2), capability IDs for MSI-X
+  and its control fields, and the GICv2m registers (P4).

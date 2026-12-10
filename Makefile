@@ -47,6 +47,7 @@ include mk/k11a.mk
 include mk/k11b.mk
 include mk/g5.mk
 include mk/disk.mk
+include mk/pci.mk
 
 # User programs: freestanding static ELF64, our own sources. They go into
 # /bin of the initial file system (build/initfs.img, embedded in the kernel

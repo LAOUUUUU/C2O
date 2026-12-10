@@ -99,3 +99,53 @@ Fixed from it:
 **Mutation checks** (scratch copy): 31 mutants of the new code and the
 shared helpers, all caught (two only after tests were added: a pin-0 map
 entry and an unknown phandle in front of a good entry).
+
+## P1 as built (2026-12-09)
+The PCI core, [docs/modules/pci.md](../modules/pci.md):
+- **Pure core** (`kernel/drivers/pci_core.cpp`, host-tested through
+  `struct pci_cfg`): bus scan (functions 1-7 only behind the
+  multi-function bit), BAR sizing with decoding off, placement largest
+  first (stable) in the bridge's windows, `pci_program`, capability walk.
+- **Driver** (`kernel/drivers/pci.cpp`): `pci_init` from `kmain` before the
+  display; the first bus's 1 MiB of ECAM; one boot line per window,
+  function and BAR.
+- **Decoding rules.** Sizing turns memory and I/O decoding off and leaves
+  them off. `pci_program` turns memory decoding on only for a type 0
+  function whose memory BARs were all placed and none is bad. I/O decoding
+  is never turned on. Bridges stay off until P2. A function left off keeps
+  its old BAR values but can't answer at them.
+- **Clean room.** The observed register bits (pci.h) come from
+  `c2o.test=pci-observe` and are in [CLEANROOM.md](../CLEANROOM.md); the
+  `pci-observe` boot case checks them on every run.
+- **Left for later:** a Command read-modify-write helper under `pci_lock`
+  (P3, bus mastering, whose bit is observed then), bridges and other first
+  buses (P2), large BARs mapped with blocks.
+
+**Tests:** host `test_pci` (a configuration-space model; 20,000 random
+buses checking that placed BARs sit inside a window, aligned and apart,
+that memory decoding is on exactly when reported, that I/O decoding is
+never on, that nothing is written to a function left off, and that the
+registers hold what was placed); boot cases `pci-observe`, `pci-enum`
+(+ `-el2`; num_queues read through `pci_cap_next_k` and `pci_bar_map`),
+`pci-none`, `pci-multifn`, `pci-64bit`, `pci-lowmem` (`highmem=off`: a
+2 GiB BAR with no room), `pci-full` (31 devices). HVF checked by hand on
+the M3 (`pci-enum`'s devices, the same BARs).
+
+**Review (Opus).** Fixed:
+- a function whose BAR found no room kept firmware's decoding on;
+- bridges had decoding turned on;
+- a 16-bit I/O BAR made its whole function BAD;
+- I/O decoding was left as found;
+- a 32-bit wrap in the test's bounds check.
+
+Tests added for each, plus stale BAR values that must be put back and
+equal sizes keeping their order. Notes taken into the module page: the
+ECAM base is the first bus, page-table cost of large BARs, the unlocked
+config accessors.
+
+**Mutation checks** (scratch copy): 38 mutants of the pure core, all
+caught. Six needed new tests: a vendor-only 0xffff function, a pin byte
+above 4, a 64-bit BAR in slot 5 with an answering dword after it, a
+reserved BAR type, a window one byte short, and a bad BAR beside a placed
+one. Two size checks turned out to be implied by the power-of-two test
+and were removed.
