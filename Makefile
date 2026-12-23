@@ -41,6 +41,7 @@ HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/hos
 include mk/win.mk
 include mk/panic.mk
 include mk/gfx.mk
+include mk/text.mk
 include mk/k9.mk
 include mk/display.mk
 include mk/k11a.mk
