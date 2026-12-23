@@ -92,3 +92,22 @@ Built before T2 and T3: it needs no font.
   committed), 202 hand-written checks and a fuzz in `make test-host`. 40
   mutants, all caught; two redundant conditions were removed on the way.
   A second model read the code; nothing to fix.
+
+## T5 as built (2026-12-23)
+- **`bidi.h`:** split into paragraphs, resolve levels once per paragraph, then
+  ask for the visual runs of each line. `txt_bidi_is_ltr` answers "nothing to
+  reorder" for plain left-to-right text without any memory.
+- **Memory** is the caller's: one byte of levels per byte of text, and six of
+  work space that is free again afterwards. The two stacks are fixed (126
+  levels, 63 brackets), as the annex limits them.
+- **Linear time**, also for hostile text: isolates are jumped over through a
+  stored link, and what a bracket pair encloses is gathered on the way, never
+  read again.
+- **Our choices** where the annex is silent: characters it removes take the
+  level of the one before; CR LF is one paragraph end. A mark after an isolate
+  takes the isolate's type instead of ON, which gives the same levels.
+- **Tests:** all 490,846 lines of BidiTest.txt (770,241 cases) and all 91,707
+  of BidiCharacterTest.txt, 137 hand-written checks, and a fuzz with 1 MB
+  hostile texts. Parts of lines are checked only against a second, simple
+  version of our own. 69 mutants, 67 caught, 2 equivalent.
+- **Review:** a second model read the code; nothing to fix.

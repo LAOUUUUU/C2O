@@ -1,5 +1,5 @@
-# c2o-text's Unicode part (T4): the generated tables, UTF-8, grapheme
-# clusters and line breaking: host tests and the check that it builds
+# c2o-text's Unicode part (T4, T5): the generated tables, UTF-8, grapheme
+# clusters, line breaking and the bidirectional algorithm: host tests and the check that it builds
 # freestanding for C2O user space.
 #
 # Works on its own:   make -f mk/ucd.mk test-ucd
@@ -21,10 +21,11 @@ HOSTFLAGS ?= -std=c11 -D_DEFAULT_SOURCE -O1 -g -Wall -Wextra -Werror -Wno-format
 
 UCD_DIR_SRC := user/lib/text
 # By name, not by wildcard: other parts of c2o-text share the folder.
-UCD_SRC   := $(addprefix $(UCD_DIR_SRC)/,ucd_tables.c utf8.c grapheme.c linebreak.c)
-UCD_HDR   := $(UCD_DIR_SRC)/ucd.h tests/host/text/ucd_test.h
+UCD_SRC   := $(addprefix $(UCD_DIR_SRC)/,ucd_tables.c utf8.c grapheme.c linebreak.c bidi.c)
+UCD_HDR   := $(UCD_DIR_SRC)/ucd.h $(UCD_DIR_SRC)/bidi.h tests/host/text/ucd_test.h
 UCD_FLAGS := -I$(UCD_DIR_SRC) -fno-sanitize-recover=all
 UCD_TESTS := $(B)/host/test_ucd_utf8 $(B)/host/test_ucd_grapheme $(B)/host/test_ucd_linebreak \
+             $(B)/host/test_ucd_bidi \
              $(B)/host/fuzz_ucd
 
 HOST_TESTS += $(UCD_TESTS)
@@ -41,7 +42,7 @@ $(B)/host/fuzz_ucd $(B)/host/conform_ucd: $(B)/host/%: tests/host/text/%.c $(UCD
 UCD_UFLAGS := --target=aarch64-none-elf -ffreestanding -nostdlib -fno-pic -fno-stack-protector \
               -mcmodel=small -mno-outline-atomics -O2 -Wall -Wextra -Werror -std=c11 -I$(UCD_DIR_SRC)
 UCD_UOBJ   := $(UCD_SRC:$(UCD_DIR_SRC)/%.c=$(B)/user/ucd/%.o)
-$(B)/user/ucd/%.o: $(UCD_DIR_SRC)/%.c $(UCD_DIR_SRC)/ucd.h mk/ucd.mk
+$(B)/user/ucd/%.o: $(UCD_DIR_SRC)/%.c $(UCD_DIR_SRC)/ucd.h $(UCD_DIR_SRC)/bidi.h mk/ucd.mk
 	@mkdir -p $(dir $@)
 	$(UCD_CC) $(UCD_UFLAGS) -c $< -o $@
 $(B)/user/ucd/freestanding.ok: $(UCD_UOBJ)
