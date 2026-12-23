@@ -52,6 +52,41 @@ static void check_file(const char *path, size_t len, uint64_t n, uint64_t seed) 
     sys_close(fd);
 }
 
+/* The size dir's listing gives for name (a failure if it isn't listed). */
+static uint64_t listed(const char *dir, size_t len, const char *name) {
+    long fd = sys_open(dir, len, C2O_O_READ), r;
+    if (fd < 0) fail(N, dir, fd);
+    struct c2o_dirent e;
+    while ((r = sys_readdir(fd, &e)) == 1)
+        if (e.name_len == strlen(name) && !memcmp(e.name, name, e.name_len)) {
+            sys_close(fd);
+            return e.size;
+        }
+    fail(N, name, r);
+    return 0;
+}
+
+/* Listings give the sizes stat gives: at once after a write, with the file
+ * still open; 0 for a directory. */
+static void listing_check(void) {
+    long r;
+    if ((r = sys_mkdir(P("/data/ls"))) || (r = sys_mkdir(P("/data/ls/d"))) || (r = sys_mkdir(P("/data/ls/d/x"))))
+        fail(N, "mkdir ls", r);
+    long fd = sys_open_mode(P("/data/ls/f"), C2O_O_WRITE | C2O_O_CREATE, 0644);
+    if (fd < 0) fail(N, "ls/f", fd);
+    uint64_t n = listed(P("/data/ls"), "f");
+    if (n) fail(N, "a new file's size listed", (long)n);
+    if ((r = sys_write(fd, buf, 100)) != 100) fail(N, "write ls/f", r);
+    if ((n = listed(P("/data/ls"), "f")) != 100) fail(N, "size listed after a write", (long)n);
+    if ((r = sys_write(fd, buf, 9000)) != 9000) fail(N, "write ls/f", r);
+    if ((n = listed(P("/data/ls"), "f")) != 9100) fail(N, "size listed after a second write", (long)n);
+    sys_close(fd);
+    if ((n = listed(P("/data/ls"), "d")) != 0) fail(N, "a directory's size listed", (long)n);
+    if ((r = sys_unlink(P("/data/ls/f"))) || (r = sys_unlink(P("/data/ls/d/x"))) || (r = sys_unlink(P("/data/ls/d"))) ||
+        (r = sys_unlink(P("/data/ls"))))
+        fail(N, "remove ls", r);
+}
+
 static void keep_check(void) {
     check_file(P("/data/keep/a.bin"), 300000, 1);
     check_file(P("/data/keep/renamed"), 5000, 2);
@@ -190,6 +225,8 @@ int main(int argc, char **argv) {
         if ((r = sys_unlink(name, 34))) fail(N, "unlink in lots", r);
     }
     if ((r = sys_statx(P("/data/lots/n350-with-a-longer-tail"), 0, &st))) fail(N, "a name kept", r);
+
+    listing_check();
 
     /* fsync (72) and sync (73). */
     fd = sys_open(P("/data/keep/a.bin"), C2O_O_READ);

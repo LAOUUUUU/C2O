@@ -33,6 +33,8 @@
  *   disk-c2fs-ro D4: the c2o-data partition's c2fs volume (tools/c2fs.py)
  *                mounted read-only at /data; user/c2fstest reads it all
  *   disk-c2fs-fold the same made with --fold: other spellings
+ *   disk-c2fs-badino the same with one file's inode damaged: it is listed
+ *                with size 0 and the listing goes on
  *   disk-c2fs-rw D5: the volume mounted read-write; user/c2fsrw changes
  *                it every way, then it checks clean (c2fs_fsck)
  *   disk-c2fs-again the next boot on that disk: c2fsrw again finds it all
@@ -1344,6 +1346,8 @@ void ktest_disk(const char *name) {
         run_c2fstest(0);
     } else if (!strcmp(name, "disk-c2fs-fold")) {
         run_c2fstest("fold");
+    } else if (!strcmp(name, "disk-c2fs-badino")) {
+        run_c2fstest("badino");
     } else if (!strcmp(name, "disk-c2fs-rw")) {
         run_prog("c2fsrw", 0);
         c2fs_clean(name);

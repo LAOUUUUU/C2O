@@ -1270,6 +1270,30 @@ static int fsck_file(char *path) {
     return p ? 1 : 0;
 }
 
+/* A listing's view of an inode (c2w_peek): what the held one says, with no
+ * reference taken; free and damaged inodes are errors that change nothing. */
+static void test_peek(void) {
+    struct vol v;
+    fresh_vol(&v, "rw512.img");
+    CHECK(vmount(&v, 0) == 0);
+    struct c2ino *root, *x;
+    struct c2w_new nw = { C2O_T_FILE, 0644, 0, 0, 0, 0 };
+    struct c2fs_inode in;
+    CHECK(c2w_iget(v.w, C2FS_ROOT, &root) == 0);
+    CHECK(c2w_create(v.w, root, "peek", 4, &nw, &x) == 0);
+    uint64_t ino = x->in.ino;
+    CHECK(c2w_peek(v.w, ino, &in) == 0 && in.size == 0 && x->refs == 1);
+    x->in.size = 123;                                        /* newer than the block: the held one wins */
+    CHECK(c2w_peek(v.w, ino, &in) == 0 && in.size == 123 && x->refs == 1);
+    x->in.size = 0;
+    c2w_iput(v.w, x);
+    CHECK(c2w_peek(v.w, ino, &in) == 0 && in.ino == ino && in.size == 0);
+    CHECK(c2w_peek(v.w, ino + 1, &in) == C2O_ENOENT);
+    CHECK(!c2w_readonly(v.w));
+    c2w_iput(v.w, root);
+    CHECK(c2w_unmount(v.w) == 0);
+}
+
 int main(int argc, char **argv) {
     if (argc > 2 && !strcmp(argv[1], "fsck")) return fsck_file(argv[2]);
     DIR_ = argc > 1 ? argv[1] : "build/host/c2fs";
@@ -1285,6 +1309,7 @@ int main(int argc, char **argv) {
     test_writer_fuzz(quick ? 300 : 3000);
     test_enomem(quick ? 20 : 150);
     test_grow_after_short_write();
+    test_peek();
     CHECK(bugs == 0);
     CHECK_DONE("test_c2fs_rw");
 }

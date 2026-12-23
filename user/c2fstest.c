@@ -4,7 +4,8 @@
  * (i * 7 + (i >> 11)) & 0xff, many/ with f000-f299, long/ with one 255-byte
  * name, ln -> hello.txt) and makes the volume from it.
  *   c2fstest        everything reads back; every change is EROFS
- *   c2fstest fold   the same volume made with --fold: other spellings find the names */
+ *   c2fstest fold   the same volume made with --fold: other spellings find the names
+ *   c2fstest badino the same volume with hello.txt's inode damaged: the listing goes on */
 #include "c2o.h"
 
 #define N "c2fstest"
@@ -27,7 +28,37 @@ static long file(const char *path, size_t len) {
     return fd;
 }
 
+/* /data listed: each name's size is its file's, 0 for a directory. With a
+ * damaged hello.txt inode that entry says 0 and the others are unchanged. */
+static void listing_sizes(int damaged) {
+    static const struct {
+        const char *name;
+        uint64_t size;
+    } want[] = { { "hello.txt", 19 }, { "big.bin", 1 << 20 }, { "ln", 9 }, { "many", 0 }, { "long", 0 }, { "special", 0 } };
+    enum { NW = sizeof want / sizeof want[0] };
+    long fd = file(P("/data")), r;
+    struct c2o_dirent e;
+    int seen = 0, k;
+    while ((r = sys_readdir(fd, &e)) == 1) {
+        for (k = 0; k < NW; k++)
+            if (e.name_len == strlen(want[k].name) && !memcmp(e.name, want[k].name, e.name_len)) break;
+        if (k == NW) fail(N, "a name in /data", 0);
+        if (e.size != (damaged && !k ? 0 : want[k].size)) fail(N, want[k].name, (long)e.size);
+        seen++;
+    }
+    if (r || seen != NW) fail(N, "the listing of /data", r ? r : seen);
+    sys_close(fd);
+}
+
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "badino")) {
+        struct c2o_statx bad;
+        long e = sys_statx(P("/data/hello.txt"), 0, &bad);
+        if (e != C2O_EIO) fail(N, "statx of a damaged inode", e);
+        listing_sizes(1);
+        print("c2o: user: c2fstest: a damaged inode: listed with size 0, the listing went on ok\n");
+        return 0;
+    }
     int fold = argc > 1 && !strcmp(argv[1], "fold");
     long r;
     long fd = file(P("/data/hello.txt"));
@@ -71,6 +102,8 @@ int main(int argc, char **argv) {
     fd = file(P("/data/long"));
     if ((r = sys_readdir(fd, &e)) != 1 || e.name_len != 255) fail(N, "the 255-byte name", r);
     sys_close(fd);
+
+    listing_sizes(0);
 
     /* The link. */
     char t[32];

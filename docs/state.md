@@ -756,10 +756,10 @@
   committed). The old code lives in the private `LAOUUUUU/MacxOS`.
 
 ## Tech debt
-- **`ls` shows 0 bytes for files on c2fs** (seen in UTM, 2026-12-23):
-  `c_readdir` gives size 0, since a c2fs directory entry doesn't hold it. Fix:
-  read the inode there, or have the shell's `ls` stat each file. Contents and
-  `stat` are right.
+- **`ls` shows 0 bytes for files on 9P** (`/host`): `p_readdir` gives size 0,
+  since a `Treaddir` entry has none, and asking per entry would cost round
+  trips. A fix belongs in the shell's `ls` (stat each file), or listings must
+  say that the size is unknown. `stat` is right.
 - **The initfs is held twice** (found by G5, 2026-12-01): embedded in the
   kernel image and unpacked into ramfs, so every KiB in `/bin` costs about
   2 KiB of RAM. At 8 MiB the kernel (3,648 KiB with G5) leaves 3 MiB free

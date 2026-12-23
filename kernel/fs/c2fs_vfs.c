@@ -173,6 +173,17 @@ static int c_link(struct vnode *dir, const char *name, size_t len, struct vnode 
     return r;
 }
 
+/* A listed entry's size, as stat would give it (the entry itself holds
+ * none). Under the volume's lock. 0 for a directory (its inode counts
+ * entries), and for an inode that can't be read or isn't what the entry
+ * says, so that one damaged file doesn't end the listing. */
+static uint64_t entry_size(struct c2mount *m, uint64_t ino, uint16_t type) {
+    struct c2fs_inode in;
+    if (type == C2O_T_DIR) return 0;
+    int r = m->w ? c2w_peek(m->w, ino, &in) : c2fs_iget(&m->fs, ino, &in);
+    return !r && in.type == type ? in.size : 0;
+}
+
 /* The VFS asks by index; the cursor follows one pass and starts again for
  * any other index. A position is a key, so changes between calls are fine. */
 static int c_readdir(struct vnode *dir, uint64_t index, struct c2o_dirent *out) {
@@ -193,7 +204,7 @@ static int c_readdir(struct vnode *dir, uint64_t index, struct c2o_dirent *out) 
         if (d->next_index++ == index) {
             out->type = type;
             out->name_len = nl;
-            out->size = 0;
+            out->size = entry_size(d->m, ino, type);
             memcpy(out->name, name, (size_t)nl + 1);
             break;
         }

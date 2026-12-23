@@ -201,6 +201,10 @@ exchange partition (D8) comes later.
   sleeping lock per volume around every call into it, reads included.
   File data moves through a 64 KiB kernel buffer, so a program's memory
   is never touched under that lock.
+- **Sizes in listings:** a directory entry holds no size, so `readdir`
+  reads each listed file's inode under the same lock (the open file's
+  copy if there is one, so it agrees with `stat`). Directories say 0, and
+  so does an inode that can't be read: the listing goes on.
 - **A checker in C** (`kernel/fs/c2fs_fsck.c`, `c2fs_fsck`) mirrors
   `tools/c2fs.py fsck`; the tests run both. `tools/c2fs.py` replays a
   journal in memory for `info` and `fsck`.
@@ -399,7 +403,8 @@ exchange partition (D8) comes later.
   image the boot cases make. Boot: `disk-c2fs-ro`, `-fold`, `-4k`
   (4 KiB logical blocks), `-backup` (the primary superblock wiped): a
   volume made from a host folder, mounted at `/data`, read whole by
-  `c2fstest`, every change `C2O_EROFS`. HVF by hand.
+  `c2fstest`, every change `C2O_EROFS`. HVF by hand. `-badino` damages
+  one file's inode: it is listed with size 0 and the listing goes on.
 - D5: host `test_c2fs_rw` drives the writer with random operations
   (create, mkdir, symlink, write, truncate, remove, rename, link,
   setattr, open-file holds, sync, commit, checkpoint, remounts) against

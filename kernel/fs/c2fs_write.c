@@ -293,6 +293,15 @@ int c2w_iget(struct c2w *w, uint64_t ino, struct c2ino **out) {
 
 void c2w_ihold(struct c2ino *ip) { ip->refs++; }
 
+/* Not iget and iput: the last put of an inode with no names frees it, and a
+ * damaged directory may name one. */
+int c2w_peek(struct c2w *w, uint64_t ino, struct c2fs_inode *out) {
+    struct c2ino *ip = icache_find(w, ino);
+    if (!ip) return c2fs_iget(&w->fs, ino, out);
+    *out = ip->in;
+    return 0;
+}
+
 /* ---- extents ---- */
 
 static int ext_grow(struct c2w *w, struct c2ino *ip, uint32_t need) {

@@ -65,7 +65,8 @@ denied" error yet: EPERM and EACCES map there).
   `/host` doesn't stop the rest of the system's file operations.
 - Listings: the VFS asks entry by entry; p9fs keeps the last `Treaddir`
   batch (8 KiB) and the cookie to go on from, skips `.` and `..` and names
-  over 255 bytes, and frees the batch when a pass ends.
+  over 255 bytes, and frees the batch when a pass ends. Listed sizes are
+  0 (a `Treaddir` entry has none); `stat` gives the size.
 - Read and write calls are cut into pieces the message size allows
   (64 KiB minus 11 or 23 header bytes, or the server's `iounit` if
   smaller). User memory is never touched while a request slot is held

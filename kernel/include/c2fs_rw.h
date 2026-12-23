@@ -73,6 +73,10 @@ struct c2fs *c2w_fs(struct c2w *w);
 int c2w_iget(struct c2w *w, uint64_t ino, struct c2ino **out);
 void c2w_iput(struct c2w *w, struct c2ino *ip);
 void c2w_ihold(struct c2ino *ip);
+/* A copy of inode ino as it is now (the held one's if someone holds it),
+ * taking no reference and changing nothing: for listings. c2fs_iget's
+ * errors. */
+int c2w_peek(struct c2w *w, uint64_t ino, struct c2fs_inode *out);
 
 /* What a new inode gets. */
 struct c2w_new {

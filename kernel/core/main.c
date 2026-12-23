@@ -221,7 +221,7 @@ static int run_test_hooks(const struct fdt *f) {
     static const char *const disk_tests[] = { "disk-write", "disk-read", "disk-rw", "disk-ro", "disk-two", "disk-none",
                                                  "disk-pressure", "disk-dead", "disk-ioerr", "disk-9p-rw", "disk-9p-ro",
                                                  "disk-9p-none", "disk-9p-two", "disk-gpt-backup", "disk-gpt-bad", "disk-gpt-ro", "disk-gpt-gap", "disk-cache", "disk-crash",
-                                                 "disk-timeout", "disk-c2fs-ro", "disk-c2fs-fold",
+                                                 "disk-timeout", "disk-c2fs-ro", "disk-c2fs-fold", "disk-c2fs-badino",
                                                  "disk-c2fs-rw", "disk-c2fs-again", "disk-c2fs-dirty",
                                                  "disk-c2fs-replayed", "disk-c2fs-stress", "disk-c2fs-full",
                                                  "disk-c2fs-crash", "disk-mnt-df", "disk-mnt-busy",

@@ -310,6 +310,24 @@ run_case disk-c2fs-backup "virt,gic-version=3" 2 \
   "c2o: c2fs: /data is /dev/vd0p4, read-only (\"c2fs-backup\", 16 MiB, 1 group, from the backup superblock)" \
   "c2o: user: c2fstest: read the volume" \
   "c2o: test: disk-c2fs-ro: all pages back"
+# One file's inode damaged (its checksum): listed with size 0, the rest as before.
+I=$(c2fs_img badino) && python3 - "$(dirname "$0")/../../tools" "$I" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import c2fs
+f, base, n = c2fs.open_volume(sys.argv[2], 4, write=True)
+ino = c2fs.Volume(f, base, n).lookup("/hello.txt")["ino"]
+_, blk, off = c2fs.Layout(n).inode_place(ino)
+at = base + blk * c2fs.BS + off + 16
+f.seek(at)
+b = f.read(1)[0]
+f.seek(at)
+f.write(bytes([b ^ 0xff]))
+PY
+APPEND="c2o.test=disk-c2fs-badino" QEMU_EXTRA=$(disk_dev "$I" d0)
+run_case disk-c2fs-badino "virt,gic-version=3" 2 \
+  "c2o: user: c2fstest: a damaged inode: listed with size 0, the listing went on ok" \
+  "c2o: test: disk-c2fs-badino: all pages back"
 APPEND="" QEMU_EXTRA=""
 
 # D5: c2fs read-write. Two boots on one image are one case (shards keep
