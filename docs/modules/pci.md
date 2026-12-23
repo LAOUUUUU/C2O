@@ -4,8 +4,8 @@ PCIe for UTM's default VM, where every device sits on PCI. Plan:
 [research/g-utm-pci/RESEARCH.md](../../research/g-utm-pci/RESEARCH.md);
 decision [028](../decisions/028-pci-and-virtio-pci.md). Built milestone by
 milestone: P0 (device tree), P1 (the core), P2 (bridges), P3 (virtio over
-PCI with INTx) and P4 (MSI-X through GICv2m) are built; HVF and UTM by hand
-(P5) follow.
+PCI with INTx) and P4 (MSI-X through GICv2m) are built, and P5 ran it all
+under HVF and in UTM.
 
 ## How it works
 1. **The device tree** (`kernel/core/fdt.c`, P0) gives the host bridge
@@ -145,6 +145,31 @@ doesn't drive, so it stays on INTx.
 c2o: gicv2m: frame at 0x8020000, SPIs 80-143
 c2o: virtio: pci 00:02.0: MSI-X, 2 vectors, irq 81
 ```
+
+## In UTM (P5, 2026-12-23)
+C2O runs in UTM 5.0.9 (its own QEMU, 10.0.12) with a QEMU-backend VM: ARM64
+`virt`, hypervisor on, UEFI off, 4 CPUs, 1 GiB, display `virtio-gpu-pci`, one
+VirtIO disk, RNG on, one PTY serial port, no network, no sound. UTM's own
+command line (its debug log) has `-machine virt,gic-version=3 -accel hvf`, so
+C2O gets the GICv2m frame and MSI-X, as with `tools/run-mac.sh --hvf --pci`.
+
+- **The kernel must be a "Linux Kernel" drive** inside the VM's bundle
+  (`ImageType` `LinuxKernel` in `config.plist`). `-kernel` with a path outside
+  the bundle, as an additional argument, fails: "could not load kernel".
+- **Boot arguments** go in the additional arguments: `-append`, then the
+  text in double quotes.
+- **Works:** screen (1280x800 console), disk (`/data` read-write, files kept
+  over power-offs and over a forced stop after `sync`, `disk-rw` and its
+  stress), random numbers, 4 CPUs, power-off.
+- **Not yet:** UTM's keyboard, mouse and tablet are on USB (`nec-usb-xhci`,
+  1033:0194; a second controller, 1b36:000d, for sharing), so typing in the
+  window needs G-utm part 2. Use the serial port. The virtio console device
+  (1af4:1003, UTM's guest agent and clipboard) has no driver.
+- **Not tried:** resizing the window, UTM's folder sharing, UEFI boot,
+  another Mac.
+- UTM's scripting can make, start and stop the VM and give the serial port's
+  address, but can't add a kernel drive: export the VM, edit `config.plist`,
+  import it.
 
 ## Register numbers and the clean room
 PCI-SIG's specifications are members-only. The numbers no public document

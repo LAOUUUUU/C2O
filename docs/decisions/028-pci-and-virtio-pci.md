@@ -349,3 +349,20 @@ missing barrier after the acknowledge.
 the type register's upper bits, twice), and 10 of the drivers against the
 boot cases, all caught. The core was changed once after that (the type
 register's whole halves); all 44 were run again on it, all caught.
+
+## P5 as done (2026-12-23)
+Under HVF: see P4's tests. In UTM 5.0.9 (QEMU 10.0.12): C2O booted from a
+"Linux Kernel" drive found 7 PCI functions, and drove the screen, disk and
+random-number device on MSI-X through the frame at 0x8020000, SPIs 80-143.
+The disk stress, files over six power-offs, and a forced stop after `sync`
+(one journal transaction replayed, `fsck` clean) all held. Details:
+[docs/modules/pci.md](../modules/pci.md), "In UTM".
+
+One fix came out of it: the boot timer self-test judged a slow start as a
+broken timer and panicked (33 ticks in 333 ms, but 4 interrupts of the 5 it
+wants). `timer_check` (`include/timercheck.h`) now looks again until 3 s
+have passed. With QEMU held at background priority the old kernel panicked in 3 of
+21 boots, the new one in none of 21.
+
+G-utm part 1 is complete. Part 2 is the USB controller (xHCI), keyboard and
+tablet.

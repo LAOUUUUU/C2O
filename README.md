@@ -123,6 +123,7 @@ tools/fetch-build.sh       # copy the image to the Mac
 tools/run-mac.sh           # boot it here (emulated): you get the shell; `exit` powers off
 tools/run-mac.sh --hvf     # boot on the real CPU (Apple's hypervisor)
 tools/run-mac.sh --hvf --el2   # start at EL2 (QEMU 11.1+, M3 or later)
+tools/run-mac.sh --hvf --pci   # every device on PCI, as in UTM (docs/modules/pci.md, "In UTM")
 tools/run-mac.sh --hvf --smp 8 --append c2o.test=threads   # a boot test
 tools/run-mac.sh --hvf --append c2o.test=user-all          # every user-program test
 tools/run-mac.sh --hvf --append c2o.test=fs-all            # every file, terminal and shell test

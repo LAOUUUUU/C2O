@@ -59,7 +59,17 @@ Method: docs.getutm.app pages, GitHub release pages, QEMU docs/release notes, an
 - UTM version and bundled QEMU version may differ. Check About UTM in the build testers use (https://docs.getutm.app/advanced/version/).
 - Discussion 7801 (UTM v5.0.4 beta, 2026-08-01): no PCI, serial, or Linux-boot answers (https://github.com/utmapp/UTM/discussions/7801).
 
-## Unverified
+## Observed on UTM 5.0.9 (2026-12-23, our own run)
+- Bundled QEMU 10.0.12. Command line (from the VM's debug log):
+  `-machine virt,gic-version=3 -accel hvf`, `virtio-gpu-pci`, `virtio-blk-pci`,
+  `virtio-rng-pci`, `virtio-serial`, `nec-usb-xhci` with `usb-tablet`,
+  `usb-mouse`, `usb-kbd`, and `qemu-xhci` for USB sharing. No `its=` or `msi=`.
+- The device tree has a GICv2m frame at 0x8020000 (SPIs 80-143) and MSI-X
+  works, so the "expect no GICv2m" inference above was wrong.
+- The serial port is a PL011. A `LinuxKernel` drive works and skips UEFI;
+  `config.plist` is the settings file's name; an edited bundle imports.
+
+## Unverified (before that run; see above for what it settled)
 - UTM's exact QEMU version (any 11.x vs 10.x) for v5.0.9.
 - Whether UTM uses the Apple hv_gic (platform vGIC) on macOS 15+ vs QEMU's own GIC emulation.
 - Whether ITS/MSI is off in UTM's arg set; whether GICv2m exists (likely not).
