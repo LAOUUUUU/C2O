@@ -3,7 +3,7 @@
 // BSA 1.0C), its windows, every bus enumerated through bridges (P2), BARs
 // and bridge windows placed by us (nobody runs firmware before C2O with
 // -kernel or UTM's kernel drive) and memory decoding turned on. P3: bus
-// mastering and shared INTx lines (MSI-X is P4). Every
+// mastering and shared INTx lines. P4: MSI-X vectors (gicv2m.cpp). Every
 // configuration access is a plain 32-bit LDR/STR (mmio.h, for HVF). Our own
 // code.
 #include "pci.h"
@@ -15,6 +15,7 @@ extern "C" {
 }
 #include "irq.h"
 #include "mmio.h"
+#include "msi.h"
 #include "vm.h"
 
 namespace {
@@ -191,6 +192,7 @@ extern "C" void pci_init(const struct fdt *f) {
         decoding += pci_program(&ecam, &funcs[i]);
         log_func(funcs[i]);
     }
+    msi_init(f, host);
     ecam_fixed = true;          // every bus with a function was scanned, so mapped, under the lock
     kmutex_unlock(&pci_lock);
     kprintf("c2o: pci: %d function%s, %d decoding\n", nfuncs, nfuncs == 1 ? "" : "s", decoding);
@@ -277,6 +279,33 @@ extern "C" int pci_intx_register(int i, irq_handler h, void *ctx, uint32_t *inti
                 PCI_DEV(funcs[top].bdf), PCI_FN(funcs[top].bdf), id, edge ? "edge" : "level");
     }
     return r;
+}
+
+extern "C" uint32_t pci_msi_free(int i) {
+    if (i < 0 || i >= nfuncs) return 0;
+    kmutex_lock(&pci_lock);
+    uint32_t n = msi_free(funcs[i].bdf);
+    kmutex_unlock(&pci_lock);
+    return n;
+}
+
+extern "C" int pci_msi_take(int i, uintptr_t table, uint32_t e, irq_handler h, void *ctx, uint32_t *spi) {
+    if (i < 0 || i >= nfuncs || !table) return -1;
+    uint64_t addr;
+    uintptr_t t = table + e * MSIX_ENTRY_BYTES;
+    mmio_write32(t + MSIX_CONTROL, MSIX_MASKED);
+    kmutex_lock(&pci_lock);
+    int r = msi_take(funcs[i].bdf, h, ctx, spi, &addr);
+    kmutex_unlock(&pci_lock);
+    if (r != 0) return -1;
+    mmio_write32(t + MSIX_ADDR_LO, static_cast<uint32_t>(addr));
+    mmio_write32(t + MSIX_ADDR_HI, static_cast<uint32_t>(addr >> 32));
+    mmio_write32(t + MSIX_DATA, *spi);
+    // A table that doesn't keep what is written would send nothing, or
+    // something elsewhere.
+    return mmio_read32(t + MSIX_ADDR_LO) == static_cast<uint32_t>(addr) &&
+           mmio_read32(t + MSIX_ADDR_HI) == static_cast<uint32_t>(addr >> 32) && mmio_read32(t + MSIX_DATA) == *spi &&
+           (mmio_read32(t + MSIX_CONTROL) & MSIX_MASKED) ? 0 : -1;
 }
 
 extern "C" uint32_t pci_cap_next_k(uint32_t bdf, uint32_t at, uint8_t *id) { return pci_cap_next(&ecam, bdf, at, id); }

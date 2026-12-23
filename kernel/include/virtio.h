@@ -104,6 +104,16 @@ struct virtio_ops {
     void (*stop)(struct virtio_dev *d);                       /* after the reset in virtio_abandon */
 };
 
+/* Why a device interrupted (the ISR bits; with MSI-X, the vector says). */
+#define VIRTIO_INT_USED 1u
+#define VIRTIO_INT_CONFIG 2u
+
+/* One MSI-X vector of a device (PCI, P4): what its handler gets. */
+struct virtio_msi {
+    struct virtio_dev *d;
+    uint32_t causes;                /* VIRTIO_INT_*: both when one vector serves all */
+};
+
 struct virtio_dev {
     const struct virtio_ops *ops;
     uintptr_t base;                 /* MMIO: the register block */
@@ -132,6 +142,11 @@ struct virtio_dev {
     uintptr_t common, isr_reg, notify_base, devcfg;
     uint32_t notify_len, notify_mult, devcfg_len;
     uintptr_t qnotify[VIRTIO_MAX_QUEUES];
+    uintptr_t msix_table;           /* its MSI-X table, 0: no MSI-X (INTx) */
+    uint32_t msix_at, msix_size;    /* the capability, and the table's entries */
+    uint32_t vectors;               /* in use: 0 = INTx */
+    uint16_t qvector[VIRTIO_MAX_QUEUES];
+    struct virtio_msi msi[1 + VIRTIO_MAX_QUEUES];
 };
 
 /* "legacy", "modern" (MMIO) or "pci", for log lines. */
@@ -141,6 +156,9 @@ const char *virtio_transport(const struct virtio_dev *d);
  * (ops, device_id, ...): the index among its type and the lock are set. */
 struct virtio_dev *virtio_slot(void);
 void virtio_commit(struct virtio_dev *d);
+/* A device interrupted for these causes: count it and call its handlers
+ * (interrupt context, or any with the device quiet). */
+void virtio_interrupt(struct virtio_dev *d, uint32_t causes);
 int virtio_mmio_probe(const struct fdt *f);   /* devices found */
 int virtio_pci_probe(void);
 

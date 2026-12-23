@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include "pci.h"
 #include "virtio_pci.h"
+#include "msi.h"
 
 struct mfunc {
     int present;
@@ -125,6 +126,10 @@ static void m_write(void *ctx, uint32_t bdf, uint32_t off, uint32_t v) {
     struct mfunc *m = at(bdf);
     if (!m) return;
     if (off == PCI_CMD_STATUS) { m->cmd = (uint16_t)(v & 0x0507); return; }
+    if (off >= 0x40 && off < 0x100 && m->bytes[off] == PCI_CAP_MSIX) {   /* the two bits QEMU lets through */
+        m->bytes[off + 3] = (uint8_t)((m->bytes[off + 3] & 0x3f) | (v >> 24 & 0xc0));
+        return;
+    }
     if (is_br(m)) {
         uint32_t lo = m->pf64 ? 0x00010001u : 0;
         switch (off) {
@@ -1348,6 +1353,161 @@ static void test_virtio_pci(void) {
     }
 }
 
+/* ---- MSI-X and GICv2m (P4) ---- */
+
+static void put32(struct mfunc *m, uint32_t p, uint32_t v) { memcpy(&m->bytes[p], &v, 4); }
+
+/* The capability QEMU showed (msix-observe): after a virtio one, 3
+ * vectors, the table at the start of a 4 KiB BAR1. */
+static struct mfunc *msix_fn(struct pci_func *f) {
+    struct mfunc *m = virtio_fn(f);
+    m->bytes[0x71] = 0x98;
+    put32(m, 0x98, 0x00020011);
+    put32(m, 0x9c, 0x00000001);
+    put32(m, 0xa0, 0x00000801);
+    f->bar[1].kind = PCI_BAR_MEM32;
+    f->bar[1].placed = 1;
+    f->bar[1].size = 0x1000;
+    return m;
+}
+
+static void test_msix(void) {
+    struct pci_func f;
+    struct pci_msix x;
+    struct mfunc *m = msix_fn(&f);
+    CHECK(pci_msix_find(&cfg, &f, &x) == 0);
+    CHECK(x.at == 0x98 && x.vectors == 3 && x.bar == 1 && x.off == 0);
+    m->bytes[0x71] = 0;                                     /* no such capability */
+    CHECK(pci_msix_find(&cfg, &f, &x) == -1 && x.at == 0);
+    m = msix_fn(&f);
+    m->status = 0;                                          /* no list: nothing is read as one, */
+    f.bar[0].kind = PCI_BAR_MEM32;                          /* not even dwords 0 and 4, which would */
+    f.bar[0].placed = 1;                                    /* name a table in this BAR */
+    f.bar[0].size = 1u << 30;
+    CHECK(pci_msix_find(&cfg, &f, &x) == -1);
+
+    /* The count is 11 bits, whatever the bits around it say. */
+    f.bar[1].size = 0x10000;
+    m->status = PCI_STATUS_CAPS;
+    put32(m, 0x98, 0xf8000011);
+    CHECK(pci_msix_find(&cfg, &f, &x) == 0 && x.vectors == 1);
+    put32(m, 0x98, 0x07ff0011);
+    CHECK(pci_msix_find(&cfg, &f, &x) == 0 && x.vectors == 2048);
+
+    /* The table must lie wholly in a placed memory BAR. */
+    f.bar[1].size = 0x8000;                                 /* exactly 2048 entries */
+    CHECK(pci_msix_find(&cfg, &f, &x) == 0);
+    put32(m, 0x9c, 0x00000009);                             /* and 8 bytes further: too long */
+    CHECK(pci_msix_find(&cfg, &f, &x) == -1);
+    m = msix_fn(&f);
+    put32(m, 0x9c, 0x00000fd1);                             /* the last 3 entries of 4 KiB */
+    CHECK(pci_msix_find(&cfg, &f, &x) == 0 && x.off == 0xfd0);
+    put32(m, 0x9c, 0x00000fd9);
+    CHECK(pci_msix_find(&cfg, &f, &x) == -1);
+    put32(m, 0x9c, 0xfffffff9);                             /* offset + size wraps in 32 bits */
+    CHECK(pci_msix_find(&cfg, &f, &x) == -1);
+    put32(m, 0x9c, 0x00000004);                             /* another BAR */
+    CHECK(pci_msix_find(&cfg, &f, &x) == 0 && x.bar == 4);
+    for (uint32_t b = 5; b < 8; b++) {                      /* 5 isn't placed, 6 and 7 aren't BARs */
+        put32(m, 0x9c, b);
+        CHECK(pci_msix_find(&cfg, &f, &x) == -1);
+    }
+    f.bar[5] = f.bar[1];
+    put32(m, 0x9c, 5);                                      /* the last BAR there is */
+    CHECK(pci_msix_find(&cfg, &f, &x) == 0 && x.bar == 5);
+    m = msix_fn(&f);
+    f.bar[1].placed = 0;
+    CHECK(pci_msix_find(&cfg, &f, &x) == -1);
+    f.bar[1].placed = 1;
+    f.bar[1].kind = PCI_BAR_IO;
+    CHECK(pci_msix_find(&cfg, &f, &x) == -1);
+    f.bar[1].kind = PCI_BAR_BAD;
+    CHECK(pci_msix_find(&cfg, &f, &x) == -1);
+
+    /* On and off: only the two writable bits change. */
+    m = msix_fn(&f);
+    put32(m, 0x98, 0x40020011);
+    CHECK(pci_msix_find(&cfg, &f, &x) == 0);
+    pci_msix_enable(&cfg, f.bdf, &x, 1);
+    CHECK(m_read(NULL, f.bdf, 0x98) == 0x80020011);         /* on, nothing held back */
+    pci_msix_enable(&cfg, f.bdf, &x, 0);
+    CHECK(m_read(NULL, f.bdf, 0x98) == 0x00020011);
+    CHECK(m_read(NULL, f.bdf, 0x9c) == 1 && m_read(NULL, f.bdf, 0xa0) == 0x801);
+
+    /* A capability cut off by the end of the 256 bytes. */
+    m = msix_fn(&f);
+    m->bytes[0x71] = 0xf8;
+    put32(m, 0xf8, 0x00020011);
+    put32(m, 0xfc, 0x00000001);
+    CHECK(pci_msix_find(&cfg, &f, &x) == -1);
+    m->bytes[0x71] = 0xf4;
+    put32(m, 0xf4, 0x00020011);
+    put32(m, 0xf8, 0x00000001);
+    CHECK(pci_msix_find(&cfg, &f, &x) == 0 && x.at == 0xf4);
+
+    /* Random bytes: whatever is found lies inside its BAR. */
+    srand(28);
+    int found = 0;
+    for (int n = 0; n < 20000; n++) {
+        m = msix_fn(&f);
+        for (uint32_t i = 0x98; i < 0xa4; i++)
+            if (rand() % 3 == 0) m->bytes[i] = (uint8_t)rand();
+        if (rand() % 4) { m->bytes[0x98] = PCI_CAP_MSIX; m->bytes[0x9e] = m->bytes[0x9f] = 0; }
+        for (int b = 0; b < 6; b++) {
+            f.bar[b].kind = (uint8_t)(rand() % 5);
+            f.bar[b].placed = rand() % 4 != 0;
+            f.bar[b].size = 1ull << (rand() % 20);
+        }
+        if (pci_msix_find(&cfg, &f, &x) != 0) continue;
+        found++;
+        const struct pci_bar *b = &f.bar[x.bar < 6 ? x.bar : 0];
+        CHECK(x.bar < 6 && b->placed && (b->kind == PCI_BAR_MEM32 || b->kind == PCI_BAR_MEM64));
+        CHECK(x.vectors >= 1 && x.vectors <= 2048 && x.off % 8 == 0);
+        CHECK((uint64_t)x.off + 16ull * x.vectors <= b->size);
+    }
+    CHECK(found > 500);
+}
+
+static void test_v2m(void) {
+    uint32_t a = 0, n = 0;
+    CHECK(v2m_range(0x00500040, &a, &n) == 0 && a == 80 && n == 64);   /* QEMU's */
+    CHECK(v2m_range(32u << 16 | 988, &a, &n) == 0 && a == 32 && n == 988);   /* every SPI */
+    CHECK(v2m_range(32u << 16 | 989, &a, &n) == -1);        /* 1020 isn't one */
+    CHECK(v2m_range(31u << 16 | 4, &a, &n) == -1);          /* a PPI */
+    CHECK(v2m_range(1019u << 16 | 1, &a, &n) == 0 && a == 1019 && n == 1);
+    CHECK(v2m_range(1019u << 16 | 2, &a, &n) == -1);
+    CHECK(v2m_range(80u << 16, &a, &n) == -1);
+    CHECK(v2m_range(0x04500040, &a, &n) == -1 && v2m_range(0x00500440, &a, &n) == -1);   /* no bit ignored */
+    CHECK(v2m_range(0, &a, &n) == -1 && v2m_range(0xffffffffu, &a, &n) == -1);
+}
+
+static void test_msi_plan(void) {
+    struct msi_plan p;
+    msi_plan_make(2, 3, 64, &p);                            /* one each */
+    CHECK(p.vectors == 3 && p.config == 0 && p.queue[0] == 1 && p.queue[1] == 2);
+    msi_plan_make(2, 2, 64, &p);                            /* a short table: one for all */
+    CHECK(p.vectors == 1 && p.config == 0 && p.queue[0] == 0 && p.queue[1] == 0);
+    msi_plan_make(2, 3, 2, &p);                             /* short of SPIs: the same */
+    CHECK(p.vectors == 1);
+    msi_plan_make(2, 3, 3, &p);
+    CHECK(p.vectors == 3);
+    msi_plan_make(2, 3, 0, &p);
+    CHECK(p.vectors == 0);
+    msi_plan_make(2, 0, 64, &p);
+    CHECK(p.vectors == 0);
+    msi_plan_make(MSI_PLAN_QUEUES + 1, 100, 100, &p);       /* more queues than a plan holds */
+    CHECK(p.vectors == 1);
+    for (uint32_t q = 0; q <= MSI_PLAN_QUEUES; q++)
+        for (uint32_t t = 0; t < 12; t++)
+            for (uint32_t s = 0; s < 12; s++) {
+                msi_plan_make(q, t, s, &p);
+                CHECK(p.vectors <= t && p.vectors <= s);
+                CHECK(p.vectors == (q + 1 <= t && q + 1 <= s ? q + 1 : t && s ? 1 : 0));
+                for (uint32_t k = 0; k < q; k++) CHECK(p.queue[k] == (p.vectors > 1 ? k + 1 : 0));
+                CHECK(p.config == 0);
+            }
+}
+
 int main(void) {
     test_scan_and_size();
     test_assign();
@@ -1357,5 +1517,8 @@ int main(void) {
     test_bridge_fuzz();
     test_intx_route();
     test_virtio_pci();
+    test_msix();
+    test_v2m();
+    test_msi_plan();
     CHECK_DONE("pci");
 }

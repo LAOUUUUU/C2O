@@ -398,6 +398,8 @@ struct vdev {
 static struct virtq *qp;                                    /* 3.6 KiB: on the heap */
 #define q (*qp)
 
+static uint16_t queue_vec = 0xffff;                        /* queue 0's MSI-X vector; 0xffff: not written */
+
 /* Reset, then up to DRIVER_OK with queue 0 of at most 4 entries in an
  * 8 KiB block (virtq_bytes: the used ring starts at 4096). */
 static void up(struct vdev *v, const struct virtio_pci_layout *l) {
@@ -419,6 +421,10 @@ static void up(struct vdev *v, const struct virtio_pci_layout *l) {
     for (int k = 0; k < 3; k++) {
         mmio_write32(v->common + VPC_Q_DESC + 8 * k, (uint32_t)a[k]);
         mmio_write32(v->common + VPC_Q_DESC + 8 * k + 4, (uint32_t)(a[k] >> 32));
+    }
+    if (queue_vec != 0xffff) {
+        mmio_write16(v->common + VPC_Q_MSIX, queue_vec);
+        if (mmio_read16(v->common + VPC_Q_MSIX) != queue_vec) kprintf("c2o: msix-observe: vector refused\n");
     }
     uint32_t qn = 0;
     if (virtio_pci_notify_at(l, mmio_read16(v->common + VPC_Q_NOTIFY_OFF), &qn) != 0)
@@ -543,6 +549,270 @@ static void observe_intx(const struct fdt *f) {
     kprintf("c2o: intx-observe: done\n");
 }
 
+/* ---- msix-observe (P4): MSI-X and the GICv2m frame ----
+ * Three virtio-rng-pci functions, first bus: device 2 with vectors=3,
+ * device 3 with vectors=0, device 4 with more vectors (2048), on a machine with
+ * msi=gicv2m, before any driver. Known from public documents: an MSI is a
+ * memory write (Arm BSA E.4); a table entry is address low, address high,
+ * data, vector control with bit 0 the mask (AMD PG195); a v2m frame has a
+ * register that raises the SPI whose number is written to it (Arm SBSA
+ * 3.1); a queue's vector is queue_msix_vector (virtio 1.3 4.1.4.3).
+ * Measured: which capability comes and goes with vectors, which of its
+ * bits count them, which can be written, where the table and the pending
+ * bits are, what each writable bit does to a message aimed at a RAM word;
+ * which frame offset raises an SPI, which SPIs it takes, and which
+ * readable frame bits say so. */
+#define MX_GICD_EN 0x100
+#define MX_GICD_CLRPEND 0x280
+#define MX_GICD_CFG 0xc00
+
+static void clear_spi(uint32_t id) { mmio_write32(gicd + MX_GICD_CLRPEND + 4 * (id / 32), 1u << (id % 32)); }
+
+static unsigned cap_ids(uint32_t bdf, uint8_t *ids, uint32_t *at) {
+    unsigned n = 0;
+    for (uint32_t p = pci_cap_next_k(bdf, 0, &ids[0]); p && n < 16; p = pci_cap_next_k(bdf, p, &ids[n])) at[n++] = p;
+    return n;
+}
+
+/* The bits of the capability's first dword as `v`, then one request on
+ * queue 0 with vector 0; *mem is what the message wrote (0: nothing). */
+static int msg_with(struct vdev *v, uintptr_t notify0, const struct virtio_pci_layout *l, uint32_t bdf, uint32_t cap,
+                    uint32_t ctl, volatile uint32_t *mem) {
+    pci_cfg_write(bdf, cap, ctl);
+    v->notify = notify0;
+    *mem = 0;
+    queue_vec = 0;
+    up(v, l);
+    int r = request(v);
+    queue_vec = 0xffff;
+    __asm__ volatile("dsb sy" ::: "memory");
+    return r;
+}
+
+static void observe_frame(uintptr_t fr, uint32_t *raise, uint32_t *lo, uint32_t *hi) {
+    uint32_t before[32], now[32];
+    *raise = ~0u;
+    *lo = *hi = 0;
+    /* Every SPI nobody uses: edge (messages are edges, BSA E.4), not pending. */
+    for (uint32_t id = 32; id < 1020; id++) {
+        if (mmio_read32(gicd + MX_GICD_EN + 4 * (id / 32)) >> (id % 32) & 1) continue;
+        uintptr_t c = gicd + MX_GICD_CFG + 4 * (id / 16);
+        mmio_write32(c, mmio_read32(c) | 2u << 2 * (id % 16));
+        clear_spi(id);
+    }
+    for (uint32_t off = 0; off < 0x1000; off += 4) {
+        uint32_t x = mmio_read32(fr + off);
+        if (x) kprintf("c2o: msix-observe: frame +0x%03x reads 0x%08x\n", off, x);
+    }
+    /* One offset at a time: does writing any SPI number raise that SPI? */
+    for (uint32_t off = 0; off < 0x1000; off += 4) {
+        uint32_t first = 0, last = 0, count = 0;
+        for (uint32_t id = 32; id < 1020; id++) {
+            pending_spis(before);
+            mmio_write32(fr + off, id);
+            pending_spis(now);
+            uint32_t got = new_spi(before, now);
+            if (got == id) { if (!count++) first = id; last = id; }
+            for (uint32_t k = 32; got && k < 1020; k++)        /* whatever it raised */
+                if ((now[k / 32] & ~before[k / 32]) >> (k % 32) & 1) clear_spi(k);
+            if (!count && id == 32 + 255) break;           /* nothing in the first 256: not this one */
+        }
+        if (!count) continue;
+        kprintf("c2o: msix-observe: frame +0x%03x raises the SPI written to it: %u-%u, %u of them\n", off, first,
+                last, count);
+        if (*raise == ~0u) { *raise = off; *lo = first; *hi = last; }
+    }
+    if (*raise == ~0u) return;
+    /* The readable bits that hold the first SPI and how many there are. */
+    uint32_t n = *hi - *lo + 1;
+    for (uint32_t off = 0; off < 0x1000; off += 4) {
+        uint32_t x = mmio_read32(fr + off);
+        for (unsigned a = 0; x && a < 32; a++)
+            for (unsigned b = 0; b < 32; b++)
+                if ((x >> a & 0x3ff) == *lo && (x >> b & 0x3ff) == n && x == (*lo << a | n << b))
+                    kprintf("c2o: msix-observe: frame +0x%03x = first SPI << %u | count << %u\n", off, a, b);
+    }
+}
+
+static void observe_msix(const struct fdt *f) {
+    int gic = fdt_find_compatible(f, "arm,gic-v3", -1), v2m = fdt_find_compatible(f, "arm,gic-v2m-frame", -1);
+    uint64_t base, size, fbase, fsize;
+    if (gic < 0 || v2m < 0 || fdt_reg(f, gic, 0, &base, &size) || fdt_reg(f, v2m, 0, &fbase, &fsize)) {
+        kprintf("c2o: msix-observe: no GICv3 or v2m frame\n");
+        return;
+    }
+    gicd = ioremap(base, 0x10000);
+    uintptr_t fr = ioremap(fbase, 0x1000);
+    if (!qp && !(qp = kmalloc(sizeof *qp))) return;
+    const struct pci_func *fn[5] = { 0 };
+    for (int i = 0; i < pci_count(); i++) {
+        const struct pci_func *p = pci_get(i);
+        if (PCI_BUS(p->bdf) == 0 && PCI_DEV(p->bdf) >= 2 && PCI_DEV(p->bdf) <= 4) fn[PCI_DEV(p->bdf)] = p;
+    }
+    if (!fr || !fn[2] || !fn[3] || !fn[4]) {
+        kprintf("c2o: msix-observe: not the machine this test needs\n");
+        return;
+    }
+    kprintf("c2o: msix-observe: frame at 0x%lx, %lu bytes\n", (unsigned long)fbase, (unsigned long)fsize);
+
+    /* Which capability comes with vectors. */
+    uint8_t ids[5][17];
+    uint32_t at[5][16];
+    unsigned n[5];
+    for (int d = 2; d <= 4; d++) {
+        n[d] = cap_ids(fn[d]->bdf, ids[d], at[d]);
+        for (unsigned k = 0; k < n[d]; k++)
+            if (ids[d][k] != VIRTIO_PCI_CAP_ID)
+                kprintf("c2o: msix-observe: 00:%02x.0 capability 0x%02x at 0x%02x: %08x %08x %08x\n", d, ids[d][k],
+                        at[d][k], pci_cfg_read(fn[d]->bdf, at[d][k]), pci_cfg_read(fn[d]->bdf, at[d][k] + 4),
+                        pci_cfg_read(fn[d]->bdf, at[d][k] + 8));
+    }
+    uint32_t c2 = 0, c4 = 0;
+    unsigned id = 0, many = 0;
+    for (unsigned k = 0; k < n[2]; k++) {
+        int in3 = 0;
+        uint32_t in4 = 0;
+        for (unsigned j = 0; j < n[3]; j++) in3 |= ids[3][j] == ids[2][k];
+        for (unsigned j = 0; j < n[4]; j++) if (ids[4][j] == ids[2][k]) in4 = at[4][j];
+        if (!in3 && in4) { id = ids[2][k]; c2 = at[2][k]; c4 = in4; many++; }
+    }
+    kprintf("c2o: msix-observe: capability 0x%02x comes with vectors (%u such)\n", id, many);
+    if (many != 1) return;
+    /* The same capability on other devices, tables in other BARs: dword +4's
+     * low 3 bits as the BAR, the rest as the offset, find a masked entry
+     * that keeps an address. */
+    for (int i = 0; i < pci_count(); i++) {
+        const struct pci_func *o = pci_get(i);
+        uint8_t oid = 0;
+        uint32_t p = 0;
+        if (PCI_DEV(o->bdf) <= 4 || !o->decode) continue;
+        do p = pci_cap_next_k(o->bdf, p, &oid); while (p && oid != id);
+        if (!p) continue;
+        uint32_t w = pci_cfg_read(o->bdf, p + 4), b = w & 7;
+        uintptr_t e = b < 6 ? pci_bar_map(o, (int)b) : 0;
+        if (!e) continue;
+        e += w & ~7u;
+        uint32_t ctl = mmio_read32(e + 12);
+        mmio_write32(e, 0x5a5a5a58u);
+        int kept = mmio_read32(e) == 0x5a5a5a58u;
+        mmio_write32(e, 0);
+        kprintf("c2o: msix-observe: %04x:%04x dword +4 0x%08x: BAR%u +0x%x, entry 0 %s\n", o->vendor, o->device, w, b,
+                w & ~7u, (ctl & 1) && kept ? "masked and writable" : "not there");
+    }
+    uint32_t bdf = fn[2]->bdf, d0 = pci_cfg_read(bdf, c2), e0 = pci_cfg_read(fn[4]->bdf, c4);
+    kprintf("c2o: msix-observe: upper half with 3 vectors 0x%04x, with more 0x%04x\n", d0 >> 16, e0 >> 16);
+    pci_cfg_write(bdf, c2, 0xffffffffu);
+    uint32_t ones = pci_cfg_read(bdf, c2);
+    pci_cfg_write(bdf, c2, 0);
+    uint32_t zeros = pci_cfg_read(bdf, c2);
+    uint32_t wbits = ones ^ zeros;
+    kprintf("c2o: msix-observe: writable bits of its first dword 0x%08x\n", wbits);
+
+    /* Dwords +4 and +8 each name a BAR and an offset; which BAR bits, and
+     * which of the two is the table: 3 entries whose vector control reads
+     * masked, whose address and data can be written. */
+    struct virtio_pci_layout l;
+    if (virtio_pci_find(pci_kcfg(), fn[2], &l) != 0) return;
+    uintptr_t bars[6] = { 0 };
+    for (int b = 0; b < 6; b++)
+        if (fn[2]->bar[b].placed) bars[b] = pci_bar_map(fn[2], b);
+    uintptr_t loc[2] = { 0, 0 };
+    int table = -1;
+    for (int k = 0; k < 2; k++) {
+        uint32_t w = pci_cfg_read(bdf, c2 + 4 + 4 * k), b = w & 7, off = w & ~7u;
+        if (b > 5 || !bars[b] || off + 48 > fn[2]->bar[b].size) {
+            kprintf("c2o: msix-observe: dword +%d 0x%08x: no such BAR\n", 4 + 4 * k, w);
+            continue;
+        }
+        loc[k] = bars[b] + off;
+        uint32_t good = 0;
+        for (unsigned e = 0; e < 3; e++) {
+            uintptr_t t = loc[k] + 16 * e;
+            uint32_t ctl = mmio_read32(t + 12);
+            mmio_write32(t, 0x5a5a5a58u);
+            mmio_write32(t + 8, 0xa5a5a5a5u);
+            good += ctl == 1 && mmio_read32(t) == 0x5a5a5a58u && mmio_read32(t + 8) == 0xa5a5a5a5u;
+            mmio_write32(t, 0);
+            mmio_write32(t + 8, 0);
+        }
+        kprintf("c2o: msix-observe: dword +%d 0x%08x: BAR%u +0x%x, %u of 3 entries masked and writable\n", 4 + 4 * k,
+                w, b, off, good);
+        if (good == 3) table = k;
+    }
+    if (table < 0 || !loc[1 - table]) return;
+    uintptr_t t = loc[table], pba = loc[1 - table];
+
+    struct vdev v = { bars[l.common.bar] + l.common.off, bars[l.isr.bar] + l.isr.off,
+                      bars[l.notify.bar] + l.notify.off, pmm_alloc(1), 0 };
+    uint64_t page = pmm_alloc(0);
+    if (!v.page || !page) return;
+    uintptr_t notify0 = v.notify;
+    volatile uint32_t *mem = (volatile uint32_t *)phys_to_virt(page);
+    set_cmd(bdf, 4, 0x400);
+    mmio_write32(t, (uint32_t)page);
+    mmio_write32(t + 4, (uint32_t)(page >> 32));
+    mmio_write32(t + 8, 0xc20c0de);
+    mmio_write32(t + 12, 0);
+    uint32_t enable = 0;
+    int r = msg_with(&v, notify0, &l, bdf, c2, 0, mem);
+    kprintf("c2o: msix-observe: no bit on: request %d, message 0x%08x\n", r, *mem);
+    for (unsigned b = 0; b < 32; b++) {
+        if (!(wbits >> b & 1)) continue;
+        r = msg_with(&v, notify0, &l, bdf, c2, 1u << b, mem);
+        kprintf("c2o: msix-observe: bit %u alone: request %d, message 0x%08x, ISR 0x%02x\n", b, r, *mem,
+                mmio_read8(v.isr));
+        if (*mem == 0xc20c0de) enable |= 1u << b;
+    }
+    kprintf("c2o: msix-observe: enable = bits 0x%08x of the first dword\n", enable);
+    if (!enable) return;
+    for (unsigned b = 0; b < 32; b++) {
+        if (!((wbits & ~enable) >> b & 1)) continue;
+        r = msg_with(&v, notify0, &l, bdf, c2, enable | 1u << b, mem);
+        uint32_t held = *mem, pend = mmio_read32(pba);
+        pci_cfg_write(bdf, c2, enable);
+        (void)pci_cfg_read(bdf, c2);
+        kprintf("c2o: msix-observe: enable and bit %u: request %d, message 0x%08x, pending bits 0x%x; bit %u off "
+                "again: message 0x%08x, pending bits 0x%x\n", b, r, held, pend, b, *mem, mmio_read32(pba));
+    }
+    mmio_write32(t + 12, 1);
+    r = msg_with(&v, notify0, &l, bdf, c2, enable, mem);
+    uint32_t held = *mem, pend = mmio_read32(pba);
+    mmio_write32(t + 12, 0);
+    kprintf("c2o: msix-observe: entry 0 masked: request %d, message 0x%08x, pending bits 0x%x; unmasked: message "
+            "0x%08x, pending bits 0x%x\n", r, held, pend, *mem, mmio_read32(pba));
+    /* Vectors past the table are refused (virtio 1.3 4.1.5.1.2). */
+    mmio_write16(v.common + VPC_MSIX_CONFIG, 2);
+    unsigned a2 = mmio_read16(v.common + VPC_MSIX_CONFIG);
+    mmio_write16(v.common + VPC_MSIX_CONFIG, 3);
+    unsigned a3 = mmio_read16(v.common + VPC_MSIX_CONFIG);
+    kprintf("c2o: msix-observe: config vector 2 reads back 0x%04x, vector 3 of 3 0x%04x\n", a2, a3);
+
+    /* The frame, then a device's message through it. */
+    uint32_t raise, lo, hi, before[32], now[32];
+    observe_frame(fr, &raise, &lo, &hi);
+    if (raise != ~0u) {
+        uint64_t to = fbase + raise;
+        mmio_write32(t, (uint32_t)to);
+        mmio_write32(t + 4, (uint32_t)(to >> 32));
+        mmio_write32(t + 8, hi);
+        pending_spis(before);
+        r = msg_with(&v, notify0, &l, bdf, c2, enable, mem);
+        pending_spis(now);
+        uint32_t got = new_spi(before, now);
+        kprintf("c2o: msix-observe: entry 0 aimed at the frame with %u: request %d, pending SPI %u\n", hi, r, got);
+        if (got && got != ~0u) clear_spi(got);
+    }
+    /* Back as found. */
+    mmio_write8(v.common + VPC_STATUS, 0);
+    for (int k = 0; k < 1000 && mmio_read8(v.common + VPC_STATUS); k++) {}
+    mmio_write32(t + 12, 1);
+    pci_cfg_write(bdf, c2, 0);
+    set_cmd(bdf, 0x400, 4);                                 /* INTx off again, as pci_program left it */
+    pmm_free(v.page, 1);
+    pmm_free(page, 0);
+    kprintf("c2o: msix-observe: done\n");
+}
+
 /* virtio-pci (P3): every virtio device on PCI after the drivers started:
  * its line and whether it took interrupts with a cause of its own (on a
  * shared line each device checks its ISR, so a count above 0 means its
@@ -556,9 +826,9 @@ static void list_virtio_pci(void) {
             if (!d) break;
             if (!d->pci) continue;
             const struct pci_func *fn = pci_get(d->pci - 1);
-            kprintf("c2o: test: virtio-pci: %02x:%02x.%u type %u #%d: %s, irq %u, interrupts %s\n", PCI_BUS(fn->bdf),
-                    PCI_DEV(fn->bdf), PCI_FN(fn->bdf), types[t], d->index, d->claimed ? "started" : "not started",
-                    d->intid, d->interrupts ? "yes" : "none");
+            kprintf("c2o: test: virtio-pci: %02x:%02x.%u type %u #%d: %s, irq %u, interrupts %s, vectors %u\n",
+                    PCI_BUS(fn->bdf), PCI_DEV(fn->bdf), PCI_FN(fn->bdf), types[t], d->index,
+                    d->claimed ? "started" : "not started", d->intid, d->interrupts ? "yes" : "none", d->vectors);
             n++;
         }
     kprintf("c2o: test: virtio-pci: %d device%s\n", n, n == 1 ? "" : "s");
@@ -569,5 +839,6 @@ void ktest_pci(const struct fdt *f, const char *name) {
     if (!strcmp(name, "bridge-observe")) observe_bridge(f);
     if (!strcmp(name, "pci-enum")) enumerate();
     if (!strcmp(name, "intx-observe")) observe_intx(f);
+    if (!strcmp(name, "msix-observe")) observe_msix(f);
     if (!strcmp(name, "virtio-pci")) list_virtio_pci();
 }

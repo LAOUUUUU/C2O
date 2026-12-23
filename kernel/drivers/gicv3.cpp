@@ -51,7 +51,14 @@ bool wait_clear(uintptr_t reg, uint32_t bit) {
 }
 bool wait_rwp() { return wait_clear(gicd + GICD_CTLR, CTLR_RWP); }
 
-uint32_t ack() { return static_cast<uint32_t>(read_sysreg(S3_0_C12_C12_0) & 0xffffff); } // ICC_IAR1_EL1
+// The isb keeps the handler's reads after the acknowledgement: an MSI's
+// handler reads only RAM, and a used index read too early would miss the
+// very buffer the message was for (edge: it doesn't come again).
+uint32_t ack() {
+    uint32_t id = static_cast<uint32_t>(read_sysreg(S3_0_C12_C12_0) & 0xffffff);   // ICC_IAR1_EL1
+    isb();
+    return id;
+}
 void eoi(uint32_t id) { write_sysreg(S3_0_C12_C12_1, id); }                               // ICC_EOIR1_EL1
 
 // The frame holding INTID id's registers: this CPU's SGI frame for 0-31.

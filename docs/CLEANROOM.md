@@ -160,5 +160,32 @@ Research briefs under `research/` record the sources read.
     INTx disable;
   - Status bit 3 (0x0008, dword 0x04 bit 19): set while the function
     asserts INTx, whatever bit 10 says; clear after the ISR read.
-  Still to observe when P4 needs them: capability IDs for MSI-X and its
-  control fields, and the GICv2m registers.
+  MSI-X and GICv2m, P4. Known from public documents: an MSI is a memory
+  write (Arm BSA E.4), a table entry is address, data and a mask bit (AMD
+  PG195), a v2m frame has a register that raises the SPI written to it (Arm
+  SBSA 3.1), a queue's vector is `queue_msix_vector` (virtio 1.3 4.1.4.3).
+  Observed by `c2o.test=msix-observe` (boot case `msix-observe`:
+  virtio-rng-pci functions with and without vectors, on a machine with
+  `msi=gicv2m`, before any driver):
+  - capability ID 0x11 is the one that appears with `vectors=` and is absent
+    with `vectors=0`;
+  - its first dword, upper half: 0x0002 with 3 vectors, 0x0004 with 5,
+    0x007f with 128, 0x03ff with 1024, 0x07ff with 2048 (the last index, 11
+    bits; the boot case repeats 3 and 2048, the others were run once by
+    hand); the writable bits of that dword are 0xc0000000 only;
+  - bit 31 alone makes a queue's message arrive in the RAM word its entry
+    points at: enable;
+  - with bit 30 also on, the message is held and pending bit 0 is set, and it
+    arrives when bit 30 goes off. Masking one entry (vector control bit 0,
+    PG195) does the same for one vector;
+  - dword +4 gives the table: BAR in bits 2:0, offset in the rest (BAR1 +0 on
+    virtio-rng-pci, BAR2 on vmxnet3, BAR3 on e1000e; bit 2 is inferred from
+    there being six BARs: no device here has its table in BAR4 or 5); dword +8 gives the pending bits the same way (BAR1
+    +0x800); entries start masked;
+  - a vector number past the table reads back 0xffff; the ISR byte still gets
+    set with MSI-X on;
+  - GICv2m frame: writing an SPI's INTID to offset 0x040 raises that SPI, for
+    80-143 (64 SPIs) and nothing else; offset 0x008 reads 0x00500040 = first
+    SPI << 16 | count. Only that value was seen, so the fields' widths aren't
+    known: C2O takes the whole halves and refuses anything out of range. A virtio request aimed at the frame made SPI 143
+    pending.

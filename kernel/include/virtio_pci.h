@@ -69,6 +69,11 @@ uint32_t virtio_pci_type(uint16_t vendor, uint16_t device);
  * byte, device 4-aligned). Common, notify and ISR are required: 0, or -1. */
 int virtio_pci_find(const struct pci_cfg *c, const struct pci_func *f, struct virtio_pci_layout *l);
 
+/* For the boot tests (c2o.test=msix-refuse-*), set before any driver
+ * starts: these vectors are asked for past the table's end, which the
+ * device refuses: bit 0 the configuration's, bit 1 + n queue n's. */
+extern uint32_t virtio_pci_refuse;
+
 /* Where queue notify offset qoff writes (4.1.4.4): *off inside the notify
  * BAR, 0; or -1 if the 2-byte write would leave the notify structure. */
 int virtio_pci_notify_at(const struct virtio_pci_layout *l, uint16_t qoff, uint32_t *off);

@@ -152,3 +152,27 @@ run_case intx-observe "virt,gic-version=3" 1 \
   "c2o: intx-observe: 05:05.0: first-bus device 07: interrupt-map A 38 B 35 C 36 D 37" \
   "c2o: intx-observe: done"
 APPEND= QEMU_EXTRA=
+
+# MSI-X and the GICv2m frame (P4), before any driver: which capability comes
+# with vectors, its count, enable and hold-back bits, the table and the
+# pending bits, and the frame's two registers (docs/CLEANROOM.md).
+APPEND="c2o.test=msix-observe" QEMU_EXTRA="-device virtio-rng-pci,addr=2.0,vectors=3 -device virtio-rng-pci,addr=3.0,vectors=0 -device virtio-rng-pci,addr=4.0,vectors=2048 -device e1000e,addr=5.0 -device qemu-xhci,addr=6.0 -device vmxnet3,addr=7.0"
+run_case msix-observe "virt,gic-version=3,msi=gicv2m" 1 \
+  "c2o: msix-observe: capability 0x11 comes with vectors (1 such)" \
+  "c2o: msix-observe: upper half with 3 vectors 0x0002, with more 0x07ff" \
+  "c2o: msix-observe: 8086:10d3 dword +4 0x00000003: BAR3 +0x0, entry 0 masked and writable" \
+  "c2o: msix-observe: 15ad:07b0 dword +4 0x00000002: BAR2 +0x0, entry 0 masked and writable" \
+  "c2o: msix-observe: writable bits of its first dword 0xc0000000" \
+  "c2o: msix-observe: dword +4 0x00000001: BAR1 +0x0, 3 of 3 entries masked and writable" \
+  "c2o: msix-observe: dword +8 0x00000801: BAR1 +0x800, 0 of 3 entries masked and writable" \
+  "c2o: msix-observe: no bit on: request 1, message 0x00000000" \
+  "c2o: msix-observe: bit 31 alone: request 1, message 0x0c20c0de, ISR 0x01" \
+  "c2o: msix-observe: enable = bits 0x80000000 of the first dword" \
+  "c2o: msix-observe: enable and bit 30: request 1, message 0x00000000, pending bits 0x1; bit 30 off again: message 0x0c20c0de, pending bits 0x0" \
+  "c2o: msix-observe: entry 0 masked: request 1, message 0x00000000, pending bits 0x1; unmasked: message 0x0c20c0de, pending bits 0x0" \
+  "c2o: msix-observe: config vector 2 reads back 0x0002, vector 3 of 3 0xffff" \
+  "c2o: msix-observe: frame +0x040 raises the SPI written to it: 80-143, 64 of them" \
+  "c2o: msix-observe: frame +0x008 = first SPI << 16 | count << 0" \
+  "c2o: msix-observe: entry 0 aimed at the frame with 143: request 1, pending SPI 143" \
+  "c2o: msix-observe: done"
+APPEND= QEMU_EXTRA=

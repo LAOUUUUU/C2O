@@ -91,3 +91,115 @@ display_case desktop-pci "$V3" 4 --device virtio-gpu-pci,addr=3.0 --device virti
   --expect "c2o: pci: 00:02.0 INTx: pin A at 00:02.0, irq 37 (level)" \
   --expect "c2o: pci: 00:06.0 INTx: pin A at 00:06.0, irq 37 (level)" \
   --expect "c2o: test: input-log ok"
+
+# ---- MSI-X through a GICv2m frame (P4): what HVF and UTM have. ----
+V2M="virt,gic-version=3,msi=gicv2m"
+APPEND="c2o.test=k10-random c2o.test=virtio-pci c2o.jitter=off" CPU=neoverse-v1 QEMU_EXTRA="$PCI_RNG2"
+run_case msi-rng "$V2M,dtb-randomness=off" 2 \
+  "c2o: gicv2m: frame at 0x8020000, SPIs 80-143" \
+  "c2o: virtio: pci 00:02.0: MSI-X, 2 vectors, irq 81" \
+  "c2o: virtio: pci 02:01.0: MSI-X, 2 vectors, irq 83" \
+  "c2o: random: seeded from rndr virtio-rng" \
+  "c2o: test: virtio-pci: 00:02.0 type 4 #0: started, irq 81, interrupts yes, vectors 2" \
+  "c2o: test: virtio-pci: 02:01.0 type 4 #1: started, irq 83, interrupts yes, vectors 2" \
+  "c2o: test: k10-random: all pages back"
+CPU=cortex-a76
+
+# Block: the whole read-write run on per-queue vectors; dying in use.
+D=$(disk_img msirw 64M)
+APPEND="c2o.test=disk-rw c2o.test=virtio-pci" QEMU_EXTRA="-drive file=$D,if=none,format=raw,id=d0 -device virtio-blk-pci,drive=d0,addr=3.0"
+run_case msi-disk-rw "$V2M" 4 \
+  "c2o: disk: /dev/vd0: virtio-blk (pci), 64 MiB" \
+  "c2o: test: disk-rw: 33 round trips (1-1000 sectors, 3 alignments), bounds ok" \
+  "c2o: test: disk-stress: 8 threads x 40 rounds, every block back" \
+  "c2o: test: disk-rw: all pages back" \
+  "c2o: test: virtio-pci: 00:03.0 type 2 #0: started, irq 82, interrupts yes, vectors 3"
+# A table of one vector: it serves the configuration and the queue.
+QEMU_EXTRA="-drive file=$D,if=none,format=raw,id=d0 -device virtio-blk-pci,drive=d0,addr=3.0,num-queues=1,vectors=1"
+run_case msi-shared-vector "$V2M" 4 \
+  "c2o: virtio: pci 00:03.0: MSI-X, 1 vector, irq 80 for everything" \
+  "c2o: test: disk-stress: 8 threads x 40 rounds, every block back" \
+  "c2o: test: virtio-pci: 00:03.0 type 2 #0: started, irq 80, interrupts yes, vectors 1"
+# No MSI-X on the device, and no MSI controller on the machine: INTx.
+QEMU_EXTRA="-drive file=$D,if=none,format=raw,id=d0 -device virtio-blk-pci,drive=d0,addr=3.0,vectors=0"
+run_case msi-no-cap "$V2M" 4 \
+  "c2o: gicv2m: frame at 0x8020000" \
+  "c2o: test: disk-rw: all pages back" \
+  "c2o: test: virtio-pci: 00:03.0 type 2 #0: started, irq 38, interrupts yes, vectors 0"
+QEMU_EXTRA="-drive file=$D,if=none,format=raw,id=d0 -device virtio-blk-pci,drive=d0,addr=3.0"
+run_case msi-off "virt,gic-version=3,msi=off" 4 \
+  "c2o: test: disk-rw: all pages back" \
+  "c2o: test: virtio-pci: 00:03.0 type 2 #0: started, irq 38, interrupts yes, vectors 0"
+APPEND="c2o.test=disk-dead"
+run_case msi-disk-dead "$V2M" 4 \
+  "c2o: virtio: pci 00:03.0: MSI-X, 3 vectors" \
+  "c2o: test: disk-dead: 8 threads each got EIO, nobody hung, later requests fail" \
+  "c2o: test: disk-dead: all pages back, and the queue's"
+APPEND= QEMU_EXTRA=
+
+HD=$(host_dir msi-9p-rw)
+before=$cases
+APPEND="c2o.test=disk-9p-rw c2o.test=virtio-pci" QEMU_EXTRA="-fsdev local,id=h0,path=$HD,security_model=mapped-xattr -device virtio-9p-pci,fsdev=h0,mount_tag=host,addr=4.0"
+run_case msi-9p-rw "$V2M" 4 \
+  "c2o: test: disk-9p-rw: all pages back" \
+  "c2o: test: virtio-pci: 00:04.0 type 9 #0: started, irq 81, interrupts yes, vectors 2"
+[ "$cases" != "$before" ] && host_check msi-9p-rw "$HD"
+APPEND= QEMU_EXTRA=
+
+display_case gpu-msi "$V2M" 2 --device "virtio-gpu-pci,xres=1280,yres=800" --append "c2o.test=display-boot" \
+  --expect "MSI-X, 3 vectors" \
+  --expect "c2o: test: display-boot ok"
+display_case gpu-panic-msi "$V2M" 2 --device virtio-gpu-pci --append "c2o.test=display-panic" \
+  --expect "MSI-X, 3 vectors" \
+  --expect "c2o: test: display-panic ok"
+# A configuration change arrives on the configuration's own vector.
+display_case gpu-resize-msi "$V2M" 2 --vnc --device virtio-gpu-pci --append "c2o.test=display-resize" \
+  --expect "MSI-X, 3 vectors" \
+  --expect "c2o: display: host asked for 1024x768, now 1024x768 (was 1280x800)" \
+  --expect "c2o: test: display-resize ok"
+display_case gpu-resize-msi-shared "$V2M" 2 --vnc --device virtio-gpu-pci,vectors=2 --append "c2o.test=display-resize" \
+  --expect "MSI-X, 1 vector, irq 80 for everything" \
+  --expect "c2o: test: display-resize ok"
+# The device refuses a vector (one past its table is asked for): it goes
+# back to INTx, whether that is the first vector or, with queue 0 already
+# running on its own, the last.
+display_case msi-refuse-q1 "$V2M" 2 --vnc --device virtio-gpu-pci,addr=3.0 \
+  --append "c2o.test=display-resize c2o.test=msix-refuse-q1" \
+  --expect "c2o: pci: 00:03.0 INTx: pin A at 00:03.0, irq 38 (level)" \
+  --expect "c2o: test: display-resize ok"
+D=$(disk_img msiref 64M)
+QEMU_EXTRA="-drive file=$D,if=none,format=raw,id=d0 -device virtio-blk-pci,drive=d0,addr=3.0"
+for v in config q0; do
+  APPEND="c2o.test=msix-refuse-$v c2o.test=disk-rw c2o.test=virtio-pci"
+  run_case "msi-refuse-$v" "$V2M" 4 \
+    "c2o: pci: 00:03.0 INTx: pin A at 00:03.0, irq 38 (level)" \
+    "c2o: test: disk-stress: 8 threads x 40 rounds, every block back" \
+    "c2o: test: virtio-pci: 00:03.0 type 2 #0: started, irq 38, interrupts yes, vectors 0"
+done
+APPEND= QEMU_EXTRA=
+display_case desktop-msi "$V2M" 4 --device virtio-gpu-pci,addr=3.0 --device virtio-keyboard-pci,addr=2.0 \
+  --device virtio-tablet-pci,addr=6.0 --append "c2o.test=input-log c2o.test=virtio-pci" \
+  --script "$DSCRIPTS/input-tablet.script" --events "$DSCRIPTS/input-tablet.expect" \
+  --expect "c2o: virtio: 3 devices on pci" \
+  --expect "c2o: virtio: pci 00:02.0: MSI-X" \
+  --expect "c2o: virtio: pci 00:06.0: MSI-X" \
+  --expect "c2o: test: input-log ok"
+
+# More vectors than SPIs (64): 16 keyboards (3 each) and an rng (2) leave
+# 14; four disks take 12, the next two share one vector each from the last
+# 2, the seventh is back on INTx. Every disk still works.
+MSI_MANY="-device virtio-rng-pci,addr=1.0"
+for s in $(seq 2 17); do MSI_MANY="$MSI_MANY -device virtio-keyboard-pci,vectors=3,addr=$(printf %x "$s").0"; done
+for s in $(seq 18 24); do
+  D=$(disk_img "msi$s" 1M)
+  MSI_MANY="$MSI_MANY -drive file=$D,if=none,format=raw,id=d$s -device virtio-blk-pci,drive=d$s,addr=$(printf %x "$s").0,num-queues=2"
+done
+APPEND="c2o.test=virtio-pci" QEMU_EXTRA="$MSI_MANY"
+run_case msi-short "$V2M" 2 \
+  "c2o: virtio: 24 devices on pci" \
+  "c2o: test: virtio-pci: 00:15.0 type 2 #3: started, irq 141, interrupts yes, vectors 3" \
+  "c2o: virtio: pci 00:16.0: MSI-X, 1 vector, irq 142 for everything" \
+  "c2o: test: virtio-pci: 00:16.0 type 2 #4: started, irq 142, interrupts yes, vectors 1" \
+  "c2o: test: virtio-pci: 00:17.0 type 2 #5: started, irq 143, interrupts yes, vectors 1" \
+  "c2o: test: virtio-pci: 00:18.0 type 2 #6: started, irq 35, interrupts yes, vectors 0"
+APPEND= QEMU_EXTRA=

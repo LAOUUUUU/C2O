@@ -15,7 +15,6 @@ extern "C" {
 namespace {
 
 enum : uint32_t { ACKNOWLEDGE = 1, DRIVER = 2, DRIVER_OK = 4, FEATURES_OK = 8, NEEDS_RESET = 64, FAILED = 128 };
-enum : uint32_t { INT_USED = 1, INT_CONFIG = 2 };
 
 // Each device on the heap as it is found (7.5 KiB each: 32 static slots
 // were 240 KiB of a 9 MiB small-ram machine). Never freed: drivers keep
@@ -41,31 +40,34 @@ void fail(virtio_dev *d, const char *why) {
 // MMIO's line is edge-triggered on virt but stays high while any status bit
 // is set, and PCI's INTx is a level: either way, loop until no cause is left
 // (a cause that arrives between the read and the acknowledgement would
-// otherwise be lost on MMIO).
+// otherwise be lost on MMIO). MSI-X vectors don't come here: they call
+// virtio_interrupt with their own causes.
 void interrupt(void *ctx) {
     virtio_dev *d = static_cast<virtio_dev *>(ctx);
     for (int round = 0; round < 64; round++) {
-        uint32_t st = d->ops->isr(d) & (INT_USED | INT_CONFIG);
+        uint32_t st = d->ops->isr(d) & (VIRTIO_INT_USED | VIRTIO_INT_CONFIG);
         if (!st) return;
-        d->interrupts = d->interrupts + 1;
-        virtio_handler used = __atomic_load_n(&d->on_used, __ATOMIC_ACQUIRE);   // abandon may clear it meanwhile
-        if ((st & INT_USED) && used) used(d);
-        if (st & INT_CONFIG) {
-            if ((d->ops->get_status(d) & NEEDS_RESET) && !d->needs_reset) {
-                d->needs_reset = 1;
-                kprintf("c2o: virtio: device %u at %p needs a reset; its queues stop\n", d->device_id,
-                        (void *)d->phys);
-                uint64_t fl = spin_lock_irqsave(&d->lock);
-                for (int q = 0; q < d->nq; q++) d->q[q].broken = 1;
-                spin_unlock_irqrestore(&d->lock, fl);
-            }
-            virtio_handler cfg = __atomic_load_n(&d->on_config, __ATOMIC_ACQUIRE);
-            if (cfg) cfg(d);
-        }
+        virtio_interrupt(d, st);
     }
 }
 
 }  // namespace
+
+extern "C" void virtio_interrupt(struct virtio_dev *d, uint32_t causes) {
+    d->interrupts = d->interrupts + 1;
+    virtio_handler used = __atomic_load_n(&d->on_used, __ATOMIC_ACQUIRE);   // abandon may clear it meanwhile
+    if ((causes & VIRTIO_INT_USED) && used) used(d);
+    if (!(causes & VIRTIO_INT_CONFIG)) return;
+    if ((d->ops->get_status(d) & NEEDS_RESET) && !d->needs_reset) {
+        d->needs_reset = 1;
+        kprintf("c2o: virtio: device %u at %p needs a reset; its queues stop\n", d->device_id, (void *)d->phys);
+        uint64_t fl = spin_lock_irqsave(&d->lock);
+        for (int q = 0; q < d->nq; q++) d->q[q].broken = 1;
+        spin_unlock_irqrestore(&d->lock, fl);
+    }
+    virtio_handler cfg = __atomic_load_n(&d->on_config, __ATOMIC_ACQUIRE);
+    if (cfg) cfg(d);
+}
 
 extern "C" const char *virtio_transport(const struct virtio_dev *d) {
     return d->pci ? "pci" : d->version == 1 ? "legacy" : "modern";

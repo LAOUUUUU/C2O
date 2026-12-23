@@ -186,6 +186,12 @@ void pci_clear_master(int i);
  * an edge-triggered line, which can't be shared without losing interrupts,
  * already in use). */
 int pci_intx_register(int i, irq_handler h, void *ctx, uint32_t *intid);
+/* MSI-X for function i (P4, msi.h): how many SPIs could still be had for
+ * its messages (0: no frame for it), and one vector: entry `e` of its table
+ * (mapped at `table`) aimed at a new SPI whose handler is h(ctx), left
+ * masked. *spi gets the INTID. Thread context, never taken back. */
+uint32_t pci_msi_free(int i);
+int pci_msi_take(int i, uintptr_t table, uint32_t e, irq_handler h, void *ctx, uint32_t *spi);
 /* pci_cap_next on the host bridge's configuration space. */
 uint32_t pci_cap_next_k(uint32_t bdf, uint32_t at, uint8_t *id);
 #endif

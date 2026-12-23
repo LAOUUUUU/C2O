@@ -3,8 +3,9 @@
 PCIe for UTM's default VM, where every device sits on PCI. Plan:
 [research/g-utm-pci/RESEARCH.md](../../research/g-utm-pci/RESEARCH.md);
 decision [028](../decisions/028-pci-and-virtio-pci.md). Built milestone by
-milestone: P0 (device tree), P1 (the core) and P2 (bridges) so far; virtio
-over PCI with INTx (P3) and MSI-X through GICv2m (P4) follow.
+milestone: P0 (device tree), P1 (the core), P2 (bridges), P3 (virtio over
+PCI with INTx) and P4 (MSI-X through GICv2m) are built; HVF and UTM by hand
+(P5) follow.
 
 ## How it works
 1. **The device tree** (`kernel/core/fdt.c`, P0) gives the host bridge
@@ -103,6 +104,48 @@ c2o: pci: 00:02.0 INTx: pin A at 00:02.0, irq 37 (level)
 c2o: pci: 02:01.0 INTx: pin B at 00:05.0, irq 37 (level)
 ```
 
+## MSI-X through GICv2m (P4)
+An MSI is a memory write. A GICv2m frame (`arm,gic-v2m-frame`) turns the
+write into an SPI. QEMU has one under Apple's HVF, where there is no ITS, and
+with `-M virt,msi=gicv2m`. The default TCG machine has an ITS, which C2O
+doesn't drive, so it stays on INTx.
+
+- **The frame** (`gicv2m.cpp`): `pci_init` calls `msi_init`, which maps the
+  frame and reads its SPI range from the type register (`v2m_range` refuses
+  an empty range or one outside 32-1019). A frame serves only the functions
+  whose `msi-map` (or `msi-parent`) points at it.
+- **The capability** (`msi_core.cpp`, `pci_msix_find`): the first MSI-X
+  capability, taken only if its table lies wholly inside a placed memory BAR.
+  The pending bits are not used.
+- **SPIs** are given out once, under `pci_lock`, and never returned.
+  `msi_take` registers the next free one as edge-triggered, skipping any
+  that `irq_register` refuses.
+- **The plan** (`msi_plan_make`): one vector for the configuration and one
+  per queue; if the table or the free SPIs are too few, one vector for
+  everything; if there are none, INTx.
+- **Start** (`virtio_pci.cpp`, after bus mastering): each table entry is
+  left masked and gets the address (frame + 0x040) and the SPI's INTID as
+  data; MSI-X is turned on and the configuration vector written. Each
+  queue's vector is written before the queue is enabled, and every write is
+  read back.
+- **Unmask** happens in `virtio_ready`, once the driver's handlers are set.
+- **Interrupts:** each vector has its own causes (`struct virtio_msi`) and
+  calls `virtio_interrupt` directly, without reading the ISR byte.
+- **INTx** stays disabled on a function using MSI-X. A function goes to INTx
+  if it has no capability or no frame, if no SPI is left, if its table
+  doesn't keep what is written, or if the device refuses a vector. If only
+  some of the planned SPIs can be had, the first serves everything.
+- **Queues past `num_queues`** don't exist (`queue_max` says 0), whatever size
+  the device reports for them: they would have no vector.
+- **Refusal in tests:** `c2o.test=msix-refuse-config`, `-q0` or `-q1` asks for a
+  vector past the table's end, which the device refuses.
+- **Stop** (`virtio_abandon`): the vectors are masked and MSI-X turned off.
+
+```
+c2o: gicv2m: frame at 0x8020000, SPIs 80-143
+c2o: virtio: pci 00:02.0: MSI-X, 2 vectors, irq 81
+```
+
 ## Register numbers and the clean room
 PCI-SIG's specifications are members-only. The numbers no public document
 we could read states (the Command and Status halves, the memory-decoding
@@ -110,22 +153,25 @@ bit, the capability-list bit, the multi-function bit, the interrupt pin
 byte; for bridges the bus number bytes and the two windows' layout; in
 P3 bus mastering, INTx disable, the INTx Status bit and the swizzle) were
 measured against QEMU by `c2o.test=pci-observe`, `bridge-observe` and
-`intx-observe` and
-are recorded in [docs/CLEANROOM.md](../CLEANROOM.md). The boot cases of the
-same names check every conclusion again on each run. pci.h marks each one
-"observed".
+`intx-observe` and are recorded in [docs/CLEANROOM.md](../CLEANROOM.md). So
+are the MSI-X capability and the GICv2m frame's two registers (P4,
+`c2o.test=msix-observe`). The boot cases of the same names check the
+conclusions again on each run. pci.h and msi.h mark them "observed".
 
 ## Locks
 `pci_lock` is a kmutex at rank 33 by a written rule (kmutexes carry no
 lockrank). It is taken in thread context only, never with a spinlock held:
-at boot and probe, by `pci_set_master` and `pci_intx_register` when a
-driver starts, and by `pci_clear_master` from `virtio_abandon` (with the
+at boot and probe, by `pci_set_master`, `pci_msi_free`, `pci_msi_take` and
+`pci_intx_register` when a driver starts, and by `pci_clear_master` from
+`virtio_abandon` (with the
 block or 9P driver's own kmutex held, never the other way round). Inside it:
 ECAM accesses, `kmalloc` (35) and `irq_register`'s handler table (10).
 The shared-INTx dispatcher takes no lock: entries are only appended, each
 written before the count that covers it is published (release/acquire).
-Decision 028 planned a rank-44 spinlock for the INTx lists; it wasn't
-needed.
+The SPI allocator is under `pci_lock` too. Decision 028 planned a rank-44
+spinlock for it and the INTx lists; neither needed one. A function's MSI-X
+capability and table entries are written by its own transport, without the
+lock (`pci_msi_take` writes the entry outside it).
 
 ## Files
 | File | What |
@@ -134,11 +180,13 @@ needed.
 | `kernel/drivers/pci_core.cpp` | The pure core (host-tested) |
 | `kernel/drivers/pci.cpp` | The ECAM host bridge driver |
 | `kernel/include/virtio_pci.h`, `kernel/drivers/virtio_pci_core.cpp` | virtio device types and capabilities (pure, host-tested) |
-| `kernel/drivers/virtio_pci.cpp` | The virtio-pci transport |
-| `kernel/core/ktest_pci.c` | `c2o.test=pci-observe`, `bridge-observe`, `pci-enum`, `intx-observe`, `virtio-pci` |
-| `tests/host/test_pci.c` | Model of configuration space with bridges that route by bus number: scan, sizing, placement, programming, capabilities, bridges, INTx routing, virtio capabilities; random buses, trees, chains and capability bytes |
-| `tests/boot/cases.d/pci.sh` | `pci-observe`, `bridge-observe`, `pci-enum` (+ `-el2`), `pci-none`, `pci-multifn`, `pci-64bit`, `pci-lowmem`, `pci-full`, `pci-bridge`, `pci-bridge-buses`, `intx-observe` |
-| `tests/boot/cases.d/virtio-pci.sh` | Every virtio driver over PCI, shared lines, behind bridges |
+| `kernel/drivers/virtio_pci.cpp` | The virtio-pci transport (MSI-X or INTx) |
+| `kernel/include/msi.h`, `kernel/drivers/msi_core.cpp` | MSI-X capability, GICv2m SPI range, vector plan (pure, host-tested) |
+| `kernel/drivers/gicv2m.cpp` | The GICv2m frame: SPI allocation |
+| `kernel/core/ktest_pci.c` | `c2o.test=pci-observe`, `bridge-observe`, `pci-enum`, `intx-observe`, `msix-observe`, `virtio-pci` |
+| `tests/host/test_pci.c` | Model of configuration space with bridges that route by bus number: scan, sizing, placement, programming, capabilities, bridges, INTx routing, virtio capabilities, MSI-X, GICv2m range, vector plan; random buses, trees, chains and capability bytes |
+| `tests/boot/cases.d/pci.sh` | `pci-observe`, `bridge-observe`, `pci-enum` (+ `-el2`), `pci-none`, `pci-multifn`, `pci-64bit`, `pci-lowmem`, `pci-full`, `pci-bridge`, `pci-bridge-buses`, `intx-observe`, `msix-observe` |
+| `tests/boot/cases.d/virtio-pci.sh` | Every virtio driver over PCI, shared lines, behind bridges, MSI-X and the fallbacks to INTx |
 | `mk/pci.mk` | Host test rules |
 
 ## Traps
@@ -196,3 +244,14 @@ needed.
   (status drops DRIVER_OK); any Command read-modify-write must keep bit 2.
 - **INTx starts disabled**: a test or driver that drives a device by hand
   must clear Command bit 10 itself (`intx-observe` does).
+- **An MSI's handler reads no device register**, so only the `isb` after the
+  GIC acknowledge (`gicv3.cpp`) keeps its read of the used index from
+  running early.
+- The display tests look only at the first `c2o.test=` on the command line;
+  put them first when combining.
+- **SPIs are never given back.** A device that gets only part of its plan, or
+  later falls back to INTx, keeps the SPIs it took: registered and silent.
+- **A refused vector moves the whole device to INTx** (`msix_off`), not only
+  that queue.
+- **The `irq` shown for an MSI-X device is one SPI**, the last one taken (the
+  last queue's, or the only one).

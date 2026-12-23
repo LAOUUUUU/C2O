@@ -9,6 +9,7 @@
 #include "kernel.h"
 #include "ktest.h"
 #include "pci.h"
+#include "virtio_pci.h"
 #include "blk.h"
 #include "p9.h"
 #include "smp.h"
@@ -55,6 +56,10 @@ static void pci_early_hooks(const struct fdt *f) {
     uint32_t len;
     const char *args = chosen >= 0 ? fdt_prop(f, chosen, "bootargs", &len) : 0;
     if (args && contains(args, len, "c2o.test=intx-observe")) ktest_pci(f, "intx-observe");
+    if (args && contains(args, len, "c2o.test=msix-observe")) ktest_pci(f, "msix-observe");
+    if (args && contains(args, len, "c2o.test=msix-refuse-config")) virtio_pci_refuse = 1;
+    if (args && contains(args, len, "c2o.test=msix-refuse-q0")) virtio_pci_refuse = 2;
+    if (args && contains(args, len, "c2o.test=msix-refuse-q1")) virtio_pci_refuse = 4;
 }
 
 static int run_test_hooks(const struct fdt *f) {

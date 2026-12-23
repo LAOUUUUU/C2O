@@ -287,3 +287,65 @@ and an index just past the list; plus UBSan halting on its first report.
 Trap: rsync keeps the source's mtime, so a scratch build can reuse an
 object compiled from the previous run's last mutant; the runner now
 touches every file it writes.
+
+## P4 as built (2026-12-23)
+MSI-X through GICv2m ([docs/modules/pci.md](../modules/pci.md)):
+- **Clean room.** `c2o.test=msix-observe` measured the MSI-X capability
+  (ID, table size, enable and hold-back bits, where the table and pending
+  bits are) and the GICv2m frame (the type register and the register that
+  raises an SPI) before any driver starts. Recorded in
+  [CLEANROOM.md](../CLEANROOM.md).
+- **Code:** `msi.h` and `msi_core.cpp` (pure: `pci_msix_find`, `v2m_range`,
+  `msi_plan_make`), `gicv2m.cpp` (SPI allocation), `virtio_pci.cpp` (vectors),
+  and `virtio_interrupt` in the core, shared by INTx and MSI-X.
+- **Vectors:** one for the configuration and one per queue, else one for
+  all, else INTx. Entries stay masked until `virtio_ready` has set the
+  handlers. INTx disable stays on for MSI-X devices.
+- **Fallback to INTx:** no capability, no frame for the function, no SPI
+  left, a table that doesn't keep what is written, or a vector the device
+  refuses. If only some of the planned SPIs can be had, the first serves
+  everything.
+- **The GIC driver** has an `isb` after the acknowledge: an MSI's handler
+  reads only RAM, so nothing else kept its read of the used index after
+  the acknowledge, and an edge doesn't come again.
+- **Which machines:** a frame serves only the functions whose `msi-map` (or
+  `msi-parent`) points at it. The default TCG machine has an ITS, so it stays
+  on INTx.
+- **Locks, as built** (replacing the rank-44 plan): SPIs are given out once,
+  under `pci_lock`, and never returned. No rank-44 spinlock was needed.
+- `tools/run-mac.sh --pci` puts the virtio disks and shared folder on PCI.
+
+**Tests:**
+- Host `test_pci`: 51,361,177 checks, 0 failed. Adds `test_msix`
+  (capability and table bounds, on and off, 20,000 random capabilities),
+  `test_v2m` and `test_msi_plan`.
+- Boot: 17 new cases: `msix-observe`; in `virtio-pci.sh` `msi-rng`,
+  `msi-disk-rw`, `msi-shared-vector`, `msi-no-cap`, `msi-off`,
+  `msi-disk-dead`, `msi-9p-rw`, `msi-short` (24 devices, more vectors than
+  SPIs), `gpu-msi`, `gpu-panic-msi`, `gpu-resize-msi` and `-shared` (a
+  configuration change on its own vector and on a shared one),
+  `msi-refuse-config`, `-q0`, `-q1` (the device refuses a vector),
+  `desktop-msi`.
+- Full suites: 294 boot cases (two shards), `make test-host` and `make test-k7`,
+  no failures.
+- HVF on the M3: `tools/run-mac.sh --hvf --pci` with a disk (`disk-rw`), the
+  disk stress on 8 CPUs 8 times, the rng, 9P read-write, and `gpu-msi`, `gpu-resize-msi`,
+  `msi-refuse-q1` and `desktop-msi` through the display harness: all on MSI-X
+  through the frame at 0x8020000, SPIs 80-143, as under TCG.
+- Not covered by a test: only some of a plan's SPIs usable, a table that
+  doesn't keep its writes, and a function whose `msi-map` names another
+  controller while a frame exists.
+
+**Review (Opus):** no critical findings. Fixed: no case made a
+configuration change arrive over PCI; the fallback part way through was
+never run; SPIs were lost when only some could be taken; a queue past
+`num_queues` got the configuration's vector; the type register's fields
+were cut to a width nobody measured; the table wasn't read back; an
+unaligned frame address wasn't refused; `msix-observe` left INTx on; the
+missing barrier after the acknowledge.
+
+**Mutation checks** (scratch copy): 44 mutants of `msi_core.cpp`, all caught
+(four only after new tests: no capability list at all, a table in BAR5, and
+the type register's upper bits, twice), and 10 of the drivers against the
+boot cases, all caught. The core was changed once after that (the type
+register's whole halves); all 44 were run again on it, all caught.
