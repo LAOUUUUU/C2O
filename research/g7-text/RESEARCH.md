@@ -47,8 +47,9 @@ Decision 029 records the design when T1 lands.
 ## Risks
 - **Fonts are attacker-controlled.** Every offset is checked, work per glyph
   is bounded, and each step adds to one fuzzer.
-- The notes have open points (contours starting off-curve, line breaking rule
-  LB19a, intermediate variation regions). Each is read in the specification
+- The notes have open points (contours starting off-curve; line breaking rule
+  LB19a and intermediate variation regions were read and built since). Each is
+  read in the specification
   before its step is called done.
 - The left-to-right shortcut for bidi is our own idea: it must agree with the
   full algorithm on Unicode's test files.

@@ -42,7 +42,7 @@
 - [decisions/008](decisions/008-pan-pauth-ranges.md): PAN, PAuth keys (EL0's own key), `ranges`
 - [modules/gfx.md](modules/gfx.md): c2o-gfx, the CPU drawing library: formats, paths, rasteriser, strokes, canvas, tests (G6)
 - [decisions/016](decisions/016-gfx-cpu-drawing-library.md): one deterministic CPU drawing library in 16-bit linear light
-- [modules/text.md](modules/text.md): c2o-text, the text library: font reader, outlines, line breaking, grapheme clusters (G7, steps T1 and T4)
+- [modules/text.md](modules/text.md): c2o-text, the text library: font reader, outlines, variable fonts, line breaking, grapheme clusters (G7, steps T1, T2 and T4)
 - [decisions/029](decisions/029-text-library.md): our own text library in steps; TrueType only; fonts are untrusted
 - [modules/glass.md](modules/glass.md): Twinlight's glass material for the window server: pipeline, guarantees, tests (G10 host part)
 - [decisions/021](decisions/021-glass-material.md): the glass material: aligned pyramid, per-texel contrast floor, server-coloured foreground

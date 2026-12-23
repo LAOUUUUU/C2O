@@ -7,6 +7,9 @@
 # run in `make test-host`.
 #
 #   test-text      every text host test (ASan/UBSan) + the freestanding check
+#   test-text-fonts FONT_DIR=<dir> [STATIC_DIR=<dir>]
+#                  the reader against real variable fonts, which aren't in
+#                  the repository; not part of test-host
 
 ifndef GFX_DIR
 include mk/gfx.mk
@@ -16,15 +19,24 @@ TEXT_DIR   := user/lib/text
 TEXT_SRC   := $(wildcard $(TEXT_DIR)/*.c)
 TEXT_HDR   := $(wildcard $(TEXT_DIR)/*.h)
 TEXT_FLAGS := -I$(TEXT_DIR) -Itests/host/text
-TEXT_TESTS := $(B)/host/test_text_font
+TEXT_TESTS := $(B)/host/test_text_font $(B)/host/test_text_var
+
+TEXT_FONTS := $(B)/host/test_text_fonts
 
 HOST_TESTS += $(TEXT_TESTS)
 
-$(B)/host/test_text_%: tests/host/text/test_text_%.c tests/host/text/font_build.h tests/host/gfx/gfx_test.h \
+$(B)/host/test_text_%: tests/host/text/test_text_%.c tests/host/text/font_build.h tests/host/text/font_var_build.h \
+                       tests/host/gfx/gfx_test.h \
                        $(TEXT_SRC) $(TEXT_HDR) $(GFX_SRC) $(GFX_HDR) mk/gfx.mk mk/text.mk
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -fsanitize=float-cast-overflow -fno-sanitize-recover=all $(GFX_FLAGS) $(TEXT_FLAGS) \
 	    $(filter %.c,$^) -o $@
+
+# Real fonts: the same flags, but not in TEXT_TESTS, as it needs files.
+.PHONY: test-text-fonts
+test-text-fonts: $(TEXT_FONTS)
+	@if [ -z "$(FONT_DIR)" ]; then echo "usage: make test-text-fonts FONT_DIR=<dir> [STATIC_DIR=<dir>]"; exit 2; fi
+	@$(TEXT_FONTS) "$(FONT_DIR)" "$(STATIC_DIR)"
 
 # Freestanding: compile with the user-program flags; linked with c2o-gfx's
 # objects, only memset and memcpy may be left undefined.

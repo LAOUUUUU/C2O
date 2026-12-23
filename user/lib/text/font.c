@@ -3,19 +3,18 @@
  * the table directory and collections, head, maxp, hhea, hmtx, OS/2, cmap
  * formats 4 and 12, loca and glyf.
  *
+ * For an instance of a variable font (var.c) the glyph's points are moved as
+ * they are read, before any composite transforms them.
+ *
  * The font is untrusted. txt_font_open checks that every table is inside
  * the file and that the fixed-size tables are long enough; everything that
  * depends on a character or a glyph (cmap subtables, loca, glyf) is checked
  * where it is read. All numbers in the file are big-endian and read byte by
  * byte. */
-#include "text.h"
+#include "internal.h"
 #pragma STDC FP_CONTRACT OFF /* no fused multiply-add: the same bits everywhere */
 
-static uint32_t u16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
-static int32_t s16(const uint8_t *p) { uint32_t v = u16(p); return v < 0x8000 ? (int32_t)v : (int32_t)v - 0x10000; }
-static uint32_t u32(const uint8_t *p) { return u16(p) << 16 | u16(p + 2); }
-
-#define TAG(a, b, c, d) ((uint32_t)(a) << 24 | (uint32_t)(b) << 16 | (uint32_t)(c) << 8 | (uint32_t)(d))
+#define TAG TXT_TAG
 
 static int is_truetype(uint32_t version) { return version == 0x00010000 || version == TAG('t', 'r', 'u', 'e'); }
 
@@ -123,7 +122,8 @@ uint32_t txt_glyph_index(const txt_font *f, uint32_t codepoint) {
 
 /* ---- opening ---- */
 
-enum { T_HEAD, T_MAXP, T_HHEA, T_HMTX, T_CMAP, T_LOCA, T_GLYF, T_REQUIRED, T_OS2 = T_REQUIRED, T_COUNT };
+enum { T_HEAD, T_MAXP, T_HHEA, T_HMTX, T_CMAP, T_LOCA, T_GLYF, T_REQUIRED,
+       T_OS2 = T_REQUIRED, T_FVAR, T_AVAR, T_GVAR, T_HVAR, T_MVAR, T_COUNT };
 
 static int open_font(txt_font *f, const uint8_t *d, size_t size, uint32_t index) {
     int fonts = txt_font_count(d, size);
@@ -140,6 +140,8 @@ static int open_font(txt_font *f, const uint8_t *d, size_t size, uint32_t index)
     static const uint32_t tags[T_COUNT] = {
         TAG('h', 'e', 'a', 'd'), TAG('m', 'a', 'x', 'p'), TAG('h', 'h', 'e', 'a'), TAG('h', 'm', 't', 'x'),
         TAG('c', 'm', 'a', 'p'), TAG('l', 'o', 'c', 'a'), TAG('g', 'l', 'y', 'f'), TAG('O', 'S', '/', '2'),
+        TAG('f', 'v', 'a', 'r'), TAG('a', 'v', 'a', 'r'), TAG('g', 'v', 'a', 'r'), TAG('H', 'V', 'A', 'R'),
+        TAG('M', 'V', 'A', 'R'),
     };
     txt_table t[T_COUNT];
     __builtin_memset(t, 0, sizeof t);
@@ -185,8 +187,10 @@ static int open_font(txt_font *f, const uint8_t *d, size_t size, uint32_t index)
         f->ascent = (int16_t)s16(os2 + 68);
         f->descent = (int16_t)s16(os2 + 70);
         f->line_gap = (int16_t)s16(os2 + 72);
+        f->typo_metrics = 1;
     }
-    return choose_cmap(f);
+    int e = txt_var_open(f, t[T_FVAR], t[T_AVAR], t[T_GVAR], t[T_HVAR], t[T_MVAR]);
+    return e ? e : choose_cmap(f);
 }
 
 int txt_font_open(txt_font *f, const void *data, size_t size, uint32_t index) {
@@ -241,6 +245,8 @@ typedef struct {
     uint32_t *ends;                /* each contour's last point */
     uint32_t npts, cap_pts, nends, cap_ends;
     uint32_t components;
+    const int16_t *coord;          /* the instance's; NULL: the default */
+    uint32_t work;                 /* variation steps spent */
 } outline;
 
 static void release(outline *o, void *p) { if (p) o->al.free(p, o->al.user); }
@@ -350,13 +356,57 @@ enum {
     HAVE_XY_SCALE = 0x0040, HAVE_2X2 = 0x0080, SCALED_OFFSET = 0x0800, UNSCALED_OFFSET = 0x1000,
 };
 
-static int decode(outline *o, uint32_t glyph, int depth);
+static int decode(outline *o, uint32_t glyph, int depth, txt_phantoms *ph);
+
+enum { USE_MY_METRICS = 0x0200 };
+
+/* The bytes of a component record after its flags and glyph. */
+static uint32_t component_size(uint32_t flags) {
+    uint32_t args = flags & ARGS_ARE_WORDS ? 4 : 2;
+    uint32_t values = flags & HAVE_SCALE ? 1 : flags & HAVE_XY_SCALE ? 2 : flags & HAVE_2X2 ? 4 : 0;
+    return args + 2 * values;
+}
+
+/* A composite's components, counted and checked; and the one whose metrics
+ * it takes (num_glyphs: none). */
+static int components(const txt_font *f, const uint8_t *g, uint32_t len, uint32_t *n, uint32_t *mine) {
+    uint32_t at = 10, flags;
+    *n = 0;
+    *mine = f->num_glyphs;
+    do {
+        if (len - at < 4) return TXT_EFORMAT;
+        flags = u16(g + at);
+        uint32_t child = u16(g + at + 2);
+        at += 4;
+        if (child >= f->num_glyphs || len - at < component_size(flags)) return TXT_EFORMAT;
+        if (++*n > TXT_MAX_COMPONENTS) return TXT_ELIMIT;
+        at += component_size(flags);
+        if (flags & USE_MY_METRICS) *mine = child;
+    } while (flags & MORE_COMPONENTS);
+    return TXT_OK;
+}
+
+/* The moves of a composite's n components and phantom points. *block is the
+ * moves (x then y), for the caller to release. */
+static int composite_moves(outline *o, uint32_t glyph, const uint8_t *g, uint32_t len, int64_t **block,
+                           uint32_t *count, txt_phantoms *ph) {
+    uint32_t n, mine;
+    int e = components(o->f, g, len, &n, &mine);
+    if (e) return e;
+    int64_t *m = o->al.alloc(2 * (size_t)n * sizeof *m, o->al.user);
+    if (!m) return TXT_ENOMEM;
+    __builtin_memset(m, 0, 2 * (size_t)n * sizeof *m);
+    *block = m;
+    *count = n;
+    txt_points pt = { .n = n, .x = m, .y = m + n };
+    return txt_gvar_glyph(o->f, o->coord, glyph, &pt, ph, &o->work);
+}
 
 /* A composite: each component is decoded, then its points are transformed
  * and moved. depth counts the composites above and including this one. */
-static int composite(outline *o, const uint8_t *g, uint32_t len, int depth) {
-    if (depth > TXT_MAX_DEPTH) return TXT_ELIMIT;
-    uint32_t at = 10, flags;
+static int composite_parts(outline *o, const uint8_t *g, uint32_t len, int depth, const int64_t *moves,
+                           uint32_t n, txt_phantoms *ph) {
+    uint32_t at = 10, flags, i = 0;
     do {
         if (len - at < 4) return TXT_EFORMAT;
         flags = u16(g + at);
@@ -377,6 +427,11 @@ static int composite(outline *o, const uint8_t *g, uint32_t len, int depth) {
             dy = (float)(g[at + 1] < 128 ? g[at + 1] : g[at + 1] - 256);
         }
         at += args;
+        if (moves) { /* counted by components(), so i < n */
+            dx = (float)((double)dx + (double)moves[i] / TXT_UNIT);
+            dy = (float)((double)dy + (double)moves[n + i] / TXT_UNIT);
+        }
+        i++;
         float m[4] = { 1, 0, 0, 1 }; /* xscale, scale01, scale10, yscale (2.14 in the file) */
         float v[4];
         for (uint32_t i = 0; i < values; i++, at += 2) v[i] = (float)s16(g + at) / 16384.0f;
@@ -390,25 +445,105 @@ static int composite(outline *o, const uint8_t *g, uint32_t len, int depth) {
             dy = m[1] * x + m[3] * y;
         }
         uint32_t first = o->npts;
-        int e = decode(o, child, depth);
+        txt_phantoms theirs;
+        int e = decode(o, child, depth, &theirs);
         if (e) return e;
-        for (uint32_t i = first; i < o->npts; i++) {
-            float x = o->pts[i].x, y = o->pts[i].y;
-            o->pts[i].x = m[0] * x + m[2] * y + dx;
-            o->pts[i].y = m[1] * x + m[3] * y + dy;
+        if (flags & USE_MY_METRICS) *ph = theirs;
+        for (uint32_t k = first; k < o->npts; k++) {
+            float x = o->pts[k].x, y = o->pts[k].y;
+            o->pts[k].x = m[0] * x + m[2] * y + dx;
+            o->pts[k].y = m[1] * x + m[3] * y + dy;
         }
     } while (flags & MORE_COMPONENTS);
     return TXT_OK; /* instructions may follow; they are not run */
 }
 
-static int decode(outline *o, uint32_t glyph, int depth) {
+static int composite(outline *o, uint32_t glyph, const uint8_t *g, uint32_t len, int depth, txt_phantoms *ph) {
+    if (depth > TXT_MAX_DEPTH) return TXT_ELIMIT;
+    int64_t *moves = NULL;
+    uint32_t n = 0;
+    int e = o->coord ? composite_moves(o, glyph, g, len, &moves, &n, ph) : TXT_OK;
+    if (!e) e = composite_parts(o, g, len, depth, moves, n, ph);
+    release(o, moves);
+    return e;
+}
+
+/* Moves the simple glyph just read, from point `first` and contour `end`. */
+static int vary(outline *o, uint32_t glyph, uint32_t first, uint32_t end, txt_phantoms *ph) {
+    uint32_t n = o->npts - first;
+    txt_points pt = { .n = n, .first = first, .contours = o->nends - end };
+    uint8_t *block = NULL;
+    if (n) { /* the moves, one tuple's deltas and its marks; n <= 65536 */
+        block = o->al.alloc((size_t)n * (2 * sizeof *pt.x + 2 * sizeof *pt.tx + 1), o->al.user);
+        if (!block) return TXT_ENOMEM;
+        pt.x = (int64_t *)(void *)block;
+        pt.y = pt.x + n;
+        pt.tx = (int32_t *)(void *)(pt.y + n);
+        pt.ty = pt.tx + n;
+        pt.given = (uint8_t *)(pt.ty + n);
+        __builtin_memset(pt.x, 0, (size_t)n * 2 * sizeof *pt.x);
+        pt.pts = o->pts + first;
+        pt.ends = o->ends + end;
+    }
+    int e = txt_gvar_glyph(o->f, o->coord, glyph, &pt, ph, &o->work);
+    for (uint32_t i = 0; !e && i < n; i++) {
+        o->pts[first + i].x = (float)((double)o->pts[first + i].x + (double)pt.x[i] / TXT_UNIT);
+        o->pts[first + i].y = (float)((double)o->pts[first + i].y + (double)pt.y[i] / TXT_UNIT);
+    }
+    release(o, block);
+    return e;
+}
+
+/* Appends one glyph's points; ph: how its phantom points move. */
+static int decode(outline *o, uint32_t glyph, int depth, txt_phantoms *ph) {
+    ph->x0 = ph->x1 = 0;
     const uint8_t *g;
     uint32_t len;
     int e = glyph_bytes(o->f, glyph, &g, &len);
-    if (e || !len) return e;
-    int32_t contours = s16(g);
-    if (contours < 0) return composite(o, g, len, depth + 1);
-    return contours ? simple(o, g, len, (uint32_t)contours) : TXT_OK;
+    if (e) return e;
+    int32_t contours = len ? s16(g) : 0; /* an empty glyph still has an advance */
+    if (contours < 0) return composite(o, glyph, g, len, depth + 1, ph);
+    uint32_t first = o->npts, end = o->nends;
+    if (contours) e = simple(o, g, len, (uint32_t)contours);
+    if (!e && o->coord) e = vary(o, glyph, first, end, ph);
+    return e;
+}
+
+/* The phantom points' moves alone, for the advance: no memory needed. */
+static int phantoms(const txt_font *f, const int16_t *coord, uint32_t glyph, int depth, uint32_t *work,
+                    txt_phantoms *ph) {
+    const uint8_t *g;
+    uint32_t len, n = 0, mine = f->num_glyphs;
+    int e = glyph_bytes(f, glyph, &g, &len);
+    if (e) return e;
+    int32_t contours = len ? s16(g) : 0;
+    if (contours < 0) {
+        if (depth >= TXT_MAX_DEPTH) return TXT_ELIMIT;
+        if ((e = components(f, g, len, &n, &mine))) return e;
+    } else if (contours) {
+        if (2 * (uint32_t)contours > len - 10) return TXT_EFORMAT;
+        n = u16(g + 8 + 2 * (size_t)contours) + 1; /* the last contour's end */
+    }
+    txt_points pt = { .n = n };
+    if ((e = txt_gvar_glyph(f, coord, glyph, &pt, ph, work))) return e;
+    return mine < f->num_glyphs ? phantoms(f, coord, mine, depth + 1, work, ph) : TXT_OK;
+}
+
+uint16_t txt_advance_at(const txt_font *f, const txt_instance *in, uint32_t glyph) {
+    uint16_t advance = txt_advance(f, glyph);
+    if (!f || glyph >= f->num_glyphs || !txt_var_active(f, in)) return advance;
+    int64_t move;
+    if (f->hvar.len) {
+        if (txt_hvar_advance(f, in->coord, glyph, &move)) return advance;
+    } else {
+        txt_phantoms ph;
+        uint32_t work = 0;
+        if (phantoms(f, in->coord, glyph, 0, &work, &ph)) return advance;
+        move = ph.x1 - ph.x0;
+    }
+    int64_t one = (int64_t)1 << 32, v = advance * one + move + one / 2; /* halves up */
+    if (v < 0) return 0;
+    return v / one > 0xffff ? 0xffff : (uint16_t)(v / one);
 }
 
 static gfx_point middle(gfx_point a, gfx_point b) {
@@ -477,7 +612,8 @@ static int append(const outline *o, gfx_path *p) {
     return e;
 }
 
-int txt_glyph_outline(const txt_font *f, uint32_t glyph, float scale, float x, float y, gfx_path *p) {
+int txt_glyph_outline_at(const txt_font *f, const txt_instance *in, uint32_t glyph, float scale, float x, float y,
+                         gfx_path *p) {
     if (!f || !p || glyph >= f->num_glyphs) return TXT_EINVAL;
     if (!gfx_isfinite(scale) || !gfx_isfinite(x) || !gfx_isfinite(y)) return TXT_EINVAL;
     if (p->error) return from_gfx(p->error);
@@ -485,13 +621,16 @@ int txt_glyph_outline(const txt_font *f, uint32_t glyph, float scale, float x, f
     __builtin_memset(&o, 0, sizeof o);
     o.f = f;
     o.al = p->al;
-    int e = decode(&o, glyph, 0);
+    o.coord = txt_var_active(f, in) ? in->coord : NULL;
+    txt_phantoms ph;
+    int e = decode(&o, glyph, 0, &ph);
     if (!e && o.npts) {
         /* xMin goes to the left side bearing: the outer glyph's only */
         const uint8_t *g;
         uint32_t len;
         glyph_bytes(f, glyph, &g, &len); /* checked by decode */
-        float shift = (float)(side_bearing(f, glyph) - s16(g + 2));
+        /* the origin is the left phantom point, wherever it has moved */
+        float shift = (float)((double)(side_bearing(f, glyph) - s16(g + 2)) - (double)ph.x0 / TXT_UNIT);
         /* to device space; refused whole if any point leaves the floats,
          * so that c2o-gfx never sees one */
         for (uint32_t i = 0; i < o.npts; i++) {
@@ -505,4 +644,8 @@ int txt_glyph_outline(const txt_font *f, uint32_t glyph, float scale, float x, f
     release(&o, o.on);
     release(&o, o.ends);
     return e;
+}
+
+int txt_glyph_outline(const txt_font *f, uint32_t glyph, float scale, float x, float y, gfx_path *p) {
+    return txt_glyph_outline_at(f, NULL, glyph, scale, x, y, p);
 }
