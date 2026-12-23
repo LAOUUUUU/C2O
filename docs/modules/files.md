@@ -24,7 +24,26 @@ See [decision 005](../decisions/005-vfs-ramfs-initfs-tty.md) for the why.
 - **The console terminal**: UART receive interrupt → line discipline
   (echo, Backspace/DEL, Ctrl-U, Ctrl-C, Ctrl-D; escape sequences dropped,
   CR LF = one Enter) → `read(0, ...)`, which blocks until a line is
-  finished and can't be interrupted yet (no signals).
+  finished or a signal comes.
+- **Ctrl-C ends the program in front** (2026-12-23). The shell names it with
+  the console's device control `C2O_DEVCTL_TTY_FOREGROUND` (`c2o_abi.h`)
+  before it waits, and names nobody when it is back at its prompt.
+  - Ctrl-C drops the finished lines nobody has read, so what was typed at a
+    hung program doesn't run in the shell, then sends `SIGINT` to that process
+    and everything it started (`signal_foreground_interrupt`, straight from
+    the keyboard's interrupt). Processes carry the front program's pid
+    (`job`), inherited at spawn: one still being started, or whose parent has
+    ended, is reached too.
+  - With nobody in front it only clears the line being typed.
+  - A process may name itself, one of its descendants, or nobody, and only
+    while the program in front is itself or under it.
+  - The shell ignores `SIGINT`; a program may catch or ignore it too. There
+    is no second key for a program that ignores it.
+  - Limits: a shell started by another program (not by a shell) can't name
+    its own programs while that one is in front; Ctrl-C typed on a keyboard a
+    program holds through `/dev/input` (`/bin/paint`) goes to that program.
+  - Boot cases `ctrl-c`, `ctrl-c-nested`, `ctrl-c-child`, `ctrl-c-orphan`,
+    `ctrl-c-exec`.
 - **Processes from files**: `spawn` and `exec` take a path and an argument
   list; `wait` takes -1 (any child) and `C2O_WNOHANG`; orphans go to init.
 - **`/bin/sh` as init**: started when the kernel command line has no

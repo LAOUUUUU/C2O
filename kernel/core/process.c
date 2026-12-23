@@ -133,7 +133,7 @@ int process_alive(int pid) {
 int proc_new_id_locked(void) { return next_pid++; }
 
 /* A free slot with a pid and an ASID, in state P_NEW; 0 if none. */
-static struct process *proc_alloc(void) {
+static struct process *proc_alloc(struct process *parent) {
     uint64_t f = spin_lock_irqsave(&proc_lock);
     struct process *p = 0;
     for (int i = 0; i < PROC_MAX && !p; i++)
@@ -150,6 +150,8 @@ static struct process *proc_alloc(void) {
     asid_used[asid] = 1;
     p->asid = (uint16_t)asid;
     p->pid = proc_new_id_locked();
+    p->parent = parent;
+    p->job = parent ? parent->job : 0;
     p->state = P_NEW;
     spin_unlock_irqrestore(&proc_lock, f);
     return p;
@@ -265,7 +267,7 @@ int process_spawnx(const struct spawn_req *req0, struct process *parent) {
 
 int process_spawnx_fds(const struct spawn_req *req0, struct process *parent, const int32_t *map, long nmap) {
     struct spawn_req req = with_argv0(req0);
-    struct process *p = proc_alloc();
+    struct process *p = proc_alloc(parent);
     if (!p) return C2O_ENOMEM;
     struct uthread *ut = uthread_new_main(p);
     if (!ut) {
@@ -275,7 +277,6 @@ int process_spawnx_fds(const struct spawn_req *req0, struct process *parent, con
     p->threads = ut;
     p->nthreads = p->nrecords = 1;
     p->cwd = parent ? process_cwd_get(parent) : 0;   /* K10: shared until one of them changes it */
-    p->parent = parent;
     set_name(p, req.path);
     struct exec_build *b = kmalloc(sizeof *b);
     int r = b ? exec_build(b, &req, p, parent, EXEC_SPAWN) : C2O_ENOMEM;

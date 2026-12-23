@@ -31,7 +31,7 @@ static void calls(void) {
     struct c2o_display_info info;
     expect(sys_devctl(99, C2O_DEVCTL_DISPLAY_INFO, &info, sizeof info), C2O_EBADF, "devctl on a closed fd");
     long con = sys_open(P("/dev/console"), C2O_O_READ);
-    expect(sys_devctl(con, C2O_DEVCTL_DISPLAY_INFO, &info, sizeof info), C2O_EINVAL, "devctl on the console");
+    expect(sys_devctl(con, C2O_DEVCTL_DISPLAY_INFO, &info, sizeof info), C2O_ENOSYS, "a display op on the console");
     sys_close(con);
     long d = open_display();
     if (d < 0) fail(NAME, "open /dev/display0", d);

@@ -32,6 +32,13 @@ void signal_self(int sig, int code);
 void signal_rehome_locked(struct process *p);
 /* SIGCHLD to parent for child pid; proc_lock held. */
 void signal_child_locked(struct process *parent, int pid);
+/* The console's program in front (C2O_DEVCTL_TTY_FOREGROUND). set: 0,
+ * C2O_ESRCH or C2O_EBUSY. live: 1 if there is one. interrupt: SIGINT to it
+ * and everything it started, also what is just being started. The last two
+ * from any context with no spinlock held (the UART's interrupt). */
+int signal_foreground_set(struct process *me, int pid);
+int signal_foreground_live(void);
+void signal_foreground_interrupt(void);
 /* exec: caught signals back to the default, no alternate stack. */
 void signal_exec_reset(struct process *p, struct uthread *me);
 

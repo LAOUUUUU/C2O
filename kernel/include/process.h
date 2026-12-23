@@ -32,6 +32,9 @@ struct process {
     int pid;
     volatile int state;        /* enum proc_state, under proc_lock */
     struct process *parent;    /* 0: the kernel */
+    /* The program in front it belongs to, by pid (signal.c): inherited, so
+     * it holds when a parent in between ends. 0: none (a shell's own). */
+    int job;
     int waited;                /* someone is waiting for it */
     int spawned;               /* its spawner has finished with it: it may be waited for */
     /* K9: the thread wait joins: the first one until the process ends,

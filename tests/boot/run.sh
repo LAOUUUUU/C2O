@@ -529,6 +529,45 @@ run_case uart-shell "virt,gic-version=3" 2 \
   "exectest" \
   "c2o: init: ended with status 0" \
   "c2o: powering off"
+
+# Ctrl-C (0x03) ends the program in front. The keys are typed again and
+# again, so the ones that count arrive while the program runs: hog never
+# makes a system call, and its 900,000 million turns outlast the test. The
+# lines typed at it are dropped with it: "exit 7" never runs.
+INPUT=$(printf 'hog 900000\rexit 7\r\003exit 0\r')
+run_case ctrl-c "virt,gic-version=3" 2 \
+  "'hog' ended by signal 2" \
+  "c2o: init: ended with status 0, 0 orphans reaped, all pages back" \
+  "c2o: powering off"
+# A shell in a shell: only the program goes, both shells stay.
+INPUT=$(printf 'sh\rhog 900000\r\003exit 5\rexit 0\r')
+run_case ctrl-c-nested "virt,gic-version=3" 2 \
+  "'hog' ended by signal 2" \
+  "sh: sh: exited with 5" \
+  "c2o: init: ended with status 0" \
+  "c2o: powering off"
+# The program's child goes with it; a program may catch it instead.
+INPUT=$(printf 'sigtest front-child\r\003sigtest front-catch\r\003exit 0\r')
+run_case ctrl-c-child "virt,gic-version=3" 4 \
+  "'sigtest' ended by signal 2" \
+  "'hog' ended by signal 2" \
+  "c2o: user: sigtest: front-busy: ok" \
+  "c2o: user: sigtest: front-catch: Ctrl-C caught" \
+  "c2o: init: ended with status 0" \
+  "c2o: powering off"
+# So does a grandchild whose own parent has ended.
+INPUT=$(printf 'sigtest front-orphan\r\003exit 0\r')
+run_case ctrl-c-orphan "virt,gic-version=3" 4 \
+  "'sigtest' ended by signal 2" \
+  "'hog' ended by signal 2" \
+  "c2o: init: ended with status 0" \
+  "c2o: powering off"
+# A program that took the shell's place (here init's: its end is the end).
+INPUT=$(printf 'exec hog 900000\r\003')
+run_case ctrl-c-exec "virt,gic-version=3" 2 \
+  "'hog' ended by signal 2" \
+  "c2o: init: ended with status -258" \
+  "c2o: powering off"
 INPUT=""
 
 # A tiny machine: the allocator and its self-test must cope without a free

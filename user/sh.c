@@ -67,6 +67,20 @@ static int words(char *line, char **argv) {
 
 static void num(long v) { print_num(v); }
 
+/* Tell the console which program Ctrl-C is for (0: none). Not a console
+ * (a pipe): nothing to tell. */
+static void in_front(long pid) {
+    int32_t p = (int32_t)pid;
+    sys_devctl(0, C2O_DEVCTL_TTY_FOREGROUND, &p, sizeof p);
+}
+
+/* The shell itself never ends by Ctrl-C (a shell started by a shell is in
+ * front until it says otherwise). */
+static void ignore_int(int on) {
+    struct c2o_sigaction a = { on ? C2O_SIG_IGN : C2O_SIG_DFL, 0, 0, 0 };
+    sys_sigaction(C2O_SIGINT, &a, 0);
+}
+
 static void report_orphan(long pid, int st) {
     print("sh: reaped orphan pid ");
     num(pid);
@@ -98,14 +112,17 @@ static void run(char **argv) {
     long pid = spawnv(path, (const char *const *)argv);
     if (pid == C2O_ENOENT && !slash) { say(name, "not found", 0); return; }
     if (pid < 0) { say(name, errstr(pid), 0); return; }
+    in_front(pid);
     int st = 0;
     for (;;) {
         int s;
         long r = sys_wait(-1, &s, 0);
         if (r == pid) { st = s; break; }
-        if (r <= 0) { say(name, "lost track of it", 0); return; }
+        if (r <= 0) { say(name, "lost track of it", 0); break; }
         report_orphan(r, s);
     }
+    in_front(0);
+    if (st == C2O_STATUS_SIGNAL(C2O_SIGINT)) return;   /* Ctrl-C: "^C" is on the screen already */
     if (st == C2O_STATUS_FAULT) say(name, "killed (fault)", 0);
     else if (st == C2O_STATUS_GATE) say(name, "killed (wrong system call gate)", 0);
     else if (st <= C2O_STATUS_SIGNAL(1) && st >= C2O_STATUS_SIGNAL(C2O_NSIG - 1)) {   /* K9 */
@@ -228,6 +245,8 @@ static void help(void) {
 int main(void) {
     static char line[300];
     char *argv[MAXARGS + 1];
+    ignore_int(1);
+    in_front(0);
     update_cwd();
     print("C2O shell. Type help for the commands.\n");
     for (;;) {
@@ -265,7 +284,11 @@ int main(void) {
             if (l + 6 > sizeof path) { say("exec", p, errstr(C2O_ENAMETOOLONG)); continue; }
             memcpy(slash ? path : path + 5, p, l + 1);
             print_flush();
+            ignore_int(0);                       /* the new program's business */
+            in_front(sys_getpid());
             long r = execv(path, (const char *const *)argv + 1);
+            in_front(0);
+            ignore_int(1);
             say("exec", p, errstr(r));
         } else run(argv);
     }

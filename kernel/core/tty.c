@@ -8,10 +8,16 @@
  * A read takes the line out of the line discipline, then copies it to the
  * reader (K9: always a kernel buffer; the system call layer asks only for
  * as many bytes as the user buffer can take). A blocked reader is woken by
- * a signal or a kill (C2O_EINTR, K9). */
+ * a signal or a kill (C2O_EINTR, K9).
+ *
+ * Ctrl-C ends the program in front (the shell says which: the console's
+ * TTY_FOREGROUND devctl), and with it the lines typed at it that it never
+ * read. With no program in front it only clears the line. */
 #include "c2o_abi.h"
 #include "kernel.h"
 #include "ldisc.h"
+#include "process.h"
+#include "signal.h"
 #include "spinlock.h"
 #include "thread.h"
 #include "tty.h"
@@ -27,7 +33,21 @@ void console_input(char c) {
     int ready = ldisc_input(&ld, c, out, &n);
     spin_unlock_irqrestore(&tty_lock, f);
     if (n) console_write(out, n);
-    if (ready) waitq_wake_all(&readers);
+    if (ready & LDISC_READY) waitq_wake_all(&readers);
+    if ((ready & LDISC_INTR) && signal_foreground_live()) {
+        f = spin_lock_irqsave(&tty_lock);        /* first, so a program that catches INT reads nothing stale */
+        ldisc_flush(&ld);
+        spin_unlock_irqrestore(&tty_lock, f);
+        signal_foreground_interrupt();
+    }
+}
+
+long tty_devctl(uint32_t op, const struct iobuf *io, uint64_t len) {
+    int32_t pid;
+    if (op != C2O_DEVCTL_TTY_FOREGROUND) return C2O_ENOSYS;
+    if (len != sizeof pid) return C2O_EINVAL;
+    if (io_check(io, len, 0) || io_in(io, 0, &pid, sizeof pid)) return C2O_EFAULT;
+    return signal_foreground_set(process_current(), pid);
 }
 
 long tty_read(const struct iobuf *io, size_t n) {

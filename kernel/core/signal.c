@@ -92,6 +92,61 @@ int signal_send(int pid, int tid, int sig) {
     return r;
 }
 
+/* ---- the console's program in front ---- */
+static int front;                                /* its pid, or 0; under proc_lock */
+
+static struct process *live_locked(int pid) {
+    for (int i = 0; pid > 0 && i < PROC_MAX; i++)
+        if (procs[i].pid == pid && procs[i].state == P_LIVE) return &procs[i];
+    return 0;
+}
+
+/* Is p of itself, or started by it, however many steps down? */
+static int under_locked(const struct process *p, const struct process *of) {
+    for (int i = 0; p && i < PROC_MAX; i++, p = p->parent)
+        if (p == of) return 1;
+    return 0;
+}
+
+int signal_foreground_set(struct process *me, int pid) {
+    int r = 0;
+    uint64_t f;
+    lock(&f);
+    struct process *cur = live_locked(front), *p = live_locked(pid);
+    if (cur && !under_locked(cur, me)) r = C2O_EBUSY;
+    else if (pid && (!p || !under_locked(p, me))) r = C2O_ESRCH;
+    else {
+        front = pid;
+        /* What it started before we got here joins it; the rest inherits. */
+        for (int i = 0; pid && i < PROC_MAX; i++)
+            if ((procs[i].state == P_LIVE || procs[i].state == P_NEW) && under_locked(&procs[i], p)) procs[i].job = pid;
+    }
+    unlock(f);
+    return r;
+}
+
+int signal_foreground_live(void) {
+    uint64_t f;
+    lock(&f);
+    int r = live_locked(front) != 0;
+    unlock(f);
+    return r;
+}
+
+void signal_foreground_interrupt(void) {
+    uint64_t f;
+    lock(&f);
+    for (int i = 0; live_locked(front) && i < PROC_MAX; i++) {
+        struct process *p = &procs[i];
+        if (p->job != front) continue;
+        if (p->state == P_LIVE) send_locked(p, 0, C2O_SIGINT, 0);
+        /* Still being started: it finds the signal before its first
+         * instruction (a new process has every signal at its default). */
+        else if (p->state == P_NEW) p->sigpending |= C2O_SIGBIT(C2O_SIGINT);
+    }
+    unlock(f);
+}
+
 void signal_self(int sig, int code) {
     (void)code;
     struct uthread *ut = uthread_current();

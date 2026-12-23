@@ -20,6 +20,10 @@ static long con_write(struct vnode *v, uint64_t off, const struct iobuf *io, siz
     (void)v; (void)off;
     return tty_write(io, n);
 }
+static long con_devctl(struct vnode *v, uint32_t op, const struct iobuf *io, uint64_t len) {
+    (void)v;
+    return tty_devctl(op, io, len);
+}
 static unsigned con_ready(struct vnode *v, struct waitq **q) {
     (void)v;
     return tty_ready(q);
@@ -27,7 +31,7 @@ static unsigned con_ready(struct vnode *v, struct waitq **q) {
 static void dev_stat(struct vnode *v, struct c2o_stat *st);
 static const struct vnode_ops console_ops = {
     .flags = VOPS_UNLOCKED_IO, .read = con_read, .write = con_write, .stat = dev_stat,
-    .ready = con_ready,
+    .ready = con_ready, .devctl = con_devctl,
 };
 
 static struct dev { const char *name; struct vnode v; } devs[] = {

@@ -51,6 +51,7 @@ int kmutex_held(const struct kmutex *m) { return m->locked; }
  * tests/host/g5/initfs_dev.S). */
 long tty_read(const struct iobuf *io, size_t n) { (void)io; (void)n; return 0; }
 long tty_write(const struct iobuf *io, size_t n) { (void)io; return (long)n; }
+long tty_devctl(uint32_t op, const struct iobuf *io, uint64_t len) { (void)op; (void)io; (void)len; return C2O_ENOSYS; }
 unsigned tty_ready(struct waitq **q) { *q = 0; return C2O_WAIT_WRITE; }
 
 /* ---- An exclusive fake device ---- */
@@ -193,7 +194,7 @@ int main(void) {
     CHECK(vfs_devctl(f, 0x0201, &io, 0) == C2O_EINVAL);
     vfs_close(f);
     CHECK(vfs_open("/", S("/dev/console"), C2O_O_READ, &f) == 0);
-    CHECK(vfs_devctl(f, 0x0101, &io, 0) == C2O_EINVAL);
+    CHECK(vfs_devctl(f, 0x0101, &io, 0) == C2O_ENOSYS);   /* the terminal has its own ops (tty.c) */
     vfs_close(f);
     CHECK(vfs_open("/", S("/plain"), C2O_O_WRITE | C2O_O_CREATE, &f) == 0);
     CHECK(vfs_devctl(f, 0x0101, &io, 0) == C2O_EINVAL);

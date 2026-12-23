@@ -25,7 +25,7 @@ static int hand_over(struct ldisc *ld, uint16_t end) {
 int ldisc_input(struct ldisc *ld, char ch, char *echo, size_t *echo_len) {
     unsigned char c = (unsigned char)ch;
     size_t e = 0;
-    int ready = 0;
+    int ready = 0;                                       /* LDISC_* */
     int after_cr = ld->after_cr;
     ld->after_cr = c == '\r';
     *echo_len = 0;
@@ -46,7 +46,7 @@ int ldisc_input(struct ldisc *ld, char ch, char *echo, size_t *echo_len) {
         int r = hand_over(ld, '\n');
         if (r < 0) echo[e++] = '\a';
         echo[e++] = '\n';
-        ready = r > 0;
+        ready = r > 0 ? LDISC_READY : 0;
     } else if (c == 0x7f || c == 0x08) {
         if (ld->len) { ld->len--; echo[e++] = '\b'; echo[e++] = ' '; echo[e++] = '\b'; }
     } else if (c == 0x15) {                              /* Ctrl-U */
@@ -57,14 +57,15 @@ int ldisc_input(struct ldisc *ld, char ch, char *echo, size_t *echo_len) {
     } else if (c == 0x03) {                              /* Ctrl-C */
         ld->len = 0;
         echo[e++] = '^'; echo[e++] = 'C'; echo[e++] = '\n';
+        ready = LDISC_INTR;
     } else if (c == 0x04) {                              /* Ctrl-D */
         if (ld->len) {
             int r = hand_over(ld, LD_END);
             if (r < 0) echo[e++] = '\a';
-            ready = r > 0;
+            ready = r > 0 ? LDISC_READY : 0;
         } else if (room(ld) >= 1) {
             push(ld, LD_EOF);
-            ready = 1;
+            ready = LDISC_READY;
         }
     } else if (c == '\t' || (c >= 0x20 && c < 0x7f)) {
         if (ld->len < LDISC_LINE - 1) {                  /* room for the '\n' */
@@ -77,6 +78,8 @@ int ldisc_input(struct ldisc *ld, char ch, char *echo, size_t *echo_len) {
     *echo_len = e;
     return ready;
 }
+
+void ldisc_flush(struct ldisc *ld) { ld->tail = ld->head; }
 
 int ldisc_ready(const struct ldisc *ld) { return ld->head != ld->tail; }
 

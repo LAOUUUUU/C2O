@@ -340,6 +340,46 @@ int main(int argc, char **argv) {
         return 1;   /* not reached */
     }
     if (is(mode, "wait")) for (;;) sys_sleep_ms(1000);
+    /* For the shell's Ctrl-C cases (tests/boot/run.sh): a program whose
+     * child runs for ever, and one that catches INT. */
+    if (is(mode, "front-child")) {
+        static const char *const hog[] = { "hog", "900000", 0 };
+        long pid = spawnv("/bin/hog", hog);
+        if (pid < 0) fail(N, "spawn", pid);
+        print("c2o: user: sigtest: front-child started\n");
+        print_flush();
+        for (;;) sys_sleep_ms(1000);
+    }
+    /* Its child starts hog and ends: hog's parent is init then. */
+    if (is(mode, "front-orphan") || is(mode, "front-middle")) {
+        const char *next[] = { is(mode, "front-orphan") ? "sigtest" : "hog", is(mode, "front-orphan") ? "front-middle" : "900000", 0 };
+        long pid = spawnv(is(mode, "front-orphan") ? "/bin/sigtest" : "/bin/hog", next);
+        if (pid < 0) fail(N, "spawn", pid);
+        if (is(mode, "front-middle")) return 0;
+        for (;;) sys_sleep_ms(1000);
+    }
+    /* A child of the program in front can't take its place. */
+    if (is(mode, "front-busy")) {
+        int32_t none = 0, me = (int32_t)sys_getpid();
+        if (sys_devctl(0, C2O_DEVCTL_TTY_FOREGROUND, &none, 4) != C2O_EBUSY) fail(N, "child cleared the front", 0);
+        if (sys_devctl(0, C2O_DEVCTL_TTY_FOREGROUND, &me, 4) != C2O_EBUSY) fail(N, "child took the front", 0);
+        print("c2o: user: sigtest: front-busy: ok\n");
+        return 0;
+    }
+    if (is(mode, "front-catch")) {
+        int32_t other = 1, me = (int32_t)sys_getpid();
+        if (sys_devctl(0, C2O_DEVCTL_TTY_FOREGROUND, &other, 4) != C2O_ESRCH) fail(N, "init put in front", 0);
+        if (sys_devctl(0, C2O_DEVCTL_TTY_FOREGROUND, &me, 8) != C2O_EINVAL) fail(N, "length", 0);
+        if (sys_devctl(0, C2O_DEVCTL_TTY_FOREGROUND, (void *)8, 4) != C2O_EFAULT) fail(N, "bad address", 0);
+        if (sys_devctl(0, 0x0402, &me, 4) != C2O_ENOSYS) fail(N, "unknown op", 0);
+        if (sys_devctl(0, C2O_DEVCTL_TTY_FOREGROUND, &me, 4)) fail(N, "naming itself", 0);
+        static const char *const busy[] = { "sigtest", "front-busy", 0 };
+        on(C2O_SIGINT, count, 0, 0);
+        if (spawnv("/bin/sigtest", busy) < 0) fail(N, "spawn", 0);
+        while (!hits) sys_sleep_ms(1000);
+        print("c2o: user: sigtest: front-catch: Ctrl-C caught\n");
+        return 0;
+    }
     if (is(mode, "exec-handler")) {
         struct c2o_sigaction ign = { C2O_SIG_IGN, 0, 0, 0 };
         on(C2O_SIGUSR1, count, 0, 0);

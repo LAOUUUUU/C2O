@@ -85,6 +85,23 @@ int main(void) {
     type("drop\x03kept\n");
     CHECK_STR(rd(100), "kept\n");
     CHECK_STR(all_echo, "drop^C\nkept\n");
+    /* Ctrl-C is also reported, apart from readable input, and leaves
+     * finished lines alone; ldisc_flush drops those. */
+    reset();
+    {
+        char e[LDISC_ECHO_MAX];
+        size_t n;
+        CHECK(ldisc_input(&ld, 'x', e, &n) == 0);
+        CHECK(ldisc_input(&ld, '\n', e, &n) == LDISC_READY);
+        CHECK(ldisc_input(&ld, 0x03, e, &n) == LDISC_INTR && n == 3);
+        CHECK(ldisc_ready(&ld));
+        CHECK(ldisc_input(&ld, 'y', e, &n) == 0);
+        ldisc_flush(&ld);
+        CHECK(!ldisc_ready(&ld));
+        CHECK(ldisc_input(&ld, '\n', e, &n) == LDISC_READY);   /* the line being typed stays */
+    }
+    CHECK_STR(rd(100), "y\n");
+    CHECK_STR(rd(100), "(none)");
     reset();
     type("a\x01\x1b\x80\xffz\tq\n");        /* controls and high bytes ignored, tab kept */
     CHECK_STR(rd(100), "az\tq\n");

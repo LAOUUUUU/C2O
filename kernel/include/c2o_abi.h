@@ -574,6 +574,14 @@ struct c2o_dirent {
 #define C2O_DEVCTL_BLK_INFO       0x0301  /* out: struct c2o_blk_info; 0 */
 #define C2O_DEVCTL_BLK_FLUSH      0x0302  /* no argument (len 0); 0 once earlier writes are durable */
 
+/* The console (/dev/console, a shell's fd 0): which program is in front.
+ * Ctrl-C sends C2O_SIGINT to it and to every process it started (and they
+ * started, also when one in between has ended). pid is the caller or one of its descendants, or 0 for none
+ * (Ctrl-C then only clears the line being typed); C2O_ESRCH for any other.
+ * While a program that is neither the caller nor started by it is in front,
+ * C2O_EBUSY. When the program in front ends, none is. */
+#define C2O_DEVCTL_TTY_FOREGROUND 0x0401  /* in: int32_t pid; 0 */
+
 #define C2O_DISPLAY_XRGB8888 1     /* 32-bit words 0x00RRGGBB (bytes B, G, R, X) */
 #define C2O_DISPLAY_FLUSH_MAX 64   /* rectangles per flush */
 #define C2O_DISPLAY_HZ 60          /* the WAIT pacing clock (no vblank exists: decision 025) */

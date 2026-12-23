@@ -5,7 +5,8 @@
  *   Enter (CR or LF)  ends the line; readers get it with '\n'
  *   Backspace / DEL   erases the last character ("\b \b")
  *   Ctrl-U            erases the whole line
- *   Ctrl-C            drops the line, echoes "^C" and a newline
+ *   Ctrl-C            drops the line, echoes "^C" and a newline, and is
+ *                     reported (LDISC_INTR): tty.c signals the program in front
  *   Ctrl-D            at the start of a line: end of input (a read returns
  *                     0 once); inside a line: hands the line over as is
  *   Tab, 0x20-0x7e    added to the line (if there's room) and echoed
@@ -33,13 +34,18 @@ struct ldisc {
     unsigned head, tail;     /* ring[tail % LDISC_BUF] is the oldest */
 };
 
+#define LDISC_READY 1        /* something became readable (a line or an end of input) */
+#define LDISC_INTR  2        /* Ctrl-C was typed */
+
 /* Feed one typed byte. The echo goes to echo[] (*echo_len bytes). Returns
- * 1 if something became readable (a line or an end of input). */
+ * LDISC_READY, LDISC_INTR or 0. */
 int ldisc_input(struct ldisc *ld, char c, char *echo, size_t *echo_len);
 /* Take at most one line (or what's left of it) into out, at most n bytes.
  * Returns the count, 0 for an end of input (or n == 0), or -1 if nothing
  * is ready. */
 long ldisc_read(struct ldisc *ld, char *out, size_t n);
+/* Drop every finished line nobody has read; the one being typed stays. */
+void ldisc_flush(struct ldisc *ld);
 /* K11b: 1 if a read of n > 0 bytes would return at once. */
 int ldisc_ready(const struct ldisc *ld);
 #endif

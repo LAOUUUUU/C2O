@@ -220,8 +220,9 @@ record). `proc_set_tpidrro` now sets the calling thread's value.
   is bounded by kernel stack slots (1,024).
 - Futexes are private to a process; no priority inheritance; a wait can
   end early (re-check).
-- Signals aren't queued; no stop/continue, process groups or job control;
-  Ctrl-C on the console doesn't send INT yet (needs a foreground notion).
+- Signals aren't queued; no stop/continue, process groups or job control.
+  Ctrl-C sends INT to the console's program in front and everything it
+  started ([files.md](files.md)).
 - Interrupted calls return `EINTR`; nothing restarts.
 - No close-on-exec flag: exec keeps every descriptor; children get fd 0-2
   or exactly the map.
