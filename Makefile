@@ -42,6 +42,7 @@ include mk/win.mk
 include mk/panic.mk
 include mk/gfx.mk
 include mk/text.mk
+include mk/ucd.mk
 include mk/k9.mk
 include mk/display.mk
 include mk/k11a.mk

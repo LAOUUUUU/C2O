@@ -34,3 +34,19 @@
 - **Mutation checks:** 42 mutants, 41 caught, 1 equivalent.
 - **Not read:** glyphs placed by matching points (refused), format 4 subtables
   whose length field overflowed (ignored).
+
+## T4 as built (2026-12-23)
+Built before T2 and T3: it needs no font.
+- **UTF-8 in, byte offsets out.** Bad bytes become U+FFFD and always advance.
+- **`txt_next_grapheme`** (UAX #29) and **`txt_linebreaks`** (UAX #14), the
+  default rules of Unicode 18.0.0 with nothing tailored. One pass, no memory:
+  what a rule remembers is a few bytes of state, and it looks at most three
+  units ahead.
+- **Tables** made by `tools/mkucd.py` from Unicode's files (46,084 bytes: two
+  stages, blocks of 128). They already hold what the bidi step needs. The
+  generated file and `UNICODE-LICENSE.txt` carry Unicode's notice.
+- **Tests:** all 19,346 lines of LineBreakTest.txt and all 853 of
+  GraphemeBreakTest.txt (`make test-ucd UCD_DIR=...`; the files aren't
+  committed), 202 hand-written checks and a fuzz in `make test-host`. 40
+  mutants, all caught; two redundant conditions were removed on the way.
+  A second model read the code; nothing to fix.
