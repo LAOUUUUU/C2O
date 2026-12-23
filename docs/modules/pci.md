@@ -162,9 +162,14 @@ C2O gets the GICv2m frame and MSI-X, as with `tools/run-mac.sh --hvf --pci`.
   over power-offs and over a forced stop after `sync`, `disk-rw` and its
   stress), random numbers, 4 CPUs, power-off.
 - **Not yet:** UTM's keyboard, mouse and tablet are on USB (`nec-usb-xhci`,
-  1033:0194; a second controller, 1b36:000d, for sharing), so typing in the
-  window needs G-utm part 2. Use the serial port. The virtio console device
-  (1af4:1003, UTM's guest agent and clipboard) has no driver.
+  1033:0194; a second controller, 1b36:000d, for sharing), so they need
+  G-utm part 2 (research/g-utm-usb).
+- **Typing in the window works with virtio devices instead:** set
+  `Input` / `UsbBusSupport` to `Disabled` in `config.plist` and add the
+  arguments `-device virtio-keyboard-pci -device virtio-tablet-pci`. Tested
+  with the shell and `/bin/paint`, by sending input through UTM's scripting.
+- **No driver** for the virtio console device (1af4:1003, UTM's guest agent
+  and clipboard).
 - **Not tried:** resizing the window, UTM's folder sharing, UEFI boot,
   another Mac.
 - UTM's scripting can make, start and stop the VM and give the serial port's
