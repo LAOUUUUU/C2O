@@ -298,7 +298,7 @@ static void c_statx(struct vnode *v, struct c2o_statx *st) {
     st->uid = in->uid;
     st->gid = in->gid;
     st->nlink = in->nlink;
-    st->flags = in->flags & C2O_ATTR_MASK;
+    st->flags = c2fs_attr(in->flags);
     st->size = in->size;
     st->alloc = in->blocks * C2FS_BS;
     st->ino = in->ino;

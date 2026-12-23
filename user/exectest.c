@@ -21,7 +21,11 @@ int main(int argc, char **argv) {
     if (mode == 2) {
         const char *a[] = { "x", 0 };
         if ((r = execv("/bin/nope", a)) != C2O_ENOENT) fail(N, "exec missing", r);
-        if ((r = execv("/etc/motd", a)) != C2O_ENOEXEC) fail(N, "exec a text file", r);
+        if ((r = execv("/etc/motd", a)) != C2O_EACCES) fail(N, "exec a file without x", r);
+        r = sys_open_mode("/tmp/xtext", 10, C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC, 0755);
+        if (r < 0 || sys_write(r, "just text\n", 10) != 10 || sys_close(r)) fail(N, "write a text file", r);
+        if ((r = execv("/tmp/xtext", a)) != C2O_ENOEXEC) fail(N, "exec a text file", r);
+        if ((r = sys_unlink("/tmp/xtext", 10))) fail(N, "remove it", r);
         if ((r = execv("/bin", a)) != C2O_EISDIR) fail(N, "exec a directory", r);
         if ((r = execv("/dev/console", a)) != C2O_ENOEXEC) fail(N, "exec a device", r);
         if ((r = sys_exec(P("/bin/hello"), "x", 1)) != C2O_EINVAL) fail(N, "exec args without NUL", r);

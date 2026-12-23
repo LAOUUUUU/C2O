@@ -36,7 +36,7 @@ KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/host/test_pgtable \
               $(B)/host/test_sync $(B)/host/test_runq $(B)/host/test_elf $(B)/host/test_uaccess \
               $(B)/host/test_kmalloc $(B)/host/test_path $(B)/host/test_ldisc $(B)/host/test_initfs \
-              $(B)/host/test_vfs $(B)/host/test_registry $(B)/host/test_uvm $(B)/host/test_fold \
+              $(B)/host/test_vfs $(B)/host/test_cred $(B)/host/test_vfs_perm $(B)/host/test_registry $(B)/host/test_uvm $(B)/host/test_fold \
               $(B)/host/test_vfs_k10 $(B)/host/test_rng $(B)/host/test_clock
 include mk/win.mk
 include mk/panic.mk
@@ -59,7 +59,7 @@ UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmo
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
           hub pktest packcalls envtest pie k8main k8interp vmtest bigprog pacuser \
-          thrtest futextest sigtest pipetest k9stress shmtest k10test timertest waittest chantest disktest hosttest c2fstest c2fsrw mount umount df sync
+          thrtest futextest sigtest pipetest k9stress shmtest k10test timertest waittest chantest disktest hosttest c2fstest c2fsrw mount umount df sync permtest
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o $(B)/user/lib/thr.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o
@@ -255,12 +255,20 @@ $(B)/host/test_ldisc: tests/host/test_ldisc.c kernel/core/ldisc.c
 $(B)/host/test_initfs: tests/host/test_initfs.c kernel/fs/initfs.c $(B)/initfs.img
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -DINITFS_IMG='"$(B)/initfs.img"' $(filter %.c,$^) -o $@
-$(B)/host/test_vfs: tests/host/test_vfs.c kernel/fs/vfs.c kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c kernel/lib/fold.c \
+$(B)/host/test_vfs: tests/host/test_vfs.c kernel/core/cred.c kernel/fs/vfs.c kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c kernel/lib/fold.c \
                     kernel/mm/kmalloc.c kernel/mm/pmm.c kernel/mm/uaccess.c kernel/mm/pgtable.c $(B)/initfs.img
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -DINITFS_IMG='"$(B)/initfs.img"' $(filter %.c,$^) -o $@
+# U1: the permission rules, and the VFS asking them for two users.
+$(B)/host/test_cred: tests/host/test_cred.c kernel/core/cred.c kernel/include/cred.h kernel/include/c2o_abi.h
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $(filter %.c,$^) -o $@
+$(B)/host/test_vfs_perm: tests/host/test_vfs_perm.c kernel/core/cred.c kernel/fs/vfs.c kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c \
+                         kernel/lib/fold.c kernel/mm/kmalloc.c kernel/mm/pmm.c kernel/mm/uaccess.c kernel/mm/pgtable.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
 # K10: links, rename, metadata, folding mounts, overlays (decision 024).
-$(B)/host/test_vfs_k10: tests/host/test_vfs_k10.c kernel/fs/vfs.c kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c \
+$(B)/host/test_vfs_k10: tests/host/test_vfs_k10.c kernel/core/cred.c kernel/fs/vfs.c kernel/fs/ramfs.c kernel/fs/path.c kernel/fs/initfs.c \
                         kernel/lib/fold.c kernel/mm/kmalloc.c kernel/mm/pmm.c kernel/mm/uaccess.c kernel/mm/pgtable.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@

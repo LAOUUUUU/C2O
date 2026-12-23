@@ -11,6 +11,7 @@
  * serials in /data/packs/.serials ("name serial" lines), so a reboot
  * installs them again, checked again, files rewritten from the pack. */
 #include "c2pack.h"
+#include "cred.h"
 #include "kernel.h"
 #include "kmalloc.h"
 #include "kmodule.h"
@@ -73,7 +74,8 @@ static int write_file(const char *path, const uint8_t *data, uint64_t size) {
     int r = make_parents(path);
     if (r) return r;
     struct file *f;
-    r = vfs_open("/", path, strlen(path), C2O_O_WRITE | C2O_O_CREATE | C2O_O_EXCL, &f);
+    r = vfs_open_mode("/", path, strlen(path), C2O_O_WRITE | C2O_O_CREATE | C2O_O_EXCL,
+                      vfs_archive_mode(data, (size_t)size), &f);
     if (r) return r;
     for (uint64_t at = 0; at < size && !r;) {
         uint64_t n = size - at > C2O_IO_MAX ? C2O_IO_MAX : size - at;
@@ -289,7 +291,12 @@ int pack_install(const char *cwd, const char *path) {
     size_t len;
     int r = vfs_read_file(cwd, path, strlen(path), kmalloc_max(), &buf, &len);
     if (r) return r == C2O_EINVAL || r == C2O_EISDIR ? C2O_EBADPACK : r;   /* a directory or device */
-    return install_buf(buf, len, path, 0);
+    /* U1: the archive is read as the caller; what is in it becomes the
+     * system's, written by the kernel. */
+    const struct cred *was = cred_act_as(&cred_kernel);
+    r = install_buf(buf, len, path, 0);
+    cred_act_as(was);
+    return r;
 }
 
 /* "name serial" lines: the highest serial seen for each name. */
@@ -430,8 +437,17 @@ int pack_boot(const char *root) {
     return done;
 }
 
+static int remove_locked(const char *name);
 int pack_remove(const char *name) {
     kmutex_lock(&lock);
+    const struct cred *was = cred_act_as(&cred_kernel);   /* U1 */
+    int r = remove_locked(name);
+    cred_act_as(was);
+    kmutex_unlock(&lock);
+    return r;
+}
+
+static int remove_locked(const char *name) {
     struct packrec *rec = find(name);
     int r = rec && rec->installed ? 0 : C2O_ENOENT;
     for (int i = 0; i < PACK_MAX && !r; i++) {
@@ -459,7 +475,6 @@ int pack_remove(const char *name) {
         int k = persist(name, 0, 0);
         if (k) kprintf("c2o: pack: %s may come back at the next boot (%d)\n", name, k);
     }
-    kmutex_unlock(&lock);
     return r;
 }
 

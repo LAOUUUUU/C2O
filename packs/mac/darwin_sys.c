@@ -26,6 +26,8 @@ int darwin_errno(long e) {
     case C2O_E2BIG: return DARWIN_E2BIG;
     case C2O_ENOSPC: return DARWIN_ENOSPC;
     case C2O_EROFS: return DARWIN_EROFS;
+    case C2O_EACCES: return DARWIN_EACCES;
+    case C2O_EPRIV: return DARWIN_EPERM;
     case C2O_EBADPACK: return DARWIN_EFTYPE;   /* "inappropriate file type or format" */
     case C2O_ESIG: return DARWIN_EAUTH;        /* "authentication error" */
     case C2O_ESTALE: return DARWIN_ESTALE;
@@ -115,9 +117,12 @@ int darwin_open_flags(uint32_t d, unsigned *c) {
     if (d & DARWIN_O_EXCL) r |= C2O_O_EXCL;
     if (d & DARWIN_O_TRUNC) r |= C2O_O_TRUNC;
     if (d & DARWIN_O_APPEND) r |= C2O_O_APPEND;
+    if (d & DARWIN_O_NOFOLLOW) r |= C2O_O_NOFOLLOW;
     *c = r;
     return 0;
 }
+
+uint32_t darwin_new_mode(uint32_t mode) { return C2O_MODE_SET | (mode & 0755); }
 
 int darwin_prot(uint32_t prot, unsigned *c) {
     if (prot & ~(uint32_t)DARWIN_PROT_MASK) return C2O_EINVAL;

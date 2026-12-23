@@ -19,6 +19,7 @@
  * value. */
 #include "binfmt.h"
 #include "c2o_abi.h"
+#include "cred.h"
 #include "elf.h"
 #include "exec.h"
 #include "kernel.h"
@@ -112,6 +113,38 @@ const void *vfs_view(void) {
     return p ? (const void *)p->pers : 0;
 }
 
+/* U1. A process's credential never changes, so the caller's own needs no
+ * lock. */
+const struct cred cred_kernel;
+const struct cred *cred_act_as(const struct cred *c) {
+    struct thread *t = thread_current();
+    const struct cred *was = t->act_as;
+    t->act_as = c;
+    return was;
+}
+const struct cred *vfs_cred(void) {
+    const struct cred *as = thread_current()->act_as;
+    if (as) return as == &cred_kernel ? 0 : as;
+    struct process *p = process_current();
+    return p ? p->cred : 0;
+}
+
+int process_may_control(int pid) {
+    const struct cred *c = vfs_cred();
+    int r = C2O_ESRCH;
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    for (int i = 0; i < PROC_MAX; i++)
+        if (procs[i].state != P_FREE && procs[i].pid == pid) r = c ? cred_control(c, procs[i].cred) : 0;
+    spin_unlock_irqrestore(&proc_lock, f);
+    return r;
+}
+
+/* What the kernel's own children get: the system user, with everything. */
+static struct cred *system_cred(void) {
+    static const struct c2o_cred all = { .privs = C2O_PRIV_ALL };
+    return cred_make(&all);
+}
+
 int process_count(void) {
     int n = 0;
     uint64_t f = spin_lock_irqsave(&proc_lock);
@@ -165,6 +198,11 @@ static void proc_free(struct process *p) {
     fd_close_all(&p->fds);            /* left only if the spawn failed */
     cwd_put(p->cwd);                  /* K10 */
     p->cwd = 0;
+    uint64_t cf = spin_lock_irqsave(&proc_lock);   /* U1: vm_stats may be looking at it */
+    struct cred *cr = p->cred;
+    p->cred = 0;
+    spin_unlock_irqrestore(&proc_lock, cf);
+    cred_put(cr);
     /* K8: data of a program that never ran (its thread couldn't start). */
     if (p->pers_data && p->pers && p->pers->ops && p->pers->ops->exit)
         p->pers->ops->exit(p, p->pers_data, PERS_EXIT_ABORT);
@@ -267,8 +305,20 @@ int process_spawnx(const struct spawn_req *req0, struct process *parent) {
 
 int process_spawnx_fds(const struct spawn_req *req0, struct process *parent, const int32_t *map, long nmap) {
     struct spawn_req req = with_argv0(req0);
+    if (req.cred) {                            /* U1: as someone else */
+        int e = cred_grant(parent ? parent->cred : 0, req.cred);
+        if (e) return e;
+    }
     struct process *p = proc_alloc(parent);
     if (!p) return C2O_ENOMEM;
+    struct cred *cr = req.cred ? cred_make(req.cred) : parent ? cred_get(parent->cred) : system_cred();
+    if (!cr) {
+        proc_free(p);
+        return C2O_ENOMEM;
+    }
+    uint64_t cf = spin_lock_irqsave(&proc_lock);   /* others look at it under the lock */
+    p->cred = cr;
+    spin_unlock_irqrestore(&proc_lock, cf);
     struct uthread *ut = uthread_new_main(p);
     if (!ut) {
         proc_free(p);
@@ -279,7 +329,9 @@ int process_spawnx_fds(const struct spawn_req *req0, struct process *parent, con
     p->cwd = parent ? process_cwd_get(parent) : 0;   /* K10: shared until one of them changes it */
     set_name(p, req.path);
     struct exec_build *b = kmalloc(sizeof *b);
+    const struct cred *was = cred_act_as(p->cred);   /* U1: it opens its program itself, so to say */
     int r = b ? exec_build(b, &req, p, parent, EXEC_SPAWN) : C2O_ENOMEM;
+    cred_act_as(was);
     if (r) {
         if (b) exec_build_end(b, 0);
         kfree(b);
@@ -324,7 +376,7 @@ int process_spawnx_fds(const struct spawn_req *req0, struct process *parent, con
 int process_spawn(const char *path, const char *args, size_t args_len, struct process *parent) {
     int argc = process_args_check(args, args_len);
     if (argc < 0) return argc;
-    struct spawn_req req = { path, args, args_len, 0, 0, 0, 0 };
+    struct spawn_req req = { path, args, args_len, 0, 0, 0, 0, 0 };
     return process_spawnx(&req, parent);
 }
 
@@ -432,7 +484,7 @@ long process_execx(struct trap_frame *f, const struct spawn_req *req0) {
 long process_exec(struct trap_frame *f, const char *path, const char *args, size_t args_len) {
     int argc = process_args_check(args, args_len);
     if (argc < 0) return argc;
-    struct spawn_req req = { path, args, args_len, 0, 0, 0, 0 };
+    struct spawn_req req = { path, args, args_len, 0, 0, 0, 0, 0 };
     return process_execx(f, &req);
 }
 

@@ -27,7 +27,7 @@
 #define SYS_STAT      12  /* stat(path, path_len, struct c2o_stat *): 0 */
 #define SYS_FSTAT     13  /* fstat(fd, struct c2o_stat *): 0 */
 #define SYS_READDIR   14  /* readdir(fd, struct c2o_dirent *): 1, or 0 after the last */
-#define SYS_MKDIR     15  /* mkdir(path, path_len): 0 */
+#define SYS_MKDIR     15  /* mkdir(path, path_len, mode): 0; mode as open's (U1) */
 #define SYS_UNLINK    16  /* unlink(path, path_len): a file or an empty directory; 0 */
 #define SYS_CHDIR     17  /* chdir(path, path_len): 0 */
 #define SYS_GETCWD    18  /* getcwd(buf, len): length without the NUL it writes */
@@ -93,7 +93,8 @@
 #define SYS_UMOUNT    75      /* umount(path, plen, flags 0): changes made durable, the mount gone (C2O_EBUSY while
                                * a file in it is open or something is mounted below it) */
 #define SYS_LINK      76      /* link(old, olen, new, nlen): another name for a file (old's link itself if a link) */
-#define SYS_COUNT     77
+#define SYS_GETCRED   77      /* getcred(struct c2o_cred *): 0: who the caller is (U1) */
+#define SYS_COUNT     78
 #define C2O_FSYNC_DATA 1      /* fsync: the data and the size only (c2fs: the same as 0) */
 #define C2O_MOUNT_RDONLY 1    /* mount: read-only */
 
@@ -124,11 +125,20 @@ struct c2o_spawnx {
  * for i < map_len (at most C2O_FD_MAX). Without it the child gets the
  * parent's fd 0-2. */
 #define C2O_SPAWNX_FDMAP 0x100
+/* U1: C2O_SPAWNX_CRED: the request is a struct c2o_spawnx_cred: the child is
+ * who cred says (needs C2O_PRIV_SETCRED, and every privilege given). map_len 0
+ * without FDMAP: fds 0-2 as usual. */
+#define C2O_SPAWNX_CRED  0x200
 #ifndef __ASSEMBLER__
 struct c2o_spawnx_fds {
     struct c2o_spawnx x;      /* x.flags has C2O_SPAWNX_FDMAP */
     uint64_t map;             /* int32_t map[map_len] */
     uint64_t map_len;
+};
+struct c2o_cred;
+struct c2o_spawnx_cred {
+    struct c2o_spawnx_fds f;  /* f.x.flags has C2O_SPAWNX_CRED, and C2O_SPAWNX_FDMAP if map counts */
+    uint64_t cred;            /* const struct c2o_cred * */
 };
 #endif
 #define C2O_ARGSX_MAX    65536   /* args, and env, bytes each */
@@ -290,6 +300,9 @@ struct c2o_sigframe {
 #define C2O_O_EXCL    0x08   /* with CREATE: fail if it is there */
 #define C2O_O_TRUNC   0x10   /* with WRITE: cut a file to 0 bytes */
 #define C2O_O_APPEND  0x20   /* every write goes to the end */
+/* U1: with a mode for open's CREATE or mkdir: use it exactly. Without it a
+ * mode of 0 means none was given: 0644, or 0755 for a directory. */
+#define C2O_MODE_SET 0x10000
 #define C2O_O_NOFOLLOW 0x40  /* K10: the last component may not be a symbolic link (C2O_ELOOP) */
 /* K10: open's fourth argument (x3) is the new file's mode with CREATE:
  * 0 means 0644. mkdir makes directories 0755. */
@@ -375,12 +388,13 @@ struct c2o_wait {
 #define C2O_CHAN_ALL    4096              /* channels in the machine */
 #define C2O_CHAN_MOVE   1                 /* write flags */
 #ifndef __ASSEMBLER__
-/* Who wrote a message, filled in by the kernel. The fields after tid are 0
- * until users exist; the structure may grow. */
+/* Who wrote a message, filled in by the kernel (app: 0 until programs have
+ * identities). The structure may grow. */
 struct c2o_sender {
     int32_t pid, tid;         /* never reused */
     uint32_t uid, gid;
     uint64_t session, app;
+    uint64_t privs;           /* U1: C2O_PRIV_* it holds */
 };
 /* One message. In: where, and how much room (read) or data (write). Out,
  * on read: len and nfds. sender may be 0. */
@@ -451,7 +465,8 @@ struct c2o_statx {
 #define C2O_ATTR_HIDDEN   0x02
 #define C2O_ATTR_SYSTEM   0x04
 #define C2O_ATTR_ARCHIVE  0x08
-#define C2O_ATTR_MASK     0x0f
+#define C2O_ATTR_APPEND   0x10    /* U1: only grows: no rewriting, cutting or removing without C2O_PRIV_AUDIT */
+#define C2O_ATTR_MASK     0x1f
 
 /* K10: setattr changes what mask names. */
 struct c2o_setattr {
@@ -529,6 +544,8 @@ struct c2o_dirent {
 #define C2O_EILSEQ  (-30) /* K10: a name that isn't WTF-8 on a case-insensitive file system */
 #define C2O_EMSGSIZE (-31) /* K11b: the message needs a bigger buffer or more fds */
 #define C2O_EIO     (-32) /* disk lane D1: the device failed the request, or broke the protocol */
+#define C2O_EACCES  (-33) /* U1: the file's owner, group and mode don't allow it */
+#define C2O_EPRIV   (-34) /* U1: only its owner, or a holder of a privilege, may (an administrator could) */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */
@@ -549,6 +566,36 @@ struct c2o_dirent {
 #define USER_STACK_SIZE 0x10000ull               /* 64 KiB, a guard page under it */
 #define USER_TOP        0x0001000000000000ull    /* 48-bit TTBR0 range */
 #define USER_IMAGE_MAX  0x10000000ull            /* 256 MiB of segments per program */
+/* ---- U1: who a process is (decision 033, docs/modules/permissions.md) ----
+ * Users are 32-bit ids: 0 the system, 1-999 its services, people from
+ * 1000. Rights beyond a file's mode come from privileges, one bit each. */
+#define C2O_GROUPS_MAX 32
+#define C2O_PRIV_FILES_ANY 0x0001ull   /* every file, whatever its mode says */
+#define C2O_PRIV_PROC_ANY  0x0002ull   /* signal, end and inspect every process */
+#define C2O_PRIV_SETCRED   0x0004ull   /* start programs as someone else */
+#define C2O_PRIV_PACKS     0x0008ull   /* install and remove packs (kernel modules) */
+#define C2O_PRIV_MOUNT     0x0010ull   /* attach and detach file systems */
+#define C2O_PRIV_RAW_DISK  0x0020ull   /* open disks and partitions as devices */
+#define C2O_PRIV_DEVICES   0x0040ull   /* take over the screen and input devices */
+#define C2O_PRIV_NET_ADMIN 0x0080ull
+#define C2O_PRIV_USERS     0x0100ull
+#define C2O_PRIV_UPDATE    0x0200ull
+#define C2O_PRIV_TIME      0x0400ull   /* set the clock */
+#define C2O_PRIV_POWER     0x0800ull
+#define C2O_PRIV_AUDIT     0x1000ull   /* change append-only files */
+#define C2O_PRIV_LOG       0x2000ull   /* read the kernel's log */
+#define C2O_PRIV_URGENT    0x4000ull   /* C2O_CLASS_URGENT threads */
+#define C2O_PRIV_ALL       0x7fffull
+#ifndef __ASSEMBLER__
+struct c2o_cred {
+    uint32_t uid, gid;
+    uint64_t privs;
+    uint64_t session;
+    uint32_t ngroups, pad;     /* pad 0 */
+    uint32_t groups[C2O_GROUPS_MAX];
+};
+#endif
+
 /* ---- G5: device control (decision 025, docs/modules/devices.md) ----
  * devctl(fd, op, arg, len) on a device file: arg points at exactly len
  * bytes (the op's structure; FLUSH: the header and count rectangles). A

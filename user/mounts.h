@@ -93,6 +93,8 @@ static inline const char *mt_err(long e) {
     case C2O_EBUSY: return "in use";
     case C2O_EINVAL: return "not a mount point, or not something that can be mounted";
     case C2O_EROFS: return "read-only";
+    case C2O_EACCES: return "permission denied";
+    case C2O_EPRIV: return "only an administrator may";
     case C2O_EIO: return "I/O error, or not a valid file system";
     case C2O_ENOMEM: return "out of memory";
     case C2O_ENOSPC: return "no room for another mount";

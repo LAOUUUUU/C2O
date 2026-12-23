@@ -21,6 +21,7 @@
 
 /* K10: the VFS asks for the caller's view (overlays) and file times. */
 const void *vfs_view(void) { return 0; }
+const struct cred *vfs_cred(void) { return 0; }
 int64_t clock_file_ns(void) { return 0; }
 
 void panic(const char *fmt, ...) {
@@ -89,9 +90,9 @@ static void fk_stat(struct vnode *v, struct c2o_stat *st) {
 }
 static const struct vnode_ops fake_ops = { .flags = VOPS_UNLOCKED_IO, .stat = fk_stat, .open = fk_open,
                                            .close = fk_close, .devctl = fk_devctl };
-static struct vnode fake = { &fake_ops, 1, C2O_T_DEV };
+static struct vnode fake = { &fake_ops, 1, C2O_T_DEV, 0 };
 static const struct vnode_ops plain_ops = { .flags = VOPS_UNLOCKED_IO, .stat = fk_stat };
-static struct vnode in0 = { &plain_ops, 1, C2O_T_DEV }, in1 = { &plain_ops, 1, C2O_T_DEV },
+static struct vnode in0 = { &plain_ops, 1, C2O_T_DEV, 0 }, in1 = { &plain_ops, 1, C2O_T_DEV, 0 },
                     extra[40], dev_unknown;
 
 static int names(const char *dir, char *out, size_t cap) {
@@ -164,7 +165,7 @@ int main(void) {
     for (int i = 0; i < 40; i++) {
         char n[8];
         snprintf(n, sizeof n, "x%d", i);
-        extra[i] = (struct vnode){ &plain_ops, 1, C2O_T_DEV };
+        extra[i] = (struct vnode){ &plain_ops, 1, C2O_T_DEV, 0 };
         if ((r = devfs_add("more", n, &extra[i])) != 0) break;
         added++;
     }

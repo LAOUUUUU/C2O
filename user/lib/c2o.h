@@ -44,6 +44,7 @@ static inline long sys_write(int fd, const void *buf, size_t len) { return c2o_s
 static inline long sys_read(int fd, void *buf, size_t len) { return c2o_syscall(SYS_READ, fd, (long)buf, (long)len); }
 static inline long sys_yield(void) { return c2o_syscall(SYS_YIELD, 0, 0, 0); }
 static inline long sys_sleep_ms(long ms) { return c2o_syscall(SYS_SLEEP_MS, ms, 0, 0); }
+static inline long sys_getcred(struct c2o_cred *c) { return c2o_syscall(SYS_GETCRED, (long)c, 0, 0); }   /* U1 */
 static inline long sys_getpid(void) { return c2o_syscall(SYS_GETPID, 0, 0, 0); }
 static inline long sys_spawn(const char *path, size_t len, const char *args, size_t args_len) {
     return c2o_syscall4(SYS_SPAWN, (long)path, (long)len, (long)args, (long)args_len);
@@ -60,6 +61,9 @@ static inline long sys_stat(const char *path, size_t len, struct c2o_stat *st) {
 static inline long sys_fstat(long fd, struct c2o_stat *st) { return c2o_syscall(SYS_FSTAT, fd, (long)st, 0); }
 static inline long sys_readdir(long fd, struct c2o_dirent *e) { return c2o_syscall(SYS_READDIR, fd, (long)e, 0); }
 static inline long sys_mkdir(const char *path, size_t len) { return c2o_syscall(SYS_MKDIR, (long)path, (long)len, 0); }
+static inline long sys_mkdir_mode(const char *path, size_t len, long mode) {   /* U1 */
+    return c2o_syscall(SYS_MKDIR, (long)path, (long)len, mode);
+}
 static inline long sys_unlink(const char *path, size_t len) { return c2o_syscall(SYS_UNLINK, (long)path, (long)len, 0); }
 static inline long sys_chdir(const char *path, size_t len) { return c2o_syscall(SYS_CHDIR, (long)path, (long)len, 0); }
 static inline long sys_getcwd(char *buf, size_t len) { return c2o_syscall(SYS_GETCWD, (long)buf, (long)len, 0); }

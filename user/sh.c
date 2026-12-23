@@ -35,6 +35,8 @@ static const char *errstr(long e) {
     case C2O_E2BIG: return "too big";
     case C2O_ENOSPC: return "no space";
     case C2O_EROFS: return "read-only file system";
+    case C2O_EACCES: return "permission denied";
+    case C2O_EPRIV: return "only its owner or an administrator may";
     case C2O_ENOEXEC: return "not a program C2O can run";
     case C2O_ENOMEM: return "out of memory";
     case C2O_EFAULT: return "bad address";

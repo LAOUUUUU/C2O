@@ -394,7 +394,7 @@ int p9_dirent_next(const uint8_t *data, uint32_t count, uint32_t *pos, struct p9
 
 int p9_error(uint32_t ecode) {
     switch (ecode) {
-    case 1: case 13: return C2O_EROFS;          /* EPERM, EACCES: the host doesn't allow it */
+    case 1: case 13: return C2O_EACCES;         /* EPERM, EACCES: the host doesn't allow it */
     case 2: return C2O_ENOENT;
     case 5: return C2O_EIO;
     case 9: return C2O_EBADF;

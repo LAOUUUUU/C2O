@@ -8,6 +8,7 @@
 #define C2O_C2FS_H
 #include <stddef.h>
 #include <stdint.h>
+#include "c2o_abi.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -21,6 +22,15 @@ extern "C" {
 #define C2FS_F_IMMUTABLE 0x200
 #define C2FS_F_FOLD 0x1000
 #define C2FS_F_INLINE 0x2000
+
+/* C2O's attribute flags (C2O_ATTR_*) and an inode's: the first four bits
+ * are the same, append-only is C2FS_F_APPEND. */
+static inline uint32_t c2fs_attr(uint32_t disk) {
+    return (disk & 0xfu) | (disk & C2FS_F_APPEND ? C2O_ATTR_APPEND : 0);
+}
+static inline uint32_t c2fs_attr_set(uint32_t disk, uint32_t attr) {
+    return (disk & ~(uint32_t)(0xf | C2FS_F_APPEND)) | (attr & 0xfu) | (attr & C2O_ATTR_APPEND ? C2FS_F_APPEND : 0);
+}
 
 /* A block, held: 0 and *data (C2FS_BS bytes, read-only), *hold (give it
  * back to put) and *mark: a word kept with the block, zeroed whenever its

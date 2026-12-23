@@ -102,7 +102,7 @@ long timerfd_create(struct process *p, uint64_t flags) {
     if (!t) return C2O_ENOMEM;
     memset(t, 0, sizeof *t);
     t->lock = (struct kmutex)KMUTEX_INIT("timer");
-    t->v = (struct vnode){ &timer_ops, 1, C2O_T_TIMER };
+    t->v = (struct vnode){ &timer_ops, 1, C2O_T_TIMER, 0 };
     t->tm.q = &t->q;
     t->owner = p->pid;
     timerst_set(&t->st, ~0ull, 0);

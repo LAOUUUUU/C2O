@@ -52,6 +52,7 @@
 - [modules/host-folder.md](modules/host-folder.md): the Mac's folder at /host through virtio-9p and 9P2000.L (D7)
 - [modules/disk.md](modules/disk.md): the persistent disk: virtio-blk, /dev/vdN, block I/O (D1; later GPT, cache, c2fs, /host, /xfer)
 - [modules/c2fs-format.md](modules/c2fs-format.md): c2fs on-disk format, version 1 (the specification both the kernel and tools/c2fs.py follow)
+- [modules/permissions.md](modules/permissions.md): users, groups, modes and privileges, what each operation needs (U1)
 - [decisions/027](decisions/027-persistent-disk.md): the persistent disk: layers, explicit flushes, raw devices, C2O GPT type GUIDs, c2fs with a journal, numbers
 - [decisions/024](decisions/024-vfs-time-random.md): lexical paths with links spliced in, the frozen fold rule, overlays, the CSPRNG and its sources
 - [decisions/015](decisions/015-display-input-virtio.md): one kernel display, a contiguous frame, one virtio core, one input event
@@ -62,4 +63,5 @@
 - [decisions/003](decisions/003-threads-scheduler-smp.md): threads, scheduler and SMP
 - [decisions/002](decisions/002-kernel-address-space.md): kernel address space, MMU bring-up
 - [decisions/001](decisions/001-toolchain-boot-and-drivers.md): toolchain, Image format, driver model
+- [decisions/033](decisions/033-permissions.md): privileges instead of an all-powerful user, no set-user-id, checked when a file is opened
 - Research: [../research/](../research/)

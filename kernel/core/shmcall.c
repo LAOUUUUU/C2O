@@ -16,6 +16,7 @@
  * puts it. shm_flush() does the same at once, for counts that must be
  * exact (vm_stats, a new create's limits, the boot tests). */
 #include "c2o_abi.h"
+#include "cred.h"
 #include "kernel.h"
 #include "kmalloc.h"
 #include "process.h"
@@ -90,7 +91,7 @@ int shm_file(struct shm *o, unsigned flags, struct file **out) {
     if (!(flags & C2O_O_READ) || (flags & ~(unsigned)(C2O_O_READ | C2O_O_WRITE))) return C2O_EINVAL;
     struct shm_node *n = kmalloc(sizeof *n);
     if (!n) return C2O_ENOMEM;
-    n->v = (struct vnode){ &shm_ops, 1, C2O_T_SHM };
+    n->v = (struct vnode){ &shm_ops, 1, C2O_T_SHM, 0 };
     n->o = o;
     n->next = 0;
     if (vfs_file_new(&n->v, flags, out)) {
@@ -146,6 +147,11 @@ int vm_stats_get(struct process *self, long pid, struct c2o_vmstats *out) {
     for (int i = 0; i < PROC_MAX; i++) {
         struct process *q = &procs[i];
         if (q->state == P_FREE || q->pid != want) continue;
+        /* U1: another program's figures only with the right to control it */
+        if (self && q != self && cred_control(self->cred, q->cred)) {
+            spin_unlock_irqrestore(&proc_lock, fl);
+            return C2O_EPRIV;
+        }
         found = 1;
         out->private_pages = __atomic_load_n(&q->vm.pages, __ATOMIC_RELAXED);
         out->shared_pages = __atomic_load_n(&q->vm.shm_pages, __ATOMIC_RELAXED);

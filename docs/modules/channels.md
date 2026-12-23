@@ -34,8 +34,9 @@ Waiting for messages: [waiting.md](waiting.md).
   writing is `C2O_EPIPE` at once, without SIGPIPE. Messages nobody will
   read are freed and the files in them closed.
 - **The sender** (`struct c2o_sender`) is filled in by the kernel for every
-  message: the process and thread that wrote it. uid, gid, session and app
-  are 0 until users exist. Ids are never reused.
+  message: the process and thread that wrote it. its uid, gid, session
+  and privileges (U1, [permissions.md](permissions.md)); app is 0 until
+  programs have identities. Ids are never reused.
 
 ## No cycles
 Only a channel end can hold other files, so ends could sit in each
@@ -61,5 +62,4 @@ still refuses a message with ends.
   recurses.
 
 ## Not done yet
-A `uid` to fill in. A
-64 KiB message takes a 128 KiB block (its header pushes it over).
+A 64 KiB message takes a 128 KiB block (its header pushes it over).

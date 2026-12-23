@@ -17,6 +17,7 @@
 #include "c2o_abi.h"
 #include "chan.h"
 #include "chanq.h"
+#include "cred.h"
 #include "kernel.h"
 #include "kmalloc.h"
 #include "kmutex.h"
@@ -188,7 +189,7 @@ long chan_create(struct process *p, uint64_t at) {
     *a0 = (struct acct){ .pid = p->pid };
     chanq_init(&c->e[0].q, &c->e[1].q);
     for (int i = 0; i < 2; i++) {
-        c->e[i].v = (struct vnode){ &chan_ops, 1, C2O_T_CHANNEL };
+        c->e[i].v = (struct vnode){ &chan_ops, 1, C2O_T_CHANNEL, 0 };
         c->e[i].read_lock = (struct kmutex)KMUTEX_INIT("channel");
         c->e[i].c = c;
     }
@@ -267,6 +268,10 @@ static long msg_build(struct process *p, const struct c2o_msg *rq, int32_t fds[C
     }
     m->from.pid = p->pid;
     m->from.tid = uthread_current()->tid;
+    m->from.uid = p->cred->uid;              /* U1 */
+    m->from.gid = p->cred->gid;
+    m->from.session = p->cred->session;
+    m->from.privs = p->cred->privs;
     *out = m;
     return 0;
 }

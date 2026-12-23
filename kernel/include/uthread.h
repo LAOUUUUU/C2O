@@ -64,6 +64,7 @@ int uthread_join(int tid, uint32_t *value, int flags);
 /* End thread tid of the calling process (or, from outside, of any) with
  * value: 0 or C2O_ESRCH. The thread itself sees it at its next kernel exit. */
 int uthread_terminate(int tid, uint32_t value);
+int uthread_pid(int tid);   /* its process, or C2O_ESRCH */
 
 /* The calling thread ends now as a thread (another thread is ending or
  * exec'ing the process, or it was terminated). */

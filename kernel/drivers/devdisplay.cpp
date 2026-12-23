@@ -192,7 +192,7 @@ void dev_stat(vnode *v, c2o_stat *st) {
 const vnode_ops display_ops = {
     .flags = VOPS_UNLOCKED_IO, .stat = dev_stat, .open = disp_open, .close = disp_close, .devctl = disp_devctl,
 };
-vnode display_node = { &display_ops, 1, C2O_T_DEV };
+vnode display_node = { &display_ops, 1, C2O_T_DEV, 0 };
 
 // ---- /dev/input/N ----
 struct InDev {
@@ -279,11 +279,12 @@ extern "C" void devices_init(const struct fdt *f) {
     env.test_panic = test_panic_ok ? env_test_panic : nullptr;
     display_info di;
     if (display_get(&di) == 0) {
+        display_node.priv = C2O_PRIV_DEVICES;
         if (devfs_add(nullptr, "display0", &display_node) != 0) kprintf("c2o: devices: no room for display0\n");
     }
     int n = input_device_count();
     for (int i = 0; i < n; i++) {
-        indevs[i].v = { &input_ops, 1, C2O_T_DEV };
+        indevs[i].v = { &input_ops, 1, C2O_T_DEV, C2O_PRIV_DEVICES };
         indevs[i].st = { i, 0 };
         char name[4] = { static_cast<char>('0' + i / 10), static_cast<char>('0' + i % 10), 0, 0 };
         if (i < 10) name[0] = static_cast<char>('0' + i), name[1] = 0;

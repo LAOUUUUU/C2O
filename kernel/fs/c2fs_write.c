@@ -1482,7 +1482,7 @@ static int op_setattr(struct c2w *w, struct c2ino *ip, const struct c2w_attr *a)
     if (a->mask & C2O_SET_MODE) n->mode = a->mode & 07777;
     if (a->mask & C2O_SET_UID) n->uid = a->uid;
     if (a->mask & C2O_SET_GID) n->gid = a->gid;
-    if (a->mask & C2O_SET_FLAGS) n->flags = (n->flags & ~(uint32_t)C2O_ATTR_MASK) | (a->flags & C2O_ATTR_MASK);
+    if (a->mask & C2O_SET_FLAGS) n->flags = c2fs_attr_set(n->flags, a->flags);
     if (a->mask & C2O_SET_ATIME) n->atime = a->atime;
     if (a->mask & C2O_SET_ATIME_NOW) n->atime = t;
     if (a->mask & C2O_SET_MTIME) n->mtime = a->mtime;

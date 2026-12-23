@@ -218,6 +218,14 @@ void uthread_exit(uint32_t value) {
     uthread_die();
 }
 
+int uthread_pid(int tid) {
+    uint64_t f = spin_lock_irqsave(&proc_lock);
+    struct uthread *u = uthread_find_locked(tid);
+    int pid = u ? u->p->pid : C2O_ESRCH;
+    spin_unlock_irqrestore(&proc_lock, f);
+    return pid;
+}
+
 int uthread_terminate(int tid, uint32_t value) {
     uint64_t f = spin_lock_irqsave(&proc_lock);
     struct uthread *u = uthread_find_locked(tid);

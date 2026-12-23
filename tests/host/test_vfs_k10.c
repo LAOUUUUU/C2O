@@ -33,6 +33,7 @@ int kmutex_held(const struct kmutex *m) { return m->locked; }
 
 static const void *cur_view;
 const void *vfs_view(void) { return cur_view; }
+const struct cred *vfs_cred(void) { return 0; }
 static int64_t fake_now = 1700000000ll * 1000000000ll;
 int64_t clock_file_ns(void) { return fake_now; }
 
@@ -309,7 +310,7 @@ static void test_meta(void) {
     CHECK(vfs_setattr("/", S("/t/f"), 0, &bad) == C2O_EINVAL);
     bad = (struct c2o_setattr){ C2O_SET_MODE, 010000, 0, 0, 0, 0, 0, 0, 0 };
     CHECK(vfs_setattr("/", S("/t/f"), 0, &bad) == C2O_EINVAL);
-    bad = (struct c2o_setattr){ C2O_SET_FLAGS, 0, 0, 0, 0x10, 0, 0, 0, 0 };
+    bad = (struct c2o_setattr){ C2O_SET_FLAGS, 0, 0, 0, 0x20, 0, 0, 0, 0 };
     CHECK(vfs_fsetattr(f, &bad) == C2O_EINVAL);
     bad = (struct c2o_setattr){ C2O_SET_ATIME | C2O_SET_ATIME_NOW, 0, 0, 0, 0, 0, 0, 0, 0 };
     CHECK(vfs_setattr("/", S("/t/f"), 0, &bad) == C2O_EINVAL);

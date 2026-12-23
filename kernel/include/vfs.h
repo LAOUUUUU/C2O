@@ -120,6 +120,7 @@ struct vnode {
     const struct vnode_ops *ops;
     uint32_t refs;               /* under vfs_lock */
     int type;                    /* C2O_T_* */
+    uint64_t priv;               /* U1, a device: only a holder of this C2O_PRIV_* opens it (0: its mode decides) */
 };
 
 /* References, vfs_lock held (file system code runs with it held). */
@@ -171,7 +172,8 @@ int vfs_readdir(struct file *f, struct c2o_dirent *ent);
  * f isn't a device with devctl. */
 long vfs_devctl(struct file *f, uint32_t op, const struct iobuf *io, uint64_t len);
 int vfs_stat(const char *cwd, const char *path, size_t len, struct c2o_stat *st);
-int vfs_mkdir(const char *cwd, const char *path, size_t len);
+int vfs_mkdir(const char *cwd, const char *path, size_t len);   /* mode 0755 */
+int vfs_mkdir_mode(const char *cwd, const char *path, size_t len, uint32_t mode);   /* C2O_MODE_SET as for open */
 int vfs_unlink(const char *cwd, const char *path, size_t len);
 /* K10. flags: C2O_AT_NOFOLLOW (statx, setattr); C2O_RENAME_* (rename). */
 int vfs_statx(const char *cwd, const char *path, size_t len, unsigned flags, struct c2o_statx *st);
@@ -278,6 +280,17 @@ void vfs_overlay_drop_owner(const void *owner);
  * threads, and processes of personalities without overlays). Provided by
  * the kernel (process.c) or a test. */
 const void *vfs_view(void);
+/* U1: and its process's credential (cred.h), which stays its while the call
+ * runs; 0 in a kernel thread: no checks. Every call by path needs search
+ * permission on each directory walked, and then what cred.h says; what a
+ * file was opened for holds as long as it is open. */
+struct cred;
+const struct cred *vfs_cred(void);
+/* May the caller run the open file f: 0 or C2O_EACCES. */
+int vfs_may_run(struct file *f);
+/* The mode for a file from an archive that has none: 0755 for a program
+ * (ELF or Mach-O by its first bytes), 0644 for anything else. */
+uint32_t vfs_archive_mode(const void *data, size_t len);
 
 /* Kernel boot: ramfs at /, the embedded initfs, devfs at /dev. */
 void vfs_init(void);

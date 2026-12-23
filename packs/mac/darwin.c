@@ -34,13 +34,15 @@ static unsigned dyld_seq;
 /* ---- Darwin calls on the native kernel ---- */
 /* A native call on a frame of its own (svc_native reads x0-x5 of it), so
  * the Darwin frame stays as the program left it. */
-static long native(uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2) {
+static long native4(uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
     struct trap_frame t = { 0 };
     t.x[0] = a0;
     t.x[1] = a1;
     t.x[2] = a2;
+    t.x[3] = a3;
     return S->svc_native(&t, nr);
 }
+static long native(uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2) { return native4(nr, a0, a1, a2, 0); }
 
 /* read/write move at most C2O_IO_MAX bytes per native call; a Darwin call
  * moves all it can (programs expect whole reads of files), stopping at a
@@ -106,12 +108,12 @@ static int rndr64(uint64_t *v) {
 }
 static int said_no_entropy;
 
-static long d_open(uint64_t path, uint32_t dflags) {
+static long d_open(uint64_t path, uint32_t dflags, uint32_t mode) {
     unsigned cflags;
     long n = user_strlen(path, C2O_PATH_MAX);
     if (n < 0) return n;
     if (darwin_open_flags(dflags, &cflags)) return C2O_EINVAL;
-    return native(SYS_OPEN, path, (uint64_t)n, cflags);
+    return native4(SYS_OPEN, path, (uint64_t)n, cflags, darwin_new_mode(mode));
 }
 
 /* pread: the native kernel has no positioned read yet; one thread per
@@ -194,7 +196,7 @@ static long d_bsd(uint32_t nr, const uint64_t *a) {
     case DARWIN_SYS_READ:
         return a[2] > 0x7fffffff ? C2O_EINVAL : transfer(SYS_READ, fd, a[1], a[2]);
     case DARWIN_SYS_OPEN:
-        return d_open(a[0], (uint32_t)a[1]);
+        return d_open(a[0], (uint32_t)a[1], (uint32_t)a[2]);
     case DARWIN_SYS_CLOSE:
         return fd < 0 ? C2O_EBADF : native(SYS_CLOSE, (uint64_t)fd, 0, 0);
     case DARWIN_SYS_LSEEK:

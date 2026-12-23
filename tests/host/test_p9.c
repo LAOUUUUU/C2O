@@ -110,7 +110,7 @@ static void test_rmessages(void) {
     CHECK(p9_error(21) == C2O_EISDIR && p9_error(22) == C2O_EINVAL && p9_error(28) == C2O_ENOSPC);
     CHECK(p9_error(30) == C2O_EROFS && p9_error(36) == C2O_ENAMETOOLONG && p9_error(39) == C2O_ENOTEMPTY);
     CHECK(p9_error(40) == C2O_ELOOP && p9_error(18) == C2O_EXDEV && p9_error(5) == C2O_EIO);
-    CHECK(p9_error(1) == C2O_EROFS && p9_error(13) == C2O_EROFS);   /* EPERM, EACCES: not allowed */
+    CHECK(p9_error(1) == C2O_EACCES && p9_error(13) == C2O_EACCES);   /* EPERM, EACCES: not allowed */
     CHECK(p9_error(9) == C2O_EBADF && p9_error(27) == C2O_ENOSPC && p9_error(38) == C2O_ENOSYS);
     CHECK(p9_error(95) == C2O_ENOSYS && p9_error(12) == C2O_ENOMEM);
     CHECK(p9_error(0) == C2O_EIO && p9_error(9999) == C2O_EIO);

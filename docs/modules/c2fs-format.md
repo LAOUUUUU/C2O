@@ -203,7 +203,7 @@ the 256 bytes, number = n.
 
 **Flags:** the C2O attribute flags in bits 0-3 (`READONLY` 1, `HIDDEN` 2,
 `SYSTEM` 4, `ARCHIVE` 8, as in `c2o_abi.h`); `APPEND` 0x100 (writes only
-at the end); `IMMUTABLE` 0x200; `FOLD` 0x1000 (a directory whose names
+at the end; `C2O_ATTR_APPEND`, 0x10, in calls); `IMMUTABLE` 0x200; `FOLD` 0x1000 (a directory whose names
 fold, section 6; new subdirectories inherit it); `INLINE` 0x2000 (a link
 whose target is in the data area).
 

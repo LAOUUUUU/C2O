@@ -104,12 +104,21 @@ static int map_image(struct uvm *vm, const uint8_t *file, const struct exec_imag
     return 0;
 }
 
+/* U1: a program needs its x bit. Windows programs come from systems that
+ * have none: for them being readable is enough. */
+static int runnable(const void *file, size_t len, int run) {
+    const char *h = file;
+    return run && !(len >= 2 && h[0] == 'M' && h[1] == 'Z') ? run : 0;
+}
+
 /* Read a program file whole into fresh pages of the view window (part b:
- * no 4 MiB heap block; up to EXEC_FILE_MAX). free_file gives them back. */
-static int read_file(const char *cwd, const char *path, void **file, size_t *len) {
+ * no 4 MiB heap block; up to EXEC_FILE_MAX). free_file gives them back. *run: 0, or why its
+ * mode doesn't let the caller run it. */
+static int read_file(const char *cwd, const char *path, void **file, size_t *len, int *run) {
     struct file *f;
     int r = vfs_open(cwd, path, strlen(path), C2O_O_READ, &f);
     if (r) return r;
+    *run = vfs_may_run(f);
     struct c2o_stat st;
     vfs_fstat(f, &st);
     uint64_t size = st.size, view = 0;
@@ -224,11 +233,12 @@ int exec_load_image(struct exec_ctx *x, const char *path, uint64_t hint, struct 
     b->extra++;
     void *file;
     size_t len;
-    int r = read_file("/", path, &file, &len);
+    int run, r = read_file("/", path, &file, &len, &run);
     if (r) return r;
     struct exec_image *img = kmalloc(sizeof *img);
     const struct binfmt *fmt = 0;
-    if (!img) r = C2O_ENOMEM;
+    if ((r = runnable(file, len, run))) {
+    } else if (!img) r = C2O_ENOMEM;
     else r = load(file, len, path, img, &fmt);
     uint64_t slide = 0, lo = 0, hi = 0;
     if (!r) {
@@ -333,10 +343,12 @@ int exec_build(struct exec_build *b, const struct spawn_req *req, struct process
 
     const struct binfmt *fmt = 0;
     struct cwd *cw = caller ? process_cwd_get(caller) : 0;   /* K10: another thread may chdir */
-    r = read_file(cwd_str(cw), req->path, &b->file, &b->len);
+    int run;
+    r = read_file(cwd_str(cw), req->path, &b->file, &b->len, &run);
     cwd_put(cw);
     if (r) return r;
-    if (!(b->img = kmalloc(sizeof *b->img))) r = C2O_ENOMEM;
+    if ((r = runnable(b->file, b->len, run))) {
+    } else if (!(b->img = kmalloc(sizeof *b->img))) r = C2O_ENOMEM;
     else r = load(b->file, b->len, req->path, b->img, &fmt);
     if (!r && exec_image_check(b->img, b->len, 0, 0) == EXEC_IMG_ENAME) r = C2O_ENOEXEC;
     if (!r && !(x->pers = personality_get(b->img->personality))) {

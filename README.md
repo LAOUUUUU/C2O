@@ -112,6 +112,13 @@ that use stdio, printf, malloc, strings and files print the same bytes on
 C2O as on macOS; see [docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)
 and [docs/modules/mac-dyld.md](docs/modules/mac-dyld.md).
 
+Since U1 the kernel has users and permissions
+([docs/modules/permissions.md](docs/modules/permissions.md), decision 033):
+every file has an owner, a group and a mode that are enforced, programs
+need the x bit, and named privileges guard packs, mounts, raw disks, the
+screen and other people's programs. There is no login yet, so everything
+still starts as the system user.
+
 ## Building and running
 Builds and tests run on a Linux build box over SSH, never on the Mac. Copy
 `tools/box.conf.example` to `tools/box.conf` and point it at your box, then:

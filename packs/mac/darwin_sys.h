@@ -58,6 +58,7 @@
 #define DARWIN_O_WRONLY 0x1
 #define DARWIN_O_RDWR 0x2
 #define DARWIN_O_APPEND 0x8
+#define DARWIN_O_NOFOLLOW 0x100
 #define DARWIN_O_CREAT 0x200
 #define DARWIN_O_TRUNC 0x400
 #define DARWIN_O_EXCL 0x800
@@ -96,6 +97,7 @@
 #define DARWIN_EMFILE 24
 #define DARWIN_ENOSPC 28
 #define DARWIN_EROFS 30
+#define DARWIN_EACCES 13
 #define DARWIN_ENAMETOOLONG 63
 #define DARWIN_ENOTEMPTY 66
 #define DARWIN_ESTALE 70
@@ -135,6 +137,9 @@ int darwin_bsd_known(uint32_t nr);
  * host tests share them) ---- */
 /* Darwin open flags to C2O_O_* (CLOEXEC, NONBLOCK, NOFOLLOW and other
  * hints are ignored until K9/K10). 0, or C2O_EINVAL (O_ACCMODE = 3). */
+/* A new file's mode in C2O's open, from the one a program gave: only the
+ * nine permission bits, less 022 (macOS's usual umask; C2O has none yet). */
+uint32_t darwin_new_mode(uint32_t mode);
 int darwin_open_flags(uint32_t dflags, unsigned *cflags);
 
 /* mmap's arguments, checked and translated for vm_map. Darwin programs

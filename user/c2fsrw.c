@@ -192,6 +192,15 @@ int main(int argc, char **argv) {
     if ((r = sys_link(P("/data/nope"), P("/data/keep/x"))) != C2O_ENOENT) fail(N, "link a missing file", r);
     struct c2o_setattr a = { .mask = C2O_SET_MODE, .mode = 0600 };
     if ((r = sys_setattr(P("/data/keep/linked"), 0, &a))) fail(N, "chmod", r);
+    /* U1: append-only has its own bit on the disk, and comes back as the call's */
+    struct c2o_setattr fl = { .mask = C2O_SET_FLAGS, .flags = C2O_ATTR_APPEND | C2O_ATTR_HIDDEN };
+    struct c2o_statx fx;
+    if ((r = sys_setattr(P("/data/keep/linked"), 0, &fl)) || (r = sys_statx(P("/data/keep/linked"), 0, &fx)) ||
+        (r = fx.flags) != (C2O_ATTR_APPEND | C2O_ATTR_HIDDEN))
+        fail(N, "append-only flag", r);
+    fl.flags = 0;
+    if ((r = sys_setattr(P("/data/keep/linked"), 0, &fl)) || (r = sys_statx(P("/data/keep/linked"), 0, &fx)) || (r = fx.flags))
+        fail(N, "flags cleared", r);
     if ((r = sys_statx(P("/data/keep/renamed"), 0, &st)) || st.nlink != 2 || st.mode != 0600) fail(N, "link count", r);
     if ((r = sys_symlink(P("a.bin"), P("/data/keep/sym")))) fail(N, "symlink", r);
 

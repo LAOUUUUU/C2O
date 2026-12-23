@@ -15,6 +15,7 @@
  * Results go out in the personality's convention (svc_result); after an
  * exec that worked the frame already holds the new program's registers. */
 #include "c2o_abi.h"
+#include "cred.h"
 #include "chan.h"
 #include "clock.h"
 #include "disk_boot.h"
@@ -135,7 +136,7 @@ static long sys_open(struct process *p, struct trap_frame *f) {
     /* K10: x3 is the new file's mode, read only with CREATE (callers
      * from before K10, and personality modules, may leave it unset). */
     uint64_t mode = f->x[2] & C2O_O_CREATE ? f->x[3] : 0;
-    if (f->x[2] > 0xffff || mode > 07777) return C2O_EINVAL;
+    if (f->x[2] > 0xffff || (mode & ~(uint64_t)C2O_MODE_SET) > 07777) return C2O_EINVAL;
     char *path;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
@@ -202,11 +203,12 @@ static long sys_readdir(struct process *p, struct trap_frame *f) {
 
 static long sys_mkdir(struct process *p, struct trap_frame *f) {
     char *path;
+    if ((f->x[2] & ~(uint64_t)C2O_MODE_SET) > 07777) return C2O_EINVAL;   /* U1: x2 is the mode */
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
     {
         struct cwd *cw = process_cwd_get(p);
-        r = vfs_mkdir(cwd_str(cw), path, (size_t)r);
+        r = vfs_mkdir_mode(cwd_str(cw), path, (size_t)r, (uint32_t)f->x[2]);
         cwd_put(cw);
     }
     path_put(path);
@@ -261,6 +263,12 @@ static long sys_sleep_ms(struct process *p, struct trap_frame *f) {
     return thread_sleep_intr(ms) == SCHED_INTR ? C2O_EINTR : 0;   /* K9: a signal ends it */
 }
 
+/* U1 */
+static long sys_getcred(struct process *p, struct trap_frame *f) {
+    struct c2o_cred c;
+    cred_describe(p->cred, &c);
+    return copy_to_user(&p->vm.pt, f->x[0], &c, sizeof c) ? C2O_EFAULT : 0;
+}
 static long sys_getpid(struct process *p, struct trap_frame *f) { (void)f; return p->pid; }
 
 /* Path and arguments for spawn and exec, copied in and checked. */
@@ -297,6 +305,7 @@ struct xreq {
     char *args, *env;
     void *startup;
     int32_t map[C2O_FD_MAX];  /* K9: C2O_SPAWNX_FDMAP */
+    struct c2o_cred cred;     /* U1: C2O_SPAWNX_CRED */
     long nmap;                /* -1: none */
 };
 
@@ -320,7 +329,13 @@ static int copy_xreq(struct process *p, uint64_t at, struct xreq *q) {
     memset(q, 0, sizeof *q);
     q->nmap = -1;
     if (copy_from_user(&p->vm.pt, &u, at, sizeof u)) return C2O_EFAULT;
-    if (u.flags & ~(uint64_t)C2O_SPAWNX_FDMAP) return C2O_EINVAL;
+    if (u.flags & ~(uint64_t)(C2O_SPAWNX_FDMAP | C2O_SPAWNX_CRED)) return C2O_EINVAL;
+    if (u.flags & C2O_SPAWNX_CRED) {
+        struct c2o_spawnx_cred cx;
+        if (copy_from_user(&p->vm.pt, &cx, at, sizeof cx) ||
+            copy_from_user(&p->vm.pt, &q->cred, cx.cred, sizeof q->cred))
+            return C2O_EFAULT;
+    }
     if (u.flags & C2O_SPAWNX_FDMAP) {
         struct c2o_spawnx_fds fx;
         if (copy_from_user(&p->vm.pt, &fx, at, sizeof fx)) return C2O_EFAULT;
@@ -337,7 +352,8 @@ static int copy_xreq(struct process *p, uint64_t at, struct xreq *q) {
     if ((r = exec_strings_check(q->args, u.args_len, C2O_ARGSX_MAX, C2O_ARGCX_MAX)) < 0 ||
         (r = exec_strings_check(q->env, u.env_len, C2O_ARGSX_MAX, C2O_ARGCX_MAX)) < 0)
         return r;
-    q->r = (struct spawn_req){ q->path, q->args, u.args_len, q->env, u.env_len, q->startup, u.startup_len };
+    q->r = (struct spawn_req){ q->path, q->args, u.args_len, q->env, u.env_len, q->startup, u.startup_len,
+                               u.flags & C2O_SPAWNX_CRED ? &q->cred : 0 };
     return 0;
 }
 
@@ -355,7 +371,7 @@ static long sys_execx(struct process *p, struct trap_frame *f) {
     struct xreq *q = kmalloc(sizeof *q);
     if (!q) return C2O_ENOMEM;
     long r = copy_xreq(p, f->x[0], q);
-    if (!r && q->nmap >= 0) r = C2O_EINVAL;   /* exec keeps the process's own descriptors */
+    if (!r && (q->nmap >= 0 || q->r.cred)) r = C2O_EINVAL;   /* exec keeps the process's own descriptors, and who it is */
     if (!r) r = process_execx(f, &q->r);
     xreq_free(q);
     kfree(q);
@@ -392,6 +408,7 @@ static long sys_clock_ms(struct process *p, struct trap_frame *f) { (void)p; (vo
 /* ---- support packs (K7) ---- */
 static long sys_pack_install(struct process *p, struct trap_frame *f) {
     char *path;
+    if (!cred_has(p->cred, C2O_PRIV_PACKS)) return C2O_EPRIV;
     int r = get_path(p, f->x[0], f->x[1], &path);
     if (r < 0) return r;
     {
@@ -405,6 +422,7 @@ static long sys_pack_install(struct process *p, struct trap_frame *f) {
 
 static long sys_pack_remove(struct process *p, struct trap_frame *f) {
     char name[C2PACK_NAME_MAX];
+    if (!cred_has(p->cred, C2O_PRIV_PACKS)) return C2O_EPRIV;
     if (f->x[1] >= C2PACK_NAME_MAX) return f->x[1] >= C2O_PATH_MAX ? C2O_ENAMETOOLONG : C2O_ENOENT;
     int r = copy_path(p, f->x[0], f->x[1], name);
     if (r < 0) return r;
@@ -628,6 +646,7 @@ static long sys_symlink(struct process *p, struct trap_frame *f) {
 /* D6: mount(source, slen, path, plen, kind, flags), umount(path, plen, flags). */
 static long sys_mount(struct process *p, struct trap_frame *f) {
     if (f->x[4] > 0xffffffffu || f->x[5] > 0xffffffffu) return C2O_EINVAL;
+    if (!cred_has(p->cred, C2O_PRIV_MOUNT)) return C2O_EPRIV;
     char *a, *b;
     int la = get_path(p, f->x[0], f->x[1], &a);
     if (la < 0) return la;
@@ -643,6 +662,7 @@ static long sys_mount(struct process *p, struct trap_frame *f) {
 
 static long sys_umount(struct process *p, struct trap_frame *f) {
     if (f->x[2]) return C2O_EINVAL;
+    if (!cred_has(p->cred, C2O_PRIV_MOUNT)) return C2O_EPRIV;
     char *a;
     int la = get_path(p, f->x[0], f->x[1], &a);
     if (la < 0) return la;
@@ -757,8 +777,8 @@ static long sys_devctl(struct process *p, struct trap_frame *f) {
 }
 
 static long sys_thread_class(struct process *p, struct trap_frame *f) {
-    (void)p;
     if (f->x[0] || f->x[1] > C2O_CLASS_URGENT) return C2O_EINVAL;
+    if (f->x[1] == C2O_CLASS_URGENT && !cred_has(p->cred, C2O_PRIV_URGENT)) return C2O_EPRIV;
     return thread_set_class(f->x[1] == C2O_CLASS_URGENT ? THREAD_URGENT : THREAD_NORMAL);
 }
 static long sys_channel_create(struct process *p, struct trap_frame *f) { return chan_create(p, f->x[0]); }
@@ -811,7 +831,7 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_FSYNC] = sys_fsync,                 [SYS_SYNC] = sys_sync,
     [SYS_MOUNT] = sys_mount,
     [SYS_UMOUNT] = sys_umount,
-    [SYS_LINK] = sys_link,
+    [SYS_LINK] = sys_link, [SYS_GETCRED] = sys_getcred,
 };
 
 long svc_native(struct trap_frame *f, uint64_t nr) {

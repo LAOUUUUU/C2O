@@ -8,6 +8,7 @@
 #include "clock.h"
 #include "initfs.h"
 #include "kmalloc.h"
+#include "cred.h"
 #include "kmutex.h"
 #include "path.h"
 #include "uaccess.h"
@@ -165,6 +166,55 @@ static void res_free(struct res *r) {
 static const struct side *winner(const struct res *r) { return r->ovl.v ? &r->ovl : &r->real; }
 static int from_overlay(const struct res *r) { return r->ovl.v != 0; }
 
+static void statx_of(struct vnode *v, uint32_t dev, struct c2o_statx *st);
+
+/* ---- permissions (U1, cred.h) ---- */
+static struct cred_file about(struct vnode *v) {
+    struct c2o_statx st;
+    statx_of(v, 0, &st);
+    return (struct cred_file){ st.uid, st.gid, st.mode, st.flags, v->type == C2O_T_DIR };
+}
+static int may(struct vnode *v, unsigned want) {
+    const struct cred *c = vfs_cred();
+    if (!c) return 0;
+    if (v->type == C2O_T_DEV && v->priv) return cred_has(c, v->priv) ? 0 : C2O_EPRIV;
+    struct cred_file f = about(v);
+    return cred_access(c, &f, want);
+}
+/* Search v, a directory on the way. */
+static int may_search(struct vnode *v) {
+    const struct cred *c = vfs_cred();
+    return !c || !v || v->type != C2O_T_DIR || cred_has(c, C2O_PRIV_FILES_ANY) ? 0 : may(v, CRED_X);
+}
+/* Follow link, found in dir. Where everyone may make names but not remove
+ * each other's (/tmp), a planted link could turn someone's own write
+ * against a file of theirs: only links of the follower or the directory's
+ * owner lead on. Also for FILES_ANY: it has the most to lose. */
+static int may_follow(struct vnode *dir, struct vnode *link) {
+    const struct cred *c = vfs_cred();
+    if (!c) return 0;
+    struct cred_file d = about(dir), l = about(link);
+    return (d.mode & 01002) == 01002 && l.uid != c->uid && l.uid != d.uid ? C2O_EACCES : 0;
+}
+static int may_remove(struct vnode *dir, struct vnode *victim) {
+    const struct cred *c = vfs_cred();
+    if (!c) return 0;
+    struct cred_file d = about(dir), f = about(victim);
+    return cred_remove(c, &d, &f);
+}
+static int may_change(struct vnode *v, const struct c2o_setattr *a) {
+    const struct cred *c = vfs_cred();
+    if (!c) return 0;
+    struct cred_file f = about(v);
+    return cred_setattr(c, &f, a);
+}
+static int may_write_open(struct vnode *v, unsigned oflags) {
+    const struct cred *c = vfs_cred();
+    if (!c) return 0;
+    struct cred_file f = about(v);
+    return cred_write_open(c, &f, oflags);
+}
+
 static int is_dir(const struct vnode *v) { return v && v->type == C2O_T_DIR; }
 
 /* Look name up in dir (if it is a directory): 0 and *out, or an error. */
@@ -255,6 +305,12 @@ again:;
         size_t l = end - start;
         int last = end == n;
         struct side nr, no = { 0, 0 };
+        /* A merged directory shows both halves: both must let the caller in. */
+        if ((e = may_search(cur.v)) || (e = may_search(cov.v))) {
+            side_put(&cur);
+            side_put(&cov);
+            goto fail;
+        }
         int er = look(&cur, c, l, &nr), eo = cov.v ? look(&cov, c, l, &no) : C2O_ENOENT;
         if (eo) no.v = 0;
         if (er) nr.v = 0;
@@ -289,12 +345,13 @@ again:;
             goto fail;
         }
         if (w->type == C2O_T_LINK && (!last || (how & R_FOLLOW))) {
+            e = may_follow(no.v ? cov.v : cur.v, w);
             vnode_get(w);                                /* keep the link while the rest goes */
             put0(nr.v);
             put0(no.v);
             side_put(&cur);
             side_put(&cov);
-            e = ++links > C2O_SYMLOOP_MAX ? C2O_ELOOP : splice(r->abs, start, end, w);
+            if (!e) e = ++links > C2O_SYMLOOP_MAX ? C2O_ELOOP : splice(r->abs, start, end, w);
             vnode_put(w);
             if (e) goto fail;
             goto again;
@@ -469,7 +526,7 @@ static long mt_read(struct vnode *v, uint64_t off, const struct iobuf *io, size_
     return e ? e : (long)n;
 }
 static const struct vnode_ops mounts_ops = { .read = mt_read, .stat = mt_stat };
-struct vnode vfs_mounts_node = { &mounts_ops, 1, C2O_T_FILE };
+struct vnode vfs_mounts_node = { &mounts_ops, 1, C2O_T_FILE, 0 };
 
 int vfs_mount_ram(const char *path, unsigned flags) {
     if (flags & ~(unsigned)RAMFS_FOLD) return C2O_EINVAL;
@@ -545,11 +602,17 @@ void vfs_overlay_drop_owner(const void *owner) {
     (C2O_O_READ | C2O_O_WRITE | C2O_O_CREATE | C2O_O_EXCL | C2O_O_TRUNC | C2O_O_APPEND | C2O_O_NOFOLLOW)
 
 /* Make name in r's parent directory (the real side): the new vnode. */
+static uint32_t own_uid(void) { return vfs_cred() ? vfs_cred()->uid : 0; }
+static uint32_t own_gid(void) { return vfs_cred() ? vfs_cred()->gid : 0; }
+
 static int make(struct res *r, const struct vnode_new *nw, struct vnode **out) {
     if (!r->name) return C2O_EEXIST;                       /* "/" */
     if (r->want_dir && nw->type != C2O_T_DIR) return C2O_EISDIR;   /* "new/" names a directory */
     if (!r->preal.v) return r->povl.v ? C2O_EROFS : C2O_ENOENT;   /* the directory is only in the overlay */
     if (!r->preal.v->ops->create) return C2O_EROFS;
+    int e = may(r->preal.v, CRED_W | CRED_X);
+    if (e) return e;
+    if (vfs_cred() && (nw->mode & 06000)) return C2O_EINVAL;   /* bits C2O doesn't have */
     return r->preal.v->ops->create(r->preal.v, r->name, r->nlen, nw, out);
 }
 
@@ -557,7 +620,7 @@ int vfs_open_mode(const char *cwd, const char *path, size_t len, unsigned flags,
     if ((flags & ~OPEN_FLAGS) || !(flags & (C2O_O_READ | C2O_O_WRITE))) return C2O_EINVAL;
     if (((flags & C2O_O_TRUNC) && !(flags & C2O_O_WRITE)) || ((flags & C2O_O_EXCL) && !(flags & C2O_O_CREATE)))
         return C2O_EINVAL;
-    if (mode & ~07777u) return C2O_EINVAL;
+    if (mode & ~(07777u | C2O_MODE_SET)) return C2O_EINVAL;
     struct file *f = kmalloc(sizeof *f);
     if (!f) return C2O_ENOMEM;
     /* O_EXCL and O_NOFOLLOW never follow a link in the last component. */
@@ -575,7 +638,10 @@ int vfs_open_mode(const char *cwd, const char *path, size_t len, unsigned flags,
             if (flags & C2O_O_EXCL) e = C2O_EEXIST;
             else if (w->v->type == C2O_T_LINK) e = C2O_ELOOP;      /* NOFOLLOW met a link */
             else if (ovl && (flags & (C2O_O_WRITE | C2O_O_TRUNC))) e = C2O_EROFS;
-            else {
+            else if ((e = may(w->v, (flags & C2O_O_READ ? CRED_R : 0) | (flags & C2O_O_WRITE ? CRED_W : 0))) ||
+                     (e = may_write_open(w->v, flags)) ||
+                     (ovl && is_dir(w->v) && is_dir(r.real.v) && (e = may(r.real.v, CRED_R)))) {   /* it lists both halves */
+            } else {
                 v = w->v;
                 vnode_get(v);
                 dev = w->dev;
@@ -585,7 +651,7 @@ int vfs_open_mode(const char *cwd, const char *path, size_t len, unsigned flags,
                 }
             }
         } else {
-            struct vnode_new nw = { C2O_T_FILE, mode ? mode : 0644, 0, 0, 0, 0 };
+            struct vnode_new nw = { C2O_T_FILE, mode ? mode & 07777 : 0644, own_uid(), own_gid(), 0, 0 };
             e = make(&r, &nw, &v);
             dev = r.preal.dev;
         }
@@ -660,6 +726,20 @@ long vfs_devctl(struct file *f, uint32_t op, const struct iobuf *io, uint64_t le
     /* The caller's reference to f keeps the vnode; no lock (devices may sleep). */
     if (!f->v->ops->devctl) return C2O_EINVAL;
     return f->v->ops->devctl(f->v, op, io, len);
+}
+
+uint32_t vfs_archive_mode(const void *data, size_t len) {
+    static const char magic[3][5] = { "\177ELF", "\xcf\xfa\xed\xfe", "\xca\xfe\xba\xbe" };   /* ELF, Mach-O, fat Mach-O */
+    for (int i = 0; len >= 4 && i < 3; i++)
+        if (!memcmp(data, magic[i], 4)) return 0755;
+    return 0644;
+}
+
+int vfs_may_run(struct file *f) {
+    LOCK();
+    int e = may(f->v, CRED_X);
+    UNLOCK();
+    return e;
 }
 
 struct file *vfs_dup(struct file *f) {
@@ -902,7 +982,8 @@ int vfs_setattr(const char *cwd, const char *path, size_t len, unsigned flags, c
     int e = resolve(cwd, path, len, flags & C2O_AT_NOFOLLOW ? 0 : R_FOLLOW, &r);
     if (!e) {
         struct vnode *v = winner(&r)->v;
-        e = from_overlay(&r) || !v->ops->setattr ? C2O_EROFS : v->ops->setattr(v, a);
+        e = from_overlay(&r) || !v->ops->setattr ? C2O_EROFS : may_change(v, a);
+        if (!e) e = v->ops->setattr(v, a);
         res_free(&r);
     }
     UNLOCK();
@@ -913,7 +994,8 @@ int vfs_fsetattr(struct file *f, const struct c2o_setattr *a) {
     if (setattr_check(a)) return C2O_EINVAL;
     if ((f->flags & FILE_OVERLAY) || !f->v->ops->setattr) return C2O_EROFS;
     LOCK();
-    int e = f->v->ops->setattr(f->v, a);
+    int e = may_change(f->v, a);
+    if (!e) e = f->v->ops->setattr(f->v, a);
     UNLOCK();
     return e;
 }
@@ -925,7 +1007,8 @@ int vfs_ftruncate(struct file *f, uint64_t size) {
     if (size > (uint64_t)INT64_MAX) return C2O_EINVAL;
     if (!f->v->ops->truncate) return C2O_EROFS;
     LOCK();
-    int e = f->v->ops->truncate(f->v, size);
+    int e = may_write_open(f->v, C2O_O_WRITE | C2O_O_TRUNC);   /* append-only: not cut */
+    if (!e) e = f->v->ops->truncate(f->v, size);
     UNLOCK();
     return e;
 }
@@ -951,7 +1034,10 @@ int vfs_statfs(const char *cwd, const char *path, size_t len, struct c2o_statfs 
     return e;
 }
 
-int vfs_mkdir(const char *cwd, const char *path, size_t len) {
+int vfs_mkdir(const char *cwd, const char *path, size_t len) { return vfs_mkdir_mode(cwd, path, len, 0); }
+
+int vfs_mkdir_mode(const char *cwd, const char *path, size_t len, uint32_t mode) {
+    if (mode & ~(07777u | C2O_MODE_SET)) return C2O_EINVAL;
     struct res r;
     LOCK();
     int e = resolve(cwd, path, len, R_PARENT, &r);
@@ -959,7 +1045,7 @@ int vfs_mkdir(const char *cwd, const char *path, size_t len) {
         struct vnode *v;
         if (winner(&r)->v) e = C2O_EEXIST;
         else {
-            struct vnode_new nw = { C2O_T_DIR, 0755, 0, 0, 0, 0 };
+            struct vnode_new nw = { C2O_T_DIR, mode ? mode & 07777 : 0755, own_uid(), own_gid(), 0, 0 };
             if (!(e = make(&r, &nw, &v))) vnode_put(v);
         }
         res_free(&r);
@@ -980,13 +1066,22 @@ int vfs_symlink(const char *cwd, const char *target, size_t tlen, const char *pa
         struct vnode *v;
         if (winner(&r)->v) e = C2O_EEXIST;
         else {
-            struct vnode_new nw = { C2O_T_LINK, 0777, 0, 0, target, tlen };
+            struct vnode_new nw = { C2O_T_LINK, 0777, own_uid(), own_gid(), target, tlen };
             if (!(e = make(&r, &nw, &v))) vnode_put(v);
         }
         res_free(&r);
     }
     UNLOCK();
     return e;
+}
+
+/* Another name for a file keeps it alive after its owner removed it: only
+ * for someone who could change it anyway. */
+static int may_link(struct vnode *v) {
+    static const struct c2o_setattr nothing = { .mask = C2O_SET_FLAGS };
+    if (!may_change(v, &nothing)) return 0;
+    /* a link's own mode says nothing: only its owner's */
+    return v->type == C2O_T_LINK || may(v, CRED_R | CRED_W) ? C2O_EPRIV : 0;
 }
 
 int vfs_link(const char *cwd, const char *old, size_t olen, const char *path, size_t len) {
@@ -1005,7 +1100,8 @@ int vfs_link(const char *cwd, const char *old, size_t olen, const char *path, si
             else if (b.want_dir) e = C2O_ENOTDIR;                /* "new/": a directory it can't be */
             else if (a.real.dev != b.preal.dev) e = C2O_EXDEV;
             else if (!b.preal.v->ops->link) e = C2O_EROFS;
-            else e = b.preal.v->ops->link(b.preal.v, b.name, b.nlen, t);
+            else if ((e = may(b.preal.v, CRED_W | CRED_X)) || (e = may_link(t))) {
+            } else e = b.preal.v->ops->link(b.preal.v, b.name, b.nlen, t);
             res_free(&b);
         }
         res_free(&a);
@@ -1062,7 +1158,8 @@ int vfs_unlink(const char *cwd, const char *path, size_t len) {
         if (!r.name || busy(r.abs)) e = C2O_EBUSY;
         else if (!winner(&r)->v) e = C2O_ENOENT;
         else if (from_overlay(&r) || !r.preal.v->ops->remove) e = C2O_EROFS;
-        else {
+        else if ((e = may_remove(r.preal.v, r.real.v))) {
+        } else {
             /* drop our own references first: the file system frees a
              * node with none */
             side_put(&r.real);
@@ -1088,7 +1185,9 @@ int vfs_rename(const char *cwd, const char *old, size_t olen, const char *new_, 
             else if (!b.preal.v) e = C2O_ENOENT;
             else if (a.preal.dev != b.preal.dev) e = C2O_EXDEV;
             else if (!a.preal.v->ops->rename) e = C2O_EROFS;
-            else {
+            else if ((e = may_remove(a.preal.v, a.real.v)) || (e = may(b.preal.v, CRED_W | CRED_X)) ||
+                     (b.real.v && b.real.v != a.real.v && (e = may_remove(b.preal.v, b.real.v)))) {
+            } else {
                 side_put(&a.real);
                 side_put(&b.real);
                 e = a.preal.v->ops->rename(a.preal.v, a.name, a.nlen, b.preal.v, b.name, b.nlen, flags);
@@ -1126,7 +1225,8 @@ int vfs_resolve_dir(const char *cwd, const char *path, size_t len, char *out) {
     int e = resolve(cwd, path, len, R_FOLLOW, &r);
     if (!e) {
         if (!is_dir(winner(&r)->v)) e = C2O_ENOTDIR;
-        else memcpy(out, r.abs, strlen(r.abs) + 1);
+        else if ((e = may(winner(&r)->v, CRED_X))) {
+        } else memcpy(out, r.abs, strlen(r.abs) + 1);
         res_free(&r);
     }
     UNLOCK();
@@ -1146,7 +1246,8 @@ int vfs_read_file(const char *cwd, const char *path, size_t len, size_t max, voi
         res_free(&res);
         if (v->type == C2O_T_DIR) r = C2O_EISDIR;
         else if (v->type != C2O_T_FILE || !v->ops->read) r = C2O_EINVAL;
-        else if ((n = size_of(v)) > max) r = C2O_E2BIG;
+        else if ((r = may(v, CRED_R))) {
+        } else if ((n = size_of(v)) > max) r = C2O_E2BIG;
     }
     if (!r) {
         /* The buffer (up to 4 MiB, zeroed) is made without the lock; our
@@ -1358,13 +1459,18 @@ int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *by
         }
         if (e.type == INITFS_DIR) {
             r = vfs_mkdir("/", abs, (size_t)l);
+            if (!r && !strcmp(abs, "/tmp")) {   /* U1: everyone's, each removes only their own */
+                struct c2o_setattr a = { .mask = C2O_SET_MODE, .mode = 01777 };
+                r = vfs_setattr("/", abs, (size_t)l, 0, &a);
+            }
             if (r && r != C2O_EEXIST) {
                 path_put(abs);
                 return r;
             }
         } else {
             struct file *f;
-            r = vfs_open("/", abs, (size_t)l, C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC, &f);
+            r = vfs_open_mode("/", abs, (size_t)l, C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC,
+                              vfs_archive_mode(e.data, e.size), &f);
             if (r) {
                 path_put(abs);
                 return r;

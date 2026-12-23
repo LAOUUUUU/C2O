@@ -2,6 +2,7 @@
  * a kernel function or a thin wrapper that applies it to the calling
  * process, so a module never needs struct process's layout. */
 #include "chan.h"
+#include "cred.h"
 #include "binfmt.h"
 #include "futex.h"
 #include "kernel.h"
@@ -69,7 +70,21 @@ static void *s_thread_data(void) {
     struct uthread *ut = uthread_current();
     return ut ? ut->pers_tdata : 0;
 }
-static int s_proc_terminate(int pid, uint32_t value) { return process_terminate(pid, (int)(value & 0xff), value); }
+/* U1: the services below ask the rules their system calls ask. */
+static int s_proc_terminate(int pid, uint32_t value) {
+    int r = process_may_control(pid);
+    return r ? r : process_terminate(pid, (int)(value & 0xff), value);
+}
+static int s_thread_terminate(int tid, uint32_t value) {
+    int pid = uthread_pid(tid), r = pid < 0 ? pid : process_may_control(pid);
+    return r ? r : uthread_terminate(tid, value);
+}
+static int s_mount_ram(const char *path, unsigned flags) {
+    return cred_has(vfs_cred(), C2O_PRIV_MOUNT) ? vfs_mount_ram(path, flags) : C2O_EPRIV;
+}
+static int s_thread_set_class(int cls) {
+    return cls != C2O_CLASS_URGENT || cred_has(vfs_cred(), C2O_PRIV_URGENT) ? thread_set_class(cls) : C2O_EPRIV;
+}
 static int s_futex_wait(uint64_t addr, uint64_t expected, unsigned size, uint64_t timeout_ns) {
     struct process *p = process_current();
     return p ? futex_wait(p, addr, expected, size, timeout_ns) : C2O_EINVAL;
@@ -183,7 +198,7 @@ static const struct c2o_services table = {
     .thread_exit = s_thread_exit,
     .thread_id = s_thread_id,
     .thread_data = s_thread_data,
-    .thread_terminate = uthread_terminate,
+    .thread_terminate = s_thread_terminate,
     .proc_terminate = s_proc_terminate,
     .futex_wait = s_futex_wait,
     .futex_wake = s_futex_wake,
@@ -196,7 +211,7 @@ static const struct c2o_services table = {
     .shm_restrict = s_shm_restrict,
     .vm_stats = s_vm_stats,
     .vfs_overlay_add = s_overlay_add,
-    .vfs_mount_ram = vfs_mount_ram,
+    .vfs_mount_ram = s_mount_ram,
     .random_bytes = random_bytes,
     .clock_monotonic_ns = clock_monotonic_ns,
     .clock_realtime = clock_realtime,
@@ -206,7 +221,7 @@ static const struct c2o_services table = {
     .channel_create = s_channel_create,
     .channel_write = s_channel_write,
     .channel_read = s_channel_read,
-    .thread_set_class = thread_set_class,
+    .thread_set_class = s_thread_set_class,
 };
 
 const struct c2o_services *c2o_services(uint32_t version) {

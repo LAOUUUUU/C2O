@@ -297,9 +297,14 @@ static void test_open_flags(void) {
     CHECK(darwin_open_flags(1, &c) == 0 && c == C2O_O_WRITE);
     CHECK(darwin_open_flags(2, &c) == 0 && c == (C2O_O_READ | C2O_O_WRITE));
     CHECK(darwin_open_flags(3, &c) == C2O_EINVAL);
+    CHECK(darwin_open_flags(0x100, &c) == 0 && c == (C2O_O_READ | C2O_O_NOFOLLOW));
+    /* the mode a program asks for, less what others could write (022, until C2O has a umask) */
+    CHECK(darwin_new_mode(0600) == (C2O_MODE_SET | 0600) && darwin_new_mode(0) == C2O_MODE_SET);
+    CHECK(darwin_new_mode(0666) == (C2O_MODE_SET | 0644) && darwin_new_mode(0777) == (C2O_MODE_SET | 0755));
+    CHECK(darwin_new_mode(0106755) == (C2O_MODE_SET | 0755));
     CHECK(darwin_open_flags(0x601, &c) == 0 && c == (C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC));
     CHECK(darwin_open_flags(0xa09, &c) == 0 && c == (C2O_O_WRITE | C2O_O_CREATE | C2O_O_EXCL | C2O_O_APPEND));
-    CHECK(darwin_open_flags(0x1000000 | 0x4 | 0x100, &c) == 0 && c == C2O_O_READ);   /* CLOEXEC, NONBLOCK, NOFOLLOW */
+    CHECK(darwin_open_flags(0x1000000 | 0x4, &c) == 0 && c == C2O_O_READ);   /* CLOEXEC, NONBLOCK: no effect */
     for (uint32_t i = 0; i < 100000; i++) {
         uint32_t d = (uint32_t)next();
         int r = darwin_open_flags(d, &c);

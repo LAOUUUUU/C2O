@@ -37,8 +37,8 @@ size. Changes made on the Mac show at once (nothing is cached).
 birth time (ignored); hard links (no `link` call yet, D5); opening
 anything on the Mac that isn't a regular file, a folder or a link (a FIFO
 or a device: `C2O_EINVAL`, it would hold a request slot forever). A file
-the Mac user can't read or write gives `C2O_EROFS` (C2O has no "access
-denied" error yet: EPERM and EACCES map there).
+the Mac user can't read or write gives `C2O_EACCES`
+(since U1; it was `C2O_EROFS`).
 
 ## Files
 | File | What |

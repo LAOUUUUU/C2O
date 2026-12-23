@@ -103,6 +103,7 @@ struct spawn_req {
     size_t env_len;
     const void *startup;         /* opaque; 0/0: none */
     size_t startup_len;
+    const struct c2o_cred *cred; /* U1, spawn: who the child is; 0: the parent */
 };
 /* Check spawn/exec strings: the count, or C2O_EINVAL / C2O_E2BIG over
  * max_len bytes or max_count strings. len 0 is 0 strings. */

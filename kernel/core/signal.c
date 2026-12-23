@@ -11,6 +11,7 @@
  * have a user pc; it returns through trap_return, which loads EL0's PAuth
  * key for any EL0t SPSR. */
 #include "c2o_abi.h"
+#include "cred.h"
 #include "kernel.h"
 #include "personality.h"
 #include "process.h"
@@ -75,6 +76,11 @@ static int send_locked(struct process *p, struct uthread *target, int sig, int s
     return 0;
 }
 
+/* U1: its own processes, or by privilege. Itself always. */
+static int may_signal(const struct process *me, const struct process *p) {
+    return !me || me == p ? 0 : cred_control(me->cred, p->cred);
+}
+
 int signal_send(int pid, int tid, int sig) {
     if (sig < 0 || sig >= C2O_NSIG) return C2O_EINVAL;
     struct process *me = process_current();
@@ -83,10 +89,11 @@ int signal_send(int pid, int tid, int sig) {
     lock(&f);
     if (tid > 0) {
         struct uthread *u = uthread_find_locked(tid);
-        if (u && u->state == UT_LIVE) r = send_locked(u->p, u, sig, sender);
+        if (u && u->state == UT_LIVE && !(r = may_signal(me, u->p))) r = send_locked(u->p, u, sig, sender);
     } else if (pid > 0) {
         for (int i = 0; i < PROC_MAX; i++)
-            if (procs[i].pid == pid && procs[i].state == P_LIVE) r = send_locked(&procs[i], 0, sig, sender);
+            if (procs[i].pid == pid && procs[i].state == P_LIVE && !(r = may_signal(me, &procs[i])))
+                r = send_locked(&procs[i], 0, sig, sender);
     }
     unlock(f);
     return r;

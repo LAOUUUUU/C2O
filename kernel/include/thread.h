@@ -17,6 +17,7 @@ struct context {                 /* switch.S: offsets 0-96 */
 
 enum thread_state { T_READY = 1, T_RUNNING, T_SLEEPING, T_BLOCKED, T_DEAD };
 
+struct cred;
 struct thread {
     struct context ctx;
     struct rq_node rq;           /* run queue link; rq.pin = cpu or -1 */
@@ -42,6 +43,7 @@ struct thread {
     uint8_t woke;                /* why its last block ended: SCHED_* */
     volatile uint8_t attn;       /* a kill or a signal to see to before EL0 */
     uint8_t cls;                 /* K11b: THREAD_NORMAL or THREAD_URGENT (under sched_lock) */
+    const struct cred *act_as;   /* U1: cred_act_as; 0: its process's (only itself looks) */
     uint8_t chan_reaping;        /* K11b: it is freeing dead messages (chan.c) */
     char name[24];
 };

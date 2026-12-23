@@ -35,7 +35,9 @@ static const struct vnode_ops console_ops = {
 };
 
 static struct dev { const char *name; struct vnode v; } devs[] = {
-    { "console", { &console_ops, 1, C2O_T_DEV } },
+    /* U1: whoever opens it reads what anyone types there. A login's programs
+     * get theirs handed down open. */
+    { "console", { &console_ops, 1, C2O_T_DEV, C2O_PRIV_DEVICES } },
 };
 #define NDEV (sizeof devs / sizeof devs[0])
 
@@ -124,7 +126,7 @@ static void dir_statfs(struct vnode *v, struct c2o_statfs *st) {
 
 static const struct vnode_ops dir_ops = { .lookup = dir_lookup, .readdir = dir_readdir, .stat = dev_stat,
                                           .statfs = dir_statfs };
-static struct vnode dev_root = { &dir_ops, 1, C2O_T_DIR };
+static struct vnode dev_root = { &dir_ops, 1, C2O_T_DIR, 0 };
 
 static int name_ok(const char *n) {
     size_t len = strlen(n);
@@ -153,7 +155,7 @@ int devfs_add(const char *dir, const char *name, struct vnode *v) {
             if (taken(ROOT, dir)) return C2O_EEXIST;
             if (ndirs == DEVFS_DIRS || nnodes == DEVFS_NODES) return C2O_ENOSPC;
             memcpy(dirs[ndirs].name, dir, strlen(dir) + 1);
-            dirs[ndirs].v = (struct vnode){ &dir_ops, 1, C2O_T_DIR };
+            dirs[ndirs].v = (struct vnode){ &dir_ops, 1, C2O_T_DIR, 0 };
             d = ndirs++;
         }
     }

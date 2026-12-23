@@ -34,7 +34,7 @@ static void end(const char *name) {
  * (sizeof-style lengths: each block ends with its NUL). */
 static int spawnx(const char *path, const char *args, size_t alen, const char *env, size_t elen, const char *blob,
                   size_t blen) {
-    struct spawn_req r = { path, args, alen, env, elen, blob, blen };
+    struct spawn_req r = { path, args, alen, env, elen, blob, blen, 0 };
     return process_spawnx(&r, 0);
 }
 
@@ -124,7 +124,7 @@ static void test_vm(void) {
     size_t plen;
     struct file *out;
     check(vfs_read_file("/", "/bin/bigprog", 12, kmalloc_max(), &prog, &plen) == 0, "read bigprog");
-    check(vfs_open("/", "/tmp/bigprog", 12, C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC, &out) == 0, "create /tmp/bigprog");
+    check(vfs_open_mode("/", "/tmp/bigprog", 12, C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC, 0755, &out) == 0, "create /tmp/bigprog");
     struct iobuf io = IOBUF_KERNEL(prog);
     check(vfs_write(out, &io, plen) == (long)plen, "write bigprog");
     uint8_t *pad = kmalloc(C2O_IO_MAX);

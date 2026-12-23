@@ -182,8 +182,8 @@ int pipe_create(struct file **rd, struct file **wr) {
     pp->ends = 2;
     static uint64_t next_id = 1;
     pp->id = __atomic_fetch_add(&next_id, 1, __ATOMIC_RELAXED);
-    pp->rend = (struct vnode){ &rend_ops, 1, C2O_T_PIPE };
-    pp->wend = (struct vnode){ &wend_ops, 1, C2O_T_PIPE };
+    pp->rend = (struct vnode){ &rend_ops, 1, C2O_T_PIPE, 0 };
+    pp->wend = (struct vnode){ &wend_ops, 1, C2O_T_PIPE, 0 };
     struct file *r = 0, *w = 0;
     if (vfs_file_new(&pp->rend, C2O_O_READ, &r) || vfs_file_new(&pp->wend, C2O_O_WRITE, &w)) {
         kfree(r);

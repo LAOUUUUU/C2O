@@ -215,6 +215,7 @@ int blk_register(struct blkdev *d) {
     b->v.ops = &blk_ops;
     b->v.refs = 1;
     b->v.type = C2O_T_DEV;
+    b->v.priv = C2O_PRIV_RAW_DISK;           /* U1: under every file system's permissions */
     b->lock = (struct kmutex)KMUTEX_INIT("blkdev");
     d->index = d->parent ? d->parent->index : (uint32_t)nblk;   /* N of /dev/vdN, for partitions too */
     int r = devfs_add(0, d->name, &b->v);

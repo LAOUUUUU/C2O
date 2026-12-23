@@ -35,6 +35,7 @@ struct process {
     /* The program in front it belongs to, by pid (signal.c): inherited, so
      * it holds when a parent in between ends. 0: none (a shell's own). */
     int job;
+    struct cred *cred;         /* U1: who it is; set before it runs, never changed */
     int waited;                /* someone is waiting for it */
     int spawned;               /* its spawner has finished with it: it may be waited for */
     /* K9: the thread wait joins: the first one until the process ends,
@@ -165,7 +166,10 @@ long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, i
 /* Kill the current process for a fault taken in it (report already printed). */
 __attribute__((noreturn)) void process_kill(int status);
 struct process *process_current(void);   /* 0 in a kernel thread */
-int process_count(void);                 /* slots in use */
+int process_count(void);
+/* U1: may the caller end or change the process pid: 0, C2O_EPRIV or C2O_ESRCH.
+ * Pids are never reused and credentials never change, so the answer holds. */
+int process_may_control(int pid);                 /* slots in use */
 int process_alive(int pid);              /* started and not yet ended */
 
 /* From the scheduler, lock held: switch FP/SIMD, TPIDR_EL0 and TTBR0. */

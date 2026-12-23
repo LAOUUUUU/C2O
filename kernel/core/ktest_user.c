@@ -239,7 +239,7 @@ static void test_args(void) {
     expect("no final NUL", process_spawn("/bin/args", "ab", 2, 0), C2O_EINVAL);
     expect("missing program", process_spawn("/bin/nope", 0, 0, 0), C2O_ENOENT);
     expect("a directory", process_spawn("/bin", 0, 0, 0), C2O_EISDIR);
-    expect("not a program", process_spawn("/etc/motd", 0, 0, 0), C2O_ENOEXEC);
+    expect("a file without x", process_spawn("/etc/motd", 0, 0, 0), C2O_EACCES);   /* U1 */
     expect("a device", process_spawn("/dev/console", 0, 0, 0), C2O_ENOEXEC);
     expect("through a file", process_spawn("/etc/motd/x", 0, 0, 0), C2O_ENOTDIR);
     kprintf("c2o: test: arguments passed, limits kept\n");

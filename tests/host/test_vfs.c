@@ -38,6 +38,7 @@ int kmutex_held(const struct kmutex *m) { return m->locked; }
 
 /* K10: the view (no overlays here) and the time. */
 const void *vfs_view(void) { return 0; }
+const struct cred *vfs_cred(void) { return 0; }
 static int64_t fake_now = 1000000000ll * 1700000000ll;
 int64_t clock_file_ns(void) { return fake_now; }
 
@@ -56,7 +57,7 @@ static long dev_write(struct vnode *v, uint64_t off, const struct iobuf *io, siz
 }
 static void dev_stat(struct vnode *v, struct c2o_stat *st) { st->type = (uint32_t)v->type; st->nlink = 1; st->ino = 99; }
 static const struct vnode_ops dev_ops = { .flags = VOPS_UNLOCKED_IO, .read = dev_read, .write = dev_write, .stat = dev_stat };
-static struct vnode dev_zero = { &dev_ops, 1, C2O_T_DEV };
+static struct vnode dev_zero = { &dev_ops, 1, C2O_T_DEV, 0 };
 static int dd_lookup(struct vnode *d, const char *name, size_t len, struct vnode **out) {
     (void)d;
     if (len != 4 || memcmp(name, "zero", 4)) return C2O_ENOENT;
@@ -74,7 +75,7 @@ static int dd_readdir(struct vnode *d, uint64_t i, struct c2o_dirent *e) {
 }
 static void dd_stat(struct vnode *v, struct c2o_stat *st) { st->type = (uint32_t)v->type; st->nlink = 1; st->ino = 98; }
 static const struct vnode_ops dd_ops = { .lookup = dd_lookup, .readdir = dd_readdir, .stat = dd_stat };
-static struct vnode dev_dir = { &dd_ops, 1, C2O_T_DIR };
+static struct vnode dev_dir = { &dd_ops, 1, C2O_T_DIR, 0 };
 
 /* ---- helpers ---- */
 #define S(p) (p), strlen(p)

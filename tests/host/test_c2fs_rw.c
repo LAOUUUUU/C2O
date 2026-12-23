@@ -711,6 +711,14 @@ static void op_setattr(struct vol *v) {
     struct c2ino *ip = iget(v, m);
     struct c2w_attr a = { C2O_SET_MODE | C2O_SET_MTIME, (uint32_t)below(07777), 0, 0, 0, 0, 12345, 0 };
     TCHECK(c2w_setattr(v->w, ip, &a) == 0);
+    /* U1: the append-only attribute is C2FS_F_APPEND on the disk, never bit 4 */
+    uint32_t keep = ip->in.flags;
+    struct c2w_attr f = { .mask = C2O_SET_FLAGS, .flags = C2O_ATTR_APPEND | C2O_ATTR_SYSTEM };
+    TCHECK(c2w_setattr(v->w, ip, &f) == 0);
+    TCHECK((ip->in.flags & 0xfff) == (C2FS_F_APPEND | C2O_ATTR_SYSTEM) && !((ip->in.flags ^ keep) & ~0xfffu));
+    TCHECK(c2fs_attr(ip->in.flags) == f.flags);
+    f.flags = c2fs_attr(keep);
+    TCHECK(c2w_setattr(v->w, ip, &f) == 0 && ip->in.flags == keep);
     TCHECK(ip->in.mode == a.mode && ip->in.mtime == 12345);
     c2w_iput(v->w, ip);
 }
