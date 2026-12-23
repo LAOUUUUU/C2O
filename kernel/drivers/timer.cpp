@@ -9,6 +9,7 @@
 #include "thread.h"
 #include "sysreg.h"
 #include "timer.h"
+#include "timercheck.h"
 
 namespace {
 
@@ -96,21 +97,33 @@ extern "C" int timer_cpu_init(void) {
 }
 
 // Wait about 300 ms by the counter with interrupts on. The ticks counted
-// must match the time that really passed (+-1, whatever the host's delays),
-// and real interrupts must have arrived. Gives up after 3 s of no progress.
+// must match the time that really passed (+-1) and real interrupts must
+// have arrived (timercheck.h). A host that stops or slows us only makes it
+// take longer; it gives up 3 s after the start.
 extern "C" int timer_selftest(void) {
     if (!interval) return -1;
-    uint64_t start = counter_now(), t0 = ticks, i0 = this_cpu()->timer_irqs;
-    uint64_t span = counter_freq() * 3 / 10, limit = counter_freq() * 3;
-    while (counter_now() - start < span) {
-        if (counter_now() - start > limit) return -1;
+    // Start right after an interrupt, with the counter and the ticks read
+    // together (not across a stop by the host).
+    uint64_t start, t0, i0;
+    for (int tries = 0;; tries++) {
         wfi();
+        start = counter_now();
+        t0 = ticks;
+        i0 = this_cpu()->timer_irqs;
+        if (counter_now() - start < interval / 2 || tries == 100) break;
     }
-    uint64_t elapsed = counter_now() - start;
-    uint64_t dt = ticks - t0, di = this_cpu()->timer_irqs - i0, want = elapsed / interval;
-    kprintf("c2o: timer: %lu ticks in %lu ms (%lu interrupts)\n", static_cast<unsigned long>(dt),
-            static_cast<unsigned long>(elapsed * 1000 / counter_freq()), static_cast<unsigned long>(di));
-    return (dt + 1 >= want && dt <= want + 1 && di >= 5) ? 0 : -1;
+    uint64_t span = counter_freq() * 3 / 10, limit = counter_freq() * 3;
+    for (;;) {
+        wfi();
+        uint64_t before = counter_now() - start;
+        uint64_t dt = ticks - t0, di = this_cpu()->timer_irqs - i0;
+        uint64_t after = counter_now() - start;
+        int r = timer_check(before, dt, after, di, interval, span, limit);
+        if (r == TIMER_CHECK_WAIT) continue;
+        kprintf("c2o: timer: %lu ticks in %lu ms (%lu interrupts)\n", static_cast<unsigned long>(dt),
+                static_cast<unsigned long>(before * 1000 / counter_freq()), static_cast<unsigned long>(di));
+        return r == TIMER_CHECK_OK ? 0 : -1;
+    }
 }
 
 // For the trap-frame IRQ test: the interrupt counter's address.

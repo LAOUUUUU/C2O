@@ -56,7 +56,11 @@
   ticks (`timer_program`, [smp.md](smp.md)); that is not a tick.
 - At boot, `timer_selftest` waits about 300 ms by the counter with
   interrupts on and requires the ticks to match the time that really passed
-  (± 1) and at least 5 interrupts (`c2o: timer ok`); it gives up after 3 s.
+  (± 1) and at least 5 interrupts (`c2o: timer ok`). The verdict is the pure
+  `timer_check` (`include/timercheck.h`, host test `test_timercheck`): on a
+  host that stops or slows the VM it looks again after the next interrupt,
+  and it gives up after 3 s. Before 2026-12-23 it judged once, and a slow
+  start in UTM (33 ticks, 4 interrupts) stopped the boot with a panic.
 
 ## Console input
 - The PL011 driver registers its receive interrupt (DTB, SPI 1 = INTID 33)
