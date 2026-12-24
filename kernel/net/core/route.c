@@ -130,3 +130,19 @@ int net_route_lookup(struct net_stack *s, uint32_t dst, int ifindex, struct net_
     net_unlock(s);
     return r;
 }
+
+int net_route_at(struct net_stack *s, unsigned n, struct net_route *out, int *connected)
+{
+    net_lock(s);
+    int err = NET_ENOENT;
+    for (int i = 0; i < NET_MAX_ROUTE && err; i++) {
+        const struct rtent *e = &s->routes[i];
+        if (!e->used || n--)
+            continue;
+        *out = e->r;
+        *connected = e->connected;
+        err = NET_OK;
+    }
+    net_unlock(s);
+    return err;
+}

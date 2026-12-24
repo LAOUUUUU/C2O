@@ -1,15 +1,160 @@
-# The network core (N0)
+# The network (N0, N1)
 
-Packet buffers, Ethernet II, ARP, IPv4, ICMP, UDP, routes, interfaces and
-the loopback, as pure code tested on the host. Plan:
+UDP and ping over IPv4: a virtio-net driver, a pure core (packet buffers,
+Ethernet II, ARP, IPv4, ICMP, UDP, routes, loopback) and sockets as file
+descriptors. Plan:
 [research/system-services/RESEARCH.md](../../research/system-services/RESEARCH.md)
-section 1 and milestone N0; decision
-[031](../decisions/031-network-core.md).
+section 1; decisions [031](../decisions/031-network-core.md) (the core) and
+[034](../decisions/034-first-packets.md) (driver, kernel, calls). No TCP, IPv6
+or DHCP yet.
 
-**It is not in the kernel image.** `kernel/net/` is outside the root
-Makefile's source lists. `mk/net.mk` compiles it with the kernel's flags
-only to check that it is freestanding. N1 wraps it: a driver, the lock,
-the allocator, the random source, a timer and sockets as file descriptors.
+## Using it
+```
+qemu ... -netdev user,id=n0 -device virtio-net-device,netdev=n0 -append "c2o.net=10.0.2.15/24,10.0.2.2"
+c2o:/$ ping 10.0.2.2
+c2o:/$ netinfo
+```
+`c2o.net=ADDRESS/PREFIX[,GATEWAY]` sets up net0. Without it every interface
+is off and has no address, until `netd` (later) or an administrator's
+`net_config` calls change that.
+
+# In the kernel (N1)
+
+| File | What |
+|---|---|
+| `kernel/include/virtio_net.h`, `kernel/drivers/virtio_net_core.cpp` | the driver's pure part: features, configuration, receive slots, what can be a frame |
+| `kernel/drivers/virtio_net.cpp` | the driver |
+| `kernel/include/netk.h`, `kernel/net/netk.c` | the stack in the kernel: lock, memory, thread, interfaces, `c2o.net=`, `net_config` |
+| `kernel/net/sock.c` | sockets as files, calls 78-84 |
+| `kernel/include/netabi.h`, `kernel/net/netabi.c` | pure: errors, addresses, names, the boot option |
+| `user/ping.c`, `user/netinfo.c`, `user/nettest.c`, `user/nets.h` | programs |
+
+## The path of a frame
+- **In:** the device fills one of 128 slots (fewer for a large MTU: 512 KiB
+  at most) and interrupts; the handler only wakes the `net` thread. The
+  thread checks the length and the header, copies the frame into a buffer of
+  the stack's pool, gives the slot back and calls `net_input`. 64 frames,
+  then the timers and the next device.
+- **Out:** the stack's buffer itself, behind a constant header of zeros. Up
+  to 128 on the way; a frame more is lost (`tx_full`), as in any full queue.
+- **Checked:** the ring's rules (the virtio core), 14 bytes to MTU + 14, no
+  segmentation header, one buffer per frame. The flags are not believed: no
+  checksum offload is taken.
+- **The cable** (STATUS): `C2O_IF_LINK` follows it. When it comes back, the
+  addresses are announced again and ARP starts afresh; also when it was out
+  so shortly that the link is up whenever we look. While it is out, sending
+  works and the frames are lost.
+- **A broken device** (ring rules, or it asks for a reset): interface off,
+  device reset, buffers back once the reset finished. It stays dead.
+
+## The calls
+Structures and rules are in `kernel/include/c2o_abi.h`.
+
+| Call | What |
+|---|---|
+| 78 `socket(family, type, protocol, flags)` | `INET`, `DGRAM`, `UDP` (default) or `ICMP` (echo); `C2O_SOCK_NONBLOCK` |
+| 79 `bind(fd, addr, len)` | port 0: one of the kernel's choice. Under 1024: `NET_ADMIN`, else `EPRIV` |
+| 80 `connect(fd, addr, len)` | fixes the peer and our address; errors from the net then reach reads and sends |
+| 81 `send_batch(fd, msgs, n, flags)` | up to 64 datagrams; never waits |
+| 82 `recv_batch(fd, msgs, n, flags)` | waits for the first (unless `DONTWAIT`), takes what else is there |
+| 83 `sock_name(fd, which, addr, len)` | our address or the peer's |
+| 84 `sock_opt(fd, opt, buf, len, set)` | `NONBLOCK`, `TTL`, `BROADCAST`, `IFINDEX`, `ERROR` |
+| 85 `net_config(op, arg, len)` | interfaces, addresses, routes (looking: everyone), changes and counters (`NET_ADMIN`) |
+
+- **As files:** `read` and `write` are one datagram each, up to 65,507 bytes
+  whole; `read` drops what doesn't fit (`recv_batch` says so). `fstat` type 9.
+  `dup2`, inheritance by `spawnx`'s map and passing over a channel work.
+- **Waiting:** `wait_many`: `READ` when a datagram or, on a connected socket,
+  an error is there; `WRITE` always. A signal ends a blocked call (`EINTR`).
+  Closing the last descriptor ends it too (`EBADF`); one that is left
+  anywhere, in another process or in a message on its way, keeps it, and so
+  does a `wait_many` on the socket until that ends.
+- **Errors** -35 to -47 are new. The Mac pack maps them (`packs/mac/darwin_sys.c`).
+- **Echo sockets:** the "port" is the identifier in `bind` and names, the
+  sequence number in messages.
+- **Privileges** are checked when something is asked for: a socket bound to
+  port 53 keeps it when passed to somebody else.
+
+## Memory and limits
+| Limit | Value |
+|---|---|
+| Pool | 4 MiB, on machines under 32 MiB 1/8 of RAM (at least 1 MiB) |
+| All socket queues | 1/2 of the pool |
+| Each queue's own | 4,162 bytes: one datagram that fills an Ethernet frame, always |
+| The rest of that half | shared; one queue at most as much as is still free |
+| One queue | 64 datagrams, 400 KiB |
+| Kept from what programs send | 1/8 of the pool |
+| Receive slots per device | 128 of 2 KiB; outside the pool |
+| Sockets | 256, fewer with a small pool (98 on a 10 MiB machine); 64 per process, 96 per user (3/8), counted for who made them; 32 (1/8) kept for `NET_ADMIN`, whose holders have no other limit |
+| Interfaces | 7 devices and `lo0` |
+
+All sizes are what a buffer costs the heap (`kmalloc_share`: a small
+object's share of its page), not what it was asked for: a full Ethernet frame
+4,162 bytes, a 60-byte one 199, the largest datagram 128 KiB in one piece and
+183 KiB as 45 frames. How the pool is divided and why:
+[decision 034](../decisions/034-first-packets.md), "Budgets".
+
+| 224 sockets nobody reads, 4 MiB pool | Charged | Pages taken | Before the review |
+|---|---|---|---|
+| 18 bytes each | 1,913 KiB | 1,896 KiB | 1,848 charged, 2,760 taken |
+| 200 bytes | 1,913 KiB | 1,912 KiB | 2,038, 4,224 |
+| 1000 bytes | 1,910 KiB | 1,912 KiB | 2,038, 7,616 |
+| 1472 bytes | 1,910 KiB | 1,912 KiB | 2,039, 5,352 |
+
+`ENOMEM` from a send means the pool is at its limit; nothing waits for room.
+
+## Measured
+One Mac (M3), QEMU 11.1.3's user network, an echo server in Python, 16
+datagrams on the way at a time. The Python server and QEMU's own network are
+part of every figure, so these are floors, not limits.
+
+| | ping, fastest of 20 | 64 bytes, there and back | 1472 bytes |
+|---|---|---|---|
+| Emulated, 1 CPU | about 95 us | 9,000 /s | 7,700 /s (90 Mbit/s each way) |
+| Emulated, 4 CPUs | about 100 us | 12,000 /s | 11,000 /s (130 Mbit/s) |
+| Apple's hypervisor, 1 CPU | 22 us | 15,000 /s | 16,800 /s (198 Mbit/s) |
+| Apple's hypervisor, 4 CPUs | 27 us | 15,000 /s | 10,900 /s (128 Mbit/s) |
+
+A flood of about 30,000 frames a second at 48 sockets nobody reads: a 49th
+socket got every answer (5,858 of 5,858). The test wants 98 of 100.
+
+After the review's fixes, old and new image in turn on a Mac busy with other
+work (so all of it slower than the table): no difference beyond the noise.
+1472 bytes, emulated: before 3,368, 3,139 (1 CPU) and 3,695, 4,234 (4 CPUs);
+after 3,903, 3,134 and 3,819, 3,988 datagrams a second.
+
+## Not in N1
+Checksum and segmentation offloads, `EVENT_IDX`, several queues, polling
+without interrupts (every frame costs one while the thread runs); recovery of
+a dead device; `MSG_PEEK`, buffer sizes, address reuse, disconnecting; a
+receive with a deadline (use `wait_many`); multicast; ancillary data.
+
+## What N1 changed in the core
+N0 was reviewed before; these are the parts to look at again.
+- **`net_env.size`**: the pool's limit counts what the host's allocator gives
+  up for a buffer. NULL: the bytes asked for (most host tests).
+- **`sock_deliver`**: all queues have half of the pool; in it one datagram's
+  room for each, the rest shared with a dynamic threshold. Before, 256 queues
+  of 192 KiB could fill the pool and starve everything else.
+- **`net_new`** divides the pool: how many sockets, how much for fragments and
+  for ARP. `net_sock_max` tells the first.
+- **`net_if_setup`**: address, gateway and switch, all or nothing.
+- **Port and identifier 0** match no socket: they mean "none yet", and a
+  forged ICMP error or echo reply could reach any fresh socket.
+- **`pb_alloc_keep`, `net_txbuf(.., data)`**: datagrams and fragments leave 1/8
+  of the pool free; ARP, ICMP and received frames may use it.
+- **`net_sock_buf`, `net_sock_send_buf`, `net_sock_take`**: whole buffers
+  handed over, so that a program's memory is copied outside the lock and only
+  once. `net_sock_send` and `net_sock_recv` run on the same code.
+- **`later`** of `net_sock_send_buf` and `net_sock_take`: a batch behind its
+  first message leaves a pending error where it is, for the next call.
+- `net_sock_info`, `net_sock_ready`, `net_if_info`,
+  `net_route_at`, `net_next`: looking. `net_usage` counts the bytes in all queues.
+- Nothing changed in ARP's, IP's, ICMP's or reassembly's rules.
+
+# The core (N0)
+Pure code without kernel calls, tested on the host. `mk/net.mk` also compiles
+it by itself to check that it is freestanding.
 
 ## Files
 | File | What |
@@ -29,7 +174,7 @@ the allocator, the random source, a timer and sockets as file descriptors.
 
 ## Driving it
 - `net_new(env, config)`: `env` gives `alloc`, `free`, `lock`, `unlock`,
-  `random`. There are no globals.
+  `random` and what an allocation costs (`size`). There are no globals.
 - `net_if_add` with a MAC, an MTU and `xmit`, then `net_if_set_up` and
   `net_addr_add`. `lo0` (ifindex 1, 127.0.0.1/8) exists from the start.
 - Received frames: `net_input(s, ifindex, pbuf, now)` takes the buffer.
@@ -56,8 +201,7 @@ the allocator, the random source, a timer and sockets as file descriptors.
 | `net_sock_open/close/notify/set/bind/connect/send/recv/error/name` | UDP and ping |
 | `net_arp_state`, `net_stats_get`, `net_usage_get` | looking inside |
 
-Errors are `NET_E*`. N1 maps them to system call codes; several (address in
-use, network or host unreachable, connection refused) need new numbers.
+Errors are `NET_E*`; `netabi_err` maps them to the system calls' codes.
 
 ## Behaviour worth knowing
 - **ARP entries.** Only our own need to send makes one. What a request says
@@ -83,7 +227,7 @@ use, network or host unreachable, connection refused) need new numbers.
 - A probe of our own counts only questions that were sent.
 - **Strangers.** An echo reply or ICMP error to a host we have no entry for
   makes a stranger's entry: at most 64, evicted first, never taking one of
-  ours. Their waiting datagrams get 32 KiB, and ours push them out. The core
+  ours. Their waiting datagrams get 64 KiB, and ours push them out. The core
   cannot know that an application's UDP answer goes to a stranger: a service
   that answers spoofed sources makes entries that count as ours. When the
   table is full of ours, questions never answered go first, before stale and
@@ -134,7 +278,8 @@ use, network or host unreachable, connection refused) need new numbers.
   under a key made at start, plus a counter shared by those in the same one
   of 64 buckets (RFC 7739 5.3). Reading one's own values shows how much was
   sent in that bucket, not what another destination gets next.
-- **Privileged ports** are not a matter for the core: N1's glue decides.
+- **Privileged ports** are not a matter for the core: `kernel/net/sock.c`
+  decides.
 
 ## Limits
 All are `#define`s in `net.h`.
@@ -145,19 +290,17 @@ All are `#define`s in `net.h`.
 | Largest buffer | 68 KiB | a 65535-byte datagram with headers |
 | Interfaces, addresses each, routes | 8, 8, 64 | a host, not a router; tables are searched whole |
 | ARP entries, of them for strangers | 128, 64 | a flood cannot take the other half |
-| ARP waiting | 3 datagrams and 96 KiB per entry, 256 KiB in all, 32 KiB of it strangers' | holds one largest datagram |
+| ARP waiting | 3 datagrams and 192 KiB per entry, 512 KiB in all (3/16 of a small pool), 64 KiB of it strangers' | holds one largest datagram |
 | ARP times | retry 1 s, 3 tries, claim rounds 3 of 1 s (one attempt per 2 s), reachable 30 s, stale 10 min | RFC 1122 2.3.2.1 |
-| Reassembly | 16 datagrams, 4 per source, 128 fragments, 256 KiB, 30 s | bounded memory and work; the time is not extended. RFC 1122 recommends 60 to 120 s; 30 s frees memory sooner |
-| Sockets | 256 | bounds port search and demultiplexing |
-| Socket queue | 64 datagrams and 192 KiB of buffers | three largest datagrams |
+| Reassembly | 16 datagrams, 4 per source, 128 fragments, 512 KiB (3/16 of a small pool), 30 s | bounded memory and work; the time is not extended. RFC 1122 recommends 60 to 120 s; 30 s frees memory sooner |
+| Sockets | 256; a small pool has fewer | bounds port search and demultiplexing |
+| Socket queue | 64 datagrams and 400 KiB of buffers | three largest datagrams |
 | ICMP errors per slot | 20 tokens/s burst 20, 128 slots: 7 to 20 errors | RFC 1812 4.3.2.8; no eviction |
 | ICMP errors over all | 100 tokens/s burst 100, 1 to 3 per error: 33 to 100 errors | the count cannot be read exactly |
 | Echo replies | 100/s burst 100 | |
 | Loopback queue, work per call | 64, 256 | for TCP; nothing in N0 reaches them |
 
-A flood to many sockets at once can fill the pool, and then drivers get no
-receive buffers until the queues are read. N1 should size the pool and the
-socket cap together.
+How N1 divides the pool: "Memory and limits" above.
 
 ## Work and memory per frame
 Each frame costs a fixed number of table scans (at most 128 ARP entries,
@@ -174,7 +317,7 @@ a multiple of 8), rounded up: at most 45 for the largest at MTU 1500, 1365
 at MTU 68.
 
 `struct net_stack` is 15.8 KB, a socket 104 bytes. The kernel build of the
-core is 30.2 KB of code with no data or bss.
+core is 32.7 KB of code with no data or bss.
 
 ## Ready for TCP and IPv6
 - TCP: another case in `ip4_input`, `ip4_path` for the source address,
@@ -188,8 +331,7 @@ core is 30.2 KB of code with no data or bss.
 Per-destination PMTU cache (the plan lists it under IPv4: N2, with DF and
 validation against TCP sequence numbers; the "fragmentation needed" MTU is
 already reported to the socket), IGMP and multicast sending, interface
-removal, socket reuse options, batched send and receive, readiness beyond
-the `ready` callback.
+removal, socket reuse options.
 
 ## What the review found
 An independent review after the first version found no memory fault, but
@@ -213,10 +355,45 @@ scanner whether its spoofed probe had caused an error; our own unanswered
 questions pushed out neighbours under probe; and a datagram too big to wait
 emptied the queue before being dropped.
 
+N1's review (2026-12-24) found no hole in memory safety or privileges, but
+limits that did not limit: the pool counted the bytes asked for while the heap
+gave a page for each frame, up to 3.7 times as much; sockets nobody reads
+could leave all others without room for one datagram, and one user could own
+every socket. Also: an error that arrived during a batch could be lost or told
+about the wrong peer, forged messages about port 0 reached fresh sockets, a
+refused `c2o.net=` stayed half done, and a fast bounce of the cable went
+unnoticed. All fixed, each with a test that failed first.
+
 ## Tests
 `llvm-nm` must be on the PATH or given as `LLVM_NM=`: without it the
 freestanding check now fails.
 
 `make -f mk/net.mk test-net`, also part of `make test-host`: see
-[tests/host/net/README.md](../../tests/host/net/README.md). Host only; there
-are no boot cases until N1.
+[tests/host/net/README.md](../../tests/host/net/README.md).
+
+Boot (`tests/boot/cases.d/net.sh`, 23 cases; `NET_HVF=1` adds three under
+Apple's hypervisor): `/bin/nettest` over the loopback (calls, refusals,
+batches, waiting and closing, two people), threads that send, wait and close
+at random; QEMU's user network with an echo server on 127.0.0.1, over legacy,
+modern and PCI transports, INTx and MSI-X, 1 and 4 CPUs, each capture read by
+`tcpdump`; an MTU from the device, a device without the features, no device,
+one that dies, the cable pulled and bounced, a refused `c2o.net=`, a machine
+with 10 MiB; a scripted peer (`tests/boot/net/peer.py`)
+that sends 4,000 broken frames with good ones between them and checks every
+frame we send; a flood; two C2Os with datagrams of 65,507 bytes. Every run
+wants all buffers, sockets and pages back. No test talks to anything but
+127.0.0.1.
+
+**Mutation checks** of N1 (72, on a scratch copy): 67 caught. The five that
+lived: a second bound on a frame's length (`vnet_conf_parse` already makes the
+room at least that large), putting back an error that arrives in the middle of
+a batch (a race no test hits on purpose), the wake after a send (the card's own
+"sent" interrupt wakes the thread too), going on without sleeping after 64
+frames (needs a burst that ends exactly there), and freeing what a dying
+device still held (QEMU sends at once, so nothing is on the way).
+
+**Mutation checks** of the review's fixes (54): 53 caught, 8 of them only after
+better tests. The one that lives: `sock_recv_batch` telling the core `later`
+for the messages behind the first. An error has to arrive between two
+messages of one call for it to matter; the core's side of it is tested on
+the host.

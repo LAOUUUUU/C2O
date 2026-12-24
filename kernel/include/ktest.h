@@ -15,6 +15,7 @@ void ktest_k11b(const char *name);
 void ktest_k11b_strict(void);    /* c2o.timing=strict: timing limits fail the test */   /* K11b: deadlines, timer-fds */
 void ktest_disk(const char *name);  /* disk lane D1: disk-write, disk-read, disk-rw, disk-ro, disk-two, disk-none, disk-pressure, disk-dead, disk-ioerr, disk-9p-rw, disk-9p-ro, disk-9p-none, disk-9p-two, disk-gpt-ok, disk-gpt-backup, disk-gpt-bad, disk-gpt-ro, disk-gpt-gap, disk-cache, disk-crash, disk-timeout, disk-c2fs-ro, disk-c2fs-fold */
 struct fdt;
+void ktest_net(const struct fdt *f, int once);   /* N1: c2o.test=net (net-once: one run) with c2o.nettest=WORD,WORD...: /bin/nettest's arguments */
 void ktest_pci(const struct fdt *f, const char *name);  /* G-utm (decision 028): pci-observe, pci-enum */
 void run_init(void);   /* main.c: /bin/sh as init, until it ends */
 #endif

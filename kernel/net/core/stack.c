@@ -23,6 +23,19 @@ struct net_stack *net_new(const struct net_env *env, const struct net_config *cf
     memset(s, 0, sizeof(*s));
     s->env = *env;
     pb_pool_init(&s->pool, &s->env, cfg && cfg->pool_limit ? cfg->pool_limit : NET_POOL_DEFAULT);
+    /* Half of the pool is for socket queues: a minimum for each socket there
+     * can be, which nobody else gets, and the rest for whoever comes. What
+     * waits for ARP and for its other fragments has fixed bounds too, so
+     * that all these together leave at least 1/8 for frames on their way.
+     * With 1 MiB, 3/16 are the 45 fragments of the largest datagram. */
+    size_t limit = s->pool.limit;
+    s->rq_min = pb_cost(&s->pool, NET_RQ_MIN);
+    size_t socks = limit / 16 * NET_POOL_MIN_16THS / s->rq_min;
+    s->sock_max = socks < NET_SOCK_MAX ? (uint32_t)socks : NET_SOCK_MAX;
+    s->rq_room = limit / NET_POOL_RQ - s->sock_max * s->rq_min;
+    size_t part = limit / 16 * NET_POOL_16THS;
+    s->arp_max = part < NET_ARP_PEND_ALL ? (uint32_t)part : NET_ARP_PEND_ALL;
+    s->reass_max = part < NET_REASS_BYTES ? (uint32_t)part : NET_REASS_BYTES;
     s->err_bucket.mtok = NET_ERR_BURST * 1000u;
     s->echo_bucket.mtok = NET_ECHO_BURST * 1000u;
     for (int i = 0; i < NET_ERR_DESTS; i++)
@@ -192,6 +205,27 @@ int net_if_set_mtu(struct net_stack *s, int ifindex, unsigned mtu)
     return err;
 }
 
+int net_if_info(struct net_stack *s, int ifindex, struct net_if_info *out)
+{
+    memset(out, 0, sizeof(*out));
+    net_lock(s);
+    const struct netif *n = net_ifc(s, ifindex);
+    if (n) {
+        memcpy(out->mac, n->mac, 6);
+        out->up = !!n->up;
+        out->loopback = !!n->loopback;
+        out->mtu = n->mtu;
+        for (int i = 0; i < NET_MAX_ADDR; i++) {
+            if (!n->addr[i].used)
+                continue;
+            out->addr[out->naddr].addr = n->addr[i].addr;
+            out->addr[out->naddr++].prefix = n->addr[i].prefix;
+        }
+    }
+    net_unlock(s);
+    return n ? NET_OK : NET_ENODEV;
+}
+
 int net_addr_add(struct net_stack *s, int ifindex, uint32_t addr, unsigned prefix, uint64_t now)
 {
     (void)now;
@@ -225,6 +259,24 @@ int net_addr_add(struct net_stack *s, int ifindex, uint32_t addr, unsigned prefi
     }
     net_unlock(s);
     return err;
+}
+
+int net_if_setup(struct net_stack *s, int ifindex, uint32_t addr, unsigned prefix, uint32_t gateway, uint64_t now)
+{
+    /* The switch last: until then nothing is sent, and what can be refused
+     * was. The address takes the routes that need it along when it goes. */
+    int e = net_addr_add(s, ifindex, addr, prefix, now);
+    if (e)
+        return e;
+    if (gateway) {
+        struct net_route r = { .gateway = gateway, .ifindex = (uint8_t)ifindex };
+        e = net_route_add(s, &r);
+    }
+    if (!e)
+        e = net_if_set_up(s, ifindex, 1, now);
+    if (e)
+        net_addr_del(s, ifindex, addr);
+    return e;
 }
 
 int net_addr_del(struct net_stack *s, int ifindex, uint32_t addr)
@@ -286,14 +338,28 @@ void net_input(struct net_stack *s, int ifindex, struct pbuf *b, uint64_t now)
     net_unlock(s);
 }
 
+static uint64_t next_due(struct net_stack *s)
+{
+    uint64_t a = arp_deadline(s), r = reass_deadline(s);
+    return s->loop_head ? 0 : a < r ? a : r;
+}
+
+uint64_t net_next(struct net_stack *s)
+{
+    net_lock(s);
+    uint64_t next = next_due(s);
+    net_unlock(s);
+    return next;
+}
+
 uint64_t net_tick(struct net_stack *s, uint64_t now)
 {
     net_lock(s);
     arp_tick(s, now);
     reass_tick(s, now);
     net_finish(s, now);
-    uint64_t a = arp_deadline(s), r = reass_deadline(s), next = a < r ? a : r;
-    if (s->loop_head || next < now)
+    uint64_t next = next_due(s);
+    if (next < now)
         next = now;
     net_unlock(s);
     return next;
@@ -321,6 +387,7 @@ void net_usage_get(struct net_stack *s, struct net_usage *out)
     out->reass_bytes = s->reass_bytes;
     out->loop_queued = s->loop_n;
     out->socks = s->nsocks;
+    out->sock_bytes = s->rq_bytes;
     out->pool_used = __atomic_load_n(&s->pool.used, __ATOMIC_RELAXED);
     net_unlock(s);
 }

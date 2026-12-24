@@ -1,4 +1,4 @@
-# The network core (N0, decision 031): host tests, the network simulator,
+# The network core (N0, decision 031) and N1's pure parts (034): host tests, the network simulator,
 # the fuzzer, the tcpdump check and the freestanding check. Our own rules.
 #
 # Works on its own:   make -f mk/net.mk test-net
@@ -8,8 +8,7 @@
 #   test-net       every network host test (ASan/UBSan, fatal), the tcpdump
 #                  check of a capture, and the freestanding check
 #
-# The core is not in the kernel image yet: kernel/net/ is outside the root
-# Makefile's source lists until N1 wraps it.
+# The kernel image takes kernel/net/ through the root Makefile's lists (N1).
 
 B        ?= build
 HOSTCC   ?= clang
@@ -22,19 +21,33 @@ NET_HDR  := kernel/include/net.h kernel/net/core/internal.h
 NET_T    := tests/host/net
 NET_HF   := -std=c11 -D_DEFAULT_SOURCE -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
             -fno-sanitize-recover=all -Ikernel/include -Itests/host -I$(NET_T)
-NET_TESTS := $(patsubst %,$(B)/host/test_net_%,basic arp ip frag route review) $(B)/host/test_netsim \
-             $(B)/host/fuzz_net $(B)/host/net_pcap
+NET_TESTS := $(patsubst %,$(B)/host/test_net_%,basic arp ip frag route review kernel heap) $(B)/host/test_netsim \
+             $(B)/host/fuzz_net $(B)/host/net_pcap $(B)/host/test_vnet \
+             $(B)/host/test_netabi
 
 HOST_TESTS += $(NET_TESTS)
 
 $(B)/host/test_net_%: $(NET_T)/test_net_%.c $(NET_T)/net_test.h $(NET_SRC) $(NET_HDR) mk/net.mk
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(NET_HF) $(filter %.c,$^) -o $@
+# The pool on the kernel's real heap.
+$(B)/host/test_net_heap: kernel/mm/kmalloc.c kernel/mm/pmm.c kernel/include/kmalloc.h kernel/include/pmm.h
 $(B)/host/test_netsim: $(NET_T)/test_netsim.c $(NET_T)/netsim.c $(NET_T)/netsim.h $(NET_T)/net_test.h \
                        $(NET_SRC) $(NET_HDR) mk/net.mk
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(NET_HF) $(filter %.c,$^) -o $@
 $(B)/host/fuzz_net: $(NET_T)/fuzz_net.c $(NET_T)/net_test.h $(NET_SRC) $(NET_HDR) mk/net.mk
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(NET_HF) $(filter %.c,$^) -o $@
+# The virtio network driver's pure part (N1).
+$(B)/host/virtio_net_core.o: kernel/drivers/virtio_net_core.cpp kernel/include/virtio_net.h mk/net.mk
+	@mkdir -p $(dir $@)
+	$(HOSTCC) -std=c++20 -fno-exceptions -fno-rtti $(filter-out -std=%,$(NET_HF)) -c $< -o $@
+$(B)/host/test_vnet: $(NET_T)/test_vnet.c $(B)/host/virtio_net_core.o kernel/include/virtio_net.h mk/net.mk
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(NET_HF) $(filter %.c %.o,$^) -o $@
+$(B)/host/test_netabi: $(NET_T)/test_netabi.c kernel/net/netabi.c kernel/include/netabi.h kernel/include/c2o_abi.h \
+                       $(NET_HDR) mk/net.mk
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(NET_HF) $(filter %.c,$^) -o $@
 # A program that writes a capture and has tcpdump read it (test-host runs

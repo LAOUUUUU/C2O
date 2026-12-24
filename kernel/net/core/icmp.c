@@ -37,7 +37,7 @@ void icmp_send_error(struct net_stack *s, const struct pbuf *b, const struct ip4
         return;
     }
     uint32_t quote = b->len < ICMP_QUOTE ? b->len : ICMP_QUOTE;
-    struct pbuf *m = net_txbuf(s, ICMP_HLEN + quote);
+    struct pbuf *m = net_txbuf(s, ICMP_HLEN + quote, 0);
     if (!m)
         return;
     m->data[0] = type;
@@ -61,7 +61,7 @@ static void echo_request(struct net_stack *s, const uint8_t *m, uint32_t len,
         return;
     }
     p.stranger = 1;
-    struct pbuf *r = net_txbuf(s, len);
+    struct pbuf *r = net_txbuf(s, len, 0);
     if (!r)
         return;
     memcpy(r->data, m, len);
@@ -75,6 +75,8 @@ static void echo_request(struct net_stack *s, const uint8_t *m, uint32_t len,
 static void echo_reply(struct net_stack *s, const uint8_t *m, uint32_t len, const struct ip4_info *in)
 {
     uint16_t ident = get16(m + 4);
+    if (!ident)
+        return;                 /* never ours: 0 is a socket without one yet */
     for (struct net_sock *k = s->socks; k; k = k->next) {
         if (k->type != NET_SOCK_ECHO || k->lport != ident || (k->connected && k->raddr != in->src)
             || (k->ifindex && k->ifindex != in->ifindex) || (k->laddr && k->laddr != in->dst))

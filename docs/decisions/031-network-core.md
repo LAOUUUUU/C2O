@@ -12,7 +12,7 @@ under ASan and UBSan.
 ## Decision
 - **`kernel/net/core/`, one header `kernel/include/net.h`.** The plan says
   `net/core/*.c`; it sits under `kernel/` like the other pure kernel code.
-  Not linked into the image until N1.
+  Not linked into the image until N1 (decision 034).
 - **Everything from outside.** Memory, lock, random bytes, time and frame
   output are the caller's. No globals.
 - **One lock per stack** for now. The plan's per-socket locks and per-CPU

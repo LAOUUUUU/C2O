@@ -88,7 +88,7 @@ static struct reass *context(struct net_stack *s, const struct ip4_info *in, uin
 /* Room for n more bytes, giving up the oldest other datagrams. */
 static int make_room(struct net_stack *s, const struct reass *keep, uint32_t n)
 {
-    while (n > NET_REASS_BYTES - s->reass_bytes) {
+    while (n > s->reass_max - s->reass_bytes) {
         struct reass *oldest = NULL;
         for (int i = 0; i < NET_REASS_MAX; i++) {
             struct reass *c = &s->reass[i];
@@ -175,7 +175,7 @@ struct pbuf *reass_input(struct net_stack *s, struct pbuf *b, const struct ip4_i
         goto drop;
     }
     uint32_t charge = (uint32_t)pb_charge(b);
-    if (charge > NET_REASS_BYTES || !make_room(s, c, charge)) {
+    if (charge > s->reass_max || !make_room(s, c, charge)) {
         s->st.reass_limit++;
         kill(s, c);
         goto drop;

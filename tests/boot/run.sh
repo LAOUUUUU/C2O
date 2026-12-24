@@ -27,6 +27,7 @@ INPUT=""
 # it and the kernel powers off.
 EXIT=$(printf 'exit\r')
 MEM=512M
+LIMIT=20
 EXPECT_FAULT=0
 DTB=""   # K8: a device tree file instead of QEMU's own (cases.d/k8-memory.sh)
 QEMU_EXTRA=""   # K10: more QEMU arguments, e.g. "-device virtio-rng-device" (cases.d/k10.sh)
@@ -69,7 +70,8 @@ run_case() {  # name, machine options, smp, expected lines...
   cases=$((cases + 1))
   log="$OUT/$name.log"
   # BOOT_SLOW=N stretches every limit N times (CI: emulated CPUs, far slower than an M3).
-  limit=$((20 * ${BOOT_SLOW:-1})); [ $EXPECT_FAULT = 1 ] && limit=$((6 * ${BOOT_SLOW:-1}))
+  # LIMIT: seconds, for a case that needs longer (cases.d/net.sh).
+  limit=$((LIMIT * ${BOOT_SLOW:-1})); [ $EXPECT_FAULT = 1 ] && limit=$((6 * ${BOOT_SLOW:-1}))
   # Input is typed repeatedly for a few seconds, so it can't be lost if
   # it arrives before the UART is set up.
   # STEPS types each line's keys once, when its text is in the log (below).

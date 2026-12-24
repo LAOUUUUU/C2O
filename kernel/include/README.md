@@ -80,3 +80,5 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [random.h](random.h) | K10: the random number generator: `random_early`, `random_add`, `random_bytes`, `random_u64`, `random_below`, `random_wait_seeded`, sources `RNG_*`, the jitter estimate and health tests. |
 | [chacha20.h](chacha20.h) | K10: `chacha20_block` (RFC 8439). |
 | [net.h](net.h) | N0: the network core: packet buffers, checksums, interfaces, routes, input and time, sockets. |
+| [netk.h](netk.h), [netabi.h](netabi.h) | N1: the core in the kernel (devices, thread, the socket calls); errors, addresses and `c2o.net=` (pure). |
+| [virtio_net.h](virtio_net.h) | N1: the virtio network driver's pure part, with the specification's numbers. |

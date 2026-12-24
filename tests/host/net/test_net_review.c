@@ -214,13 +214,13 @@ static void test_stranger_budget(void)
     /* Our own large ones take the strangers' room before they are dropped. */
     uint32_t strangers = use(&r).arp_pending_strangers;
     CHECK(strangers > 16u * 1024);
-    static const size_t size[4] = { 60000, 60000, 60000, 25000 };
-    static const int frames[4] = { 41, 41, 41, 17 };
-    for (int i = 0; i < 4; i++)
+    static const size_t size[8] = { 60000, 60000, 60000, 60000, 60000, 60000, 60000, 25000 };
+    static const int frames[8] = { 41, 41, 41, 41, 41, 41, 41, 17 };
+    for (int i = 0; i < 8; i++)
         CHECK(say(&r, k, IPA(10, 0, 0, 200) + i, big, size[i]) == NET_OK);
     CHECK(use(&r).arp_pending_bytes <= NET_ARP_PEND_ALL);
     CHECK(use(&r).arp_pending_strangers < strangers);
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 8; i++) {
         rig_clear(&r);
         answer(&r, MAC_PEER, IPA(10, 0, 0, 200) + i);
         CHECK(r.ntx == frames[i]);
@@ -791,8 +791,31 @@ static void test_error_limits(void)
     CHECK(hi > lo);
 }
 
+/* A socket that has no port yet is nobody's: a forged error about port 0,
+ * or an unasked reply with identifier 0, doesn't find it (N1's review). */
+static void test_unbound(void)
+{
+    static struct rig r;
+    uint8_t f[256], ip[64], m[128];
+    struct net_sock_err e;
+    rig_init(&r);
+    struct net_sock *u = net_sock_open(r.s, NET_SOCK_UDP), *g = net_sock_open(r.s, NET_SOCK_ECHO);
+    size_t n = b_ip(ip, OUR, IPA(10, 0, 0, 3), 17, "\0\0\0\x35\0\x08\0\0", 8, 1, 0);
+    rig_in(&r, f, b_frame_ip(f, PEER, OUR, 1, m, b_icmp(m, 3, 3, 0, ip, n), 5, 0));
+    CHECK(rig_stats(&r).icmp_errors_rx == 1 && !net_sock_error(r.s, u, &e));
+    n = b_ip(ip, OUR, IPA(10, 0, 0, 3), 1, "\x08\0\0\0\0\0\0\x01", 8, 1, 0);
+    rig_in(&r, f, b_frame_ip(f, PEER, OUR, 1, m, b_icmp(m, 3, 1, 0, ip, n), 6, 0));
+    CHECK(rig_stats(&r).icmp_errors_rx == 2 && !net_sock_error(r.s, g, &e));
+    rig_in(&r, f, b_frame_ip(f, PEER, OUR, 1, m, b_icmp(m, 0, 0, 1, "evil", 4), 7, 0));
+    CHECK(rig_stats(&r).icmp_rx == 3 && net_sock_recv(r.s, g, f, sizeof(f), NULL) == NET_EAGAIN);
+    net_sock_close(r.s, u);
+    net_sock_close(r.s, g);
+    rig_done(&r);
+}
+
 int main(void)
 {
+    test_unbound();
     test_stranger_entries();
     test_stranger_errors();
     test_stranger_budget();

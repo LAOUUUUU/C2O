@@ -394,7 +394,7 @@ static void test_sockets(void)
     for (int i = 0; i < 6; i++)
         CHECK(net_sock_send(r.s, k, big, 0, &lo, 7, r.now) != NET_OK);      /* a bound source */
     struct net_sock *s = net_sock_open(r.s, NET_SOCK_UDP);
-    for (int i = 0; i < 6; i++)
+    for (int i = 0; i < 10; i++)
         CHECK(net_sock_send(r.s, s, big, sizeof(big), &lo, 7, r.now) == NET_OK);
     struct net_usage u;
     net_usage_get(r.s, &u);
@@ -402,7 +402,7 @@ static void test_sockets(void)
     cnt = 0;
     while (net_sock_recv(r.s, w, buf, sizeof(buf), &m) >= 0)
         cnt++;
-    CHECK(cnt == 3);
+    CHECK(cnt == (int)(NET_RQ_BYTES / sizeof(big)));
     /* ICMP errors reach the socket they are about, and no other. */
     CHECK(net_sock_send(r.s, c, "err", 3, NULL, 0, r.now) == NET_OK);
     static uint8_t sentip[64], msg[128];

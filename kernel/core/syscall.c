@@ -23,6 +23,7 @@
 #include "futex.h"
 #include "kernel.h"
 #include "kmalloc.h"
+#include "netk.h"
 #include "pack.h"
 #include "path.h"
 #include "personality.h"
@@ -796,6 +797,30 @@ static long sys_timer_set(struct process *p, struct trap_frame *f) {
     return timerfd_set(p, (long)f->x[0], f->x[1], f->x[2], f->x[3]);
 }
 
+/* ---- N1: sockets and the network's setup (kernel/net) ---- */
+static long sys_socket(struct process *p, struct trap_frame *f) {
+    return sock_create(p, f->x[0], f->x[1], f->x[2], f->x[3]);
+}
+static long sys_bind(struct process *p, struct trap_frame *f) { return sock_bind(p, (long)f->x[0], f->x[1], f->x[2]); }
+static long sys_connect(struct process *p, struct trap_frame *f) {
+    return sock_connect(p, (long)f->x[0], f->x[1], f->x[2]);
+}
+static long sys_send_batch(struct process *p, struct trap_frame *f) {
+    return sock_send_batch(p, (long)f->x[0], f->x[1], f->x[2], f->x[3]);
+}
+static long sys_recv_batch(struct process *p, struct trap_frame *f) {
+    return sock_recv_batch(p, (long)f->x[0], f->x[1], f->x[2], f->x[3]);
+}
+static long sys_sock_name(struct process *p, struct trap_frame *f) {
+    return sock_name(p, (long)f->x[0], f->x[1], f->x[2], f->x[3]);
+}
+static long sys_sock_opt(struct process *p, struct trap_frame *f) {
+    return sock_opt(p, (long)f->x[0], f->x[1], f->x[2], f->x[3], f->x[4]);
+}
+static long sys_net_config(struct process *p, struct trap_frame *f) {
+    return netk_config(p, f->x[0], f->x[1], f->x[2]);
+}
+
 static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame *) = {
     [SYS_EXIT] = sys_exit,         [SYS_WRITE] = sys_write,   [SYS_YIELD] = sys_yield,
     [SYS_SLEEP_MS] = sys_sleep_ms, [SYS_GETPID] = sys_getpid, [SYS_SPAWN] = sys_spawn,
@@ -832,6 +857,10 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_MOUNT] = sys_mount,
     [SYS_UMOUNT] = sys_umount,
     [SYS_LINK] = sys_link, [SYS_GETCRED] = sys_getcred,
+    [SYS_SOCKET] = sys_socket,               [SYS_BIND] = sys_bind,
+    [SYS_CONNECT] = sys_connect,             [SYS_SEND_BATCH] = sys_send_batch,
+    [SYS_RECV_BATCH] = sys_recv_batch,       [SYS_SOCK_NAME] = sys_sock_name,
+    [SYS_SOCK_OPT] = sys_sock_opt,           [SYS_NET_CONFIG] = sys_net_config,
 };
 
 long svc_native(struct trap_frame *f, uint64_t nr) {

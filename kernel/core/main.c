@@ -16,6 +16,7 @@
 #include "thread.h"
 #include "irq.h"
 #include "memory.h"
+#include "netk.h"
 #include "vm.h"
 #include "psci.h"
 #include "panic.h"
@@ -213,6 +214,7 @@ static int run_test_hooks(const struct fdt *f) {
         if (contains(args, len, want)) ktest_k10(k10_tests[i]);
     }
     if (contains(args, len, "c2o.test=permissions")) ktest_u1();
+    if (contains(args, len, "c2o.test=net")) ktest_net(f, contains(args, len, "c2o.test=net-once"));
     if (contains(args, len, "c2o.timing=strict")) ktest_k11b_strict();
     if (contains(args, len, "c2o.test=deadlines")) ktest_k11b("deadlines");
     if (contains(args, len, "c2o.test=timer-fds")) ktest_k11b("timer-fds");
@@ -331,6 +333,10 @@ void kmain(uint64_t dtb_phys, uint64_t entry_el) {
     random_start_devices();    /* K10: virtio-rng, jitter if still unseeded, the boot line */
     virtio_blk_start_all();    /* disk lane D1: /dev/vd0... (decision 027) */
     virtio_9p_start_all();     /* disk lane D7: the host's folder at /host */
+
+    netk_init();               /* N1: the network stack (decision 034) */
+    virtio_net_start_all();    /* net0... */
+    netk_start(&boot_fdt);     /* c2o.net=, and the thread that feeds it */
 
     disk_boot_option(&boot_fdt);
     if (!run_test_hooks(&boot_fdt)) {

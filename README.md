@@ -80,7 +80,12 @@ Since D6 the kernel mounts the disk's `c2o-data` partition at `/data`
 before the shell starts (`c2o.data=` picks another device or none),
 installed packs live there and come back after a reboot, and
 `mount`/`umount` (calls 74/75), `df`, `sync` and `/dev/mounts` manage
-and show the mounts. The kernel is
+and show the mounts. The first
+packets (N1): with `-netdev user,id=n0 -device virtio-net-device,netdev=n0`
+and `c2o.net=10.0.2.15/24,10.0.2.2` on the kernel's command line C2O is on a
+network: UDP and ping sockets as file descriptors (calls 78-85), `ping` and
+`netinfo` ([docs/modules/net.md](docs/modules/net.md)); no TCP or DHCP yet.
+The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where
 the CPU has them ([docs/modules/hardening.md](docs/modules/hardening.md)).

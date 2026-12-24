@@ -1,6 +1,8 @@
 /* Packet buffers (N0, decision 031): a view on a reference-counted store,
- * taken from a pool with a byte limit. The counts are atomic, so a driver
- * may free a buffer outside the stack's lock. Our own code. */
+ * taken from a pool with a byte limit. What counts is what the host's
+ * allocator really gives up for a block (net_env.size), so the limit bounds
+ * memory and not wishes. The counts are atomic, so a driver may free a
+ * buffer outside the stack's lock. Our own code. */
 #include "internal.h"
 
 struct pb_store {
@@ -18,15 +20,20 @@ void pb_pool_init(struct net_pool *p, const struct net_env *env, size_t limit)
     p->failed = 0;
 }
 
-/* n bytes from the pool, or NULL when the limit or the allocator says no. */
-static void *take(struct net_pool *p, size_t n)
+static size_t cost(const struct net_pool *p, size_t n) { return p->env->size ? p->env->size(p->env->ctx, n) : n; }
+
+/* n bytes from the pool, or NULL when the limit (less what is to stay
+ * free) or the allocator says no. */
+static void *take(struct net_pool *p, size_t n, size_t keep)
 {
     void *m = NULL;
-    size_t before = __atomic_fetch_add(&p->used, n, __ATOMIC_RELAXED);
-    if (before <= p->limit && n <= p->limit - before)
+    size_t limit = keep < p->limit ? p->limit - keep : 0;
+    size_t c = cost(p, n);
+    size_t before = __atomic_fetch_add(&p->used, c, __ATOMIC_RELAXED);
+    if (before <= limit && c <= limit - before)
         m = p->env->alloc(p->env->ctx, n);
     if (!m) {
-        __atomic_fetch_sub(&p->used, n, __ATOMIC_RELAXED);
+        __atomic_fetch_sub(&p->used, c, __ATOMIC_RELAXED);
         __atomic_fetch_add(&p->failed, 1, __ATOMIC_RELAXED);
     }
     return m;
@@ -35,12 +42,12 @@ static void *take(struct net_pool *p, size_t n)
 static void give(struct net_pool *p, void *m, size_t n)
 {
     p->env->free(p->env->ctx, m, n);
-    __atomic_fetch_sub(&p->used, n, __ATOMIC_RELAXED);
+    __atomic_fetch_sub(&p->used, cost(p, n), __ATOMIC_RELAXED);
 }
 
 static struct pbuf *view(struct net_pool *p, struct pb_store *s)
 {
-    struct pbuf *b = take(p, sizeof(*b));
+    struct pbuf *b = take(p, sizeof(*b), 0);
     if (!b)
         return NULL;
     memset(b, 0, sizeof(*b));
@@ -49,14 +56,14 @@ static struct pbuf *view(struct net_pool *p, struct pb_store *s)
     return b;
 }
 
-struct pbuf *pb_alloc(struct net_pool *p, uint32_t headroom, uint32_t len, uint32_t tailroom)
+struct pbuf *pb_alloc_keep(struct net_pool *p, uint32_t headroom, uint32_t len, uint32_t tailroom, size_t keep)
 {
     if (headroom > PB_MAX || len > PB_MAX - headroom || tailroom > PB_MAX - headroom - len) {
         __atomic_fetch_add(&p->failed, 1, __ATOMIC_RELAXED);
         return NULL;
     }
     uint32_t cap = headroom + len + tailroom;
-    struct pb_store *s = take(p, sizeof(*s) + cap);
+    struct pb_store *s = take(p, sizeof(*s) + cap, keep);
     if (!s)
         return NULL;
     memset(s, 0, sizeof(*s) + cap);
@@ -71,6 +78,11 @@ struct pbuf *pb_alloc(struct net_pool *p, uint32_t headroom, uint32_t len, uint3
     b->data = s->bytes + headroom;
     b->len = len;
     return b;
+}
+
+struct pbuf *pb_alloc(struct net_pool *p, uint32_t headroom, uint32_t len, uint32_t tailroom)
+{
+    return pb_alloc_keep(p, headroom, len, tailroom, 0);
 }
 
 struct pbuf *pb_clone(struct pbuf *b)
@@ -116,7 +128,11 @@ void pb_free_chain(struct pbuf *b)
 int pb_shared(const struct pbuf *b) { return __atomic_load_n(&b->store->refs, __ATOMIC_ACQUIRE) > 1; }
 uint32_t pb_headroom(const struct pbuf *b) { return (uint32_t)(b->data - b->store->bytes); }
 uint32_t pb_tailroom(const struct pbuf *b) { return b->store->cap - pb_headroom(b) - b->len; }
-size_t pb_charge(const struct pbuf *b) { return sizeof(*b) + sizeof(*b->store) + b->store->cap; }
+size_t pb_cost(const struct net_pool *p, uint32_t cap)
+{
+    return cost(p, sizeof(struct pbuf)) + cost(p, sizeof(struct pb_store) + cap);
+}
+size_t pb_charge(const struct pbuf *b) { return pb_cost(b->store->pool, b->store->cap); }
 
 uint8_t *pb_push(struct pbuf *b, uint32_t n)
 {

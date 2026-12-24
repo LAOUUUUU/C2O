@@ -105,6 +105,13 @@ size_t kmalloc_footprint(size_t n) {
     return class_size(c);
 }
 
+size_t kmalloc_share(size_t n) {
+    size_t b = kmalloc_footprint(n);
+    if (!b || b >= PAGE) return b;
+    size_t per = (PAGE - HDR) / b;
+    return (PAGE + per - 1) / per;
+}
+
 void *kmalloc(size_t n) {
     if (!n || n > kmalloc_max()) return 0;
     void *p;

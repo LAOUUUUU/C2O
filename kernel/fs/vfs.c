@@ -710,6 +710,7 @@ void vfs_close(struct file *f) {
     int last = --f->refs == 0;
     struct vnode *v = f->v;
     int hook = last && v->ops->close;
+    if (!last && v->ops->dropped) v->ops->dropped(v, f->refs);
     if (last && !hook) vnode_put(v);
     if (last) put0(f->under);        /* K10: a merged directory's real half */
     UNLOCK();
@@ -740,6 +741,13 @@ int vfs_may_run(struct file *f) {
     int e = may(f->v, CRED_X);
     UNLOCK();
     return e;
+}
+
+uint32_t vfs_file_refs(const struct file *f) {
+    LOCK();
+    uint32_t n = f->refs;
+    UNLOCK();
+    return n;
 }
 
 struct file *vfs_dup(struct file *f) {
@@ -839,8 +847,9 @@ long vfs_write(struct file *f, const struct iobuf *io, size_t n) {
 
 long vfs_seek(struct file *f, int64_t off, int whence) {
     struct vnode *v = f->v;
-    if ((v->type == C2O_T_DEV && !(v->ops->flags & VOPS_POSITIONED)) || v->type == C2O_T_PIPE)
-        return C2O_EINVAL;   /* devices and pipes are streams (block devices aren't) */
+    if ((v->type == C2O_T_DEV && !(v->ops->flags & VOPS_POSITIONED)) || v->type == C2O_T_PIPE ||
+        v->type == C2O_T_SOCKET)
+        return C2O_EINVAL;   /* devices, pipes and sockets are streams (block devices aren't) */
     long r;
     LOCK();
     uint64_t base = whence == C2O_SEEK_SET ? 0 : whence == C2O_SEEK_CUR ? f->off : size_of(v);

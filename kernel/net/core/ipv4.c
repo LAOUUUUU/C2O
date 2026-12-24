@@ -154,7 +154,7 @@ int ip4_send(struct net_stack *s, struct pbuf *b, const struct ip4_path *p, uint
     struct pbuf *first = NULL, **at = &first;
     for (uint32_t off = 0; off < len; off += each) {
         uint32_t part = len - off < each ? len - off : each;
-        struct pbuf *f = net_txbuf(s, IP_HLEN + part);
+        struct pbuf *f = net_txbuf(s, IP_HLEN + part, 1);
         if (!f) {
             pb_free_chain(first);
             pb_free(b);

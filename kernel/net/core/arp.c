@@ -77,7 +77,7 @@ static int arp_emit(struct net_stack *s, int ifindex, uint16_t op, const uint8_t
                      uint32_t spa, const uint8_t *tha, uint32_t tpa)
 {
     struct netif *n = net_ifc(s, ifindex);
-    struct pbuf *b = n ? net_txbuf(s, ARP_LEN) : NULL;
+    struct pbuf *b = n ? net_txbuf(s, ARP_LEN, 0) : NULL;
     if (!b)
         return 0;
     uint8_t *a = b->data;
@@ -335,12 +335,12 @@ static void enqueue(struct net_stack *s, struct arp_entry *e, struct pbuf *chain
         goto drop;
     for (int i = 0; !stranger && i < NET_ARP_ENTRIES; i++) {
         struct pbuf **at;
-        while (n > NET_ARP_PEND_ALL - s->arp_pend_bytes && (at = strangers_in(&s->arp[i]))) {
+        while (n > s->arp_max - s->arp_pend_bytes && (at = strangers_in(&s->arp[i]))) {
             unqueue(s, &s->arp[i], at);
             s->st.arp_pend_dropped++;
         }
     }
-    if (n > NET_ARP_PEND_ALL - s->arp_pend_bytes)
+    if (n > s->arp_max - s->arp_pend_bytes)
         goto drop;
     struct pbuf **at = &e->pend;
     while (*at)

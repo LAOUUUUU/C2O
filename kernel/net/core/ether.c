@@ -1,9 +1,9 @@
 /* Ethernet II transmission: 0, or -1 if the frame did not leave. Our own code. */
 #include "internal.h"
 
-struct pbuf *net_txbuf(struct net_stack *s, uint32_t len)
+struct pbuf *net_txbuf(struct net_stack *s, uint32_t len, int data)
 {
-    struct pbuf *b = pb_alloc(&s->pool, NET_HEADROOM, len, ETH_MIN);
+    struct pbuf *b = pb_alloc_keep(&s->pool, NET_HEADROOM, len, ETH_MIN, data ? s->pool.limit / NET_POOL_KEEP : 0);
     if (!b)
         s->st.no_memory++;
     return b;

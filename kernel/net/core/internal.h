@@ -105,7 +105,11 @@ struct net_stack {
     struct pbuf *loop_head, *loop_tail;
     uint32_t loop_n;
     struct net_sock *socks;
-    uint32_t nsocks;
+    uint32_t nsocks, sock_max;
+    size_t rq_bytes;                    /* in all their queues */
+    size_t rq_min;                      /* of each queue, these bytes are its own ... */
+    size_t rq_room, rq_shared;          /* ... and the rest is shared: how much there is, how much is used */
+    uint32_t arp_max, reass_max;        /* bytes */
     struct bucket err_bucket, echo_bucket;
     struct bucket err_dest[NET_ERR_DESTS];      /* by a keyed hash of the destination */
     uint8_t id_key[16];
@@ -169,7 +173,9 @@ int ip4_path(struct net_stack *s, uint32_t dst, int bound_if, uint32_t bound_src
 int ip4_send(struct net_stack *s, struct pbuf *b, const struct ip4_path *p, uint32_t dst,
              uint8_t proto, uint8_t ttl, uint64_t now);
 void ip4_input(struct net_stack *s, int ifindex, struct pbuf *b, int l2bcast, uint64_t now);
-struct pbuf *net_txbuf(struct net_stack *s, uint32_t len);     /* room for the headers and padding */
+/* Room for the headers and padding. data: a program's, which leaves the
+ * pool's reserve alone. */
+struct pbuf *net_txbuf(struct net_stack *s, uint32_t len, int data);
 
 /* reass.c: takes a fragment (a whole IP packet); the whole datagram, or NULL. */
 struct pbuf *reass_input(struct net_stack *s, struct pbuf *b, const struct ip4_info *in, uint64_t now);

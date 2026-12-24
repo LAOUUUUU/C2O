@@ -87,6 +87,10 @@ long vm_vfs_io(struct process *p, struct file *fl, uint64_t buf, uint64_t len, i
      * nothing is taken from the file (or the console, or a pipe) that
      * can't be handed over; a write needs every byte. */
     if (to_user && !(len = writable_prefix(p, buf, len))) return C2O_EFAULT;
+    if (fl->v->ops->flags & VOPS_WHOLE_IO) {
+        struct iobuf io = { &p->vm.pt, buf };
+        return to_user ? vfs_read(fl, &io, len) : vfs_write(fl, &io, len);
+    }
     /* Devices and pipes may block for as long as they like: their buffer
      * is one 4 KiB piece (a read returns at most that, a write goes out
      * piece by piece; 4 KiB keeps pipe writes of that size whole), so a

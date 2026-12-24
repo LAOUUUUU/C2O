@@ -51,7 +51,7 @@ that returns nothing touches the timer any more.
   item's `got` says what holds **now** (state, not edges), so a caller that
   loses a race to another reader just waits again. A bad item fails the
   whole call.
-- Items: an fd (pipes, the console, `/dev/input/N`, timers, channels; files and
+- Items: an fd (pipes, the console, `/dev/input/N`, timers, channels, sockets; files and
   directories are always ready; devices without the hook and shared memory
   are `C2O_EINVAL`), a futex word (ready when its value isn't the given
   one), a child (ready when `wait` wouldn't block). `HUP` (the other end of

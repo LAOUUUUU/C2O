@@ -490,7 +490,8 @@ int main(int argc, char **argv)
             CHECK(u.arp_strangers <= NET_ARP_STRANGERS && u.arp_pending_strangers <= NET_ARP_PEND_STRANGERS);
             CHECK(u.arp_pending_strangers <= u.arp_pending_bytes);
             CHECK(u.reass_contexts <= NET_REASS_MAX && u.reass_bytes <= NET_REASS_BYTES);
-            CHECK(u.loop_queued <= NET_LOOP_MAX && u.pool_used <= NET_POOL_DEFAULT);
+            CHECK(u.loop_queued <= NET_LOOP_MAX && u.pool_used <= NET_POOL_DEFAULT
+                  && u.sock_bytes <= NET_POOL_DEFAULT / NET_POOL_RQ);
         }
         if (check_failures) {
             fprintf(stderr, "frame %ld, seed %d\n", i, s);

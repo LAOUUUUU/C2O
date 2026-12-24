@@ -31,6 +31,21 @@ int darwin_errno(long e) {
     case C2O_EBADPACK: return DARWIN_EFTYPE;   /* "inappropriate file type or format" */
     case C2O_ESIG: return DARWIN_EAUTH;        /* "authentication error" */
     case C2O_ESTALE: return DARWIN_ESTALE;
+    /* N1: the network's */
+    case C2O_EMSGSIZE: return DARWIN_EMSGSIZE;
+    case C2O_EADDRINUSE: return DARWIN_EADDRINUSE;
+    case C2O_EADDRNOTAVAIL: return DARWIN_EADDRNOTAVAIL;
+    case C2O_ENETUNREACH: return DARWIN_ENETUNREACH;
+    case C2O_EHOSTUNREACH: return DARWIN_EHOSTUNREACH;
+    case C2O_ECONNREFUSED: return DARWIN_ECONNREFUSED;
+    case C2O_EDESTADDRREQ: return DARWIN_EDESTADDRREQ;
+    case C2O_ENETDOWN: return DARWIN_ENETDOWN;
+    case C2O_ENODEV: return DARWIN_ENXIO;      /* if_nametoindex's and IP_BOUND_IF's, for no such interface */
+    case C2O_ENOTSOCK: return DARWIN_ENOTSOCK;
+    case C2O_EAFNOSUPPORT: return DARWIN_EAFNOSUPPORT;
+    case C2O_EPROTONOSUPPORT: return DARWIN_EPROTONOSUPPORT;
+    case C2O_ENOTCONN: return DARWIN_ENOTCONN;
+    case C2O_EPROTO: return DARWIN_EPROTO;
     case DARWIN_ERR_NOTSUP: return DARWIN_ENOTSUP;
     case DARWIN_ERR_IO: return DARWIN_EIO;
     default: return DARWIN_EIO;                /* an error this table doesn't know yet */

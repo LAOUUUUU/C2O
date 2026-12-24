@@ -15,4 +15,9 @@ size_t kmalloc_max(void);    /* the biggest size kmalloc gives out */
 /* K10: the bytes a kmalloc(n) really takes (its size class, or its
  * power-of-two page block with the header), for callers with quotas. */
 size_t kmalloc_footprint(size_t n);
+/* N1: the same with what the pages can't use: a small object's share of its
+ * page. Only one object of the 2048 class fits a page, so it costs all of
+ * it. For limits meant to bound pages. Pages that hold few objects because
+ * others were freed are still not in it. */
+size_t kmalloc_share(size_t n);
 #endif

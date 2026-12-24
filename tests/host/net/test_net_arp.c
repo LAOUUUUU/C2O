@@ -276,8 +276,8 @@ static void test_flood(void)
     for (unsigned i = 0; i < 1000; i++) {
         static char big[1400];
         memset(big, 'x', sizeof(big) - 1);
-        send_to(&r, IPA(10, 0, 8, 0) + i, big);
-        send_to(&r, IPA(10, 0, 8, 0) + i, big);
+        for (int k = 0; k < NET_ARP_PEND; k++)
+            send_to(&r, IPA(10, 0, 8, 0) + i, big);
     }
     net_usage_get(r.s, &u);
     CHECK(u.arp_entries == NET_ARP_ENTRIES);

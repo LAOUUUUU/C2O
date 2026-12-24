@@ -46,6 +46,10 @@ struct net_env {
     void (*lock)(void *ctx);
     void (*unlock)(void *ctx);
     void (*random)(void *ctx, void *buf, size_t n);
+    /* The memory an alloc(n) really costs the host, with what its allocator
+     * rounds up or can't use for others. The pool's limit counts these
+     * bytes, not the ones asked for. NULL: n. */
+    size_t (*size)(void *ctx, size_t n);
 };
 
 /* ---- Packet buffers ----
@@ -80,12 +84,16 @@ void pb_pool_init(struct net_pool *p, const struct net_env *env, size_t limit);
 struct pbuf *pb_alloc(struct net_pool *p, uint32_t headroom, uint32_t len, uint32_t tailroom);
 struct pbuf *pb_clone(struct pbuf *b);
 struct pbuf *pb_copy(struct net_pool *p, const struct pbuf *b, uint32_t headroom);
+/* The same, but only if keep bytes of the pool stay free after it: what
+ * programs send leaves room for what arrives. */
+struct pbuf *pb_alloc_keep(struct net_pool *p, uint32_t headroom, uint32_t len, uint32_t tailroom, size_t keep);
 void pb_free(struct pbuf *b);           /* one pbuf; NULL is fine */
 void pb_free_chain(struct pbuf *b);     /* it and its frag chain */
 int pb_shared(const struct pbuf *b);
 uint32_t pb_headroom(const struct pbuf *b);
 uint32_t pb_tailroom(const struct pbuf *b);
-size_t pb_charge(const struct pbuf *b); /* bytes it keeps from the pool */
+size_t pb_charge(const struct pbuf *b); /* bytes it keeps from the pool (net_env.size) */
+size_t pb_cost(const struct net_pool *p, uint32_t cap);     /* what a buffer with a store of cap bytes would keep */
 uint8_t *pb_push(struct pbuf *b, uint32_t n);   /* grow at the front; NULL if refused */
 uint8_t *pb_put(struct pbuf *b, uint32_t n);    /* grow at the end; returns the new bytes */
 int pb_pull(struct pbuf *b, uint32_t n);
@@ -110,9 +118,12 @@ uint32_t ck_pseudo4(uint32_t src, uint32_t dst, uint8_t proto, uint16_t len);
 #define NET_ARP_ENTRIES    128
 #define NET_ARP_STRANGERS  64      /* of those, made by our replies to strangers */
 #define NET_ARP_PEND       3       /* datagrams waiting per entry */
-#define NET_ARP_PEND_BYTES (96u * 1024)     /* per entry */
-#define NET_ARP_PEND_ALL   (256u * 1024)
-#define NET_ARP_PEND_STRANGERS (32u * 1024)  /* of that, replies to strangers */
+/* The byte limits below count what buffers cost (net_env.size): on the
+ * kernel's heap a whole page and a little for a full Ethernet frame, 183 KiB
+ * for the 45 fragments of the largest datagram, 128 KiB for it in one piece. */
+#define NET_ARP_PEND_BYTES (192u * 1024)    /* per entry */
+#define NET_ARP_PEND_ALL   (512u * 1024)    /* or NET_POOL_16THS of a small pool */
+#define NET_ARP_PEND_STRANGERS (64u * 1024)  /* of that, replies to strangers */
 #define NET_ARP_TRIES      3
 #define NET_ARP_RETRY_MS   1000
 #define NET_ARP_REACH_MS   30000
@@ -120,14 +131,23 @@ uint32_t ck_pseudo4(uint32_t src, uint32_t dst, uint8_t proto, uint16_t len);
 #define NET_REASS_MAX      16      /* datagrams being reassembled */
 #define NET_REASS_PER_SRC  4
 #define NET_REASS_FRAGS    128     /* fragments of one datagram */
-#define NET_REASS_BYTES    (256u * 1024)
+#define NET_REASS_BYTES    (512u * 1024)    /* or NET_POOL_16THS of a small pool */
 #define NET_REASS_MS       30000
 #define NET_LOOP_MAX       64      /* packets waiting on the loopback */
 #define NET_LOOP_BUDGET    256     /* handled per call into the stack */
 #define NET_SOCK_MAX       256
 #define NET_RQ_PACKETS     64      /* per socket */
-#define NET_RQ_BYTES       (192u * 1024)
+#define NET_RQ_BYTES       (400u * 1024)    /* three of the largest datagrams */
+/* Every queue may always hold one buffer of this size, however full the
+ * others are: a datagram that fills an Ethernet frame, in the roomiest
+ * buffer we make for one (a program's, with room for headers and padding). */
+#define NET_RQ_MIN         (NET_HEADROOM + 8 + 1472 + 60)
 #define NET_POOL_DEFAULT   (4u * 1024 * 1024)
+#define NET_POOL_RQ        2       /* all socket queues together: 1/2 of the pool */
+#define NET_POOL_MIN_16THS 5       /* of that, for the queues' own minimums: at most 5/16 of the pool; what these
+                                    * don't need is shared. Fewer sockets when it isn't enough for all */
+#define NET_POOL_16THS     3       /* waiting for ARP: at most 3/16 of the pool; being reassembled: the same */
+#define NET_POOL_KEEP      8       /* what programs send leaves 1/8 of the pool free */
 #define NET_ERR_RATE       100     /* ICMP error tokens per second, all together */
 #define NET_ERR_BURST      100     /* each error costs 1 to 3 of them, at random */
 #define NET_ERR_DESTS      128     /* destination slots, by keyed hash */
@@ -171,6 +191,18 @@ int net_if_set_mtu(struct net_stack *s, int ifindex, unsigned mtu);
 /* prefix 1..32. Adds the connected route and announces the address. */
 int net_addr_add(struct net_stack *s, int ifindex, uint32_t addr, unsigned prefix, uint64_t now);
 int net_addr_del(struct net_stack *s, int ifindex, uint32_t addr);
+/* An address, a default route by gateway (0: none), and the interface
+ * switched on: all of it, or an error and nothing changed. */
+int net_if_setup(struct net_stack *s, int ifindex, uint32_t addr, unsigned prefix, uint32_t gateway, uint64_t now);
+
+struct net_if_info {
+    uint8_t mac[6];
+    uint8_t up, loopback;
+    uint32_t mtu;
+    int naddr;
+    struct { uint32_t addr; uint8_t prefix; } addr[NET_MAX_ADDR];
+};
+int net_if_info(struct net_stack *s, int ifindex, struct net_if_info *out);
 
 /* ---- Routes: longest prefix, then lowest metric ---- */
 struct net_route {
@@ -183,6 +215,8 @@ int net_route_add(struct net_stack *s, const struct net_route *r);
 int net_route_del(struct net_stack *s, uint32_t dst, unsigned prefix, int ifindex);
 /* ifindex 0: any interface that is up. */
 int net_route_lookup(struct net_stack *s, uint32_t dst, int ifindex, struct net_route *out);
+/* The nth route in use, for listings: NET_ENOENT past the last. */
+int net_route_at(struct net_stack *s, unsigned n, struct net_route *out, int *connected);
 
 /* ---- Input and time ----
  * net_input takes the frame (always). net_tick runs what is due and
@@ -190,6 +224,7 @@ int net_route_lookup(struct net_stack *s, uint32_t dst, int ifindex, struct net_
  * again after any other call when a sooner time may have appeared. */
 void net_input(struct net_stack *s, int ifindex, struct pbuf *frame, uint64_t now);
 uint64_t net_tick(struct net_stack *s, uint64_t now);
+uint64_t net_next(struct net_stack *s);     /* when net_tick wants to run (0: now), running nothing */
 
 /* ---- Sockets (UDP, and ICMP echo) ----
  * NET_SOCK_ECHO: the "port" bound is the echo identifier; the port given
@@ -217,6 +252,7 @@ struct net_sock_err {
 enum { NET_OPT_TTL = 1, NET_OPT_BROADCAST = 2, NET_OPT_IFINDEX = 3 };
 
 struct net_sock *net_sock_open(struct net_stack *s, int type);      /* NULL: limit or memory */
+unsigned net_sock_max(const struct net_stack *s);   /* how many there can be: NET_SOCK_MAX, fewer with a small pool */
 void net_sock_close(struct net_stack *s, struct net_sock *k);
 /* ready is called, with the stack's lock held, when something can be read:
  * it may only wake. */
@@ -232,8 +268,28 @@ int net_sock_send(struct net_stack *s, struct net_sock *k, const void *buf, size
 /* Bytes copied, NET_EAGAIN when empty, or, on a connected socket, the
  * pending error (which it clears). */
 long net_sock_recv(struct net_stack *s, struct net_sock *k, void *buf, size_t cap, struct net_msg *m);
+/* The same two without copying. net_sock_buf: a buffer for len bytes, data
+ * points at them; NULL when len is over NET_UDP_MAX or there is no room.
+ * net_sock_send_buf takes it, whatever it returns. net_sock_take: NET_OK
+ * and the first datagram, the caller's to free, or an error as recv's.
+ * later: the caller has results to give before any error (a batch behind
+ * its first message). A connected socket's pending error then stays where
+ * it is, for the next call or until connect forgets it, and this one does
+ * nothing and says NET_EAGAIN. */
+struct pbuf *net_sock_buf(struct net_stack *s, uint32_t len);
+int net_sock_send_buf(struct net_stack *s, struct net_sock *k, struct pbuf *b, const struct net_addr *to,
+                      uint16_t port, int later, uint64_t now);
+int net_sock_take(struct net_stack *s, struct net_sock *k, struct pbuf **out, struct net_msg *m, int later);
+int net_sock_ready(struct net_stack *s, struct net_sock *k);    /* 1: recv has a datagram or an error */
 int net_sock_error(struct net_stack *s, struct net_sock *k, struct net_sock_err *e);   /* 1 and cleared, or 0 */
 int net_sock_name(struct net_stack *s, struct net_sock *k, struct net_addr *a, uint16_t *port);
+struct net_sock_info {
+    struct net_addr laddr, raddr;
+    uint16_t lport, rport;
+    uint8_t connected, broadcast, ttl, ifindex;
+    uint8_t error;              /* the next send or recv will give an error */
+};
+void net_sock_info(struct net_stack *s, struct net_sock *k, struct net_sock_info *out);
 
 static inline struct net_addr net_addr4(uint32_t v4)
 {
@@ -267,6 +323,7 @@ struct net_usage {
     uint32_t arp_strangers, arp_pending_strangers;
     uint32_t arp_entries, arp_pending_bytes, reass_contexts, reass_bytes, loop_queued, socks;
     size_t pool_used;
+    size_t sock_bytes;          /* in all socket queues */
 };
 void net_usage_get(struct net_stack *s, struct net_usage *out);
 #ifdef __cplusplus

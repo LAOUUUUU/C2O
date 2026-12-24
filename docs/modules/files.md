@@ -8,6 +8,8 @@ See [decision 005](../decisions/005-vfs-ramfs-initfs-tty.md) for the why.
   bytes). Memory comes back zeroed and 16-byte aligned; a page whose
   objects are all freed goes straight back to the page allocator, so every
   "all pages back" check still holds. Bad and double frees panic.
+  `kmalloc_footprint(n)` is the class or block an n takes, `kmalloc_share(n)`
+  (N1) also counts what its page can't use: a 2048-byte object costs a page.
 - **Wait queues and sleeping locks.** `struct waitq` is an eventcount:
   read `waitq_seq`, check your condition, `waitq_wait(q, seq)` returns at
   once if the count moved, so a wakeup between check and sleep is never

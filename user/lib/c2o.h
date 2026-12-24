@@ -174,6 +174,32 @@ static inline long sys_devctl(long fd, uint32_t op, void *arg, size_t len) {
     return c2o_syscall4(SYS_DEVCTL, fd, (long)op, (long)arg, (long)len);
 }
 
+/* N1: sockets (decision 034). */
+static inline long sys_socket(long family, long type, long proto, long flags) {
+    return c2o_syscall4(SYS_SOCKET, family, type, proto, flags);
+}
+static inline long sys_bind(long fd, const struct c2o_sockaddr *a, size_t len) {
+    return c2o_syscall(SYS_BIND, fd, (long)a, (long)len);
+}
+static inline long sys_connect(long fd, const struct c2o_sockaddr *a, size_t len) {
+    return c2o_syscall(SYS_CONNECT, fd, (long)a, (long)len);
+}
+static inline long sys_send_batch(long fd, struct c2o_sockmsg *m, long n, long flags) {
+    return c2o_syscall4(SYS_SEND_BATCH, fd, (long)m, n, flags);
+}
+static inline long sys_recv_batch(long fd, struct c2o_sockmsg *m, long n, long flags) {
+    return c2o_syscall4(SYS_RECV_BATCH, fd, (long)m, n, flags);
+}
+static inline long sys_sock_name(long fd, long which, struct c2o_sockaddr *a, size_t len) {
+    return c2o_syscall4(SYS_SOCK_NAME, fd, which, (long)a, (long)len);
+}
+static inline long sys_sock_opt(long fd, long opt, void *buf, size_t len, long set) {
+    return c2o_syscall6(SYS_SOCK_OPT, fd, opt, (long)buf, (long)len, set, 0);
+}
+static inline long sys_net_config(long op, void *arg, size_t len) {
+    return c2o_syscall(SYS_NET_CONFIG, op, (long)arg, (long)len);
+}
+
 /* thr.S: new threads start here with x0 = fn, x1 = arg and end with
  * thread_exit(fn(arg)); handlers return to c2o_sigrestorer, which calls
  * sigreturn on the frame's context. */

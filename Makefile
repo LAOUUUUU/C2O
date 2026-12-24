@@ -29,7 +29,7 @@ CFLAGS_K += -I$(B)/gen -DC2O_DEV_KEYS=$(C2O_DEV_KEYS)
 
 KSRC_S   := $(wildcard kernel/arch/arm64/*.S kernel/core/*.S)
 KSRC_C   := $(wildcard kernel/core/*.c kernel/mm/*.c kernel/lib/*.c kernel/fs/*.c kernel/lib/crypto/*.c \
-                       kernel/module/*.c kernel/blk/*.c)
+                       kernel/module/*.c kernel/blk/*.c kernel/net/*.c kernel/net/core/*.c)
 KSRC_CXX := $(wildcard kernel/drivers/*.cpp)
 KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 
@@ -63,7 +63,8 @@ UFLAGS := $(TARGET) -ffreestanding -nostdlib -fno-pic -fno-stack-protector -mcmo
           -mno-outline-atomics -O2 -Wall -Wextra -Werror -MMD -MP -Ikernel/include -Iuser/lib
 UPROGS := hello syscalls gate fault badptr fp spin tpers hog regs sh fstest exectest ttytest orphan sleep args \
           hub pktest packcalls envtest pie k8main k8interp vmtest bigprog pacuser \
-          thrtest futextest sigtest pipetest k9stress shmtest k10test timertest waittest chantest disktest hosttest c2fstest c2fsrw mount umount df sync permtest
+          thrtest futextest sigtest pipetest k9stress shmtest k10test timertest waittest chantest disktest hosttest c2fstest c2fsrw mount umount df sync permtest \
+          ping netinfo nettest
 UELFS  := $(UPROGS:%=$(B)/user/%.elf)
 ULIB   := $(B)/user/lib/crt0.o $(B)/user/lib/note_c2o.o $(B)/user/lib/lib.o $(B)/user/lib/thr.o
 UTLIB  := $(B)/user/lib/tcrt0.o $(B)/user/lib/note_test.o

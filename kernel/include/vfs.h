@@ -48,6 +48,10 @@ struct waitq;
  * works (SEEK_END from the size stat gives). Block devices; c2fs's data
  * path later. */
 #define VOPS_POSITIONED 2
+/* N1, with VOPS_UNLOCKED_IO: one read or write is one message, given to
+ * read and write whole and with the program's own memory in the iobuf
+ * (vm_vfs_io doesn't cut it up or copy it). Sockets. */
+#define VOPS_WHOLE_IO 4
 
 /* What a new node starts with (K10). */
 struct vnode_new {
@@ -99,6 +103,11 @@ struct vnode_ops {
      * the queue that moves whenever that may have changed (the same one
      * every time). Runs without vfs_lock and doesn't block for long. */
     unsigned (*ready)(struct vnode *v, struct waitq **q);
+    /* N1, optional, under vfs_lock: a reference to an open file on v went,
+     * and refs are left (at least 1). Calls blocked on the file hold one
+     * each: when only theirs are left, no fd leads to it any more (sockets
+     * then end them). Must not sleep. */
+    void (*dropped)(struct vnode *v, uint32_t refs);
     /* Disk lane D7, optional: the file's size, or an error if the file
      * system can't tell right now (appends use it; without it, stat's). */
     int (*size)(struct vnode *v, uint64_t *out);
@@ -161,6 +170,7 @@ int vfs_open(const char *cwd, const char *path, size_t len, unsigned flags, stru
 int vfs_open_mode(const char *cwd, const char *path, size_t len, unsigned flags, uint32_t mode, struct file **out);
 void vfs_close(struct file *f);                  /* drops one reference */
 struct file *vfs_dup(struct file *f);            /* one more reference */
+uint32_t vfs_file_refs(const struct file *f);    /* N1: how many there are now */
 long vfs_read(struct file *f, const struct iobuf *io, size_t n);
 long vfs_write(struct file *f, const struct iobuf *io, size_t n);
 /* K8: read at off without moving the file's offset (regular files only). */

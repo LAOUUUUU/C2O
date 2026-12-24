@@ -94,7 +94,18 @@
                                * a file in it is open or something is mounted below it) */
 #define SYS_LINK      76      /* link(old, olen, new, nlen): another name for a file (old's link itself if a link) */
 #define SYS_GETCRED   77      /* getcred(struct c2o_cred *): 0: who the caller is (U1) */
-#define SYS_COUNT     78
+/* N1: sockets and the network's setup (decision 034; struct c2o_sockaddr and
+ * the rest below). close, read, write, dup2, fstat and wait_many work on a
+ * socket's fd as on any other. */
+#define SYS_SOCKET    78      /* socket(family, type, protocol, flags C2O_SOCK_NONBLOCK): fd */
+#define SYS_BIND      79      /* bind(fd, const struct c2o_sockaddr *, len): 0 */
+#define SYS_CONNECT   80      /* connect(fd, const struct c2o_sockaddr *, len): 0 */
+#define SYS_SEND_BATCH 81     /* send_batch(fd, struct c2o_sockmsg *, n, flags C2O_MSG_*): how many were sent */
+#define SYS_RECV_BATCH 82     /* recv_batch(fd, struct c2o_sockmsg *, n, flags C2O_MSG_*): how many came */
+#define SYS_SOCK_NAME 83      /* sock_name(fd, C2O_NAME_*, struct c2o_sockaddr *, len): the address's size */
+#define SYS_SOCK_OPT  84      /* sock_opt(fd, C2O_SO_*, buf, len, set): 0 (set 1), or the bytes given (set 0) */
+#define SYS_NET_CONFIG 85     /* net_config(C2O_NET_*, arg, len): see there */
+#define SYS_COUNT     86
 #define C2O_FSYNC_DATA 1      /* fsync: the data and the size only (c2fs: the same as 0) */
 #define C2O_MOUNT_RDONLY 1    /* mount: read-only */
 
@@ -325,6 +336,7 @@ struct c2o_sigframe {
 #define C2O_T_SHM  5         /* K11a: a shared-memory object (size = its bytes, ino = its id) */
 
 #define C2O_T_TIMER 7        /* K11b */
+#define C2O_T_SOCKET 9       /* N1 (8 is C2O_T_CHANNEL) */
 
 /* K11b: timer fds. A read (8 bytes) blocks until the timer has expired and
  * gives a uint64_t: how many times since the last read or set. deadline is
@@ -339,7 +351,7 @@ struct c2o_sigframe {
  * gets in got what holds now (state, not edges; another reader may still
  * be faster). deadline: monotonic ns, 0 = only look, ~0 = none. HUP is
  * reported unasked. An fd closed during the wait stays waited on.
- *   FD     id = fd; pipes, the console, /dev/input/N, timers; files and
+ *   FD     id = fd; pipes, the console, /dev/input/N, timers, channels, sockets; files and
  *          directories are always ready; others C2O_EINVAL
  *   FUTEX  id = address, size 1, 2, 4 or 8: READ when the value isn't
  *          `value`. Not counted by futex_wake
@@ -546,6 +558,20 @@ struct c2o_dirent {
 #define C2O_EIO     (-32) /* disk lane D1: the device failed the request, or broke the protocol */
 #define C2O_EACCES  (-33) /* U1: the file's owner, group and mode don't allow it */
 #define C2O_EPRIV   (-34) /* U1: only its owner, or a holder of a privilege, may (an administrator could) */
+/* N1: sockets */
+#define C2O_EADDRINUSE    (-35) /* another socket has that port (or echo identifier) */
+#define C2O_EADDRNOTAVAIL (-36) /* not an address of this machine, or not usable for that destination */
+#define C2O_ENETUNREACH   (-37) /* no route there */
+#define C2O_EHOSTUNREACH  (-38) /* nobody answers at that address, or a router said so */
+#define C2O_ECONNREFUSED  (-39) /* the host says nothing listens on that port */
+#define C2O_EDESTADDRREQ  (-40) /* no address given, and the socket isn't connected */
+#define C2O_ENETDOWN      (-41) /* the interface is down */
+#define C2O_ENODEV        (-42) /* no such interface */
+#define C2O_ENOTSOCK      (-43) /* the fd isn't a socket */
+#define C2O_EAFNOSUPPORT  (-44) /* an address family the kernel doesn't have */
+#define C2O_EPROTONOSUPPORT (-45) /* a socket type or protocol the kernel doesn't have */
+#define C2O_ENOTCONN      (-46) /* the socket has no peer */
+#define C2O_EPROTO        (-47) /* the other side doesn't speak this protocol, or found our datagram malformed */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */
@@ -595,6 +621,125 @@ struct c2o_cred {
     uint32_t groups[C2O_GROUPS_MAX];
 };
 #endif
+
+/* ---- N1: sockets (decision 034, docs/modules/net.md) ----
+ * UDP and ICMP echo ("ping") over IPv4. The structures leave room for IPv6
+ * (a family, 16 address bytes, a scope and a flow label), for local sockets
+ * (an address is passed with its length) and for ancillary data (ctl).
+ *
+ * An address given to the kernel: len is exactly the family's size, unused
+ * fields are 0 (else C2O_EINVAL); a family the socket doesn't speak is
+ * C2O_EAFNOSUPPORT. One the kernel gives is cut to len, and its real size is
+ * told. */
+#define C2O_AF_LOCAL 1               /* later */
+#define C2O_AF_INET  4
+#define C2O_AF_INET6 6               /* later */
+#define C2O_SOCK_STREAM 1            /* later: TCP */
+#define C2O_SOCK_DGRAM  2
+#define C2O_PROTO_ICMP 1             /* DGRAM: echo requests and their replies */
+#define C2O_PROTO_TCP  6
+#define C2O_PROTO_UDP  17            /* DGRAM: the default (0) */
+#define C2O_SOCK_NONBLOCK 1          /* socket: as C2O_SO_NONBLOCK */
+/* Sockets still open, counted for who made them: C2O_EAGAIN past a limit. 256
+ * in all, for NET_ADMIN's holders too; the last 32 only for them, and the two
+ * limits below not for them. (A machine under 32 MiB has fewer, in proportion.) */
+#define C2O_SOCK_PROC 64             /* by one process */
+#define C2O_SOCK_USER 96             /* by one user, in all processes */
+#define C2O_SOCK_BATCH 64            /* messages per send_batch or recv_batch */
+#define C2O_DGRAM_MAX 65507          /* bytes in one IPv4 datagram */
+#define C2O_PORT_RESERVED 1024       /* binding a UDP port below needs C2O_PRIV_NET_ADMIN (C2O_EPRIV) */
+#ifndef __ASSEMBLER__
+/* INET and INET6: 32 bytes. For ICMP echo, port is the identifier in bind
+ * and names, and the sequence number in messages. */
+struct c2o_sockaddr {
+    uint16_t family;                 /* C2O_AF_* */
+    uint16_t port;                   /* a number, not network order */
+    uint32_t scope;                  /* INET6: the interface of a link-local address; INET: 0 */
+    uint8_t addr[16];                /* as on the wire; INET uses the first 4, the rest are 0 */
+    uint32_t flow, pad;              /* INET6: flow label; else 0 */
+};
+/* One datagram of a batch. send: buf and len are the data, addr the
+ * destination (0: the peer). recv: buf and len the room; addr, if not 0,
+ * is filled with who sent it. ctl and ctl_len are 0. */
+struct c2o_sockmsg {
+    uint64_t buf, len;
+    uint64_t addr;                   /* struct c2o_sockaddr *, or 0 */
+    uint32_t addr_len;               /* its size; recv: out, the address's real size */
+    uint32_t flags;                  /* send: 0; recv: out, C2O_MSG_TRUNC */
+    uint64_t done;                   /* out: the bytes sent, or put in buf */
+    uint64_t full;                   /* recv: out, the datagram's whole length */
+    uint32_t ifindex, ttl;           /* recv: out, the interface it came in on, and its TTL */
+    uint64_t ctl, ctl_len;
+};
+/* What became of a datagram sent earlier (C2O_SO_ERROR). */
+struct c2o_sockerr {
+    int32_t error;                   /* C2O_E*, 0: nothing */
+    uint8_t icmp_type, icmp_code;    /* the ICMP message that said so, 0 0: none did */
+    uint16_t mtu;                    /* C2O_EMSGSIZE: what fits, if told */
+    struct c2o_sockaddr dst;         /* where it was going */
+};
+#endif
+/* send_batch and recv_batch stop at the first message that fails: its error
+ * if it is the first, else the count of those before it. recv_batch waits
+ * for the first message only and takes what else is there. Sending doesn't
+ * wait: C2O_ENOMEM when the network's memory is used up. A datagram that
+ * left may still be lost without anyone saying so. */
+#define C2O_MSG_DONTWAIT 1           /* recv: C2O_EAGAIN instead of waiting */
+#define C2O_MSG_TRUNC    2           /* out: the datagram was longer than the room; the rest is gone */
+#define C2O_NAME_LOCAL 0             /* port 0: not bound yet */
+#define C2O_NAME_PEER  1             /* C2O_ENOTCONN without one */
+/* Options: a uint32_t unless said otherwise. */
+#define C2O_SO_NONBLOCK  1           /* reads give C2O_EAGAIN instead of waiting */
+#define C2O_SO_TTL       2           /* 1..255 (64) */
+#define C2O_SO_BROADCAST 3           /* may send to broadcast addresses (else C2O_EACCES) */
+#define C2O_SO_IFINDEX   4           /* only through this interface, also while it has no address; 0: any */
+#define C2O_SO_ERROR     5           /* get only: struct c2o_sockerr, then cleared */
+
+/* net_config. The GET operations are for everyone; the others need
+ * C2O_PRIV_NET_ADMIN (C2O_EPRIV). arg is len bytes, the structure named.
+ * lo0 is interface 1 and can't be changed; net0, net1... follow. */
+#define C2O_NET_IF_GET    1          /* c2o_netif: the first interface with an index >= ifindex; C2O_ENOENT: none */
+#define C2O_NET_IF_SET    2          /* c2o_netif: what set says of the interface ifindex */
+#define C2O_NET_ADDR_GET  3          /* c2o_netaddr: address number n of ifindex; C2O_ENOENT past the last */
+#define C2O_NET_ADDR_ADD  4          /* c2o_netaddr: ifindex, addr, prefix */
+#define C2O_NET_ADDR_DEL  5          /* c2o_netaddr: ifindex, addr */
+#define C2O_NET_ROUTE_GET 6          /* c2o_netroute: route number n; C2O_ENOENT past the last */
+#define C2O_NET_ROUTE_ADD 7          /* c2o_netroute: dst, prefix, gateway (family 0: none), ifindex, metric */
+#define C2O_NET_ROUTE_DEL 8          /* c2o_netroute: dst, prefix, ifindex */
+#define C2O_NET_COUNTERS  9          /* c2o_netcount[len / 32]: how many there are; as many filled as fit.
+                                      * Needs NET_ADMIN: they tell what others do */
+#define C2O_IF_UP       1            /* flags: switched on */
+#define C2O_IF_LINK     2            /* the cable is in (read only) */
+#define C2O_IF_LOOPBACK 4
+#define C2O_IF_SET_UP   1            /* set: up or down, as flags' C2O_IF_UP says */
+#define C2O_IF_SET_MTU  2            /* set: mtu, 68 to max_mtu */
+#ifndef __ASSEMBLER__
+struct c2o_netif {
+    uint32_t ifindex, flags;         /* flags: C2O_IF_* */
+    uint32_t mtu, max_mtu;
+    uint32_t set;                    /* IF_SET: C2O_IF_SET_* */
+    uint8_t mac[8];                  /* 6 bytes, 0 without C2O_PRIV_NET_ADMIN (it names the machine) */
+    char name[16];                   /* "lo0", "net0" */
+    char driver[16];                 /* "virtio-net" */
+    uint32_t spare;
+};
+struct c2o_netaddr {
+    uint32_t ifindex, n;
+    uint32_t prefix, flags;          /* flags 0 */
+    struct c2o_sockaddr addr;        /* port 0 */
+};
+struct c2o_netroute {
+    uint32_t n, ifindex;
+    uint32_t prefix, metric;         /* the lower metric is preferred */
+    uint32_t flags, pad;             /* C2O_ROUTE_CONNECTED (read only), else 0 */
+    struct c2o_sockaddr dst, gateway;
+};
+struct c2o_netcount {
+    char name[24];                   /* "udp_rx", "net0.rx_bad"; names may be added */
+    uint64_t value;
+};
+#endif
+#define C2O_ROUTE_CONNECTED 1        /* it belongs to an address and goes with it */
 
 /* ---- G5: device control (decision 025, docs/modules/devices.md) ----
  * devctl(fd, op, arg, len) on a device file: arg points at exactly len

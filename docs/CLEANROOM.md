@@ -189,3 +189,10 @@ Research briefs under `research/` record the sources read.
     SPI << 16 | count. Only that value was seen, so the fields' widths aren't
     known: C2O takes the whole halves and refuses anything out of range. A virtio request aimed at the frame made SPI 143
     pending.
+- **virtio-net (N1, decision 034, 2026-12-23):** device id, queues, feature
+  bits, the configuration's fields, the header and the receive buffer sizes
+  come from the OASIS VIRTIO 1.3 specification (CSD01), section 5.1, and the
+  ring flags from 2.7. One thing is QEMU's behaviour, observed: on modern
+  devices without `MRG_RXBUF` it leaves the header's `num_buffers` 0, where
+  5.1.6.4.1 demands 1. The Mac pack's error numbers are from the public SDK
+  header `sys/errno.h`. No network stack's or driver's source was read.
