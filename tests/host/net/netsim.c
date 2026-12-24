@@ -8,7 +8,7 @@ struct sim_ev {
     uint8_t *frame;
 };
 
-static int before(const struct sim_ev *a, const struct sim_ev *b)
+static int sooner(const struct sim_ev *a, const struct sim_ev *b)
 {
     return a->at_us < b->at_us || (a->at_us == b->at_us && a->order < b->order);
 }
@@ -21,7 +21,7 @@ static void push(struct sim *m, struct sim_ev e)
             abort();
     }
     size_t i = m->nev++;
-    for (; i && before(&e, &m->heap[(i - 1) / 2]); i = (i - 1) / 2)
+    for (; i && sooner(&e, &m->heap[(i - 1) / 2]); i = (i - 1) / 2)
         m->heap[i] = m->heap[(i - 1) / 2];
     m->heap[i] = e;
 }
@@ -33,9 +33,9 @@ static struct sim_ev pop(struct sim *m)
         size_t c = 2 * i + 1;
         if (c >= m->nev)
             break;
-        if (c + 1 < m->nev && before(&m->heap[c + 1], &m->heap[c]))
+        if (c + 1 < m->nev && sooner(&m->heap[c + 1], &m->heap[c]))
             c++;
-        if (!before(&m->heap[c], &last))
+        if (!sooner(&m->heap[c], &last))
             break;
         m->heap[i] = m->heap[c];
         i = c;
@@ -55,6 +55,27 @@ static void le32(FILE *f, uint32_t v)
     fwrite(b, 1, 4, f);
 }
 
+#ifdef C2O_NET_TCP
+static uint64_t sim_usec(void *ctx) { return *((struct tenv *)ctx)->us + ((struct tenv *)ctx)->us_off; }
+#endif
+
+/* The router's "fragmentation needed" (RFC 1191 4), from the far end's address. */
+static void too_big(struct sim *m, struct sim_port *from, const uint8_t *f, unsigned mtu)
+{
+    uint8_t q[8 + 28];
+    struct sim_ev e = { .at_us = m->now * 1000 + 1000, .node = from->node, .ifindex = from->ifindex, .len = 14 + 20 + 36,
+                        .order = m->order++ };
+    memcpy(q, f + 14, 28);
+    e.frame = calloc(1, 128);
+    if (!e.frame)
+        abort();
+    uint8_t msg[8 + 28];
+    size_t n = b_icmp(msg, 3, 4, mtu, q, 28);
+    b_eth(e.frame, f + 6, f, 0x0800);
+    b_ip(e.frame + 14, r32(f + 30), r32(f + 26), 1, msg, n, 1, 0);
+    push(m, e);
+}
+
 static int sim_xmit(void *ctx, struct pbuf *b)
 {
     struct sim_port *from = ctx;
@@ -62,6 +83,10 @@ static int sim_xmit(void *ctx, struct pbuf *b)
     struct sim_link *l = &m->link[from->link];
     uint64_t now_us = m->now * 1000, start = from->busy_until_us > now_us ? from->busy_until_us : now_us;
     uint64_t wire_us = l->bits_per_s ? (uint64_t)b->len * 8 * 1000000 / l->bits_per_s : 0;
+    /* What waits for the wire, in frames of full size, whatever this one's
+     * size is: a small one behind large ones is no reason to drop it. */
+    uint64_t unit_us = l->bits_per_s ? 1514ull * 8 * 1000000 / l->bits_per_s : 0;
+    uint64_t waiting = unit_us ? (start - now_us) / unit_us : 0;
     unsigned limit = l->queue ? l->queue : 1000;
     m->sent++;
     if (l->mtu && b->len > l->mtu + 14) {
@@ -69,7 +94,23 @@ static int sim_xmit(void *ctx, struct pbuf *b)
         pb_free(b);
         return 0;
     }
-    if (wire_us && (start - now_us) / wire_us >= limit) {
+    if (l->ptb && b->len > l->ptb + 14 && (b->data[20] & 0x40)) {
+        m->too_big++;
+        too_big(m, from, b->data, l->ptb);
+        pb_free(b);
+        return 0;
+    }
+    if (m->filter && m->filter(m->filter_ctx, from->node, b->data, b->len)) {
+        m->lost++;
+        pb_free(b);
+        return 0;
+    }
+    if (l->mark && waiting >= l->mark && b->data[12] == 8 && b->data[13] == 0
+        && (b->data[15] & 3)) {
+        b->data[15] |= 3;
+        b_ip_fix(b->data + 14);
+    }
+    if (waiting >= limit) {
         m->queue_drop++;
         pb_free(b);
         return 0;
@@ -129,15 +170,23 @@ void sim_init(struct sim *m, uint64_t seed)
     memset(m, 0, sizeof(*m));
     m->rng = seed;
     m->now = 1000;
+    m->us = m->now * 1000;
 }
 
-int sim_node(struct sim *m)
+int sim_node(struct sim *m) { return sim_node_with(m, NULL); }
+
+int sim_node_with(struct sim *m, const struct net_config *cfg)
 {
     int n = m->nnodes++;
     struct sim_node *nd = &m->node[n];
     tenv_init(&nd->e);
     nd->e.rng = m->rng + 1000 + (uint64_t)n;
-    nd->s = net_new(&nd->e.env, NULL);
+    nd->e.us = &m->us;
+    nd->e.env.size = rig_size;
+#ifdef C2O_NET_TCP
+    nd->e.env.usec = sim_usec;
+#endif
+    nd->s = net_new(&nd->e.env, cfg);
     if (!nd->s)
         abort();
     return n;
@@ -191,6 +240,8 @@ void sim_run(struct sim *m, uint64_t ms)
             uint64_t at = (e.at_us + 999) / 1000;
             if (at > m->now)
                 m->now = at;
+            if (e.at_us > m->us)
+                m->us = e.at_us;
             struct net_stack *s = m->node[e.node].s;
             struct pbuf *b = pb_alloc(net_pool(s), 0, e.len, 0);
             if (b) {
@@ -204,8 +255,10 @@ void sim_run(struct sim *m, uint64_t ms)
         if (next > end)
             break;
         m->now = next;
+        m->us = next * 1000;
     }
     m->now = end;
+    m->us = end * 1000;
 }
 
 void sim_free(struct sim *m)
@@ -220,3 +273,5 @@ void sim_free(struct sim *m)
     if (m->pcap)
         fclose(m->pcap);
 }
+
+int sim_failed(void) { return check_failures; }

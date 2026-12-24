@@ -13,17 +13,28 @@ struct tenv {
     long blocks;                /* allocations not yet freed */
     size_t bytes;
     int fail_after;             /* -1: never; else allocations that still succeed */
+    int fail_for;               /* then so many fail, and all is well again; 0: they fail for ever */
     uint64_t rng;               /* 0: random bytes are all zero */
+    int locked;
+    const uint64_t *us;         /* TCP's clock, for the tests that build it ... */
+    uint64_t us_off;            /* ... and how far it is ahead, which chooses sequence numbers */
 };
+
+/* Where the memory comes from: a test may put the kernel's heap here. */
+static void *(*t_raw_alloc)(size_t) = malloc;
+static void (*t_raw_free)(void *) = free;
 
 static void *t_alloc(void *ctx, size_t n)
 {
     struct tenv *e = ctx;
-    if (e->fail_after == 0)
+    if (e->fail_after == 0) {
+        if (e->fail_for && !--e->fail_for)
+            e->fail_after = -1;
         return NULL;
+    }
     if (e->fail_after > 0)
         e->fail_after--;
-    void *p = malloc(n);
+    void *p = t_raw_alloc(n);
     if (p) {
         memset(p, 0xa5, n);     /* the core must not rely on zeroed memory */
         e->blocks++;
@@ -36,7 +47,7 @@ static void t_free(void *ctx, void *p, size_t n)
     struct tenv *e = ctx;
     e->blocks--;
     e->bytes -= n;
-    free(p);
+    t_raw_free(p);
 }
 static inline uint64_t t_next(uint64_t *s)      /* splitmix64 */
 {
@@ -52,11 +63,29 @@ static void t_random(void *ctx, void *buf, size_t n)
     for (size_t i = 0; i < n; i++)
         p[i] = e->rng ? (uint8_t)t_next(&e->rng) : 0;
 }
+/* Taken once and given back, or the test stops there. */
+static void t_lock(void *ctx)
+{
+    struct tenv *e = ctx;
+    if (e->locked++) {
+        fprintf(stderr, "the stack's lock was taken twice\n");
+        abort();
+    }
+}
+static void t_unlock(void *ctx)
+{
+    struct tenv *e = ctx;
+    if (--e->locked) {
+        fprintf(stderr, "the stack's lock was given back twice\n");
+        abort();
+    }
+}
 static inline void tenv_init(struct tenv *e)
 {
     memset(e, 0, sizeof(*e));
     e->fail_after = -1;
-    e->env = (struct net_env){ .ctx = e, .alloc = t_alloc, .free = t_free, .random = t_random };
+    e->env = (struct net_env){ .ctx = e, .alloc = t_alloc, .free = t_free, .random = t_random,
+                              .lock = t_lock, .unlock = t_unlock };
 }
 
 /* ---- the rig ---- */
@@ -70,6 +99,7 @@ static const uint8_t MAC_ALL[6] = { 255, 255, 255, 255, 255, 255 };
 
 #define TX_KEEP 512
 static size_t (*rig_size)(void *, size_t);     /* what an allocation costs, for the stacks rig_bare makes */
+static const struct net_config *rig_cfg;      /* and their limits; NULL: the defaults */
 static uint32_t rig_ifflags;          /* for the interfaces rig_bare makes from now on */
 struct rig {
     struct tenv e;
@@ -100,7 +130,7 @@ static inline void rig_bare(struct rig *r, unsigned mtu)
     tenv_init(&r->e);
     r->e.env.size = rig_size;
     r->now = 1000;
-    r->s = net_new(&r->e.env, NULL);
+    r->s = net_new(&r->e.env, rig_cfg);
     CHECK(r->s != NULL);
     struct net_ifconf c = { .mtu = (uint16_t)mtu, .flags = rig_ifflags, .ctx = r, .xmit = rig_xmit };
     memcpy(c.mac, MAC_OUR, 6);
@@ -136,6 +166,17 @@ static inline struct net_stats rig_stats(struct rig *r)
     net_stats_get(r->s, &st);
     return st;
 }
+
+#ifdef C2O_NET_TCP
+#include "net_tcp.h"
+/* A handle for tests that are not about owners. */
+static inline struct net_tcp *t_open(struct net_stack *s, uint64_t now)
+{
+    struct net_tcp *c;
+    net_tcp_open(s, NET_TCP_NO_OWNER, &c, now);
+    return c;
+}
+#endif
 
 /* ---- hex and builders ---- */
 static inline size_t unhex(const char *h, uint8_t *out)

@@ -3,6 +3,12 @@
 #ifndef C2O_NET_INTERNAL_H
 #define C2O_NET_INTERNAL_H
 #include "net.h"
+/* TCP (decision 036) is built for the host tests only until the kernel has
+ * stream sockets (N2b): the image is made without C2O_NET_TCP and is the
+ * same as before. The conditionals go then. */
+#ifdef C2O_NET_TCP
+#include "net_tcp.h"
+#endif
 
 /* The kernel has these in kernel/lib/string.c; the host in libc. */
 void *memcpy(void *d, const void *s, size_t n);
@@ -16,6 +22,7 @@ int memcmp(const void *a, const void *b, size_t n);
 #define ETH_ARP      0x0806
 #define IP_HLEN      20
 #define IP_ICMP      1
+#define IP_TCP       6
 #define IP_UDP       17
 #define IP_DF        0x4000
 #define IP_MF        0x2000
@@ -66,6 +73,7 @@ struct arp_entry {
 
 struct reass {
     uint8_t used, dead, proto, ifindex, l2bcast;
+    uint8_t ecn;                /* which ECN codepoints its fragments had, a bit for each */
     uint16_t id;
     uint32_t src, dst;
     uint64_t deadline;
@@ -93,6 +101,37 @@ struct net_sock {
     void *ready_ctx;
 };
 
+#ifdef C2O_NET_TCP
+#define TCP_HASH 256
+struct tcp_ep;
+struct tcp_mini;
+/* Blocks name their owner by its place here; a place without blocks is free. */
+struct tcp_owner {
+    uint32_t id;
+    uint32_t conns, closed, syns, tws;
+    size_t bytes;                       /* that count against the pool */
+    size_t shared;                      /* of them, what buffers take beyond the minimums */
+};
+struct tcp_stack {
+    size_t max;                         /* bytes of the pool */
+    size_t used;                        /* control blocks, small blocks and buffers */
+    size_t shared, shared_max;          /* what buffers take beyond the minimum each connection has for itself */
+    uint32_t conns, conn_max;           /* full blocks, each with its minimums set aside */
+    uint32_t syns, syn_max, tws, tw_max;
+    struct tcp_ep *hash[TCP_HASH];
+    struct net_tcp *all, *listeners;
+    struct tcp_owner owner[NET_TCP_OWNERS];
+    uint32_t own_conns, own_small, own_syns;    /* limits of each */
+    size_t own_bytes;
+    size_t unit, small;                 /* what a full block with its minimums and a small one count */
+    struct tcp_mini *syn_head, *syn_tail, *tw_head, *tw_tail;       /* oldest first */
+    uint64_t next;                      /* nothing is due before this */
+    uint8_t key[16];
+    uint16_t port_next[16];             /* RFC 6056 3.3.4 */
+    struct net_tcp_stats st;
+};
+#endif
+
 struct net_stack {
     struct net_env env;
     struct net_pool pool;
@@ -116,6 +155,9 @@ struct net_stack {
     uint8_t id_key[16];
     uint16_t id_next[64];               /* RFC 7739 5.3: counters with random starts */
     struct net_stats st;
+#ifdef C2O_NET_TCP
+    struct tcp_stack tcp;
+#endif
 };
 
 /* What IPv4 input knows about a datagram it hands up. */
@@ -126,6 +168,9 @@ struct ip4_info {
     uint8_t l2bcast;            /* came in a link-layer broadcast or multicast */
     uint8_t bcast;              /* dst is a broadcast or multicast address */
     uint8_t unconfigured;       /* the interface has no address: bound sockets only */
+#ifdef C2O_NET_TCP
+    uint8_t ecn;                /* the header's last two bits (RFC 3168 5) */
+#endif
 };
 
 /* How a datagram will leave. */
@@ -134,6 +179,10 @@ struct ip4_path {
     int ifindex;
     int bcast;
     int stranger;               /* a reply to somebody who wrote to us */
+#ifdef C2O_NET_TCP
+    uint8_t ecn;
+    uint8_t df;                 /* routers must not cut it (RFC 1191) */
+#endif
 };
 
 /* stack.c */
@@ -142,6 +191,13 @@ int net_is_local(struct net_stack *s, uint32_t a);      /* one of ours, on an in
 int net_if_has(const struct netif *n, uint32_t a);
 int net_is_dbcast(const struct netif *n, uint32_t a);   /* a subnet's broadcast address */
 int net_bucket_take(struct bucket *b, uint64_t now, uint32_t rate, uint32_t burst, uint32_t cost);
+
+#ifdef C2O_NET_TCP
+/* pbuf.c: memory of the pool that is no packet buffer, counted the same way. */
+void *pb_raw_take(struct net_pool *p, size_t n, size_t keep);
+void pb_raw_give(struct net_pool *p, void *m, size_t n);
+size_t pb_raw_cost(const struct net_pool *p, size_t n);
+#endif
 
 /* siphash.c */
 uint64_t net_siphash(const uint8_t key[16], const void *p, size_t n);

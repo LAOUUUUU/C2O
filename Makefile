@@ -30,6 +30,8 @@ CFLAGS_K += -I$(B)/gen -DC2O_DEV_KEYS=$(C2O_DEV_KEYS)
 KSRC_S   := $(wildcard kernel/arch/arm64/*.S kernel/core/*.S)
 KSRC_C   := $(wildcard kernel/core/*.c kernel/mm/*.c kernel/lib/*.c kernel/fs/*.c kernel/lib/crypto/*.c \
                        kernel/module/*.c kernel/blk/*.c kernel/net/*.c kernel/net/core/*.c)
+# TCP (decision 036) is built for host tests only until it has sockets (N2b).
+KSRC_C   := $(filter-out kernel/net/core/tcp%.c,$(KSRC_C))
 KSRC_CXX := $(wildcard kernel/drivers/*.cpp)
 KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 

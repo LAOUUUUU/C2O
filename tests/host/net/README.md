@@ -24,4 +24,13 @@ No test touches a real network.
 | [netsim.c](netsim.c), [netsim.h](netsim.h) | Stacks over simulated links: seeded loss, duplication, reordering, delay, bit flips, bandwidth, MTU; pcap output. |
 | [test_netsim.c](test_netsim.c) | UDP and ping under each impairment over 20 seeds each, repeatability, three hosts; writes a capture when given a path. |
 | [fuzz_net.c](fuzz_net.c) | Mutated frames with repaired checksums into two interfaces with default routes, checking the promises after every frame. `fuzz_net [frames] [seed]`, 2 million by default. |
+| [test_tcp_state.c](test_tcp_state.c) | TCP (N2a): every state and way between them, simultaneous open and close, resets, close, TIME-WAIT and what may follow it. |
+| [test_tcp_proto.c](test_tcp_proto.c) | TCP's rules one by one: options, forged segments, PAWS, windows, SACK sent, delayed ACKs, Nagle, the timers against RFC 6298's formulas, closed windows, keepalive, floods and cookies, path MTU, ICMP, ECN, numbers and ports, buffers handed over. |
+| [test_tcp_review.c](test_tcp_review.c) | What the review of N2a found, each as a test that failed first: a full list of pieces, waiting without a route, wake-ups, `OUT`, window steps, owners and their limits, closed connections, marks on fragments. |
+| [test_tcp_loss.c](test_tcp_loss.c) | RACK-TLP and recovery step by step; transfers over netsim under every impairment, sequence numbers and timestamps that wrap, small windows, changing MTUs, no needless timeouts, fairness, ECN, loopback; speeds. Writes a capture when given a path. |
+| [test_tcp_cc.c](test_tcp_cc.c) | CUBIC against a model in floating point, PRR against RFC 9937's examples, HyStart++. |
+| [test_tcp_mem.c](test_tcp_mem.c) | TCP on the kernel's real heap: what connections cost, the budget, a greedy neighbour, every allocation failing. |
+| [fuzz_tcp.c](fuzz_tcp.c) | Bent segments, programs, ICMP, time and failing memory at random. `fuzz_tcp [segments] [seed]`, 200,000 by default. |
+| [tcp_rig.h](tcp_rig.h), [tcp_pair.h](tcp_pair.h), [tcp_check.h](tcp_check.h) | A scripted peer; two stacks with programs; what must hold inside after every step. |
+| [bench_tcp.c](bench_tcp.c) | Speed on this machine: `make -f mk/net.mk bench-tcp`. |
 | [check_pcap.py](check_pcap.py) | `tcpdump -vv` reads the capture: no bad checksum or malformed packet, and a damaged copy must be noticed. Skipped without tcpdump. |

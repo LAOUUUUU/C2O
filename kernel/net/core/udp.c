@@ -2,6 +2,9 @@
  * Ports and echo identifiers come from the random source (RFC 6056,
  * algorithm 1). Our own code. */
 #include "internal.h"
+#ifdef C2O_NET_TCP
+#include "tcp_int.h"
+#endif
 
 /* ---- queues and errors ---- */
 
@@ -54,6 +57,13 @@ void sock_fail(struct net_stack *s, const uint8_t *ip, size_t len, const struct 
      * nothing from the wire speaks about the loopback. */
     if ((arrived && src != arrived) || (ip_is_loop(src) && ifindex != NET_LOOPBACK))
         return;
+#ifdef C2O_NET_TCP
+    if (ip[9] == IP_TCP) {
+        if (!arrived)           /* those from the wire go to tcp_icmp, which looks closer */
+            tcp_unsent(s, src, dst, t, e);
+        return;
+    }
+#endif
     int type = ip[9] == IP_UDP ? NET_SOCK_UDP : ip[9] == IP_ICMP && t[0] == 8 ? NET_SOCK_ECHO : 0;
     if (!type)
         return;

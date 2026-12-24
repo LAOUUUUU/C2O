@@ -1,12 +1,13 @@
-# The network (N0, N1)
+# The network (N0, N1, N2a)
 
 UDP and ping over IPv4: a virtio-net driver, a pure core (packet buffers,
 Ethernet II, ARP, IPv4, ICMP, UDP, routes, loopback) and sockets as file
 descriptors. Plan:
 [research/system-services/RESEARCH.md](../../research/system-services/RESEARCH.md)
 section 1; decisions [031](../decisions/031-network-core.md) (the core) and
-[034](../decisions/034-first-packets.md) (driver, kernel, calls). No TCP, IPv6
-or DHCP yet.
+[034](../decisions/034-first-packets.md) (driver, kernel, calls). TCP exists in
+the core and its host tests ("TCP (N2a)" below, decision
+[036](../decisions/036-tcp-core.md)), not in the kernel yet. No IPv6 or DHCP.
 
 ## Using it
 ```
@@ -185,6 +186,118 @@ N0 was reviewed before; these are the parts to look at again.
 - **`net_if_renew`**: the cable was out, in one step.
 - Nothing changed in the rules of ARP, IP, ICMP or reassembly.
 
+## TCP (N2a)
+Pure code like the rest of the core, driven by host tests only. The kernel is
+built without `C2O_NET_TCP`: its image has none of this. Interface:
+`kernel/include/net_tcp.h`. Decision [036](../decisions/036-tcp-core.md) has
+the reasons and what departs from the plan and the RFCs.
+
+| File | What |
+|---|---|
+| `kernel/include/net_tcp.h` | the interface, all limits |
+| `kernel/net/core/tcp.c` | calls, the table of endpoints, ports, small blocks, time, ICMP |
+| `kernel/net/core/tcp_in.c` | options, the state machine, handshakes, cookies, text behind gaps |
+| `kernel/net/core/tcp_out.c` | what to send when, options, windows, probes |
+| `kernel/net/core/tcp_rec.c` | what is on its way: SACK, RACK-TLP, recovery, round trips, timers |
+| `kernel/net/core/tcp_cc.c` | CUBIC, HyStart++, PRR; no connection in it |
+| `kernel/net/core/tcp_buf.c` | the budget and the chunked buffers |
+
+## TCP: for N2b
+- **A handle** is a connection or a listener. `open` takes the owner (the
+  user) and says why when it fails: `NET_EDQUOT`, `NET_ENOSPC`, `NET_ENOMEM`.
+  Then `bind` and
+  `listen`, or `connect`; `accept` gives new handles. `close` comes last, and
+  the core finishes alone: sends the rest, FIN, waits. `abort` is a RST now.
+- **Nothing waits.** `NET_EAGAIN` or `NET_EINPROGRESS`, then the events `IN`,
+  `OUT`, `HUP`, `ERR` (level triggered; `net_tcp_events`). The notify function
+  may only wake; it runs under the lock.
+- **Copying outside the lock:** `send_get` gives pieces of the send buffer,
+  the caller fills them without the lock, `send_put` sends. `recv_get` and
+  `recv_put` the same way. One at a time for each direction; the pieces stay
+  valid until put even if the connection dies. The caller keeps its reference
+  to the handle from get to put. No event comes when another reader's get is
+  done: give each direction a lock of its own, held from get to put and not
+  while waiting.
+- **Back-pressure:** a send takes what there is room for. `OUT` comes back when
+  a quarter of the buffer or two chunks are free, or nothing is queued.
+  `NET_ENOMEM` only when nothing is queued and the pool is empty: no event
+  follows, try again later.
+- **Time:** `net_tick` and `net_next` as before; `net_env.usec` gives
+  microseconds of the same clock.
+- **Accounting:** `net_config.tcp_limit` (default 4 MiB) is added to the pool.
+  `net_tcp_usage_get`, `net_tcp_info` and `net_tcp_owner_get` say what is
+  held. Limits for each owner are the core's; a limit for each process, as UDP
+  has, would be N2b's.
+
+## TCP: memory
+Counted as the kernel's heap charges it, measured on that heap:
+
+| | Bytes |
+|---|---|
+| Idle connection (block of 480) | 586 |
+| With a byte to send | 4,956 (one chunk, 16 records) |
+| With a byte unread | 4,682 (one chunk) |
+| Set aside for each connection | 9,051 |
+| Half-open handshake, TIME-WAIT | 133 (96) |
+| 473 KiB unread | 481 KiB |
+
+| TCP's part | Connections | Handshakes | TIME-WAITs | Shared |
+|---|---|---|---|---|
+| 4 MiB | 231 | 256 | 985 | 1,892 KiB |
+| 512 KiB | 28 | 123 | 123 | 232 KiB |
+| 128 KiB, the least | 7 | 30 | 30 | 58 KiB |
+
+The code is 48 KB when it is built in. One owner may have 3/8 of the connections, 3/8 of the
+small blocks and half of the bytes. A buffer is at most a quarter of the shared part and 1,008 KiB. An idle
+connection has no chunks, no records and no directory.
+
+## TCP: behaviour worth knowing
+- **Loss:** a segment is lost when one sent later has arrived and a quarter of
+  the shortest round trip has passed, or at once after three SACKs if this
+  path never reordered. Without an answer the last segment goes again after
+  two round trips (at least 10 ms), and only then the timeout (1 s at least,
+  doubling to 60 s) comes. Without SACK: the third duplicate.
+- **Giving up:** data after 5 minutes (`USER_TIMEOUT`), a SYN after 3. A
+  closed window may stay closed for ever as long as the peer answers. ICMP
+  ends a connection only while it is being made; later it is `soft_error`.
+- **After close** a connection has 5 minutes, and longer only while 60 KiB a
+  minute get through. When its owner is at a limit closed ones are reset to
+  make room, first those that have delivered all, TIME-WAITs before those
+  that have not. When all blocks are taken a program that opens one may end
+  any owner's closed connection; a stranger who connects only those of the
+  owner he connects to.
+- **Keepalive** is off; 2 hours, then 9 questions 75 s apart.
+- **Forged segments:** RST only with the exact next number, SYN never, text and
+  FIN only with an ACK number in the right range, ICMP only if it quotes
+  something on its way. A claim of a smaller path MTU than what has already
+  arrived counts only if the segment then times out.
+- **Smaller MSS** than 64 offered by a peer counts as 64; ours goes down to 16
+  on a link with an MTU of 68. Largest segment 16,128 bytes.
+- **Work per segment** is bounded: at most 1,024 records, 61 pieces behind
+  gaps, 4 SACK blocks, 32 segments sent (the rest a millisecond later, there
+  is no pacing).
+- **A second program on a port:** one handle may bind or listen on an address
+  and port. Connections from a listener and TIME-WAITs do not block it.
+
+## TCP: measured
+`make -f mk/net.mk bench-tcp`, one thread of an M3 for both programs, both
+stacks and the copies in between: loopback 16 to 18 Gbit/s, MTU 1500 6.8 to 7.8, MTU
+9000 13.6 to 14.8 (the Mac was busy). In the simulator, 20 MB over 100 Mbit/s with 20 ms round
+trips: 88 Mbit/s including the start; with 0.1 % lost about 30, with 1 % lost
+about 7 (CUBIC's own answer to random loss). Two transfers on one 20 Mbit/s
+link: 96 % used, Jain's index 0.98.
+
+## TCP: not built
+Stream sockets (N2b); a path MTU cache, probing upwards, Accurate ECN (N2c, if
+wanted); pacing; undoing a reduction that was not needed; urgent data; Fast
+Open (the plan says no).
+
+## TCP: tests
+`tests/host/net/test_tcp_*.c` and `fuzz_tcp.c`, part of `make test-host`; the
+inside of both stacks is counted anew after every step (`tcp_check.h`). A
+million segments: `make -f mk/net.mk fuzz-tcp-long`. The older network tests
+with TCP built in: `make -f mk/net.mk test-net-both`.
+
 ## The core (N0)
 Pure code without kernel calls, tested on the host. `mk/net.mk` also compiles
 it by itself to check that it is freestanding.
@@ -274,7 +387,9 @@ Errors are `NET_E*`; `netabi_err` maps them to the system calls' codes.
   errors go by ports and addresses: a new socket that took over the same ones
   within those few seconds can get the old one's. A reply to a stranger waits only up to about 32 KiB. TCP will retransmit; UDP
   senders see loss.
-- **Reassembly.** Any overlap ends the whole datagram. An exact copy of a
+- **Reassembly.** A mark for congestion (CE) on any fragment is one on the
+  whole; with a fragment that is not ECN-capable the datagram is dropped (RFC
+  3168 5.3). Any overlap ends the whole datagram. An exact copy of a
   fragment is passed over. A source with 4 datagrams unfinished loses its
   oldest: refusing instead let late copies of finished datagrams shut a
   peer out for 30 s (found by netsim).
@@ -356,18 +471,14 @@ at MTU 68.
 `struct net_stack` is 15.9 KB, a socket 104 bytes. The kernel build of the
 core is 33.8 KB of code with no data or bss.
 
-## Ready for TCP and IPv6
-- TCP: another case in `ip4_input`, `ip4_path` for the source address,
-  `ck_pseudo4`, `ip4_send`, and `sock_fail`'s protocol switch for ICMP
-  errors. Ports need RFC 6056 algorithm 3 or 4 there.
+## Ready for IPv6
 - IPv6: `struct net_addr` carries a family; the socket calls take it.
   Ethernet demultiplexing gets one more type. Routes, ARP and reassembly
   are IPv4 only and get siblings.
 
 ## Not built
-Per-destination PMTU cache (the plan lists it under IPv4: N2, with DF and
-validation against TCP sequence numbers; the "fragmentation needed" MTU is
-already reported to the socket), IGMP and multicast sending, interface
+Per-destination PMTU cache (TCP finds each connection's path MTU by itself;
+the "fragmentation needed" MTU is reported to UDP sockets), IGMP and multicast sending, interface
 removal, socket reuse options.
 
 ## What the review found

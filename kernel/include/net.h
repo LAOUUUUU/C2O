@@ -50,6 +50,12 @@ struct net_env {
      * rounds up or can't use for others. The pool's limit counts these
      * bytes, not the ones asked for. NULL: n. */
     size_t (*size)(void *ctx, size_t n);
+#ifdef C2O_NET_TCP
+    /* Microseconds, from the clock the ms of every call come from. TCP
+     * measures round trips with it (RFC 8985 4 wants finer than a quarter of
+     * the shortest). NULL: ms * 1000. */
+    uint64_t (*usec)(void *ctx);
+#endif
 };
 
 /* ---- Packet buffers ----
@@ -174,6 +180,11 @@ struct net_stack;
 
 struct net_config {             /* 0 = the default */
     size_t pool_limit;
+#ifdef C2O_NET_TCP
+    size_t tcp_limit;           /* TCP's part, on top of pool_limit: what the others were promised stays theirs */
+    uint32_t tcp_owner_conns, tcp_owner_small;  /* one owner's limits, see net_tcp.h */
+    size_t tcp_owner_bytes;
+#endif
 };
 
 #define NET_IF_RPF_LOOSE 1      /* accept a source any route reaches (default: only through this interface) */

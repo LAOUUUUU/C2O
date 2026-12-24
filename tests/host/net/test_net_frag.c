@@ -534,6 +534,47 @@ static void test_model(void)
     rig_done(&r);
 }
 
+/* RFC 3168 5.3: a mark (CE, 3) on any fragment is one on the whole, unless
+ * another says that it can't be marked (0): then there is no whole. The
+ * header still lies in front of what a socket gets. */
+static void test_marks(void)
+{
+    static const struct { uint8_t e[3]; int want; } v[] = {     /* want: -1 dropped */
+        { { 0, 0, 0 }, 0 }, { { 1, 1, 1 }, 1 }, { { 2, 2, 2 }, 2 }, { { 3, 3, 3 }, 3 }, { { 2, 2, 3 }, 3 },
+        { { 2, 3, 2 }, 3 }, { { 3, 1, 2 }, 3 }, { { 0, 0, 3 }, -1 }, { { 3, 0, 2 }, -1 }, { { 2, 3, 0 }, -1 },
+    };
+    static const uint8_t order[][3] = { { 0, 1, 2 }, { 2, 1, 0 }, { 1, 2, 0 } };
+    size_t n = make_msg(whole, PEER, 3000, 1);
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++)
+        for (int o = 0; o < 3; o++) {
+            struct rig r;
+            struct net_sock *k;
+            ready(&r, &k);
+            for (int j = 0; j < 3; j++) {
+                uint8_t f[1600], x = order[o][j];
+                size_t off = x * 1480u, len = x == 2 ? n - off : 1480;
+                size_t fl = frag_from(f, PEER, 9, whole, off, len, x != 2);
+                f[15] = (uint8_t)(0xb8 | v[i].e[x]);            /* the service class stays as it is */
+                b_ip_fix(f + 14);
+                rig_in(&r, f, fl);
+            }
+            struct pbuf *b;
+            struct net_msg m;
+            int e = net_sock_take(r.s, k, &b, &m, 0);
+            CHECK(e == (v[i].want < 0 ? NET_EAGAIN : NET_OK));
+            if (!e) {
+                const uint8_t *ip = b->data - 28;
+                CHECK(pb_headroom(b) >= 28 && ip[0] == 0x45 && ip[1] == (0xb8 | v[i].want) && t_cksum(ip, 20, 0) == 0);
+                CHECK(b->len == 3000 && !memcmp(b->data, whole + 8, 3000));
+                pb_free(b);
+            } else {
+                CHECK(rig_stats(&r).reass_bad == 1);
+            }
+            net_sock_close(r.s, k);
+            rig_done(&r);
+        }
+}
+
 int main(void)
 {
     test_send();
@@ -543,5 +584,6 @@ int main(void)
     test_timeout_icmp();
     test_bounds();
     test_model();
+    test_marks();
     CHECK_DONE("test_net_frag");
 }

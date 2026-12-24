@@ -10,6 +10,9 @@
  * and not at others. Our own code. */
 #include "internal.h"
 
+#define ECN_NONE (1u << 0)      /* not ECN-capable */
+#define ECN_CE   (1u << 3)      /* met congestion */
+
 static uint32_t off_of(const struct pbuf *b) { return (uint32_t)(get16(b->data + 6) & IP_OFFMASK) * 8; }
 static uint32_t len_of(const struct pbuf *b) { return b->len - (uint32_t)(b->data[0] & 15) * 4; }
 static const uint8_t *payload(const struct pbuf *b) { return b->data + (b->data[0] & 15) * 4; }
@@ -168,6 +171,8 @@ static struct pbuf *assemble(struct net_stack *s, struct reass *c)
     memcpy(whole->data, c->list->data, hlen);
     for (struct pbuf *b = c->list; b; b = b->next)
         memcpy(whole->data + hlen + off_of(b), payload(b), len_of(b));
+    if (c->ecn & ECN_CE)
+        whole->data[1] |= 3;
     put16(whole->data + 2, (uint16_t)(hlen + c->total));
     put16(whole->data + 6, 0);
     put16(whole->data + 10, 0);
@@ -181,6 +186,7 @@ struct pbuf *reass_input(struct net_stack *s, struct pbuf *b, const struct ip4_i
 {
     uint16_t frag = get16(b->data + 6);
     uint32_t off = off_of(b), len = len_of(b), end = off + len;
+    uint8_t ecn = (uint8_t)(1u << (b->data[1] & 3));
     int more = !!(frag & IP_MF);
     s->st.frag_rx++;
     if (!len || (more && len % 8) || end > 65535 - IP_HLEN) {
@@ -232,8 +238,16 @@ struct pbuf *reass_input(struct net_stack *s, struct pbuf *b, const struct ip4_i
     *at = k;
     c->nfrags++;
     c->have += len;
+    c->ecn |= ecn;
     if (!more)
         c->total = end;
+    /* RFC 3168 5.3: a mark (CE) must not get lost, nor be passed on for a
+     * sender that would not understand it. */
+    if ((c->ecn & (ECN_CE | ECN_NONE)) == (ECN_CE | ECN_NONE)) {
+        s->st.reass_bad++;
+        kill(s, c);
+        return NULL;
+    }
     /* No two overlap and none passes the end: the right sum is all of it. */
     if (c->total && c->have == c->total)
         return assemble(s, c);

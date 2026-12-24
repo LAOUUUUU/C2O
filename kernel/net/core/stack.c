@@ -1,6 +1,9 @@
 /* The stack itself (N0, decision 031): interfaces and their addresses, the
  * lock, time, the loopback queue and the counters. Our own code. */
 #include "internal.h"
+#ifdef C2O_NET_TCP
+#include "tcp_int.h"
+#endif
 
 void net_lock(struct net_stack *s)
 {
@@ -43,6 +46,9 @@ struct net_stack *net_new(const struct net_env *env, const struct net_config *cf
         s->err_dest[i].mtok = NET_ERR_DEST_BURST * 1000u;
     env->random(env->ctx, s->id_key, sizeof(s->id_key));
     env->random(env->ctx, s->id_next, sizeof(s->id_next));
+#ifdef C2O_NET_TCP
+    tcp_init(s, cfg && cfg->tcp_limit ? cfg->tcp_limit : NET_TCP_DEFAULT, cfg);
+#endif
     struct netif *lo = &s->ifs[0];
     lo->used = lo->up = lo->loopback = 1;
     lo->mtu = 65535;
@@ -58,6 +64,9 @@ void net_free(struct net_stack *s)
     if (!s)
         return;
     sock_close_all(s);
+#ifdef C2O_NET_TCP
+    tcp_free_all(s);
+#endif
     for (int i = 1; i <= NET_MAX_IF; i++) {
         arp_flush(s, i);
         reass_flush(s, i);
@@ -365,6 +374,10 @@ void net_input(struct net_stack *s, int ifindex, struct pbuf *b, uint64_t now)
 static uint64_t next_due(struct net_stack *s)
 {
     uint64_t a = arp_deadline(s), r = reass_deadline(s);
+#ifdef C2O_NET_TCP
+    if (s->tcp.next < a)
+        a = s->tcp.next;
+#endif
     return s->loop_head ? 0 : a < r ? a : r;
 }
 
@@ -381,6 +394,9 @@ uint64_t net_tick(struct net_stack *s, uint64_t now)
     net_lock(s);
     arp_tick(s, now);
     reass_tick(s, now);
+#ifdef C2O_NET_TCP
+    tcp_tick(s, now);
+#endif
     net_finish(s, now);
     uint64_t next = next_due(s);
     if (next < now)

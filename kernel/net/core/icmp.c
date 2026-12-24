@@ -4,6 +4,9 @@
  * host; errors and echo replies are rate limited. Redirects and source
  * quench (RFC 6633) are ignored. Our own code. */
 #include "internal.h"
+#ifdef C2O_NET_TCP
+#include "tcp_int.h"
+#endif
 
 /* Two limits: one per destination slot and one over all, and each error takes
  * 1 to 3 tokens of both at random. The slot is a keyed hash of the address:
@@ -124,6 +127,9 @@ void icmp_input(struct net_stack *s, const struct pbuf *b, const struct ip4_info
         } else
             e.err = NET_EHOSTUNREACH;
         s->st.icmp_errors_rx++;
+#ifdef C2O_NET_TCP
+        tcp_icmp(s, m + ICMP_HLEN, len - ICMP_HLEN, &e, in->dst, in->ifindex, now);
+#endif
         sock_fail(s, m + ICMP_HLEN, len - ICMP_HLEN, &e, in->dst, in->ifindex);
     } else {
         s->st.icmp_ignored++;

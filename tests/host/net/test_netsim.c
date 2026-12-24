@@ -317,5 +317,6 @@ int main(int argc, char **argv)
     test_repeatable();
     test_three();
     test_claims_with_loss();
+    CHECK(sim_failed() == 0);
     CHECK_DONE("test_netsim");
 }

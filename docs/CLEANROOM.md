@@ -196,3 +196,8 @@ Research briefs under `research/` record the sources read.
   devices without `MRG_RXBUF` it leaves the header's `num_buffers` 0, where
   5.1.6.4.1 demands 1. The Mac pack's error numbers are from the public SDK
   header `sys/errno.h`. No network stack's or driver's source was read.
+- **TCP (N2a, decision 036, 2026-12-24):** written from the RFCs listed in
+  the decision, read as text from rfc-editor.org. The congestion control tests
+  compare against a model and against the examples in RFC 9937, not against
+  another implementation. `tcpdump` reads a capture as an independent checker.
+  No TCP implementation's source was read.

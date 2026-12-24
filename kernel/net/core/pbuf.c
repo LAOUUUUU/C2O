@@ -45,6 +45,12 @@ static void give(struct net_pool *p, void *m, size_t n)
     __atomic_fetch_sub(&p->used, cost(p, n), __ATOMIC_RELAXED);
 }
 
+#ifdef C2O_NET_TCP
+void *pb_raw_take(struct net_pool *p, size_t n, size_t keep) { return take(p, n, keep); }
+void pb_raw_give(struct net_pool *p, void *m, size_t n) { give(p, m, n); }
+size_t pb_raw_cost(const struct net_pool *p, size_t n) { return cost(p, n); }
+#endif
+
 static struct pbuf *view(struct net_pool *p, struct pb_store *s)
 {
     struct pbuf *b = take(p, sizeof(*b), 0);

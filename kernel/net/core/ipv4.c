@@ -1,6 +1,9 @@
 /* IPv4 (RFC 791, RFC 1122 3.2): input checks, output, source selection and
  * fragmentation. A host, never a router: nothing is forwarded. Our own code. */
 #include "internal.h"
+#ifdef C2O_NET_TCP
+#include "tcp_int.h"
+#endif
 
 /* Identification (RFC 7739 5.3): an offset of its own for each source,
  * destination and protocol from a keyed function, plus a counter shared by
@@ -125,9 +128,15 @@ struct pbuf *ip4_cut(struct net_stack *s, int ifindex, struct pbuf *b)
             pb_free_chain(first);
             return NULL;
         }
+        /* DF, if it was asked for, goes: the interface's MTU shrank under a
+         * datagram that was already made. */
         header(f->data, IP_HLEN + part, get16(h + 4), (uint16_t)(off / 8 | (off + part < len ? IP_MF : 0)),
                h[8], h[9], get32(h + 12), get32(h + 16));
         memcpy(f->data + IP_HLEN, data + off, part);
+#ifdef C2O_NET_TCP
+        f->data[1] = h[1];
+        put16(f->data + 10, ck_update16(get16(f->data + 10), 0x4500, (uint16_t)(0x4500 | h[1])));
+#endif
         *at = f;
         at = &f->frag;
     }
@@ -162,6 +171,14 @@ int ip4_send(struct net_stack *s, struct pbuf *b, const struct ip4_path *p, uint
         return NET_EINVAL;
     }
     header(h, b->len, next_id(s, p->src, dst, proto), 0, ttl, proto, p->src, dst);
+#ifdef C2O_NET_TCP
+    if (p->ecn || p->df) {
+        h[1] = p->ecn;
+        put16(h + 6, p->df ? IP_DF : 0);
+        put16(h + 10, 0);
+        put16(h + 10, ck_of(h, IP_HLEN));
+    }
+#endif
     if (!n->loopback)
         return transmit(s, p, b, now);
     if (s->loop_n >= NET_LOOP_MAX) {
@@ -252,6 +269,9 @@ void ip4_input(struct net_stack *s, int ifindex, struct pbuf *b, int l2bcast, ui
     }
     struct ip4_info in = { .src = get32(h + 12), .dst = get32(h + 16), .hlen = hlen, .proto = h[9],
                            .ttl = h[8], .ifindex = (uint8_t)ifindex, .l2bcast = (uint8_t)l2bcast };
+#ifdef C2O_NET_TCP
+    in.ecn = h[1] & 3;
+#endif
     in.unconfigured = 1;
     for (int i = 0; i < NET_MAX_ADDR; i++)
         if (n->addr[i].used)
@@ -277,11 +297,19 @@ void ip4_input(struct net_stack *s, int ifindex, struct pbuf *b, int l2bcast, ui
         if (!b)
             return;
         in.hlen = (uint32_t)(b->data[0] & 15) * 4;
+#ifdef C2O_NET_TCP
+        in.ecn = b->data[1] & 3;
+#endif
     }
     switch (in.proto) {
     case IP_UDP:
         udp_input(s, b, &in, now);
         return;
+#ifdef C2O_NET_TCP
+    case IP_TCP:
+        tcp_input(s, b, &in, now);
+        return;
+#endif
     case IP_ICMP:
         icmp_input(s, b, &in, now);
         break;
