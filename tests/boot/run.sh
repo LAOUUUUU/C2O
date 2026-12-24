@@ -30,6 +30,33 @@ MEM=512M
 EXPECT_FAULT=0
 DTB=""   # K8: a device tree file instead of QEMU's own (cases.d/k8-memory.sh)
 QEMU_EXTRA=""   # K10: more QEMU arguments, e.g. "-device virtio-rng-device" (cases.d/k10.sh)
+# machine_ok NAME MACHINE: false, with a skip line, when this QEMU can't make
+# the machine. Older ones (10.2, CI's) have no "msi" property on virt.
+qemu_msi=""
+machine_ok() {
+  case "$2" in *,msi=*) ;; *) return 0 ;; esac
+  if [ -z "$qemu_msi" ]; then
+    qemu_msi=no
+    qemu-system-aarch64 -machine virt,help 2>/dev/null | grep -qE '^ *msi=' && qemu_msi=yes
+  fi
+  [ $qemu_msi = yes ] || { echo "skip $1: this QEMU has no msi= machine option"; return 1; }
+}
+# For keys that must arrive at one moment (Ctrl-C while a program runs).
+# STEPS has lines "text|keys": the keys (printf escapes: \r, \003) are typed
+# when the text has come out. The text must be the guest's own, not what the
+# terminal echoes of the keys.
+STEPS=""
+type_steps() {  # log, tenths of a second to wait in all
+  left=$2   # each round is 0.2 s
+  printf '%s\n' "$STEPS" | while IFS='|' read -r text keys; do
+    [ -n "$text" ] || continue
+    until grep -qF -- "$text" "$1"; do
+      left=$((left - 1)); [ $left -gt 0 ] || return 0
+      sleep 0.2
+    done
+    printf "$keys" 2>/dev/null || return 0
+  done
+}
 run_case() {  # name, machine options, smp, expected lines...
   name="$1"; machine="$2"; smp="$3"; shift 3
   # ONLY=regex runs just the matching cases (mutation checks).
@@ -38,13 +65,17 @@ run_case() {  # name, machine options, smp, expected lines...
   # BOOT_MAX_SMP=N skips cases with more CPUs (CI: 8 emulated CPUs on a 4-core
   # runner don't finish; the Mac runs them all).
   if [ -n "$BOOT_MAX_SMP" ] && [ "$smp" -gt "$BOOT_MAX_SMP" ]; then echo "skip $name: $smp CPUs (BOOT_MAX_SMP=$BOOT_MAX_SMP)"; return 0; fi
+  machine_ok "$name" "$machine" || return 0
   cases=$((cases + 1))
   log="$OUT/$name.log"
   # BOOT_SLOW=N stretches every limit N times (CI: emulated CPUs, far slower than an M3).
   limit=$((20 * ${BOOT_SLOW:-1})); [ $EXPECT_FAULT = 1 ] && limit=$((6 * ${BOOT_SLOW:-1}))
   # Input is typed repeatedly for a few seconds, so it can't be lost if
   # it arrives before the UART is set up.
-  { [ -n "$INPUT" ] && for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; printf '%s' "$INPUT" 2>/dev/null || break; done; } | \
+  # STEPS types each line's keys once, when its text is in the log (below).
+  : >"$log"
+  { if [ -n "$STEPS" ]; then type_steps "$log" $((limit * 5));
+    elif [ -n "$INPUT" ]; then for i in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; printf '%s' "$INPUT" 2>/dev/null || break; done; fi; } | \
   timeout $limit qemu-system-aarch64 -machine "$machine" -cpu "$CPU" -smp "$smp" -m "$MEM" \
     -nographic -monitor none -serial stdio -nic none -kernel "$IMG" ${APPEND:+-append "$APPEND"} ${DTB:+-dtb "$DTB"} $QEMU_EXTRA >"$log" 2>&1
   status=$?
@@ -547,7 +578,12 @@ run_case ctrl-c-nested "virt,gic-version=3" 2 \
   "c2o: init: ended with status 0" \
   "c2o: powering off"
 # The program's child goes with it; a program may catch it instead.
-INPUT=$(printf 'sigtest front-child\r\003sigtest front-catch\r\003exit 0\r')
+# Typed step by step: blind keys hit the wrong moment about every other time.
+STEPS="C2O shell. Type help|sigtest front-child\r
+sigtest: front-child started|\003
+'hog' ended by signal 2|sigtest front-catch\r
+sigtest: front-busy: ok|\003
+front-catch: Ctrl-C caught|exit 0\r"
 run_case ctrl-c-child "virt,gic-version=3" 4 \
   "'sigtest' ended by signal 2" \
   "'hog' ended by signal 2" \
@@ -555,6 +591,7 @@ run_case ctrl-c-child "virt,gic-version=3" 4 \
   "c2o: user: sigtest: front-catch: Ctrl-C caught" \
   "c2o: init: ended with status 0" \
   "c2o: powering off"
+STEPS=""
 # So does a grandchild whose own parent has ended.
 INPUT=$(printf 'sigtest front-orphan\r\003exit 0\r')
 run_case ctrl-c-orphan "virt,gic-version=3" 4 \

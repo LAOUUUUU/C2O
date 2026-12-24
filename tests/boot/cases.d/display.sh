@@ -26,6 +26,7 @@ display_case() {  # name machine smp [harness options...]
   dname="$1"; dmachine="$2"; dsmp="$3"; shift 3
   if [ -n "$ONLY" ] && ! echo "$dname" | grep -qE "$ONLY"; then return; fi
   if command -v shard_take >/dev/null 2>&1 && ! shard_take; then return; fi
+  if command -v machine_ok >/dev/null 2>&1 && ! machine_ok "$dname" "$dmachine"; then return; fi
   cases=$((cases + 1))
   if [ -n "$DISPLAY_ACCEL" ]; then
     set -- --accel "$DISPLAY_ACCEL" --cpu host "$@"

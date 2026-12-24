@@ -1300,6 +1300,9 @@ static void test_peek(void) {
     CHECK(!c2w_readonly(v.w));
     c2w_iput(v.w, root);
     CHECK(c2w_unmount(v.w) == 0);
+    cache_close(&v.cache);
+    dev_close(&v.dev);
+    mfree_all();
 }
 
 int main(int argc, char **argv) {
