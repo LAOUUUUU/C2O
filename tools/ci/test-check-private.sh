@@ -69,6 +69,12 @@ newrepo msg; commit n.txt ok "wrote it at $h1/proj"; expect "leak in a commit me
 newrepo trailer; commit n.txt ok "x
 
 Co-Authored-By: Claude <noreply@anthropic"".com>"; expect "Co-Authored-By trailer" 1 email --history
+newrepo dbot; commit n.txt ok "bump x
+
+Signed-off-by: dependabot[bot] <support@github.com>"; expect "Dependabot sign-off passes" 0 "" --history
+newrepo dbot2; commit n.txt ok "bump x
+
+Signed-off-by: x <support@github.com""mail.net>"; expect "near miss of GitHub's address" 1 email --history
 newrepo auth; git config user.email "real.person""@gmail.com"; commit n.txt ok; expect "author identity" 1 identity --history
 newrepo comm; GIT_COMMITTER_EMAIL="real.person""@gmail.com" commit n.txt ok; expect "committer identity" 1 identity --history
 newrepo ghmerge; GIT_COMMITTER_EMAIL=noreply@github.com commit n.txt ok; expect "github.com web committer allowed" 0 "" --history

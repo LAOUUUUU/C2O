@@ -30,3 +30,20 @@ condition = "AND"
 paths = ['''kernel/core/ktest_harden\.c''']
 regexTarget = "line"
 regexes = ['''panic\("pauth: SCTLR_EL1\.EnIA clear on cpu %u"''']
+
+# U0's tests: a made-up password with the salt "0123456789abcdef", and a
+# sample audit log whose prev= and h= fields are SHA-256 hashes of the lines
+# before them. Neither is a secret; path AND exact shape, as above.
+[[allowlists]]
+description = "Made-up password and salt in the Argon2 benchmark"
+condition = "AND"
+paths = ['''tests/host/auth/bench_auth\.c''']
+regexTarget = "line"
+regexes = ['''"a made-up password", "0123456789abcdef"''']
+
+[[allowlists]]
+description = "Hash chain of the sample audit log"
+condition = "AND"
+paths = ['''tests/host/auth/golden_log\.h''']
+regexTarget = "line"
+regexes = ['''how=password prev=[0-9a-f]{64} h=[0-9a-f]{64}''']

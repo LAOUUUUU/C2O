@@ -19,7 +19,7 @@ All have read-only `contents` permission, concurrency groups, job timeouts, SHA-
 | File | What |
 |---|---|
 | `check-private.sh` / `check_private.py` | Pattern check, modes `--history [--rev R...]`, `--tree`, `--staged`, `--message FILE`, `--show`. Rules: home paths (`/Users/<x>`, `/home/<x>`, placeholders like `<name>`, `runner`, `user` allowed); the whole Tailscale CGNAT range (CIDR /10 starting at 100.64) and Tailscale's IPv6 prefix; the tailnet DNS suffix and `tail<6 hex with a digit>` ids; e-mail addresses (only no-reply, `example.*`, reserved TLDs, `git@github.com`, and message ids inside archive URLs pass); private-key blocks; key/env/config file names (`.env*`, `.dev.vars*`, `box.conf`, `keys/`, `*.pem`, `*.key`, ...; `*.example` templates pass); commit author/committer/tagger identities (no-reply only; `noreply@github.com` for committers); branch and tag names; commit messages. Optional private patterns file `~/.config/c2o/private-patterns.txt` (or `$C2O_EXTRA_PATTERNS`). Allowlist `private-allow.txt` (empty today). |
-| `test-check-private.sh` | Plants bad commits in scratch repos (67 checks: every rule, path and file-name variants, `++` lines, tag messages, UTF-16, redaction) and expects each caught (and placeholders passed). |
+| `test-check-private.sh` | Plants bad commits in scratch repos (69 checks: every rule, path and file-name variants, `++` lines, tag messages, UTF-16, redaction) and expects each caught (and placeholders passed). |
 | `check-wrangler.py` | Fails on a secret-named key, `account_id`/`zone_id`, a random-looking long string, a credential shape or URL credentials in `wrangler.jsonc`. |
 | `lint-workflows.py` | The hardening rules above, as text checks (no YAML library). |
 | `test-tools.sh` | Self-test for the last two. |
@@ -56,3 +56,15 @@ display harness used to hang on Linux (QEMU stalled on an undrained serial
 socket and never answered QMP); it now drains serial in a thread and gives
 every QMP read the case's deadline. The checks that gate are leaks, CodeQL,
 `test-host`, `test-k7` and the website.
+
+Three things CI's Linux runners do that the Mac's defaults don't, and how to
+see them before a push (2026-12-24):
+- LeakSanitizer is on there. On the Mac, Homebrew's clang has it too: build
+  with `HOSTCC=/opt/homebrew/opt/llvm/bin/clang` and run the test with
+  `ASAN_OPTIONS=detect_leaks=1`.
+- QEMU 10.2 has no `msi=` option on the virt machine: `machine_ok` in
+  tests/boot/run.sh skips those cases with a line. The Mac runs them.
+- `check-private.sh --history` scans every branch, Dependabot's too.
+
+`STEPS` in tests/boot/run.sh types keys when a text has come out, for keys
+that must arrive at one moment (Ctrl-C while a program runs).

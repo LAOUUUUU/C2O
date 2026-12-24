@@ -60,7 +60,8 @@ CONTENT_RULES = [
 ]
 EMAIL_OK_DOMAINS = {"example.com", "example.org", "example.net", "users.noreply.github.com"}
 EMAIL_OK_TLDS = {"test", "example", "invalid", "localhost"}
-EMAIL_OK_FULL = {"noreply@github.com", "git@github.com", "git@gitlab.com", "git@bitbucket.org"}
+# support@github.com signs off Dependabot's commits (its branches are in --all).
+EMAIL_OK_FULL = {"noreply@github.com", "support@github.com", "git@github.com", "git@gitlab.com", "git@bitbucket.org"}
 # Only mailing-list archive hosts carry message ids; any other URL with an address in it is flagged.
 ARCHIVE_URL = (r"://(?:lore\.kernel\.org|lkml\.org|marc\.info|patchew\.org|patchwork\.[^/\s]+|lists\.[^/\s]+|[^/\s]*mail-archive\.com)"
                r"/[^?&=,;#\s]*\Z")
