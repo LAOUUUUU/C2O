@@ -39,7 +39,10 @@
  * output) is adjusted or ignored, never fatal. So is one that crossed a
  * message on its way: a request naming an object that once existed and is
  * gone does nothing (its descriptors are closed). Only an id that was never
- * made, or is made twice, is WIN_E_ID.
+ * made, or is made twice, is WIN_E_ID. The server remembers the highest id of
+ * each kind, so one that was skipped counts as gone, not as never made. What is
+ * made of or on something that is gone is gone itself from the start; a window
+ * with such an owner has none.
  *
  * Pixels: an edge at u (in 1/256 of a unit) is at win_px(u, scale) =
  * floor(u * scale / 65536 + 1/2) pixels, in exact integers, negative u too.
@@ -168,20 +171,23 @@ enum win_request {
     WIN_SYNC,                  /* DONE comes back once everything before it is handled */
     WIN_PONG,
     WIN_POOL_CREATE = 0x0010,  /* + 1 fd: a shared-memory object */
-    WIN_POOL_DESTROY,          /* its buffers stay until they are destroyed */
+    WIN_POOL_DESTROY,          /* its buffers stay usable until they are destroyed; until then it still counts
+                                * against the limits */
     WIN_BUFFER_CREATE,
-    WIN_BUFFER_DESTROY,        /* never read again once DONE answers a later SYNC */
+    WIN_BUFFER_DESTROY,        /* never read again once DONE answers a later SYNC. A surface that shows it
+                                * shows nothing from now on, one that has it attached has nothing attached;
+                                * no RELEASE comes for it */
     WIN_SURFACE_CREATE = 0x0020,
-    WIN_SURFACE_DESTROY,       /* and every surface on it */
+    WIN_SURFACE_DESTROY,       /* and every popup and sub on it. Windows it owns stay, without an owner */
     /* These six only change the surface's next state; COMMIT applies it. */
     WIN_ATTACH,
     WIN_DAMAGE,
     WIN_OPAQUE,
     WIN_INPUT_AREA,
     WIN_GLASS,
-    WIN_SUB_PLACE,             /* applies with the PARENT's commit */
-    WIN_COMMIT,                /* the buffer is the server's until its RELEASE, one for each commit that
-                                * attached it; subs committed in the same packet show together */
+    WIN_SUB_PLACE,             /* applies with the PARENT's commit; until the first one a sub isn't shown */
+    WIN_COMMIT,                /* the buffer is the server's until its RELEASE; surfaces committed in the same
+                                * packet show together */
     WIN_FRAME,
     WIN_WINDOW_SET = 0x0040,
     WIN_WINDOW_TITLE,
@@ -221,7 +227,8 @@ enum win_event {
     WIN_PING,                  /* answer within 5 s, or the window is shown as not responding */
     WIN_OUTPUT,                /* one for each at the start, then changes */
     WIN_SETTINGS,              /* at the start, then changes */
-    WIN_BUFFER_RELEASE = 0x8010, /* the server reads it no more */
+    WIN_BUFFER_RELEASE = 0x8010, /* the server reads it no more: no surface shows it, has it attached or has
+                                * it as its mask or cursor. Once, however often it was committed */
     WIN_FRAME_DRAW = 0x8020,   /* a good moment to draw the next one */
     WIN_FRAME_SHOWN,
     WIN_CONFIGURE = 0x8040,
@@ -520,7 +527,7 @@ struct win_menu {              /* the program's menus for the top bar */
 struct win_menu_event { struct win_head h; uint32_t surface, item; uint32_t serial, pad; };
 struct win_configure {
     struct win_head h;
-    uint32_t surface, serial;  /* COMMIT names it: not 0 */
+    uint32_t surface, serial;  /* COMMIT names it: not 0. Each surface has its own count */
     struct win_rect r;         /* the content it should have, on the desktop; w and h 0: your choice */
     uint32_t states, scale;    /* WIN_ST_*; the output's scale, as in win_output */
     uint32_t output, pad;

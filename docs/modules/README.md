@@ -37,3 +37,4 @@ One page per kernel module: how the code works, the files and tests that belong 
 | [permissions.md](permissions.md) | U1. Users, groups, modes and privileges: who a process is, what each file operation, signal and privileged call asks, the calls, tests. |
 | [auth.md](auth.md) | U0. c2o-auth: password hashing, the user database, login delays, the audit log; what the login service must do. |
 | [net.md](net.md) | N0, N1. The network: `c2o.net=`, the virtio-net driver, the socket calls (78-85), memory and limits, measurements; the pure core, its behaviour and API. |
+| [window-server.md](window-server.md) | G9. The window server: `desk`, who starts whom, the loop and its parts, building on it, what each request does so far, tests. |

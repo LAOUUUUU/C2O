@@ -16,52 +16,18 @@
  * The default fonts are Inter and JetBrains Mono in /share/fonts, which the
  * build puts there only with FONT_DIR=<folder>. Our own code. */
 #include "c2o.h"
+#include "heap.h"
 #include "textdemo_core.h"
 
 #define NAME "textdemo"
 #define UI_FONT "/share/fonts/InterVariable.ttf"
 #define MONO_FONT "/share/fonts/JetBrainsMono[wght].ttf"
 
-/* ---- memory for c2o-text and c2o-gfx: size classes over one mapping, which
- * the kernel fills page by page as it is touched ---- */
+/* ---- memory for c2o-text and c2o-gfx: one mapping, which the kernel fills
+ * page by page as it is touched ---- */
 #define ARENA (64u << 20)
-static uint8_t *arena;
-static size_t arena_used;
-static void *free_list[32];
-
-static int size_class(size_t n) {
-    int c = 4;                                  /* 16 bytes and up */
-    while (c < 32 && ((size_t)1 << c) < n + 16) c++;
-    return c;
-}
-
-static void *al_alloc(size_t n, void *u) {
-    (void)u;
-    int c = size_class(n);
-    if (c >= 32) return 0;
-    uint8_t *b = free_list[c];
-    if (b) {
-        free_list[c] = *(void **)(b + 8);
-    } else {
-        size_t sz = (size_t)1 << c;
-        if (sz > ARENA - arena_used) return 0;
-        b = arena + arena_used;
-        arena_used += sz;
-    }
-    *(uint64_t *)b = (uint64_t)c;
-    return b + 16;
-}
-
-static void al_free(void *p, void *u) {
-    (void)u;
-    if (!p) return;
-    uint8_t *b = (uint8_t *)p - 16;
-    int c = (int)*(uint64_t *)b;
-    *(void **)(b + 8) = free_list[c];
-    free_list[c] = b;
-}
-
-static const gfx_allocator AL = { al_alloc, al_free, 0 };
+static struct heap heap;
+static const gfx_allocator AL = { heap_alloc, heap_free, &heap };
 
 static uint64_t pages(void) {
     struct c2o_vmstats st;
@@ -211,7 +177,7 @@ int main(int argc, char **argv) {
     }
     long a = sys_mmap(0, ARENA, C2O_PROT_READ | C2O_PROT_WRITE, C2O_MAP_ANON, -1, 0);
     if (a < 0) fail(NAME, "no memory", a);
-    arena = (uint8_t *)a;
+    heap_init(&heap, (void *)a, ARENA);
     int e = textdemo_open(&demo, ui, ui_len, mono, mono_len);
     if (e) fail(NAME, "a font can't be read", e);
     if (txt_cache_init(&cache, &AL, 1u << 20)) fail(NAME, "no memory for the glyph cache", 0);

@@ -373,6 +373,9 @@ int main(int argc, char **argv) {
         if (sys_devctl(0, C2O_DEVCTL_TTY_FOREGROUND, (void *)8, 4) != C2O_EFAULT) fail(N, "bad address", 0);
         if (sys_devctl(0, 0x0402, &me, 4) != C2O_ENOSYS) fail(N, "unknown op", 0);
         if (sys_devctl(0, C2O_DEVCTL_TTY_FOREGROUND, &me, 4)) fail(N, "naming itself", 0);
+        long out = sys_open(P("/dev/console"), C2O_O_WRITE);
+        if (out < 0 || sys_devctl((int)out, C2O_DEVCTL_TTY_FOREGROUND, &me, 4) != C2O_EBADF) fail(N, "a console only to write", out);
+        sys_close((int)out);
         static const char *const busy[] = { "sigtest", "front-busy", 0 };
         on(C2O_SIGINT, count, 0, 0);
         if (spawnv("/bin/sigtest", busy) < 0) fail(N, "spawn", 0);

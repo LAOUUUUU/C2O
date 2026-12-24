@@ -4,7 +4,8 @@ How a program and the window server talk. The messages themselves, with
 every field and limit, are in
 [win_proto.h](../../user/lib/win/win_proto.h); this page says how they work
 together. Why it looks like this: [decision 030](../decisions/030-window-protocol.md).
-There is no window server yet (G9).
+The window server is being built in steps:
+[window-server.md](window-server.md) says what it does so far.
 
 ## The connection
 1. The program gets one end of a channel and sends `HELLO` with the versions
@@ -35,16 +36,31 @@ COMMIT              makes it current, all at once
 ```
 - **Buffers:** from the `COMMIT` that attached it until its `BUFFER_RELEASE`,
   a buffer belongs to the server. Two are enough: draw in one while the server
-  shows the other. Destroying a pool leaves its buffers usable.
+  shows the other.
+- **`BUFFER_RELEASE` comes once no surface shows the buffer, has it attached for
+  its next commit, or has it as its mask or cursor.** One release, however often
+  it was committed and on however many surfaces. Committing the buffer that is
+  already shown releases nothing.
+- **Destroying:** a pool's buffers stay usable, and until the last of them is
+  destroyed the pool counts against the limits. A destroyed buffer leaves every
+  surface at once, without a release. A destroyed surface takes the popups and
+  subs on it along; windows it owns stay, without an owner.
+- **Gone or never made:** the server knows only the highest id of each kind. A
+  request about a lower one that isn't there does nothing; what is made of or on
+  something gone is gone from the start.
 - **Pace:** ask with `FRAME`; draw when `FRAME_DRAW` comes. `FRAME_SHOWN` says
   when it was shown, or that a newer one replaced it.
 - **Glass** is only named: the server draws the material and colours the text
   and icons given in the mask, so they stay readable.
-- **Sub-surfaces** apply with their parent's commit.
+- **Sub-surfaces:** their place and order (`SUB_PLACE`) apply with the parent's
+  commit, their content with their own. Put both in one packet and they show
+  together: the server draws nothing in the middle of a packet.
 
 ## Windows
 - **Every change of size** goes the same way, whoever wants it:
   `CONFIGURE` (server) → draw at that size → `COMMIT` naming its serial. The
+  serials of `CONFIGURE` are counted for each surface alone; one that wasn't
+  sent to it, or is older than its last answer, says nothing. The
   program may commit another size (a terminal rounds to whole cells); while
   the user resizes, the edge opposite the one being dragged stays put.
 - `WINDOW_PLACE`, `WINDOW_STATE` and `WINDOW_SET` ask; the next `CONFIGURE`
@@ -123,7 +139,7 @@ all. Then it walks the records with `win_next`. What only the handling shows
 (an object that was never made) ends the connection where it is met.
 
 The server checks what needs more than the record: that an object exists or
-once existed, ids going up, `HELLO` once, the limits per program, a pool
+may have existed, ids going up, `HELLO` once, the limits per program, a pool
 against its object's size, a buffer against its pool (`win_buffer_fits`), the
 type index of `OFFER_READ` against the offer's types, circles of owners,
 transfer numbers in use, serials, and positions in a text it doesn't have

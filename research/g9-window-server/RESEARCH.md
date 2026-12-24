@@ -243,8 +243,9 @@ server code, as in G5 and G7.
 - **Adds:** pointer and keyboard, click to focus, enter and leave, buttons with
   click counts, wheel, keys with text and repeat, the hold while a button is
   down, `POINTER_CAPTURE`, serials, named cursors and image cursors drawn into
-  the frame, the state page.
-- **Files:** `seat.c`, `keymap.c`, `cursor.c`; `wintest` prints events in the
+  the frame, the state page. A temporary way out by keyboard, as Ctrl-C typed on
+  it no longer reaches the console (the real one: G9.9).
+- **Files:** `seat.c`, `keymap.c`, `cursor.c`, `desk.c`, `sys.c`; `wintest` prints events in the
   harness's format.
 - **First failing tests:** host: a model that says which surface each event
   belongs to over 200,000 random scenes and events; a stale serial does
@@ -258,7 +259,9 @@ server code, as in G5 and G7.
 - **Adds:** `CONFIGURE` and its answer for every size change, min and max
   size, `WINDOW_PLACE` with `PLACE_WAIT`, filled, full screen, minimised,
   `WINDOW_DRAG` for moving and resizing (the edge opposite the pointer stays
-  put), activation rules, `CLOSE`. Frames are plain bars for now.
+  put), activation rules, `CLOSE`. It draws no frames: the plain bars are the
+  first part of G9.6 (settled 2026-12-24, so that `frame.c`, `margin` and
+  `scene.frame` have one owner).
 - **Files:** `wm.c`.
 - **First failing tests:** host: every order of configure, commit and new
   configure; a program that answers late or with another size; no size
@@ -268,6 +271,8 @@ server code, as in G5 and G7.
 - **Not yet:** tiling at the edges, animations (G11 and later).
 
 ### G9.6 The drawn frame (M): after G9.3, beside G9.4 and G9.5
+- **First, before G9.5 starts:** plain bars, with their sizes, controls and
+  edges, and what a point on them is (`scene.frame.hit`).
 - **Adds:** Twinlight's opaque frame: title text, three controls at the left
   end, continuous corners (18), one soft shadow (y +8, blur 24, 30 %), active
   and inactive, both themes, `MERGED`, `NONE`, `WINDOW_AREAS`, the "edited"
@@ -433,7 +438,8 @@ of that order. A program in `/bin` costs about twice its size in RAM, and the
 - **Virtual machines show frames on their own timer.** `FRAME_SHOWN` says
   "handed over", never "seen". Smoothness must be judged by eye in UTM.
 - **Goldens break in bulk.** One pixel in the frame changes most of them. So
-  most cases use plain frames, and only a few have the full look.
+  most cases use windows without a frame (`NONE`), and only a few have the full
+  look.
 - **The review of the protocol may change it** after G9.2 has built on it.
   Do it soon; the codec's table keeps changes small.
 - **`desk` could grow into `init`.** It must stay small: start, hand out,

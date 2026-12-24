@@ -14,49 +14,15 @@
  *                   (only booted with c2o.g5=panic)
  * Our own code. */
 #include "c2o.h"
+#include "heap.h"
 #include "paint_core.h"
 
 #define NAME "paint"
 
-/* ---- memory for c2o-gfx: size classes over one anonymous mapping ---- */
+/* ---- memory for c2o-gfx ---- */
 #define ARENA (8u << 20)
-static uint8_t *arena;
-static size_t arena_used;
-static void *free_list[32];
-
-static int size_class(size_t n) {
-    int c = 4;                                  /* 16 bytes and up */
-    while (((size_t)1 << c) < n + 16) c++;
-    return c;
-}
-
-static void *al_alloc(size_t n, void *u) {
-    (void)u;
-    int c = size_class(n);
-    if (c >= 32) return 0;
-    uint8_t *b = free_list[c];
-    if (b) {
-        free_list[c] = *(void **)(b + 8);
-    } else {
-        size_t sz = (size_t)1 << c;
-        if (arena_used + sz > ARENA) return 0;
-        b = arena + arena_used;
-        arena_used += sz;
-    }
-    *(uint64_t *)b = (uint64_t)c;
-    return b + 16;
-}
-
-static void al_free(void *p, void *u) {
-    (void)u;
-    if (!p) return;
-    uint8_t *b = (uint8_t *)p - 16;
-    int c = (int)*(uint64_t *)b;
-    *(void **)(b + 8) = free_list[c];
-    free_list[c] = b;
-}
-
-static const gfx_allocator AL = { al_alloc, al_free, 0 };
+static struct heap heap;
+static const gfx_allocator AL = { heap_alloc, heap_free, &heap };
 
 static void *map_anon(uint64_t bytes) {
     long a = sys_mmap(0, bytes, C2O_PROT_READ | C2O_PROT_WRITE, C2O_MAP_ANON, -1, 0);
@@ -205,8 +171,9 @@ int main(int argc, char **argv) {
     if (argc >= 2 && !strcmp(argv[1], "-t")) steps = (int)(argc >= 3 ? arg_num(argc - 1, argv + 1) : 1);
     if (argc >= 2 && !strcmp(argv[1], "-crash")) crash = 1;
     if (argc >= 2 && !strcmp(argv[1], "-panic")) panic = 1;
-    arena = map_anon(ARENA);
+    void *arena = map_anon(ARENA);
     if (!arena) fail(NAME, "no memory for drawing", 0);
+    heap_init(&heap, arena, ARENA);
     disp = sys_open(P("/dev/display0"), C2O_O_READ | C2O_O_WRITE);
     if (disp < 0) {
         print(disp == C2O_EBUSY ? "paint: the screen is in use\n" : "paint: no /dev/display0\n");

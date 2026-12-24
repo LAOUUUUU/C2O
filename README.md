@@ -112,6 +112,10 @@ several sizes, weights and scripts with c2o-text
 JetBrains Mono 2.304) are not in the repository: build with
 `make FONT_DIR=<dir>`, where `<dir>` holds `inter/InterVariable.ttf` and
 `jetbrains/JetBrainsMono[wght].ttf`. An image with them needs 12 MiB of RAM.
+With G9 begins the desktop: `desk winhello` starts the window server and a
+program with a window, both without the system's rights; Ctrl-C ends them
+([docs/modules/window-server.md](docs/modules/window-server.md)). One picture
+in one window so far: input, frames and the rest come step by step.
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).

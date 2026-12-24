@@ -47,7 +47,10 @@ $(B)/user/g5/gfx/%.o: $(GFX_DIR)/%.c $(GFX_HDR) mk/g5.mk
 $(B)/user/g5/%.o: user/%.c mk/g5.mk
 	@mkdir -p $(dir $@)
 	$(CC) $(G5_UFLAGS) -ffunction-sections -fdata-sections -c $< -o $@
-$(B)/user/paint.elf: $(B)/user/g5/paint.o $(B)/user/g5/paint_core.o $(G5_GFX_OBJ) $(G5_ULIB) user/user.ld
+# The heap paint, textdemo and the window server's programs draw with (G9).
+HEAP_OBJ := $(B)/user/g5/lib/heap.o
+$(B)/user/g5/paint.o $(HEAP_OBJ): user/lib/heap.h
+$(B)/user/paint.elf: $(B)/user/g5/paint.o $(B)/user/g5/paint_core.o $(HEAP_OBJ) $(G5_GFX_OBJ) $(G5_ULIB) user/user.ld
 	$(ULD) --gc-sections -o $@ $(filter %.o,$^)
 $(B)/initfs.img: $(B)/user/paint.elf $(B)/user/g5test.elf
 INITFS_EXTRA_ARGS += file:bin/paint=$(B)/user/paint.elf file:bin/g5test=$(B)/user/g5test.elf

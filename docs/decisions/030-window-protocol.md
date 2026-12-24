@@ -18,7 +18,13 @@
 - **State changes apply at `COMMIT`, sizes by configure and answer,** so a
   half-drawn window is never shown.
 - **Ids are never used twice** in a connection. That removes the races of late
-  messages: a request about something that is gone does nothing.
+  messages: a request about something that is gone does nothing. The server
+  keeps only the highest id of each kind, so a skipped one counts as gone
+  (settled in G9.1).
+- **A buffer is released once,** when no surface shows it, has it attached or
+  uses it as its mask or cursor any more (settled in G9.1; it was "one for each
+  commit"). A count per commit would hand back a buffer that is still on the
+  screen, as soon as it is shown twice.
 - **Lengths in 1/256 of a unit,** pixels by rounding each edge, screen scales
   in quarters: 1.25, 1.5 and 1.75 come out without gaps.
 - **Broken rules end the connection; refusals never do.** A program can't

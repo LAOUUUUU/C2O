@@ -38,7 +38,9 @@ See [decision 005](../decisions/005-vfs-ramfs-initfs-tty.md) for the why.
     ended, is reached too.
   - With nobody in front it only clears the line being typed.
   - A process may name itself, one of its descendants, or nobody, and only
-    while the program in front is itself or under it.
+    while the program in front is itself or under it. The descriptor has to be
+    open for reading (`EBADF`): a program that got the console only to print,
+    as those under `desk`, has no say in it.
   - The shell ignores `SIGINT`; a program may catch or ignore it too. There
     is no second key for a program that ignores it.
   - Limits: a shell started by another program (not by a shell) can't name

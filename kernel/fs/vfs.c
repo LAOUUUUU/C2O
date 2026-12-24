@@ -726,6 +726,9 @@ void vfs_close(struct file *f) {
 long vfs_devctl(struct file *f, uint32_t op, const struct iobuf *io, uint64_t len) {
     /* The caller's reference to f keeps the vnode; no lock (devices may sleep). */
     if (!f->v->ops->devctl) return C2O_EINVAL;
+    /* Whom Ctrl-C ends is up to those who can read the console: one that only
+     * prints there (a program's log) could leave a child behind that takes it. */
+    if (op == C2O_DEVCTL_TTY_FOREGROUND && !(f->flags & C2O_O_READ)) return C2O_EBADF;
     return f->v->ops->devctl(f->v, op, io, len);
 }
 

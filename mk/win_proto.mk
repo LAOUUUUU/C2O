@@ -13,7 +13,7 @@ include mk/gfx.mk
 endif
 
 WINPROTO_DIR   := user/lib/win
-WINPROTO_SRC   := $(wildcard $(WINPROTO_DIR)/*.c)
+WINPROTO_SRC   := $(WINPROTO_DIR)/win_codec.c     # win_client.c makes system calls: mk/winserver.mk
 WINPROTO_HDR   := $(wildcard $(WINPROTO_DIR)/*.h)
 WINPROTO_TESTS := $(B)/host/test_win_codec
 

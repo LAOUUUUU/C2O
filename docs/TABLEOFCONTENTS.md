@@ -58,6 +58,7 @@
 - [modules/disk.md](modules/disk.md): the persistent disk: virtio-blk, /dev/vdN, block I/O (D1; later GPT, cache, c2fs, /host, /xfer)
 - [modules/c2fs-format.md](modules/c2fs-format.md): c2fs on-disk format, version 1 (the specification both the kernel and tools/c2fs.py follow)
 - [modules/window-protocol.md](modules/window-protocol.md): c2o-win, how programs and the window server talk (G8)
+- [modules/window-server.md](modules/window-server.md): the window server, `desk`, and how programs get a window (G9)
 - [modules/permissions.md](modules/permissions.md): users, groups, modes and privileges, what each operation needs (U1)
 - [decisions/027](decisions/027-persistent-disk.md): the persistent disk: layers, explicit flushes, raw devices, C2O GPT type GUIDs, c2fs with a journal, numbers
 - [decisions/024](decisions/024-vfs-time-random.md): lexical paths with links spliced in, the frozen fold rule, overlays, the CSPRNG and its sources
@@ -70,5 +71,6 @@
 - [decisions/002](decisions/002-kernel-address-space.md): kernel address space, MMU bring-up
 - [decisions/001](decisions/001-toolchain-boot-and-drivers.md): toolchain, Image format, driver model
 - [decisions/030](decisions/030-window-protocol.md): our own window protocol over one channel; packets of records; ids never reused
+- [decisions/035](decisions/035-window-server.md): the window server: one thread, pure parts, a supervisor with the devices, a lifeline
 - [decisions/033](decisions/033-permissions.md): privileges instead of an all-powerful user, no set-user-id, checked when a file is opened
 - Research: [../research/](../research/)

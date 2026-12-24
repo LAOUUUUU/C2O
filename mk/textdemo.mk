@@ -26,7 +26,8 @@ $(B)/user/g7/%.o: user/%.c $(TEXT_HDR) $(GFX_HDR) user/textdemo_core.h mk/textde
 $(B)/user/g7/text/%.o: $(TEXT_DIR)/%.c $(TEXT_HDR) $(GFX_HDR) mk/textdemo.mk
 	@mkdir -p $(dir $@)
 	$(CC) $(G7_UFLAGS) -c $< -o $@
-$(B)/user/textdemo.elf: $(G7_OBJ) $(G5_GFX_OBJ) $(G5_ULIB) user/user.ld
+$(B)/user/g7/textdemo.o: user/lib/heap.h
+$(B)/user/textdemo.elf: $(G7_OBJ) $(HEAP_OBJ) $(G5_GFX_OBJ) $(G5_ULIB) user/user.ld
 	$(ULD) --gc-sections -o $@ $(filter %.o,$^)
 $(B)/initfs.img: $(B)/user/textdemo.elf
 INITFS_EXTRA_ARGS += file:bin/textdemo=$(B)/user/textdemo.elf

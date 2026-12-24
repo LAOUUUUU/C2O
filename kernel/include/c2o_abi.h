@@ -771,7 +771,8 @@ struct c2o_netcount {
  * started, also when one in between has ended). pid is the caller or one of its descendants, or 0 for none
  * (Ctrl-C then only clears the line being typed); C2O_ESRCH for any other.
  * While a program that is neither the caller nor started by it is in front,
- * C2O_EBUSY. When the program in front ends, none is. */
+ * C2O_EBUSY. When the program in front ends, none is. The fd has to be open for
+ * reading (else C2O_EBADF): a program that may only print has no say in it. */
 #define C2O_DEVCTL_TTY_FOREGROUND 0x0401  /* in: int32_t pid; 0 */
 
 #define C2O_DISPLAY_XRGB8888 1     /* 32-bit words 0x00RRGGBB (bytes B, G, R, X) */

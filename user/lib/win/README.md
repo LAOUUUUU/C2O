@@ -1,10 +1,10 @@
 # user/lib/win/
 
 c2o-win (G8): what a program and the window server say to each other, over
-one kernel channel per program. So far the protocol and its encoder and
-decoder; no connection code and no server yet. Both sides compile the same
-files, freestanding (only `memset` and `memcpy` from outside, no
-allocation). Host tests: [tests/host/win/](../../../tests/host/win/README.md),
+one kernel channel per program: the protocol, its encoder and decoder, and the
+program's side of a connection. Both sides compile the same codec,
+freestanding (only `memset` and `memcpy` from outside, no allocation). The
+server is [user/winserver/](../../winserver/README.md). Host tests: [tests/host/win/](../../../tests/host/win/README.md),
 rules in [mk/win_proto.mk](../../../mk/README.md).
 
 ## Files
@@ -13,6 +13,7 @@ rules in [mk/win_proto.mk](../../../mk/README.md).
 | [win_proto.h](win_proto.h) | The protocol: packets, records, ids, limits, every message, the state page. |
 | [win_codec.h](win_codec.h) | The API: writer, reader and the helpers for tails. |
 | [win_codec.c](win_codec.c) | One table row per message, the record check, the layout asserts. |
+| [win_client.h](win_client.h), [win_client.c](win_client.c) | For programs (G9): find and reach the server, collect and send requests, wait for events, pictures in shared memory. Makes system calls. Tested by [tests/host/g9/](../../../tests/host/g9/README.md). |
 
 ## Using it
 - **Write:** `win_put` adds one record to a packet in your buffer. It fills in

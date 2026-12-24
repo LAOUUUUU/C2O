@@ -52,7 +52,13 @@ int kmutex_held(const struct kmutex *m) { return m->locked; }
  * tests/host/g5/initfs_dev.S). */
 long tty_read(const struct iobuf *io, size_t n) { (void)io; (void)n; return 0; }
 long tty_write(const struct iobuf *io, size_t n) { (void)io; return (long)n; }
-long tty_devctl(uint32_t op, const struct iobuf *io, uint64_t len) { (void)op; (void)io; (void)len; return C2O_ENOSYS; }
+static int fronts;
+long tty_devctl(uint32_t op, const struct iobuf *io, uint64_t len) {
+    (void)io; (void)len;
+    if (op != C2O_DEVCTL_TTY_FOREGROUND) return C2O_ENOSYS;
+    fronts++;
+    return 0;
+}
 unsigned tty_ready(struct waitq **q) { *q = 0; return C2O_WAIT_WRITE; }
 
 /* ---- An exclusive fake device ---- */
@@ -196,6 +202,15 @@ int main(void) {
     vfs_close(f);
     CHECK(vfs_open("/", S("/dev/console"), C2O_O_READ, &f) == 0);
     CHECK(vfs_devctl(f, 0x0101, &io, 0) == C2O_ENOSYS);   /* the terminal has its own ops (tty.c) */
+    /* Whom Ctrl-C ends is up to those who can read the console. */
+    CHECK(vfs_devctl(f, C2O_DEVCTL_TTY_FOREGROUND, &io, 4) == 0 && fronts == 1);
+    vfs_close(f);
+    CHECK(vfs_open("/", S("/dev/console"), C2O_O_READ | C2O_O_WRITE, &f) == 0);
+    CHECK(vfs_devctl(f, C2O_DEVCTL_TTY_FOREGROUND, &io, 4) == 0 && fronts == 2);
+    vfs_close(f);
+    CHECK(vfs_open("/", S("/dev/console"), C2O_O_WRITE, &f) == 0);
+    CHECK(vfs_devctl(f, C2O_DEVCTL_TTY_FOREGROUND, &io, 4) == C2O_EBADF && fronts == 2);
+    CHECK(vfs_devctl(f, 0x0101, &io, 0) == C2O_ENOSYS);   /* only that one asks for it */
     vfs_close(f);
     CHECK(vfs_open("/", S("/plain"), C2O_O_WRITE | C2O_O_CREATE, &f) == 0);
     CHECK(vfs_devctl(f, 0x0101, &io, 0) == C2O_EINVAL);

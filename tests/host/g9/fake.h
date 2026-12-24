@@ -1,0 +1,49 @@
+/* A little machine in memory for the window server's host tests: channels,
+ * shared memory, a screen, and a clock that moves only when told. The server
+ * reaches it through struct ws_sys (fake_sys), programs through the system calls
+ * of tests/host/g9/c2o.h, so both run their real code. One descriptor table
+ * for everybody. Our own code. */
+#ifndef C2O_G9_FAKE_H
+#define C2O_G9_FAKE_H
+#include "c2o.h"
+#include "ws.h"
+
+#define FAKE_PAD 8                     /* pixels after each row of the screen buffer nobody may touch */
+#define FAKE_POISON 0xdeadbeefu
+
+struct fake {
+    uint64_t now;
+    int32_t pid;                       /* who makes the system calls */
+    /* The server's turn, run when a program has to wait. */
+    int (*turn)(void);
+    /* The screen: what flush has shown, w * h pixels. */
+    uint32_t *shown;
+    int32_t w, h;                      /* for the next `screen` */
+    uint32_t generation;
+    unsigned flushes, flushed_boxes;
+    struct ws_box last_box;
+    /* What goes wrong: the next so many calls of a kind. */
+    int no_pages, no_send, no_recv, no_map, no_state;
+    int send_gone;                     /* the server's sends: refused, with the program still there */
+    int flush_result;                  /* given once instead of showing */
+    int screen_result;
+    int no_channel, no_shm, no_mmap, no_write;   /* for programs */
+    int write_lost;                    /* their writes: refused for good, though the other end is there */
+    uint64_t deadline;                 /* the server's last wait's */
+    unsigned waits;
+    int32_t waited, waited_write;      /* how many items it had, and how many of them wanted room */
+    int32_t dead;                      /* the process that is no more */
+    int clock_step;                    /* every look at the clock moves it by this */
+};
+extern struct fake fake;
+extern const struct ws_sys fake_sys;
+
+void fake_reset(int32_t w, int32_t h);
+int fake_left(void);                   /* descriptors, mappings and blocks still held */
+int32_t fake_pipe(void);               /* something that isn't a channel or shared memory */
+void fake_ready(int32_t pipe);         /* it can be read now */
+int32_t fake_shm(uint64_t claimed);    /* an object of that size without memory behind it: never read it */
+int32_t fake_dup(int32_t fd);
+int fake_queued(int32_t ch);           /* messages waiting to be read at this end */
+int fake_padding_ok(const struct ws_screen *s);
+#endif
