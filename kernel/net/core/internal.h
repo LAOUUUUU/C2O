@@ -73,6 +73,7 @@ struct reass {
     uint32_t total;             /* payload length, 0 until the last fragment came */
     uint32_t have, nfrags, bytes;
     struct pbuf *list;          /* whole IP packets, by offset, linked by next */
+    struct pbuf *stores;        /* what most of them lie in, the one with room first */
 };
 
 struct bucket { uint64_t mtok, last; };     /* token bucket, in thousandths */
@@ -155,8 +156,9 @@ void eth_send_chain(struct net_stack *s, int ifindex, const uint8_t dst[6], uint
 /* arp.c */
 void arp_seen(struct net_stack *s, int ifindex, const uint8_t mac[6], uint64_t now);
 void arp_input(struct net_stack *s, int ifindex, struct pbuf *b, uint64_t now);
-void arp_output(struct net_stack *s, int ifindex, uint32_t nexthop, struct pbuf *chain, int stranger,
-                uint64_t now);
+/* Takes b, a whole datagram with its IP header. NET_ENOMEM: it had to be cut
+ * at once and there was no room for that. */
+int arp_output(struct net_stack *s, int ifindex, uint32_t nexthop, struct pbuf *b, int stranger, uint64_t now);
 void arp_announce(struct net_stack *s, int ifindex, uint32_t addr);
 void arp_tick(struct net_stack *s, uint64_t now);
 void arp_flush(struct net_stack *s, int ifindex);
@@ -172,6 +174,9 @@ int ip4_path(struct net_stack *s, uint32_t dst, int bound_if, uint32_t bound_src
 /* b holds the transport message and has NET_HEADROOM; it is taken. */
 int ip4_send(struct net_stack *s, struct pbuf *b, const struct ip4_path *p, uint32_t dst,
              uint8_t proto, uint8_t ttl, uint64_t now);
+/* b, a whole datagram of ours with its header, as the interface takes it now:
+ * b itself, or a chain of fragments (b stays the caller's), or NULL. */
+struct pbuf *ip4_cut(struct net_stack *s, int ifindex, struct pbuf *b);
 void ip4_input(struct net_stack *s, int ifindex, struct pbuf *b, int l2bcast, uint64_t now);
 /* Room for the headers and padding. data: a program's, which leaves the
  * pool's reserve alone. */

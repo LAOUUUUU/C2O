@@ -27,7 +27,8 @@ struct net_stack *net_new(const struct net_env *env, const struct net_config *cf
      * can be, which nobody else gets, and the rest for whoever comes. What
      * waits for ARP and for its other fragments has fixed bounds too, so
      * that all these together leave at least 1/8 for frames on their way.
-     * With 1 MiB, 3/16 are the 45 fragments of the largest datagram. */
+     * With 1 MiB, 3/16 hold the largest datagram in either place, at any
+     * MTU: at most 129 KiB whole, at most 134 KiB in fragments. */
     size_t limit = s->pool.limit;
     s->rq_min = pb_cost(&s->pool, NET_RQ_MIN);
     size_t socks = limit / 16 * NET_POOL_MIN_16THS / s->rq_min;
@@ -171,6 +172,19 @@ static struct netif *changeable(struct net_stack *s, int ifindex, int *err)
     return *err ? NULL : n;
 }
 
+static void announce(struct net_stack *s, int ifindex, const struct netif *n)
+{
+    for (int i = 0; i < NET_MAX_ADDR; i++)
+        if (n->addr[i].used)
+            arp_announce(s, ifindex, n->addr[i].addr);
+}
+
+static void forget(struct net_stack *s, int ifindex)
+{
+    arp_flush(s, ifindex);
+    reass_flush(s, ifindex);
+}
+
 int net_if_set_up(struct net_stack *s, int ifindex, int up, uint64_t now)
 {
     (void)now;
@@ -179,14 +193,24 @@ int net_if_set_up(struct net_stack *s, int ifindex, int up, uint64_t now)
     struct netif *n = changeable(s, ifindex, &err);
     if (n && n->up != !!up) {
         n->up = !!up;
-        if (up) {
-            for (int i = 0; i < NET_MAX_ADDR; i++)
-                if (n->addr[i].used)
-                    arp_announce(s, ifindex, n->addr[i].addr);
-        } else {
-            arp_flush(s, ifindex);
-            reass_flush(s, ifindex);
-        }
+        if (up)
+            announce(s, ifindex, n);
+        else
+            forget(s, ifindex);
+    }
+    net_unlock(s);
+    return err;
+}
+
+int net_if_renew(struct net_stack *s, int ifindex, uint64_t now)
+{
+    (void)now;
+    net_lock(s);
+    int err;
+    struct netif *n = changeable(s, ifindex, &err);
+    if (n && n->up) {
+        forget(s, ifindex);
+        announce(s, ifindex, n);
     }
     net_unlock(s);
     return err;

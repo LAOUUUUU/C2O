@@ -92,6 +92,89 @@ static void test_send(void)
     rig_done(&r);
 }
 
+/* What waits for an address waits whole and is cut when the address is known,
+ * for the MTU of that moment. */
+static void test_wait(void)
+{
+    static struct rig r;
+    static uint8_t data[4000];
+    uint8_t f[60];
+    struct net_usage u;
+    for (size_t i = 0; i < sizeof(data); i++)
+        data[i] = (uint8_t)(i * 3 + i / 256);
+    static const struct { unsigned then, now; size_t len; int frames; } t[] = {
+        { 1500, 1500, 4000, 3 }, { 1500, 576, 4000, 8 }, { 576, 1500, 4000, 3 }, { 1500, 576, 1000, 2 },
+        { 576, 1500, 1000, 1 }, { 1500, 1500, 1472, 1 }, { 1500, 1500, 1473, 2 },
+    };
+    for (size_t c = 0; c < sizeof(t) / sizeof(t[0]); c++) {
+        rig_init(&r);
+        struct net_sock *k = rig_udp(&r, 7);
+        struct net_addr to = net_addr4(PEER);
+        CHECK(net_sock_set(r.s, k, NET_OPT_TTL, 9) == NET_OK);
+        CHECK(net_if_set_mtu(r.s, r.ifi, t[c].then) == NET_OK);
+        CHECK(net_sock_send(r.s, k, data, t[c].len, &to, 9, r.now) == NET_OK);
+        CHECK(net_sock_send(r.s, k, "after", 5, &to, 9, r.now) == NET_OK);
+        CHECK(r.ntx == 1 && r16(r.tx[0].f + 12) == 0x0806);     /* only the question */
+        CHECK(net_if_set_mtu(r.s, r.ifi, t[c].now) == NET_OK);
+        rig_clear(&r);
+        rig_in(&r, f, b_arp(f, MAC_OUR, 2, MAC_PEER, PEER, MAC_OUR, OUR));
+        CHECK(r.ntx == t[c].frames + 1);
+        size_t got = 0;
+        for (int i = 0; i < t[c].frames; i++) {
+            const uint8_t *ip = r.tx[i].f + 14;
+            unsigned fo = r16(ip + 6), n = r16(ip + 2) - 20;
+            CHECK(!memcmp(r.tx[i].f, MAC_PEER, 6) && t_cksum(ip, 20, 0) == 0 && n + 20 <= t[c].now);
+            CHECK(ip[8] == 9 && ip[9] == 17 && r32(ip + 12) == OUR && r32(ip + 16) == PEER);
+            CHECK(r16(ip + 4) == r16(r.tx[0].f + 18) && (fo & 0x1fff) * 8u == got && !(fo & 0x4000));
+            CHECK(!!(fo & 0x2000) == (i + 1 < t[c].frames));
+            memcpy(whole + got, ip + 20, n);
+            got += n;
+        }
+        CHECK(got == t[c].len + 8 && !memcmp(whole + 8, data, t[c].len));
+        CHECK(!memcmp(r.tx[t[c].frames].f + 42, "after", 5));   /* and in the order they were sent */
+        net_usage_get(r.s, &u);
+        CHECK(!u.arp_pending_bytes && !u.pool_used);
+        net_sock_close(r.s, k);
+        rig_done(&r);
+    }
+    /* A broadcast waits for nobody and is cut at once. */
+    rig_init(&r);
+    struct net_sock *k = rig_udp(&r, 7);
+    struct net_addr all = net_addr4(IPA(10, 0, 0, 255)), to = net_addr4(PEER);
+    CHECK(net_sock_send(r.s, k, data, 4000, &all, 9, r.now) == NET_EACCES);
+    CHECK(net_sock_set(r.s, k, NET_OPT_BROADCAST, 1) == NET_OK);
+    CHECK(net_sock_send(r.s, k, data, 4000, &all, 9, r.now) == NET_OK && r.ntx == 3);
+    for (int i = 0; i < 3; i++)
+        CHECK(!memcmp(r.tx[i].f, MAC_ALL, 6) && r32(r.tx[i].f + 30) == all.u.v4);
+    rig_clear(&r);
+    r.e.fail_after = 4;
+    CHECK(net_sock_send(r.s, k, data, 4000, &all, 9, r.now) == NET_ENOMEM && !r.ntx);
+    r.e.fail_after = 2;         /* one that just fits needs no other buffer */
+    CHECK(net_sock_send(r.s, k, data, 1472, &all, 9, r.now) == NET_OK && r.ntx == 1);
+    r.e.fail_after = -1;
+    /* No memory for the pieces when the address comes: nothing goes, not even
+     * a part, and the sender is told. What waited behind it still goes. */
+    for (int after = 0; after < 6; after++) {
+        struct net_sock_err e;
+        struct net_sock *c = rig_udp(&r, 8);
+        net_if_renew(r.s, r.ifi, r.now);
+        CHECK(net_sock_send(r.s, c, data, 4000, &to, 9, r.now) == NET_OK);
+        CHECK(net_sock_send(r.s, c, "small", 5, &to, 9, r.now) == NET_OK);
+        struct pbuf *b = pb_alloc(net_pool(r.s), 0, 60, 0);
+        b_arp(b->data, MAC_OUR, 2, MAC_PEER, PEER, MAC_OUR, OUR);
+        rig_clear(&r);
+        r.e.fail_after = after;
+        net_input(r.s, r.ifi, b, r.now);
+        r.e.fail_after = -1;
+        CHECK(r.ntx == 1 && !memcmp(r.tx[0].f + 42, "small", 5));
+        CHECK(net_sock_error(r.s, c, &e) == 1 && e.err == NET_ENOMEM && e.dst.u.v4 == PEER && e.port == 9);
+        net_usage_get(r.s, &u);
+        CHECK(!u.arp_pending_bytes && !u.pool_used);
+        net_sock_close(r.s, c);
+    }
+    rig_done(&r);
+}
+
 static void test_receive(void)
 {
     static struct rig r;
@@ -285,11 +368,29 @@ static void test_bounds(void)
     CHECK(use(&r).reass_contexts >= 1);
     r.now += NET_REASS_MS;
     net_tick(r.s, r.now);
-    /* Too many fragments for one datagram. */
+    /* Too many fragments for one datagram. What they cost is counted, all of
+     * it: only our "time exceeded" waiting for addresses holds buffers too. */
     uint64_t lim = rig_stats(&r).reass_limit;
-    for (unsigned i = 0; i <= NET_REASS_FRAGS; i++)
+    for (unsigned i = 0; i <= NET_REASS_FRAGS; i++) {
+        CHECK(use(&r).reass_bytes + use(&r).arp_pending_bytes == use(&r).pool_used && (!i || use(&r).reass_bytes));
         rig_in(&r, f, frag_from(f, PEER, 9, msg, i * 8, 8, 1));
+    }
     CHECK(rig_stats(&r).reass_limit == lim + 1 && use(&r).reass_bytes == 0);
+    r.now += NET_REASS_MS;
+    net_tick(r.s, r.now);
+    /* No memory for one of them, for the store or for the view: the datagram
+     * is over, and what it held is free at once. */
+    for (int after = 2; after < 4; after++) {
+        uint64_t no = rig_stats(&r).no_memory;
+        rig_in(&r, f, frag_from(f, PEER, 30 + (unsigned)after, msg, 0, 1480, 1));
+        rig_in(&r, f, frag_from(f, PEER, 30 + (unsigned)after, msg, 1480, 1480, 1));
+        CHECK(use(&r).reass_bytes > 2960);
+        r.e.fail_after = after;         /* the frame's own buffer takes two */
+        rig_in(&r, f, frag_from(f, PEER, 30 + (unsigned)after, msg, 2960, 1480, 1));
+        r.e.fail_after = -1;
+        CHECK(rig_stats(&r).no_memory == no + 1 && !use(&r).reass_bytes
+              && use(&r).pool_used == use(&r).arp_pending_bytes);
+    }
     r.now += NET_REASS_MS;
     net_tick(r.s, r.now);
     /* Exactly the most fragments is fine; the largest datagram too. */
@@ -436,6 +537,7 @@ static void test_model(void)
 int main(void)
 {
     test_send();
+    test_wait();
     test_receive();
     test_timeout();
     test_timeout_icmp();

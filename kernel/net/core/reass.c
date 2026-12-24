@@ -2,7 +2,12 @@
  * per source, NET_REASS_BYTES of buffers, NET_REASS_FRAGS fragments, and a
  * time limit that later fragments do not extend. Any overlap ends the whole
  * datagram, also what is still to come (RFC 5722, RFC 8200 4.5, applied to
- * IPv4 too); an exact copy of a fragment is passed over. Our own code. */
+ * IPv4 too); an exact copy of a fragment is passed over.
+ *
+ * A fragment is copied into a store it shares with others of its datagram.
+ * Kept in the buffer it came in, one of 1,000 bytes would cost as much as one
+ * of 4,000 (net_env.size), and the largest datagram would fit in at some MTUs
+ * and not at others. Our own code. */
 #include "internal.h"
 
 static uint32_t off_of(const struct pbuf *b) { return (uint32_t)(get16(b->data + 6) & IP_OFFMASK) * 8; }
@@ -14,6 +19,11 @@ static void empty(struct net_stack *s, struct reass *c)
     while (c->list) {
         struct pbuf *b = c->list;
         c->list = b->next;
+        pb_free(b);
+    }
+    while (c->stores) {
+        struct pbuf *b = c->stores;
+        c->stores = b->next;
         pb_free(b);
     }
     s->reass_bytes -= c->bytes;
@@ -103,6 +113,43 @@ static int make_room(struct net_stack *s, const struct reass *keep, uint32_t n)
     return 1;
 }
 
+static void owe(struct net_stack *s, struct reass *c, size_t n)
+{
+    c->bytes += (uint32_t)n;
+    s->reass_bytes += (uint32_t)n;
+}
+
+/* The fragment b as c keeps it: a copy in the newest store or in a new one,
+ * or b itself when it is larger than a store. NULL: no room. */
+static struct pbuf *keep(struct net_stack *s, struct reass *c, struct pbuf *b)
+{
+    int whole = b->len > NET_REASS_STORE;
+    int fresh = !whole && (!c->stores || pb_tailroom(c->stores) < b->len);
+    size_t view = pb_view_cost(&s->pool), store = pb_cost(&s->pool, NET_REASS_STORE);
+    size_t n = whole ? pb_charge(b) : view + (fresh ? store : 0);
+    if (n > s->reass_max || !make_room(s, c, (uint32_t)n)) {
+        s->st.reass_limit++;
+        return NULL;
+    }
+    if (fresh) {
+        struct pbuf *t = pb_alloc(&s->pool, 0, 0, NET_REASS_STORE);
+        if (!t) {
+            s->st.no_memory++;
+            return NULL;
+        }
+        t->next = c->stores;
+        c->stores = t;
+        owe(s, c, store);
+    }
+    struct pbuf *k = whole ? b : pb_carve(c->stores, b->data, b->len);
+    if (!k) {
+        s->st.no_memory++;
+        return NULL;
+    }
+    owe(s, c, whole ? n : view);
+    return k;
+}
+
 /* The whole datagram as one packet, with the first fragment's header. */
 static struct pbuf *assemble(struct net_stack *s, struct reass *c)
 {
@@ -174,17 +221,16 @@ struct pbuf *reass_input(struct net_stack *s, struct pbuf *b, const struct ip4_i
         kill(s, c);
         goto drop;
     }
-    uint32_t charge = (uint32_t)pb_charge(b);
-    if (charge > s->reass_max || !make_room(s, c, charge)) {
-        s->st.reass_limit++;
+    struct pbuf *k = keep(s, c, b);
+    if (!k) {
         kill(s, c);
         goto drop;
     }
-    b->next = next;
-    *at = b;
+    if (k != b)
+        pb_free(b);
+    k->next = next;
+    *at = k;
     c->nfrags++;
-    c->bytes += charge;
-    s->reass_bytes += charge;
     c->have += len;
     if (!more)
         c->total = end;

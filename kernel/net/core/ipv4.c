@@ -107,13 +107,44 @@ static void header(uint8_t *h, uint32_t total, uint16_t id, uint16_t frag, uint8
     put16(h + 10, ck_of(h, IP_HLEN));
 }
 
-static void transmit(struct net_stack *s, const struct ip4_path *p, struct pbuf *chain, uint64_t now)
+/* Cut only when it leaves: a datagram that waits for an address costs the
+ * same whatever the MTU, and meets the MTU of the day it goes. All fragments
+ * are made before any goes: a datagram leaves whole or not. */
+struct pbuf *ip4_cut(struct net_stack *s, int ifindex, struct pbuf *b)
+{
+    const struct netif *n = net_ifc(s, ifindex);
+    if (!n || b->len <= n->mtu)
+        return b;
+    const uint8_t *h = b->data, *data = h + IP_HLEN;
+    uint32_t len = b->len - IP_HLEN, each = (n->mtu - IP_HLEN) & ~7u;
+    struct pbuf *first = NULL, **at = &first;
+    for (uint32_t off = 0; off < len; off += each) {
+        uint32_t part = len - off < each ? len - off : each;
+        struct pbuf *f = net_txbuf(s, IP_HLEN + part, 1);
+        if (!f) {
+            pb_free_chain(first);
+            return NULL;
+        }
+        header(f->data, IP_HLEN + part, get16(h + 4), (uint16_t)(off / 8 | (off + part < len ? IP_MF : 0)),
+               h[8], h[9], get32(h + 12), get32(h + 16));
+        memcpy(f->data + IP_HLEN, data + off, part);
+        *at = f;
+        at = &f->frag;
+    }
+    return first;
+}
+
+/* Takes b. */
+static int transmit(struct net_stack *s, const struct ip4_path *p, struct pbuf *b, uint64_t now)
 {
     static const uint8_t all[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
-    if (p->bcast)
-        eth_send_chain(s, p->ifindex, all, ETH_IPV4, chain);
-    else
-        arp_output(s, p->ifindex, p->nexthop, chain, p->stranger, now);
+    if (!p->bcast)
+        return arp_output(s, p->ifindex, p->nexthop, b, p->stranger, now);
+    struct pbuf *f = ip4_cut(s, p->ifindex, b);
+    if (f != b)
+        pb_free(b);
+    eth_send_chain(s, p->ifindex, all, ETH_IPV4, f);
+    return f ? NET_OK : NET_ENOMEM;
 }
 
 int ip4_send(struct net_stack *s, struct pbuf *b, const struct ip4_path *p, uint32_t dst,
@@ -125,49 +156,26 @@ int ip4_send(struct net_stack *s, struct pbuf *b, const struct ip4_path *p, uint
         pb_free(b);
         return !n || !n->up ? NET_ENETDOWN : NET_EMSGSIZE;
     }
-    uint16_t id = next_id(s, p->src, dst, proto);
-    if (len + IP_HLEN <= n->mtu) {
-        uint8_t *h = pb_push(b, IP_HLEN);
-        if (!h) {
-            pb_free(b);
-            return NET_EINVAL;
-        }
-        header(h, b->len, id, 0, ttl, proto, p->src, dst);
-        if (!n->loopback) {
-            transmit(s, p, b, now);
-        } else if (s->loop_n >= NET_LOOP_MAX) {
-            s->st.loop_dropped++;
-            pb_free(b);
-        } else {
-            b->next = NULL;
-            if (s->loop_tail)
-                s->loop_tail->next = b;
-            else
-                s->loop_head = b;
-            s->loop_tail = b;
-            s->loop_n++;
-        }
+    uint8_t *h = pb_push(b, IP_HLEN);
+    if (!h) {
+        pb_free(b);
+        return NET_EINVAL;
+    }
+    header(h, b->len, next_id(s, p->src, dst, proto), 0, ttl, proto, p->src, dst);
+    if (!n->loopback)
+        return transmit(s, p, b, now);
+    if (s->loop_n >= NET_LOOP_MAX) {
+        s->st.loop_dropped++;
+        pb_free(b);
         return NET_OK;
     }
-    /* Fragments, all made before any goes: a datagram leaves whole or not. */
-    uint32_t each = (n->mtu - IP_HLEN) & ~7u;
-    struct pbuf *first = NULL, **at = &first;
-    for (uint32_t off = 0; off < len; off += each) {
-        uint32_t part = len - off < each ? len - off : each;
-        struct pbuf *f = net_txbuf(s, IP_HLEN + part, 1);
-        if (!f) {
-            pb_free_chain(first);
-            pb_free(b);
-            return NET_ENOMEM;
-        }
-        header(f->data, IP_HLEN + part, id, (uint16_t)(off / 8 | (off + part < len ? IP_MF : 0)),
-               ttl, proto, p->src, dst);
-        memcpy(f->data + IP_HLEN, b->data + off, part);
-        *at = f;
-        at = &f->frag;
-    }
-    pb_free(b);
-    transmit(s, p, first, now);
+    b->next = NULL;
+    if (s->loop_tail)
+        s->loop_tail->next = b;
+    else
+        s->loop_head = b;
+    s->loop_tail = b;
+    s->loop_n++;
     return NET_OK;
 }
 

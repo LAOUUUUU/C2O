@@ -14,8 +14,43 @@ static int opt(const char *s, struct netabi_boot *b)
     return r;
 }
 
+/* A cable's news: at once while they are rare, at most one a second from a
+ * device that never stops, and the last word always. */
+static void link_news(void)
+{
+    struct netabi_link l = { 0 };
+    CHECK(netabi_link_next(&l) == NET_NEVER && !netabi_link_tell(&l, 0));
+    /* somebody pulls it and puts it back, twice: no wait */
+    uint64_t t = 5000;
+    for (int i = 0; i < NETABI_LINK_BURST; i++, t += 10) {
+        netabi_link_news(&l);
+        CHECK(netabi_link_next(&l) <= t && netabi_link_tell(&l, t));
+        CHECK(!netabi_link_tell(&l, t) && netabi_link_next(&l) == NET_NEVER);     /* told once */
+    }
+    /* one more: late, but not never, and with nothing else happening */
+    netabi_link_news(&l);
+    uint64_t due = netabi_link_next(&l);
+    CHECK(due > t && due <= 5000 + NETABI_LINK_MS);
+    CHECK(!netabi_link_tell(&l, due - 1) && netabi_link_tell(&l, due) && !netabi_link_tell(&l, due + 9999999));
+    /* news without end for a minute */
+    int told = 0;
+    uint64_t from = due + 1000000, last = 0;
+    for (t = from; t < from + 60000; t++) {
+        netabi_link_news(&l);
+        if (netabi_link_tell(&l, t)) {
+            CHECK(told <= NETABI_LINK_BURST || t - last == NETABI_LINK_MS);
+            told++;
+            last = t;
+        }
+    }
+    CHECK(told >= 60 && told <= 60 + NETABI_LINK_BURST);
+    CHECK(netabi_link_next(&l) == last + NETABI_LINK_MS);       /* the last of them is still to come */
+    CHECK(netabi_link_tell(&l, last + NETABI_LINK_MS) && netabi_link_next(&l) == NET_NEVER);
+}
+
 int main(void)
 {
+    link_news();
     /* every core error has a code of its own */
     int seen[64] = { 0 };
     CHECK(netabi_err(NET_OK) == 0);

@@ -211,11 +211,17 @@ static void test_stranger_budget(void)
     rig_clear(&r);
     answer(&r, MAC_PEER, GW);
     CHECK(to_mac(&r, MAC_PEER, 0x800) == 1);
+    /* One of them is found: its reply leaves, and its room is free again. */
+    uint32_t before = use(&r).arp_pending_strangers;
+    rig_clear(&r);
+    answer(&r, MAC_PEER, IPA(10, 0, 0, 20));
+    CHECK(to_mac(&r, MAC_PEER, 0x800) >= 1 && use(&r).arp_pending_strangers < before);
+    CHECK(use(&r).arp_pending_bytes == use(&r).arp_pending_strangers);
     /* Our own large ones take the strangers' room before they are dropped. */
     uint32_t strangers = use(&r).arp_pending_strangers;
     CHECK(strangers > 16u * 1024);
-    static const size_t size[8] = { 60000, 60000, 60000, 60000, 60000, 60000, 60000, 25000 };
-    static const int frames[8] = { 41, 41, 41, 41, 41, 41, 41, 17 };
+    static const size_t size[8] = { 60000, 60000, 60000, 60000, 60000, 60000, 60000, 60000 };
+    static const int frames[8] = { 41, 41, 41, 41, 41, 41, 41, 41 };
     for (int i = 0; i < 8; i++)
         CHECK(say(&r, k, IPA(10, 0, 0, 200) + i, big, size[i]) == NET_OK);
     CHECK(use(&r).arp_pending_bytes <= NET_ARP_PEND_ALL);
@@ -544,19 +550,24 @@ static void test_eviction_disputed(void)
     rig_done(&r);
 }
 
-/* N-D: a datagram too big to wait does not empty the queue on its way out. */
+/* N-D: a datagram too big to wait does not empty the queue on its way out.
+ * It takes an allocator that asks four times the size: with the kernel's the
+ * largest one fits, at any MTU. */
+static size_t dear(void *ctx, size_t n) { (void)ctx; return 4 * n; }
 static void test_oversize_wait(void)
 {
     static struct rig r;
     static uint8_t big[60000];
-    rig_bare(&r, 68);
+    rig_size = dear;
+    rig_bare(&r, 1500);
+    rig_size = NULL;
     CHECK(net_addr_add(r.s, r.ifi, OUR, 24, r.now) == NET_OK);
     struct net_sock *k = rig_udp(&r, 5000);
     CHECK(say(&r, k, GW, "one", 3) == NET_OK && say(&r, k, GW, "two", 3) == NET_OK);
     CHECK(say(&r, k, GW, big, sizeof(big)) == NET_OK);
     rig_clear(&r);
     answer(&r, MAC_PEER, GW);
-    CHECK(r.ntx == 2);
+    CHECK(r.ntx == 2 && rig_stats(&r).arp_pend_dropped == 1);
     rig_done(&r);
 }
 

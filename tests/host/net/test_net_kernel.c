@@ -74,10 +74,10 @@ static void shared_room(void)
     rig_done(&r);
 }
 
-/* One hog cannot take more than half of the shared room. */
-static void one_hog(void)
+/* A rig whose pool is so small that a queue meets the shared room's limit
+ * long before its own. */
+static void small_pool(void)
 {
-    static uint8_t f[1600], d[1400];
     struct tenv e;
     tenv_init(&e);
     struct net_config cfg = { .pool_limit = 200000 };
@@ -90,6 +90,13 @@ static void one_hog(void)
     memcpy(c.mac, MAC_OUR, 6);
     r.ifi = net_if_add(r.s, &c);
     CHECK(net_if_set_up(r.s, r.ifi, 1, r.now) == NET_OK && net_addr_add(r.s, r.ifi, OUR, 24, r.now) == NET_OK);
+}
+
+/* One hog cannot take more than half of the shared room. */
+static void one_hog(void)
+{
+    static uint8_t f[1600], d[1400];
+    small_pool();
     struct net_sock *hog = rig_udp(&r, 7), *k = rig_udp(&r, 8);
     struct net_usage u;
     for (int i = 0; i < 60; i++)
@@ -105,6 +112,47 @@ static void one_hog(void)
     CHECK(net_sock_ready(r.s, k) == 1);
     net_sock_close(r.s, hog);
     net_sock_close(r.s, k);
+    rig_done(&r);
+}
+
+/* How much one socket that nobody reads takes, with frames of n bytes. */
+static size_t hogged(unsigned port, size_t n)
+{
+    static uint8_t f[1600], d[1400];
+    struct net_sock *hog = rig_udp(&r, port);
+    struct net_usage u;
+    for (int i = 0; i < 60; i++)
+        rig_in(&r, f, b_frame_udp(f, PEER, OUR, 9, port, d, n));
+    net_usage_get(r.s, &u);
+    net_sock_close(r.s, hog);
+    return u.sock_bytes;
+}
+
+/* Reading alone gives back all of the shared room that queueing took, with
+ * every socket still open: closing puts the count right by another way. */
+static void reading_gives_back(void)
+{
+    static uint8_t f[1600], d[1400], b[1600];
+    static const size_t len[] = { 1400, 1, 700, 1400, 300 };
+    struct net_sock *k[6];
+    small_pool();
+    size_t big = hogged(7, 1400), small = hogged(7, 300);
+    for (int i = 0; i < 6; i++)
+        k[i] = rig_udp(&r, 100u + (unsigned)i);
+    for (int round = 0; round < 40; round++) {
+        for (int i = 0; i < 6; i++)
+            for (int j = 0; j < 2 + i % 4; j++)
+                rig_in(&r, f, b_frame_udp(f, PEER, OUR, 9, 100u + (unsigned)i, d, len[(i + j + round) % 5]));
+        for (int i = 0; i < 6; i++) {
+            int got = 0;
+            while (net_sock_recv(r.s, k[i], b, sizeof(b), NULL) >= 0)
+                got++;
+            CHECK(got == 2 + i % 4);
+        }
+        CHECK(hogged(7, 1400) == big && hogged(7, 300) == small);
+    }
+    for (int i = 0; i < 6; i++)
+        net_sock_close(r.s, k[i]);
     rig_done(&r);
 }
 
@@ -255,6 +303,67 @@ static void setup(void)
     rig_done(&r);
 }
 
+/* The cable was out: one call under one hold of the lock, and no moment in
+ * which somebody else finds the interface down. */
+static int held, holds, seen_down;
+static void look_lock(void *ctx) { (void)ctx; held++; }
+static void look_unlock(void *ctx)
+{
+    struct net_if_info i;
+    (void)ctx;
+    if (--held || holds < 0)
+        return;
+    holds++;
+    int n = holds;
+    holds = -1;                 /* our own look doesn't count */
+    seen_down += net_if_info(r.s, r.ifi, &i) || !i.up;
+    holds = n;
+}
+static void renew(void)
+{
+    static uint8_t big[3000], ff[1600];
+    struct net_usage u;
+    memset(&r, 0, sizeof(r));
+    tenv_init(&r.e);
+    r.e.env.lock = look_lock;
+    r.e.env.unlock = look_unlock;
+    r.now = 1000;
+    holds = -1;
+    r.s = net_new(&r.e.env, NULL);
+    struct net_ifconf c = { .mtu = 1500, .ctx = &r, .xmit = rig_xmit };
+    memcpy(c.mac, MAC_OUR, 6);
+    r.ifi = net_if_add(r.s, &c);
+    CHECK(net_if_setup(r.s, r.ifi, OUR, 24, 0, r.now) == NET_OK);
+    CHECK(net_addr_add(r.s, r.ifi, IPA(10, 1, 0, 1), 16, r.now) == NET_OK);
+    rig_peer(&r, PEER, MAC_PEER);
+    struct net_sock *k = rig_udp(&r, 700);
+    struct net_addr to = net_addr4(IPA(10, 0, 0, 9));
+    CHECK(net_sock_send(r.s, k, "x", 1, &to, 9, r.now) == NET_OK);
+    rig_in(&r, ff, b_frame_ip(ff, PEER, OUR, 17, big, 1480, 5, 0x2000));
+    net_usage_get(r.s, &u);
+    CHECK(u.arp_entries == 2 && u.arp_pending_bytes && u.reass_contexts == 1);
+    rig_clear(&r);
+    holds = held = seen_down = 0;
+    CHECK(net_if_renew(r.s, r.ifi, r.now) == NET_OK);
+    CHECK(holds == 1 && !held && !seen_down);
+    holds = -1;
+    /* the neighbours and the pieces are forgotten, both addresses announced */
+    net_usage_get(r.s, &u);
+    CHECK(!u.arp_entries && !u.reass_contexts && !u.pool_used);
+    CHECK(r.ntx == 2 && r16(r.tx[0].f + 12) == 0x0806 && r32(r.tx[0].f + 28) == OUR && r32(r.tx[0].f + 38) == OUR);
+    CHECK(r16(r.tx[1].f + 12) == 0x0806 && r32(r.tx[1].f + 28) == IPA(10, 1, 0, 1));
+    /* one that is off stays off, and says nothing */
+    CHECK(net_if_set_up(r.s, r.ifi, 0, r.now) == NET_OK);
+    rig_clear(&r);
+    uint64_t tried = rig_stats(&r).tx_failed;
+    CHECK(net_if_renew(r.s, r.ifi, r.now) == NET_OK && !r.ntx && rig_stats(&r).tx_failed == tried);
+    struct net_if_info i;
+    CHECK(net_if_info(r.s, r.ifi, &i) == NET_OK && !i.up);
+    CHECK(net_if_renew(r.s, NET_LOOPBACK, r.now) == NET_EINVAL && net_if_renew(r.s, 5, r.now) == NET_ENODEV);
+    net_sock_close(r.s, k);
+    rig_done(&r);
+}
+
 static void take_and_send(void)
 {
     uint8_t f[1600];
@@ -322,6 +431,17 @@ static void senders_keep_out(void)
     rig_clear(&r);
     rig_in(&r, f, b_arp(f, MAC_ALL, 1, MAC_PEER, PEER, MAC_ALL, OUR));
     CHECK(r.ntx == 1);
+    /* The fragments of a datagram stop there too: with room for it whole and
+     * no more, it doesn't go. */
+    static uint8_t big[60000];
+    struct net_sock *k = net_sock_open(r.s, NET_SOCK_UDP);
+    struct net_addr to = net_addr4(PEER);
+    pb_free(b[--n]);
+    rig_peer(&r, PEER, MAC_PEER);
+    CHECK(net_sock_send(r.s, k, big, sizeof(big), &to, 9, r.now) == NET_ENOMEM && !r.ntx);
+    pb_free(b[--n]);
+    CHECK(net_sock_send(r.s, k, big, sizeof(big), &to, 9, r.now) == NET_OK && r.ntx == 41);
+    net_sock_close(r.s, k);
     while (n)
         pb_free(b[--n]);
     rig_done(&r);
@@ -385,6 +505,8 @@ int main(void)
     reserve();
     shared_room();
     one_hog();
+    reading_gives_back();
+    renew();
     own_minimum();
     errors_later();
     setup();

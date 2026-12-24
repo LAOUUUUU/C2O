@@ -34,26 +34,18 @@ static struct arp_entry *find(struct net_stack *s, int ifindex, uint32_t ip)
     return NULL;
 }
 
-static uint32_t charge(const struct pbuf *b)     /* what a waiting datagram keeps from the pool */
-{
-    uint32_t n = 0;
-    for (; b; b = b->frag)
-        n += (uint32_t)pb_charge(b);
-    return n;
-}
-
 /* Frees the waiting datagram *at of e. */
 static void unqueue(struct net_stack *s, struct arp_entry *e, struct pbuf **at)
 {
     struct pbuf *b = *at;
     *at = b->next;
-    uint32_t n = charge(b);
+    uint32_t n = (uint32_t)pb_charge(b);
     e->npend--;
     e->pend_bytes -= n;
     s->arp_pend_bytes -= n;
     if (b->stranger)
         s->arp_pend_strangers -= n;
-    pb_free_chain(b);
+    pb_free(b);
 }
 
 /* The oldest waiting reply to a stranger in e, or NULL. */
@@ -173,6 +165,13 @@ static struct arp_entry *make(struct net_stack *s, int stranger)
     return victim;
 }
 
+/* Tells whoever sent b that it did not go. */
+static void tell(struct net_stack *s, const struct pbuf *b, int why, int ifindex)
+{
+    struct net_sock_err err = { .err = why };
+    sock_fail(s, b->data, b->len, &err, 0, ifindex);
+}
+
 /* The wait is over: send what waited, to mac. */
 static void resolved(struct net_stack *s, struct arp_entry *e, const uint8_t *mac, uint64_t now)
 {
@@ -188,8 +187,14 @@ static void resolved(struct net_stack *s, struct arp_entry *e, const uint8_t *ma
         struct pbuf *next = b->next;
         b->next = NULL;
         if (b->stranger)
-            s->arp_pend_strangers -= charge(b);
-        eth_send_chain(s, ifindex, mac, ETH_IPV4, b);
+            s->arp_pend_strangers -= (uint32_t)pb_charge(b);
+        /* Its send said all is well, and only now it is cut to fragments. */
+        struct pbuf *all = ip4_cut(s, ifindex, b);
+        if (!all)
+            tell(s, b, NET_ENOMEM, ifindex);
+        if (all != b)
+            pb_free(b);
+        eth_send_chain(s, ifindex, mac, ETH_IPV4, all);
         b = next;
     }
 }
@@ -316,12 +321,12 @@ void arp_input(struct net_stack *s, int ifindex, struct pbuf *b, uint64_t now)
         arp_emit(s, ifindex, 2, sha, tpa, sha, spa);
 }
 
-/* Adds the datagram to what waits for e. A reply to a stranger never takes
+/* Adds the datagram, whole, to what waits for e. A reply to a stranger never takes
  * the place of one of ours; ours take theirs. */
-static void enqueue(struct net_stack *s, struct arp_entry *e, struct pbuf *chain, int stranger)
+static void enqueue(struct net_stack *s, struct arp_entry *e, struct pbuf *b, int stranger)
 {
-    uint32_t n = charge(chain);
-    chain->stranger = (uint8_t)stranger;
+    uint32_t n = (uint32_t)pb_charge(b);
+    b->stranger = (uint8_t)stranger;
     if (n > NET_ARP_PEND_BYTES)
         goto drop;              /* too big to wait: the others stay */
     while (e->pend && (e->npend >= NET_ARP_PEND || e->pend_bytes + n > NET_ARP_PEND_BYTES)) {
@@ -345,8 +350,8 @@ static void enqueue(struct net_stack *s, struct arp_entry *e, struct pbuf *chain
     struct pbuf **at = &e->pend;
     while (*at)
         at = &(*at)->next;
-    chain->next = NULL;
-    *at = chain;
+    b->next = NULL;
+    *at = b;
     e->npend++;
     e->pend_bytes += n;
     s->arp_pend_bytes += n;
@@ -355,11 +360,10 @@ static void enqueue(struct net_stack *s, struct arp_entry *e, struct pbuf *chain
     return;
 drop:
     s->st.arp_pend_dropped++;
-    pb_free_chain(chain);
+    pb_free(b);
 }
 
-void arp_output(struct net_stack *s, int ifindex, uint32_t nexthop, struct pbuf *chain, int stranger,
-                uint64_t now)
+int arp_output(struct net_stack *s, int ifindex, uint32_t nexthop, struct pbuf *b, int stranger, uint64_t now)
 {
     struct arp_entry *e = find(s, ifindex, nexthop);
     if (e && e->poll_until && now >= e->poll_until) {
@@ -371,8 +375,8 @@ void arp_output(struct net_stack *s, int ifindex, uint32_t nexthop, struct pbuf 
         e = make(s, stranger);
         if (!e) {               /* all places are ours: the stranger goes without */
             s->st.arp_table_full++;
-            pb_free_chain(chain);
-            return;
+            pb_free(b);
+            return NET_OK;
         }
         e->state = NET_ARP_INCOMPLETE;
         e->ifindex = (uint8_t)ifindex;
@@ -381,17 +385,17 @@ void arp_output(struct net_stack *s, int ifindex, uint32_t nexthop, struct pbuf 
         e->used_at = now;
         e->tries = 1;
         e->expire = now + NET_ARP_RETRY_MS;
-        enqueue(s, e, chain, stranger);
+        enqueue(s, e, b, stranger);
         ask(s, e);
-        return;
+        return NET_OK;
     }
     if (!stranger)
         e->stranger = 0;        /* we use it: ours from here on */
     if (!stranger || e->stranger)
         e->used_at = now;
     if (e->state == NET_ARP_INCOMPLETE) {
-        enqueue(s, e, chain, stranger);
-        return;
+        enqueue(s, e, b, stranger);
+        return NET_OK;
     }
     if (e->state == NET_ARP_REACHABLE && now >= e->expire)
         e->state = NET_ARP_STALE;
@@ -400,15 +404,18 @@ void arp_output(struct net_stack *s, int ifindex, uint32_t nexthop, struct pbuf 
         e->expire = now + NET_ARP_RETRY_MS;
         e->tries = (uint8_t)ask(s, e);
     }
-    eth_send_chain(s, ifindex, e->mac, ETH_IPV4, chain);
+    struct pbuf *all = ip4_cut(s, ifindex, b);
+    if (all != b)
+        pb_free(b);
+    eth_send_chain(s, ifindex, e->mac, ETH_IPV4, all);
+    return all ? NET_OK : NET_ENOMEM;
 }
 
 /* Nobody answered: tell whoever sent what waited. */
 static void failed(struct net_stack *s, struct arp_entry *e)
 {
-    struct net_sock_err err = { .err = NET_EHOSTUNREACH };
     for (struct pbuf *b = e->pend; b; b = b->next)
-        sock_fail(s, b->data, b->len, &err, 0, e->ifindex);
+        tell(s, b, NET_EHOSTUNREACH, e->ifindex);
     s->st.arp_failed++;
     release(s, e);
 }

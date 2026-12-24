@@ -1,9 +1,10 @@
 """Pulls the guest's network cable and puts it back, through QEMU's QMP
 socket (the boot case net-link). Our own code.
   link.py SOCKET LOG [LIMIT]   waits for "cable out, please", "cable in,
-                               please" and "cable bounce, please" in LOG.
+                               please", "cable bounce, please" and "cable wild, please" in LOG.
 A bounce is out and in with the machine stopped, so that it can only see
-that something changed."""
+that something changed; wild is 200 times out and in, as fast as it goes
+in about a second."""
 import json
 import os
 import re
@@ -37,12 +38,17 @@ def main():
             continue
         with open(log, "rb") as h:
             text = h.read()
-        for what in re.findall(rb"cable (out|in|bounce), please", text)[done:]:
+        for what in re.findall(rb"cable (out|in|bounce|wild), please", text)[done:]:
             if what == b"bounce":
                 command("stop")
                 command("set_link", name="n0", up=False)
                 command("set_link", name="n0", up=True)
                 command("cont")
+            elif what == b"wild":
+                for _ in range(200):
+                    command("set_link", name="n0", up=False)
+                    command("set_link", name="n0", up=True)
+                    time.sleep(0.005)
             else:
                 command("set_link", name="n0", up=what == b"in")
             done += 1

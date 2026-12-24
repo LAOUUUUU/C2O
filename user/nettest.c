@@ -630,6 +630,28 @@ static int worker(void *arg) {
     return 0;
 }
 
+static uint64_t counter(const char *name) {
+    static struct c2o_netcount c[128];
+    long k = sys_net_config(C2O_NET_COUNTERS, c, sizeof c);
+    for (long i = 0; i < k && i < 128; i++)
+        if (is(c[i].name, name)) return c[i].value;
+    fail(N, name, k);
+}
+
+/* One byte at a time to n ports from first on, until no queue takes another:
+ * what is left then is only what the queues have for themselves. */
+static void stuff(long fd, unsigned first, long n) {
+    for (uint64_t full = counter("rq_full"), was;; ) {
+        for (long i = 0; i < n; i++) {
+            struct c2o_sockaddr to = lo(first + (unsigned)i);
+            long r = sendn(fd, "x", 1, &to);
+            T(r == 1, "a small one", r);
+        }
+        was = full;
+        if ((full = counter("rq_full")) - was == (uint64_t)n) return;
+    }
+}
+
 static int stress(void) {
     long t[12];
     for (int i = 0; i < SHARED; i++) shared[i] = bound(6000 + (unsigned)i);
@@ -676,23 +698,26 @@ static int stress(void) {
     print(" met a closed one, ");
     print_num(ended);
     print(" of them blocked when it closed\n");
-    /* 200 sockets nobody reads, filled from one: the machine lives */
+    /* 200 sockets nobody reads, filled from one: the machine lives. The last
+     * of them get no large datagrams: a queue that has some leaves the others
+     * as much as it holds itself, and small ones in empty queues take that. */
     static long many[200];
     int n = 0;
     while (n < 200 && (many[n] = udp()) >= 0) n++;
     long c = many[0];
+    for (int i = 1; i < n; i++) {
+        struct c2o_sockaddr a = lo(9800 + (unsigned)i);
+        long r = sys_bind(many[i], &a, 32);
+        T(!r, "bind many", r);
+    }
     for (int round = 0; round < 70; round++)
-        for (int i = 1; i < n; i++) {
-            if (!round) {
-                struct c2o_sockaddr a = lo(9800 + (unsigned)i);
-                long r = sys_bind(many[i], &a, 32);
-                T(!r, "bind many", r);
-            }
+        for (int i = 1; i < n - 20; i++) {
             struct c2o_sockaddr to = lo(9800 + (unsigned)i);
             long r = sendn(c, big, 1400, &to);
             T(r == 1400, "fill", r);
         }
     long a = bound(0);
+    stuff(c, 9801, n - 1);
     struct c2o_sockaddr to = lo(port_of(a));
     T(sendn(c, big, 1472, &to) == 1472 && recvn(a, back, sizeof back, C2O_MSG_DONTWAIT) == 1472, "room for one more",
       last.done);
@@ -740,10 +765,11 @@ static int small(void) {
         T(!(r = sys_bind(s[i], &a, sizeof a)), "bind", r);
     }
     for (int round = 0; round < 10; round++)
-        for (long i = 1; i < n - 1; i++) {
+        for (long i = 1; i < n - 11; i++) {      /* ten get only small ones, as in stress */
             struct c2o_sockaddr a = lo(9000 + (unsigned)i);
             T((r = sendn(s[0], big, 1000, &a)) == 1000, "fill", r);
         }
+    stuff(s[0], 9001, n - 2);
     struct c2o_sockaddr a = lo(9000 + (unsigned)n - 1);
     T((r = sendn(s[0], big, 1472, &a)) == 1472 && (r = recvn(s[n - 1], back, sizeof back, C2O_MSG_DONTWAIT)) == 1472,
       "the last socket's", r);
@@ -761,14 +787,6 @@ static int small(void) {
 
 /* ---- QEMU's user network ---- */
 static struct c2o_sockaddr gw(unsigned port) { return net_v4(10, 0, 2, 2, port); }
-
-static uint64_t counter(const char *name) {
-    static struct c2o_netcount c[128];
-    long k = sys_net_config(C2O_NET_COUNTERS, c, sizeof c);
-    for (long i = 0; i < k && i < 128; i++)
-        if (is(c[i].name, name)) return c[i].value;
-    fail(N, name, k);
-}
 
 /* One datagram there and back; UDP may lose, so a few tries. */
 static void there_and_back(long fd, const struct c2o_sockaddr *to, size_t len, unsigned seed) {
@@ -935,6 +953,11 @@ static void wait_link(uint32_t want) {
         T(now() < end, "the link never changed", i.flags);
     }
 }
+/* The kernel tells the news a second late when there was much of it (the end
+ * of the run before). */
+static void wait_frames(uint64_t was, const char *what) {
+    for (uint64_t end = now() + 15000 * MS; counter("tx_frames") == was; sys_sleep_ms(10)) T(now() < end, what, 0);
+}
 static int cable(unsigned port) {
     long fd = udp();
     struct c2o_sockaddr to = gw(port);
@@ -945,6 +968,7 @@ static int cable(unsigned port) {
     uint64_t arps = counter("tx_frames");
     OK("cable in, please");
     wait_link(C2O_IF_LINK);
+    wait_frames(arps, "the cable's return goes unnoticed");
     there_and_back(fd, &to, 100, 2);
     /* the address said again, the gateway asked for again, the question */
     T(counter("tx_frames") >= arps + 3, "announced again", counter("tx_frames") - arps);
@@ -952,10 +976,21 @@ static int cable(unsigned port) {
      * and the link is up as before. */
     arps = counter("tx_frames");
     OK("cable bounce, please");
-    for (uint64_t end = now() + 15000 * MS; counter("tx_frames") == arps; sys_sleep_ms(10))
-        T(now() < end, "a bounce goes unnoticed", 0);
+    wait_frames(arps, "a bounce goes unnoticed");
     there_and_back(fd, &to, 100, 3);
     T(counter("tx_frames") >= arps + 3, "all of it again", counter("tx_frames") - arps);
+    /* 200 bounces in about a second: noticed, but not each of them, and the
+     * interface is never seen down (wait_link looks). An announcement a time,
+     * and none when the cable happens to be out just then: four at once, then
+     * one a second, and one at the end, when it is in. */
+    arps = counter("tx_frames");
+    OK("cable wild, please");
+    uint64_t t0 = now();
+    wait_frames(arps, "none of many bounces is noticed");
+    for (uint64_t end = now() + 3000 * MS; now() < end; sys_sleep_ms(10)) wait_link(C2O_IF_LINK);
+    uint64_t said = counter("tx_frames") - arps, most = 4 + (now() - t0) / (1000 * MS) + 1;
+    T(said <= most, "news without end", said);
+    there_and_back(fd, &to, 100, 4);
     OK("cable ok");
     return 0;
 }

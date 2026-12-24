@@ -1,6 +1,6 @@
 # 034: First packets: virtio-net, the stack in the kernel, sockets (N1)
 
-**Date:** 2026-12-23 · **Status:** built; reviewed 2026-12-24 (Opus),
+**Date:** 2026-12-23 · **Status:** built; reviewed twice 2026-12-24 (Opus),
 findings fixed; follows the
 approved plan ([research/system-services/RESEARCH.md](../../research/system-services/RESEARCH.md),
 section 1 and milestone N1)
@@ -48,9 +48,25 @@ and time, and gives programs sockets.
   pool stayed at 4 MiB, now real. On a small machine 1/16 of RAM could no
   longer hold the largest datagram on its way through, hence 1/8 and 1 MiB;
   that is still less than the 640 KiB of a 10 MiB machine could really take
-  before (2.3 MiB). But the limit is not set aside: such a machine has about
-  930 KiB free after boot (3.5 MiB since the initfs pages are given back, 2026-12-24), so there the queues'
-  half fits, and with everything else at its worst memory ends first.
+  before (2.3 MiB). The limit is not set aside, but the memory is there: since
+  the initfs pages are given back (2026-12-24) a 10 MiB machine has 3.2 MiB
+  free after boot, 2.9 MiB with a network card (measured with 1 CPU; 2.8 with
+  4), against a pool of 1.25 MiB. Before, it had 930 KiB, and memory would
+  have ended first.
+- **A datagram waits for its address whole** and is cut into fragments when it
+  leaves. What a fragment costs jumps with its size (one of 1,100 bytes takes a
+  page, as one of 3,000 does), so the largest datagram's cost 183 KiB at MTU
+  1500 and up to 306 KiB at others, and had no room to wait there. Whole it is 129 KiB
+  at any MTU, and it meets the MTU of the moment it goes. The price: if there
+  is no memory for the pieces then, the send has long said yes; the socket
+  gets an error instead (`ENOMEM`).
+- **Fragments that arrive are packed**, copied into stores of a page that those
+  of one datagram share. Kept as they came, 48 of 1,400 bytes cost 195 KiB, 3
+  more than a pool of 1 MiB gives them. Packed, the largest datagram takes at
+  most 134 KiB at any MTU. One buffer of the datagram's size would be simpler,
+  but its size is not known before the last fragment, and one tiny fragment
+  far back could then claim 128 KiB. The price is a second copy of each
+  fragment, at most 4 KiB.
 - **How the pool is divided** (worst cases, tested to add up):
 
   | Part | Of the pool | With 4 MiB |
@@ -80,12 +96,18 @@ and time, and gives programs sockets.
   with four processes had them all. Three people together still can.
 
 ### Kernel
+- **A cable's return is one call into the core** (`net_if_renew`). The first
+  version switched the interface off and on, and between the two another CPU
+  got `EADDRNOTAVAIL` or `ENETUNREACH`. The lock that kept this from undoing an
+  administrator's "down" is gone with it: the call never switches anything.
+  How often it is done, and told on the console, is limited (four at once,
+  then one a second): a device may change its configuration without end. The
+  last change is always acted on, up to a second late.
 - **The stack's lock is a sleeping lock** (`kmutex`), not a ranked spinlock:
   under it up to 64 KiB are summed, copied and cut into 45 frames, and the
   tables are searched whole. With interrupts off that would be milliseconds.
-  No new spinlock rank was needed. Order: `sockets` (the list of descriptors)
-  or `net config` (an interface switched or bounced), never both; then `net`;
-  then a driver's transmit lock. Under them only the heap (35), a device (45), the scheduler
+  No new spinlock rank was needed. Order: `sockets` (the list of descriptors);
+  then `net`; then a driver's transmit lock. Under them only the heap (35), a device (45), the scheduler
   (50) and the random generator (65). Never with the VFS lock held.
 - **One kernel thread** takes frames, runs the stack's timers and gives back
   sent buffers. Interrupts only wake it. It is an urgent thread, which its

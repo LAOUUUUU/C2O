@@ -96,6 +96,19 @@ struct pbuf *pb_clone(struct pbuf *b)
     return c;
 }
 
+struct pbuf *pb_carve(struct pbuf *b, const void *from, uint32_t n)
+{
+    struct pbuf *c = n <= pb_tailroom(b) ? view(b->store->pool, b->store) : NULL;
+    if (!c)
+        return NULL;
+    __atomic_fetch_add(&b->store->refs, 1, __ATOMIC_RELAXED);
+    c->data = b->data + b->len;
+    c->len = n;
+    b->len += n;
+    memcpy(c->data, from, n);
+    return c;
+}
+
 struct pbuf *pb_copy(struct net_pool *p, const struct pbuf *b, uint32_t headroom)
 {
     struct pbuf *c = pb_alloc(p, headroom, b->len, 0);
@@ -128,9 +141,10 @@ void pb_free_chain(struct pbuf *b)
 int pb_shared(const struct pbuf *b) { return __atomic_load_n(&b->store->refs, __ATOMIC_ACQUIRE) > 1; }
 uint32_t pb_headroom(const struct pbuf *b) { return (uint32_t)(b->data - b->store->bytes); }
 uint32_t pb_tailroom(const struct pbuf *b) { return b->store->cap - pb_headroom(b) - b->len; }
+size_t pb_view_cost(const struct net_pool *p) { return cost(p, sizeof(struct pbuf)); }
 size_t pb_cost(const struct net_pool *p, uint32_t cap)
 {
-    return cost(p, sizeof(struct pbuf)) + cost(p, sizeof(struct pb_store) + cap);
+    return pb_view_cost(p) + cost(p, sizeof(struct pb_store) + cap);
 }
 size_t pb_charge(const struct pbuf *b) { return pb_cost(b->store->pool, b->store->cap); }
 

@@ -69,6 +69,7 @@ static const uint8_t MAC_EVIL[6] = { 2, 0, 0, 0, 0, 0x66 };
 static const uint8_t MAC_ALL[6] = { 255, 255, 255, 255, 255, 255 };
 
 #define TX_KEEP 512
+static size_t (*rig_size)(void *, size_t);     /* what an allocation costs, for the stacks rig_bare makes */
 static uint32_t rig_ifflags;          /* for the interfaces rig_bare makes from now on */
 struct rig {
     struct tenv e;
@@ -97,6 +98,7 @@ static inline void rig_bare(struct rig *r, unsigned mtu)
 {
     memset(r, 0, sizeof(*r));
     tenv_init(&r->e);
+    r->e.env.size = rig_size;
     r->now = 1000;
     r->s = net_new(&r->e.env, NULL);
     CHECK(r->s != NULL);

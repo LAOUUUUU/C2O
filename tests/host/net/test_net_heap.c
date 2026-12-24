@@ -94,17 +94,51 @@ static void full(void)
 }
 
 struct host { struct net_stack *s; int ifi; };
-static int h_xmit(void *ctx, struct pbuf *b) { (void)ctx; pb_free(b); return 0; }
-static struct host host(size_t limit)
+/* What left: the datagram whose fragments went by, and the frames, held as a
+ * busy card would hold them. */
+static struct { uint8_t msg[65536]; size_t len; int frames, bad, ended; unsigned mtu; struct pbuf *held; } out;
+static int h_xmit(void *ctx, struct pbuf *b)
+{
+    (void)ctx;
+    const uint8_t *ip = b->data + 14;
+    if (r16(b->data + 12) == 0x0800) {
+        unsigned n = r16(ip + 2) - 20, fo = r16(ip + 6);
+        out.bad += n + 20 > out.mtu || (fo & 0x1fff) * 8u != out.len || out.ended || out.len + n > sizeof(out.msg)
+                   || (fo & 0x4000) || t_cksum(ip, 20, 0);
+        if (!out.bad)
+            memcpy(out.msg + out.len, ip + 20, n);
+        out.len += n;
+        out.ended = !(fo & 0x2000);
+        out.frames++;
+    }
+    b->next = out.held;
+    out.held = b;
+    return 0;
+}
+static void sent(unsigned mtu)      /* the card is done with them; from here on it counts anew */
+{
+    while (out.held) {
+        struct pbuf *b = out.held;
+        out.held = b->next;
+        pb_free(b);
+    }
+    out.len = 0;
+    out.frames = out.bad = out.ended = 0;
+    out.mtu = mtu;
+}
+static struct host host_mtu(size_t limit, unsigned mtu)
 {
     struct net_config cfg = { .pool_limit = limit };
     struct host h = { .s = net_new(&env, &cfg) };
-    struct net_ifconf c = { .mtu = 1500, .xmit = h_xmit };
+    struct net_ifconf c = { .mtu = (uint16_t)mtu, .xmit = h_xmit };
     memcpy(c.mac, MAC_OUR, 6);
     h.ifi = net_if_add(h.s, &c);
+    sent(mtu);
     CHECK(net_if_setup(h.s, h.ifi, OUR, 24, 0, 1) == NET_OK);
+    sent(mtu);
     return h;
 }
+static struct host host(size_t limit) { return host_mtu(limit, 1500); }
 static struct net_sock *bound(struct host *h, unsigned port)
 {
     struct net_sock *k = net_sock_open(h->s, NET_SOCK_UDP);
@@ -165,14 +199,15 @@ static void unread(size_t limit, size_t dlen)
     CHECK(net_sock_recv(h.s, k[n], buf, sizeof(buf), NULL) == 1472);
     for (int i = 0; i < max; i++)
         net_sock_close(h.s, k[i]);
+    sent(0);
     net_usage_get(h.s, &u);
     CHECK(!u.sock_bytes && !u.pool_used);
     net_free(h.s);
     CHECK(pmm_free_pages() == start);
 }
 
-/* The largest datagram: waiting whole for an address (45 fragments), put
- * together from the wire, and in a queue. */
+/* The largest datagram: waiting for an address, put together from the wire,
+ * and in a queue. */
 static void largest(size_t limit, int queued)
 {
     static uint8_t big[NET_UDP_MAX], back[NET_UDP_MAX], f[1600];
@@ -183,7 +218,7 @@ static void largest(size_t limit, int queued)
     struct net_usage u;
     CHECK(net_sock_send(h.s, k, big, sizeof(big), &to, 9, 1) == NET_OK);
     net_usage_get(h.s, &u);
-    CHECK(u.arp_pending_bytes >= 45 * PAGE_SIZE);
+    CHECK(u.arp_pending_bytes > NET_UDP_MAX);
     static uint8_t ip[NET_UDP_MAX + 8];
     for (size_t i = 0; i < sizeof(big); i++)
         big[i] = (uint8_t)(i * 7);
@@ -207,8 +242,77 @@ static void largest(size_t limit, int queued)
         got++;
     CHECK(got == queued);
     net_sock_close(h.s, k);
+    sent(0);
     net_free(h.s);
     CHECK(pmm_free_pages() == start);
+}
+
+/* The same through an interface of any MTU: it waits for the address of a new
+ * neighbour and leaves in fragments that fit, and one in the neighbour's
+ * fragments of that size arrives. The price of a frame jumps with its size,
+ * so a few MTUs prove nothing about the others (the review's finding: from
+ * 900 to 1400 the largest datagram vanished on the way out). */
+static void any_mtu(size_t limit, unsigned mtu)
+{
+    static uint8_t big[NET_UDP_MAX], back[NET_UDP_MAX], ip[NET_UDP_MAX + 8], f[66000];
+    uint64_t start = pmm_free_pages();
+    struct host h = host_mtu(limit, mtu);
+    struct net_sock *k = bound(&h, 700);
+    struct net_addr to = net_addr4(PEER);
+    struct net_usage u;
+    struct net_stats st;
+    for (size_t i = 0; i < sizeof(big); i++)
+        big[i] = (uint8_t)(i * 7 + i / 253 + mtu);
+    size_t n = b_udp(ip, OUR, PEER, 700, 9, big, sizeof(big));
+    uint32_t most = 0;
+    int was = check_failures;
+    for (int resolved = 0; resolved < 2; resolved++) {
+        CHECK(net_sock_send(h.s, k, big, sizeof(big), &to, 9, 1) == NET_OK);
+        net_usage_get(h.s, &u);
+        CHECK(resolved ? !u.arp_pending_bytes : u.arp_pending_bytes > sizeof(big) && !out.frames);
+        if (!resolved) {
+            struct pbuf *b = pb_alloc(net_pool(h.s), 0, 60, 0);
+            b_arp(b->data, MAC_OUR, 2, MAC_PEER, PEER, MAC_OUR, OUR);
+            net_input(h.s, h.ifi, b, 1);
+        }
+        CHECK(!out.bad && out.ended && out.len == n && !memcmp(out.msg, ip, n));
+        sent(mtu);
+    }
+    n = b_udp(ip, PEER, OUR, 9, 700, big, sizeof(big));
+    size_t each = (mtu - 20) & ~7u;
+    for (size_t off = 0; off < n; off += each) {
+        size_t part = n - off < each ? n - off : each;
+        b_eth(f, MAC_OUR, MAC_PEER, 0x0800);
+        unsigned frag = (unsigned)(off / 8) | (off + part < n ? 0x2000 : 0);
+        size_t len = 14 + b_ip(f + 14, PEER, OUR, 17, ip + off, part, 5, frag);
+        struct pbuf *b = pb_alloc(net_pool(h.s), 0, (uint32_t)len, 0);
+        CHECK(b != NULL);
+        if (!b)
+            break;
+        memcpy(b->data, f, len);
+        net_input(h.s, h.ifi, b, 1);
+        net_usage_get(h.s, &u);
+        most = u.reass_bytes > most ? u.reass_bytes : most;
+    }
+    CHECK(net_sock_recv(h.s, k, back, sizeof(back), NULL) == NET_UDP_MAX && !memcmp(big, back, sizeof(big)));
+    CHECK(most <= limit * 3 / 16);
+    net_stats_get(h.s, &st);
+    net_usage_get(h.s, &u);
+    CHECK(!st.arp_pend_dropped && !st.reass_limit && !st.no_memory && !u.pool_used);
+    if (check_failures != was)
+        printf("  that was MTU %u, pool %zu KiB\n", mtu, limit / 1024);
+    net_sock_close(h.s, k);
+    sent(0);
+    net_free(h.s);
+    CHECK(pmm_free_pages() == start);
+}
+static void every_mtu(size_t limit)
+{
+    for (unsigned mtu = 576; mtu < 1500; mtu += 7)
+        any_mtu(limit, mtu);
+    for (unsigned mtu = 1500; mtu < 65535; mtu += 1777)
+        any_mtu(limit, mtu);
+    any_mtu(limit, 65535);
 }
 
 /* All that can wait does: every queue is full, unfinished datagrams come from
@@ -246,6 +350,7 @@ static void everything(size_t limit)
     CHECK(wire(&h, 9, 1472));
     for (int i = 0; i < n; i++)
         net_sock_close(h.s, k[i]);
+    sent(0);
     net_free(h.s);
     CHECK(pmm_free_pages() == start);
 }
@@ -270,6 +375,9 @@ int main(void)
     largest(NET_POOL_DEFAULT, 3);
     largest(SMALL_POOL, 1);
     largest(LEAST_POOL, 1);
+    every_mtu(NET_POOL_DEFAULT);
+    every_mtu(SMALL_POOL);
+    every_mtu(LEAST_POOL);
     free(arena);
     CHECK_DONE("test_net_heap");
 }

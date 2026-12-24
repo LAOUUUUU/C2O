@@ -133,3 +133,20 @@ int netabi_boot_option(const char *args, uint32_t len, struct netabi_boot *out)
     }
     return 0;
 }
+
+void netabi_link_news(struct netabi_link *l) { l->news = 1; }
+
+uint64_t netabi_link_next(const struct netabi_link *l)
+{
+    const uint64_t credit = (NETABI_LINK_BURST - 1) * NETABI_LINK_MS;
+    return !l->news ? NET_NEVER : l->paid > credit ? l->paid - credit : 0;
+}
+
+int netabi_link_tell(struct netabi_link *l, uint64_t now)
+{
+    if (!l->news || now < netabi_link_next(l))
+        return 0;
+    l->news = 0;
+    l->paid = (l->paid > now ? l->paid : now) + NETABI_LINK_MS;
+    return 1;
+}

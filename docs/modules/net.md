@@ -42,8 +42,12 @@ is off and has no address, until `netd` (later) or an administrator's
   checksum offload is taken.
 - **The cable** (STATUS): `C2O_IF_LINK` follows it. When it comes back, the
   addresses are announced again and ARP starts afresh; also when it was out
-  so shortly that the link is up whenever we look. While it is out, sending
-  works and the frames are lost.
+  so shortly that the link is up whenever we look. That is one step under one
+  lock (`net_if_renew`): nobody ever finds the interface down because of it.
+  A device that changes its configuration all the time gets it, and its line
+  on the console, four times at once and then once a second; what comes in
+  between is done late, never forgotten. While the cable is out, sending works
+  and the frames are lost.
 - **A broken device** (ring rules, or it asks for a reset): interface off,
   device reset, buffers back once the reset finished. It stays dead.
 
@@ -90,7 +94,7 @@ Structures and rules are in `kernel/include/c2o_abi.h`.
 
 All sizes are what a buffer costs the heap (`kmalloc_share`: a small
 object's share of its page), not what it was asked for: a full Ethernet frame
-4,162 bytes, a 60-byte one 199, the largest datagram 128 KiB in one piece and
+4,162 bytes, a 60-byte one 199, the largest datagram 129 KiB in one piece and
 183 KiB as 45 frames. How the pool is divided and why:
 [decision 034](../decisions/034-first-packets.md), "Budgets".
 
@@ -102,6 +106,23 @@ object's share of its page), not what it was asked for: a full Ethernet frame
 | 1472 bytes | 1,910 KiB | 1,912 KiB | 2,039, 5,352 |
 
 `ENOMEM` from a send means the pool is at its limit; nothing waits for room.
+
+**The largest datagram** (65,507 bytes) gets through both ways at every MTU
+from 576 to 1500 (tested in steps of 7) and up to 65,535, with pools of 1,
+1.25 and 4 MiB. What it needs there:
+
+| Where | At most | Room for it |
+|---|---|---|
+| Waiting for ARP, whole | 129 KiB | 192 KiB with 1 MiB |
+| Its fragments being put together | 105 KiB (MTU 576 to 1500), 134 KiB (any) | 192 KiB with 1 MiB |
+| Leaving: the whole and all its fragments, for a moment | 435 KiB (MTU 891) | what is free, less the 1/8 kept |
+| Arrived: the finished copy beside its fragments | 129 KiB more | what is free |
+
+The last two come from the free part of the pool, so with a small one that is
+mostly full they can fail: a send says `ENOMEM`, or, when the datagram had
+waited for an address, the socket gets the error `ENOMEM`; one that arrives is
+lost and counted (`no_memory`). Below an MTU of 532 the peer's largest needs
+more than 128 fragments and is refused (`reass_limit`).
 
 ## Measured
 One Mac (M3), QEMU 11.1.3's user network, an echo server in Python, 16
@@ -150,7 +171,14 @@ N0 was reviewed before; these are the parts to look at again.
   first message leaves a pending error where it is, for the next call.
 - `net_sock_info`, `net_sock_ready`, `net_if_info`,
   `net_route_at`, `net_next`: looking. `net_usage` counts the bytes in all queues.
-- Nothing changed in ARP's, IP's, ICMP's or reassembly's rules.
+- **`ip4_cut`, `arp_output`**: a datagram waits for its address whole and is
+  cut when it leaves, for the MTU of that moment. Before, its fragments waited,
+  and at MTUs from about 880 to 1410 those of the largest cost more than the
+  room there is: the send said all was well and the datagram was gone.
+- **`pb_carve`, `reass.c`**: fragments are copied into stores of 4,040 bytes
+  (one page) that they share. Before, each kept the buffer it came in.
+- **`net_if_renew`**: the cable was out, in one step.
+- Nothing changed in the rules of ARP, IP, ICMP or reassembly.
 
 # The core (N0)
 Pure code without kernel calls, tested on the host. `mk/net.mk` also compiles
@@ -193,9 +221,9 @@ it by itself to check that it is freestanding.
 ## API
 | Calls | For |
 |---|---|
-| `pb_alloc/clone/copy/free/free_chain`, `pb_push/put/pull/trim` | buffers: push and put are refused while the store is shared |
+| `pb_alloc/clone/carve/copy/free/free_chain`, `pb_push/put/pull/trim` | buffers: push and put are refused while the store is shared |
 | `ck_add/finish/of`, `ck_update16/32`, `ck_pseudo4` | checksums |
-| `net_new/free/pool`, `net_if_add/set_up/set_mtu`, `net_addr_add/del` | setup |
+| `net_new/free/pool`, `net_if_add/set_up/renew/set_mtu`, `net_addr_add/del` | setup |
 | `net_route_add/del/lookup` | routes |
 | `net_input`, `net_tick` | frames and time |
 | `net_sock_open/close/notify/set/bind/connect/send/recv/error/name` | UDP and ping |
@@ -235,7 +263,9 @@ Errors are `NET_E*`; `netabi_err` maps them to the system calls' codes.
   waiting datagrams rather than a neighbour that once answered.
 - **Waiting datagrams.** While an address is being resolved, 3 datagrams
   wait per entry; older ones are dropped. A burst to a new neighbour loses
-  most of itself, ping replies to it included. TCP will retransmit; UDP
+  most of itself, ping replies to it included. Each waits in one piece; if
+  there is no memory to cut it when the address comes, its socket gets
+  `ENOMEM`. A reply to a stranger waits only up to about 32 KiB. TCP will retransmit; UDP
   senders see loss.
 - **Reassembly.** Any overlap ends the whole datagram. An exact copy of a
   fragment is passed over. A source with 4 datagrams unfinished loses its
@@ -290,7 +320,7 @@ All are `#define`s in `net.h`.
 | Largest buffer | 68 KiB | a 65535-byte datagram with headers |
 | Interfaces, addresses each, routes | 8, 8, 64 | a host, not a router; tables are searched whole |
 | ARP entries, of them for strangers | 128, 64 | a flood cannot take the other half |
-| ARP waiting | 3 datagrams and 192 KiB per entry, 512 KiB in all (3/16 of a small pool), 64 KiB of it strangers' | holds one largest datagram |
+| ARP waiting | 3 datagrams and 192 KiB per entry, 512 KiB in all (3/16 of a small pool), 64 KiB of it strangers' | holds one largest datagram, which waits whole (129 KiB), at any MTU |
 | ARP times | retry 1 s, 3 tries, claim rounds 3 of 1 s (one attempt per 2 s), reachable 30 s, stale 10 min | RFC 1122 2.3.2.1 |
 | Reassembly | 16 datagrams, 4 per source, 128 fragments, 512 KiB (3/16 of a small pool), 30 s | bounded memory and work; the time is not extended. RFC 1122 recommends 60 to 120 s; 30 s frees memory sooner |
 | Sockets | 256; a small pool has fewer | bounds port search and demultiplexing |
@@ -311,13 +341,13 @@ the waiting queues when the shared room is full). Reassembly walks at most
 One received frame causes at most **one reply datagram** (an ARP reply, an
 echo reply or an ICMP error), two ARP questions (one claim round: the holder
 and everybody), and
-the release of at most 3 waiting datagrams. In frames: a datagram with n
+the release of at most 3 waiting datagrams, cut to fragments then. In frames: a datagram with n
 bytes after its IP header leaves in n divided by (MTU - 20, rounded down to
 a multiple of 8), rounded up: at most 45 for the largest at MTU 1500, 1365
 at MTU 68.
 
-`struct net_stack` is 15.8 KB, a socket 104 bytes. The kernel build of the
-core is 32.7 KB of code with no data or bss.
+`struct net_stack` is 15.9 KB, a socket 104 bytes. The kernel build of the
+core is 33.8 KB of code with no data or bss.
 
 ## Ready for TCP and IPv6
 - TCP: another case in `ip4_input`, `ip4_path` for the source address,
@@ -364,6 +394,12 @@ about the wrong peer, forged messages about port 0 reached fresh sockets, a
 refused `c2o.net=` stayed half done, and a fast bounce of the cable went
 unnoticed. All fixed, each with a test that failed first.
 
+A second pass over those fixes found that the honest prices had made the
+largest datagram vanish at MTUs between 880 and 1410; that a bounce of the
+cable switched the interface off for a moment, which other CPUs could see,
+and as often as a device liked; and two promises no test held: reading gives
+the shared room back, and in the boot tests each queue's own minimum.
+
 ## Tests
 `llvm-nm` must be on the PATH or given as `LLVM_NM=`: without it the
 freestanding check now fails.
@@ -377,7 +413,7 @@ batches, waiting and closing, two people), threads that send, wait and close
 at random; QEMU's user network with an echo server on 127.0.0.1, over legacy,
 modern and PCI transports, INTx and MSI-X, 1 and 4 CPUs, each capture read by
 `tcpdump`; an MTU from the device, a device without the features, no device,
-one that dies, the cable pulled and bounced, a refused `c2o.net=`, a machine
+one that dies, the cable pulled, bounced and bounced 200 times in a second, a refused `c2o.net=`, a machine
 with 10 MiB; a scripted peer (`tests/boot/net/peer.py`)
 that sends 4,000 broken frames with good ones between them and checks every
 frame we send; a flood; two C2Os with datagrams of 65,507 bytes. Every run
@@ -397,3 +433,7 @@ better tests. The one that lives: `sock_recv_batch` telling the core `later`
 for the messages behind the first. An error has to arrive between two
 messages of one call for it to matter; the core's side of it is tested on
 the host.
+
+**Mutation checks** of the second pass (46: 42 on the host, 4 in boot tests):
+44 caught, 8 of them only after better tests. The two that live differ only
+for a fragment that fills a store to the byte: it then costs a page more.

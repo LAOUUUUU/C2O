@@ -81,6 +81,32 @@ static void test_pbuf(void)
     CHECK(p.used == 0 && e.blocks == 0);
 }
 
+/* Many views packed into one store. */
+static void test_carve(void)
+{
+    struct tenv e;
+    struct net_pool p;
+    tenv_init(&e);
+    pb_pool_init(&p, &e.env, 1000);
+    struct pbuf *b = pb_alloc(&p, 0, 0, 10);
+    CHECK(p.used == pb_cost(&p, 10));
+    struct pbuf *a = pb_carve(b, "abcd", 4), *c = pb_carve(b, "efghij", 6);
+    CHECK(a && c && a->len == 4 && c->len == 6 && c->data == a->data + 4 && b->len == 10);
+    CHECK(!memcmp(b->data, "abcdefghij", 10) && !memcmp(c->data, "efghij", 6));
+    CHECK(p.used == pb_cost(&p, 10) + 2 * pb_view_cost(&p));
+    CHECK(pb_carve(b, "k", 1) == NULL);             /* full */
+    CHECK(!pb_put(c, 0) && pb_shared(c));           /* nobody else's to grow */
+    pb_free(b);
+    pb_free(a);
+    CHECK(!memcmp(c->data, "efghij", 6) && !pb_shared(c));
+    pb_free(c);
+    b = pb_alloc(&p, 0, 0, 10);
+    e.fail_after = 0;                               /* no view: nothing changed */
+    CHECK(pb_carve(b, "abcd", 4) == NULL && !b->len && !pb_shared(b));
+    pb_free(b);
+    CHECK(p.used == 0 && p.live == 0 && e.blocks == 0);
+}
+
 static void test_checksum(void)
 {
     /* RFC 1071 section 3's example: the sum is 0xddf2. */
@@ -139,6 +165,7 @@ int main(void)
 {
     test_input_chain();
     test_pbuf();
+    test_carve();
     test_checksum();
     CHECK_DONE("test_net_basic");
 }

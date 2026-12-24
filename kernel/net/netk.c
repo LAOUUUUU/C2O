@@ -23,9 +23,6 @@ static struct kmutex net_mutex = KMUTEX_INIT("net");
 static struct net_stack *stack;
 static struct netk_dev *devs[NET_MAX_IF];       /* fixed once the thread runs */
 static int ndevs;
-/* Held while an interface is switched or bounced, so that a cable plugged in
- * doesn't undo an administrator's "down". Outside net_mutex. */
-static struct kmutex conf_lock = KMUTEX_INIT("net config");
 
 static struct waitq wake_q = WAITQ_INIT;
 static uint64_t armed;                          /* when the thread will wake by itself, ms */
@@ -50,6 +47,33 @@ void netk_kick(void)
 
 /* ---- the thread ---- */
 
+void netk_link(struct netk_dev *d, int up)
+{
+    d->link = up;
+    netabi_link_news(&d->news);
+}
+
+/* Tells what is due of the cables' news; when the next is. Not in netk_link:
+ * a device can change its configuration without end, and each time costs
+ * every neighbour's address, a broadcast and a line on the console. */
+static uint64_t links(uint64_t now)
+{
+    uint64_t next = NET_NEVER;
+    for (int i = 0; i < ndevs; i++) {
+        struct netk_dev *d = devs[i];
+        if (netabi_link_tell(&d->news, now)) {
+            if (d->link)
+                net_if_renew(stack, d->ifindex, now);
+            char name[16];
+            netabi_ifname(d->ifindex, name);
+            kprintf("c2o: net: %s: link %s\n", name, d->link ? "up" : "down");
+        }
+        uint64_t at = netabi_link_next(&d->news);
+        next = at < next ? at : next;
+    }
+    return next;
+}
+
 static int net_thread(void *arg)
 {
     (void)arg;
@@ -64,7 +88,8 @@ static int net_thread(void *arg)
         int more = 0;
         for (int i = 0; i < ndevs; i++)
             more |= devs[i]->poll(devs[i], POLL_BUDGET);
-        uint64_t now = netk_now(), next = net_tick(stack, now);
+        uint64_t now = netk_now(), link = links(now), next = net_tick(stack, now);
+        next = link < next ? link : next;
         if (more || next <= now) {
             thread_yield();
             continue;
@@ -152,21 +177,6 @@ void netk_start(const struct fdt *f)
         panic("net: can't start the network thread");
 }
 
-void netk_link(struct netk_dev *d, int up)
-{
-    kmutex_lock(&conf_lock);
-    d->link = up;
-    struct net_if_info i;
-    if (up && !net_if_info(stack, d->ifindex, &i) && i.up) {
-        net_if_set_up(stack, d->ifindex, 0, netk_now());
-        net_if_set_up(stack, d->ifindex, 1, netk_now());
-    }
-    kmutex_unlock(&conf_lock);
-    char name[16];
-    netabi_ifname(d->ifindex, name);
-    kprintf("c2o: net: %s: link %s\n", name, up ? "up" : "down");
-}
-
 /* ---- net_config ---- */
 
 static long if_get(struct process *p, struct c2o_netif *q)
@@ -197,11 +207,9 @@ static long if_set(const struct c2o_netif *q)
         return C2O_EINVAL;
     if ((q->set & C2O_IF_SET_MTU) && (q->mtu < NET_MTU_MIN || q->mtu > d->max_mtu))
         return C2O_EINVAL;
-    kmutex_lock(&conf_lock);
     int e = q->set & C2O_IF_SET_MTU ? net_if_set_mtu(stack, d->ifindex, q->mtu) : NET_OK;
     if (!e && (q->set & C2O_IF_SET_UP))
         e = net_if_set_up(stack, d->ifindex, q->flags & C2O_IF_UP, netk_now());
-    kmutex_unlock(&conf_lock);
     return netabi_err(e);
 }
 

@@ -87,6 +87,10 @@ struct pbuf *pb_copy(struct net_pool *p, const struct pbuf *b, uint32_t headroom
 /* The same, but only if keep bytes of the pool stay free after it: what
  * programs send leaves room for what arrives. */
 struct pbuf *pb_alloc_keep(struct net_pool *p, uint32_t headroom, uint32_t len, uint32_t tailroom, size_t keep);
+/* Copies n bytes from from behind b's and gives a view of them: many small
+ * things in one store, freed one by one. b keeps the room: only b may be
+ * carved, never a clone of it. NULL: no room in b, or none in the pool. */
+struct pbuf *pb_carve(struct pbuf *b, const void *from, uint32_t n);
 void pb_free(struct pbuf *b);           /* one pbuf; NULL is fine */
 void pb_free_chain(struct pbuf *b);     /* it and its frag chain */
 int pb_shared(const struct pbuf *b);
@@ -94,6 +98,7 @@ uint32_t pb_headroom(const struct pbuf *b);
 uint32_t pb_tailroom(const struct pbuf *b);
 size_t pb_charge(const struct pbuf *b); /* bytes it keeps from the pool (net_env.size) */
 size_t pb_cost(const struct net_pool *p, uint32_t cap);     /* what a buffer with a store of cap bytes would keep */
+size_t pb_view_cost(const struct net_pool *p);              /* one more view of a store (pb_clone, pb_carve) */
 uint8_t *pb_push(struct pbuf *b, uint32_t n);   /* grow at the front; NULL if refused */
 uint8_t *pb_put(struct pbuf *b, uint32_t n);    /* grow at the end; returns the new bytes */
 int pb_pull(struct pbuf *b, uint32_t n);
@@ -119,8 +124,9 @@ uint32_t ck_pseudo4(uint32_t src, uint32_t dst, uint8_t proto, uint16_t len);
 #define NET_ARP_STRANGERS  64      /* of those, made by our replies to strangers */
 #define NET_ARP_PEND       3       /* datagrams waiting per entry */
 /* The byte limits below count what buffers cost (net_env.size): on the
- * kernel's heap a whole page and a little for a full Ethernet frame, 183 KiB
- * for the 45 fragments of the largest datagram, 128 KiB for it in one piece. */
+ * kernel's heap a whole page and a little for a full Ethernet frame, 128 KiB
+ * for the largest datagram in one piece. It waits for ARP in one piece, so
+ * one always fits, whatever the MTU. */
 #define NET_ARP_PEND_BYTES (192u * 1024)    /* per entry */
 #define NET_ARP_PEND_ALL   (512u * 1024)    /* or NET_POOL_16THS of a small pool */
 #define NET_ARP_PEND_STRANGERS (64u * 1024)  /* of that, replies to strangers */
@@ -132,6 +138,8 @@ uint32_t ck_pseudo4(uint32_t src, uint32_t dst, uint8_t proto, uint16_t len);
 #define NET_REASS_PER_SRC  4
 #define NET_REASS_FRAGS    128     /* fragments of one datagram */
 #define NET_REASS_BYTES    (512u * 1024)    /* or NET_POOL_16THS of a small pool */
+#define NET_REASS_STORE    4040    /* fragments are packed into stores of so many bytes: a page of the kernel's heap,
+                                    * with its header and the store's. Larger ones stay as they came */
 #define NET_REASS_MS       30000
 #define NET_LOOP_MAX       64      /* packets waiting on the loopback */
 #define NET_LOOP_BUDGET    256     /* handled per call into the stack */
@@ -187,6 +195,10 @@ struct net_pool *net_pool(struct net_stack *s);   /* drivers take receive buffer
 
 int net_if_add(struct net_stack *s, const struct net_ifconf *c);    /* ifindex (2..) or an error; starts down */
 int net_if_set_up(struct net_stack *s, int ifindex, int up, uint64_t now);
+/* The cable was out: neighbours, what waits for them and half datagrams are
+ * forgotten, the addresses announced again. In one step: nobody finds the
+ * interface down meanwhile. One that is off stays off. */
+int net_if_renew(struct net_stack *s, int ifindex, uint64_t now);
 int net_if_set_mtu(struct net_stack *s, int ifindex, unsigned mtu);
 /* prefix 1..32. Adds the connected route and announces the address. */
 int net_addr_add(struct net_stack *s, int ifindex, uint32_t addr, unsigned prefix, uint64_t now);

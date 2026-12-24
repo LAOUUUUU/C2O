@@ -4,9 +4,8 @@
  *
  * Locks: the stack's lock is a sleeping one (kmutex "net"), because work
  * under it copies and sums up to 64 KiB and must not hold off interrupts.
- * Taken before it, never both: "sockets" (sock.c: the list of descriptors
- * and its limits, held while the core makes a socket) and "net config" (an
- * interface switched or bounced). Taken inside it: only a driver's own
+ * Taken before it: "sockets" (sock.c: the list of descriptors and its
+ * limits, held while the core makes a socket). Taken inside it: only a driver's own
  * transmit lock. The heap (rank 35), a device's queues (45), the
  * scheduler (50) and the random generator (65) are used under it. It is
  * never taken with the VFS lock held, and never in an interrupt: a driver's
@@ -16,6 +15,7 @@
 #include <stdint.h>
 #include "fdt.h"
 #include "net.h"
+#include "netabi.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -27,6 +27,7 @@ struct netk_dev {
     const char *driver;                 /* "virtio-net" */
     uint32_t max_mtu;
     volatile int link;                  /* the cable is in */
+    struct netabi_link news;            /* only the net thread */
     int ifindex;
     /* The net thread, without the stack's lock: hand at most budget frames
      * to net_input, free what was sent. 1: there may be more. */
@@ -46,9 +47,10 @@ struct net_stack *netk_stack(void);     /* 0 if there was no memory for it */
 uint64_t netk_now(void);                /* ms, the core's time */
 void netk_wake(void);                   /* any context: the thread has something to do */
 void netk_kick(void);                   /* after calls into the core: a deadline may be nearer now */
-/* A driver's thread context: the link came or went, or (up when it was up)
- * did both. Coming back announces the addresses again and forgets the
- * neighbours (the machine may be on another network now). */
+/* The net thread (a driver's poll): the link came or went, or (up when it was
+ * up) did both. Coming back announces the addresses again and forgets the
+ * neighbours (the machine may be on another network now). C2O_IF_LINK follows
+ * at once; the rest at most once a second when it never ends (netabi_link). */
 void netk_link(struct netk_dev *d, int up);
 
 /* The system calls (net_config; the sockets are in kernel/net/sock.c). */
