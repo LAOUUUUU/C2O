@@ -206,7 +206,7 @@ The public repository is checked on GitHub (workflows in `.github/`) and locally
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
 | `packs/` | sources of the Hub support packs (not in the base image): the Windows pack (PE parser, `nt` module, ntdll) |
-| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit, the Windows Support pack and their tests; `display.mk`: display and input tests; `gfx.mk`: the drawing library's tests; `panic.mk`: panic QR tests) |
+| `mk/` | make fragments (`k7.mk`: module and pack tests; `win.mk`: the Windows test kit, the Windows Support pack and their tests; `display.mk`: display and input tests; `gfx.mk`: the drawing library's tests; `auth.mk`: password and audit log tests; `panic.mk`: panic QR tests) |
 | `.github/` | CI workflows (leaks, build, website, CodeQL, Scorecard), the toolchain setup action, Dependabot |
 
 ## What runs today
@@ -246,6 +246,9 @@ programs need dyld (M2 onward). Linux support comes later.
 the screen since G5), and the algorithms of Twinlight's
 glass material that the window server will use
 ([docs/modules/glass.md](docs/modules/glass.md)).
+**Accounts (U0):** c2o-auth in `user/lib/auth/`, the tested core for
+passwords, the user list and the audit log
+([docs/modules/auth.md](docs/modules/auth.md)). There is no login yet.
 
 ## Repository map
 - [brand/](brand/README.md): the C2O mark (full and small), colours, construction and coordinates, icons.

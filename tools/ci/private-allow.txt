@@ -1,2 +1,3 @@
 # Allowlist for check-private.sh. Format (tab separated): rule, path regex, match regex, #reason.
-# Both regexes must match fully. Empty on purpose: add an entry only for a reviewed false positive.
+# Both regexes must match fully. Add an entry only for a reviewed false positive, as narrow as possible.
+home-path	(tests/host/auth/(db_test\.h|golden_log\.h|golden_users\.h|test_auth_audit\.c|test_auth_db\.c)|docs/modules/auth\.md)	/home/(anna|bo-2_x)	#invented users in the account tests

@@ -44,6 +44,7 @@ include mk/gfx.mk
 include mk/win_proto.mk
 include mk/text.mk
 include mk/ucd.mk
+include mk/auth.mk
 include mk/k9.mk
 include mk/display.mk
 include mk/k11a.mk
