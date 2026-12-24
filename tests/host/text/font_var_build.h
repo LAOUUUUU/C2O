@@ -128,7 +128,7 @@ typedef struct {
     int axes, nshared, long_offsets;
     double shared[8][VB_AXES];
     fb data;
-    uint32_t off[64];
+    uint32_t off[512];
     int nglyphs;
 } gvar_spec;
 

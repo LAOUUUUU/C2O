@@ -19,14 +19,16 @@ TEXT_DIR   := user/lib/text
 TEXT_SRC   := $(wildcard $(TEXT_DIR)/*.c)
 TEXT_HDR   := $(wildcard $(TEXT_DIR)/*.h)
 TEXT_FLAGS := -I$(TEXT_DIR) -Itests/host/text
-TEXT_TESTS := $(B)/host/test_text_font $(B)/host/test_text_var $(B)/host/test_text_shape
+TEXT_TESTS := $(B)/host/test_text_font $(B)/host/test_text_var $(B)/host/test_text_shape \
+              $(B)/host/test_text_layout $(B)/host/test_text_layout_model $(B)/host/test_text_draw \
+              $(B)/host/test_text_fuzz $(B)/host/test_text_bounds
 
 TEXT_FONTS := $(B)/host/test_text_fonts
 
 HOST_TESTS += $(TEXT_TESTS)
 
 $(B)/host/test_text_%: tests/host/text/test_text_%.c tests/host/text/font_build.h tests/host/text/font_var_build.h \
-                       tests/host/text/font_layout_build.h \
+                       tests/host/text/font_layout_build.h tests/host/text/layout_fonts.h \
                        tests/host/gfx/gfx_test.h \
                        $(TEXT_SRC) $(TEXT_HDR) $(GFX_SRC) $(GFX_HDR) mk/gfx.mk mk/text.mk
 	@mkdir -p $(dir $@)

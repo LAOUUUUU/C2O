@@ -1,6 +1,6 @@
 # 029: c2o-text, our own text library, in steps
 
-**Date:** 2026-12-23 · **Status:** accepted (G7; steps T1 to T4 built)
+**Date:** 2026-12-23 · **Status:** accepted (G7; steps T1 to T6 built)
 
 ## Decision
 - **One freestanding C library, `user/lib/text/`,** next to `c2o-gfx`: it
@@ -161,3 +161,63 @@ Built before T2 and T3: it needs no font.
   hostile texts. Parts of lines are checked only against a second, simple
   version of our own. 69 mutants, 67 caught, 2 equivalent.
 - **Review:** a second model read the code; nothing to fix.
+
+## T6 as built (2026-12-23)
+- **Where:** `layout.h` with `layout.c`, `hit.c` and `draw.c`, next to the
+  rest. The environment is c2o-gfx's allocator, as for paths.
+- **Lines are shaped alone**, and what fits is decided by that. The paragraph
+  is shaped once for an estimate, which picks a candidate line with 1 px of
+  slack (so that rounding can never cost a word); the line is then shaped and
+  made shorter while it is too wide, at most 8 times and within a budget of 2
+  bytes a byte of text and 4 KiB. A step back removes at least one cluster
+  with a width, so clusters without one can't use up the steps.
+- **The ellipsis is judged per end.** It takes the style before it, so its
+  width changes along a line. Every possible end is tried with the ellipsis
+  it would get, in one pass, and the longest that fits wins. Measuring again
+  with the ellipsis found at a first cut isn't enough: a huge first letter's
+  own ellipsis leaves no room at all, and the small one further on is then
+  never tried.
+- **Reading an outline is paid for**, in the ink bounds and in a draw, also
+  when nothing comes out: tens of thousands of one-point contours, or a glyph
+  that fails at its end, cost as much as they take to read. It has a count of
+  its own, so ordinary text's variation steps and points lose nothing.
+- **Reuse over speed:** a line's pieces are shaped again instead of being cut
+  out of the paragraph's glyphs: one code path, correct kerning and ligatures
+  at both edges, twice the shaping.
+- **A change of style ends a piece**, colour included: simpler, and hit
+  testing needs no glyph to belong to two styles.
+- **Fallback is per cluster** in chain order; spaces take the first font too.
+- **Script runs** are found by block ranges for the five scripts that are told
+  apart; there is no Script property table.
+- **A separator only the bidi rules know** (U+001C to U+001E) also ends a
+  line, so that one line is always in one bidi paragraph.
+- **The cache keeps what the current draw used** and leaves new glyphs out
+  instead. Dropping them would rasterise the same glyphs again and again when
+  a page doesn't fit.
+- **Positions are 32-bit and saturate**; the fuzzer found an overflow when two
+  saturated values were added.
+- **The demo's fonts are not committed.** `make FONT_DIR=<dir>` packs them.
+  Development builds also carry two small block fonts made by
+  `tests/host/g7/mktestfonts.c`, so the boot case needs no download. With
+  `FONT_DIR`, the case compares the screen with the host's frame of the real
+  fonts.
+- **The small-RAM boot cases moved from 9 to 10 MiB:** the initfs is held
+  twice and `/bin/textdemo` (160 KiB) didn't fit at 9. With `FONT_DIR` the
+  image needs 12 MiB.
+- **Tests:** `test_text_layout` (6,601 checks by hand), a slow simple model on
+  30,000 random paragraphs (lines, glyph places, hit testing, caret,
+  selection), `test_text_draw` (a model of the cache, masks against outlines
+  within their 8-bit rounding, golden frames), 12,000 random and damaged
+  layouts with clipped draws, and the bounds on 29 hostile paragraphs, all
+  under ASan and UBSan. Real fonts: a measured width laid out again stays one
+  line, caret round trips. The boot case compares the screen with the host.
+- **Found by the tests:** a character that shows nothing took a share of its
+  neighbour's width; stepping a line back could stop at a hanging space, or
+  use up its steps on clusters without width; two saturated positions added
+  together overflowed.
+- **Mutation checks:** 125 mutants; 123 caught, 2 equivalent. Dead code they
+  showed (two `max_lines` checks, a caret branch, a style override) was
+  removed.
+- **Review:** an Opus review (11 findings, fixed) and a Sonnet second round (2
+  important, 4 minor, fixed).
+

@@ -2,6 +2,7 @@
 #ifndef C2O_TEXT_INTERNAL_H
 #define C2O_TEXT_INTERNAL_H
 #include "text.h"
+#include "ucd.h"
 
 static inline uint32_t u16(const uint8_t *p) { return (uint32_t)p[0] << 8 | p[1]; }
 static inline int32_t s16(const uint8_t *p) { uint32_t v = u16(p); return v < 0x8000 ? (int32_t)v : (int32_t)v - 0x10000; }
@@ -45,6 +46,15 @@ int txt_store_move(const txt_font *f, txt_table table, uint32_t at, const int16_
  * most 65535 * TXT_MAX_AXES. */
 uint16_t txt_advance_work(const txt_font *f, const txt_instance *in, uint32_t glyph, uint64_t *budget);
 
+/* font.c: txt_glyph_outline_at with the variation steps paid from *budget
+ * (at most TXT_MAX_VAR_WORK a glyph). TXT_ELIMIT with *budget 0: they ran
+ * out. *decoded: what reading the glyph took, whether or not it can be drawn:
+ * its points, contours and components, at least 1. A glyph can hold tens of
+ * thousands of them and draw nothing, so callers bound it apart from what
+ * the path holds. */
+int txt_outline_budget(const txt_font *f, const txt_instance *in, uint32_t glyph, float scale, float x, float y,
+                       gfx_path *p, uint64_t *budget, uint32_t *decoded);
+
 /* ---- layout tables (otl.c, shape.c) ---- */
 
 /* One table. A read past its end gives 0 and sets bad: read what a step
@@ -70,8 +80,47 @@ int32_t txt_coverage(txt_view *v, uint64_t at, uint32_t glyph);
 /* The glyph's class in the ClassDef table at `at`; at 0 (no table): 0. */
 uint32_t txt_class(txt_view *v, uint64_t at, uint32_t glyph);
 
-/* txt_shape, also saying how many steps of its budget were used. */
+/* Default-ignorable characters: they show nothing (shape.c). */
+int txt_ignorable(uint32_t cp);
+
+/* ---- layout (layout.c, hit.c) ---- */
+
+/* A bit per byte of a layout's graphemes, shows and breaks; in graphemes the
+ * end of the text counts. */
+static inline int txt_gstart(const uint8_t *bits, size_t at) { return bits[at / 8] >> (at % 8) & 1; }
+
+/* Characters that end a line: the line breaking rules' and the separators
+ * that only the bidirectional rules know (U+001C to U+001E). */
+static inline int txt_breakchar(uint32_t cp) {
+    return (cp >= 0x0A && cp <= 0x0D) || (cp >= 0x1C && cp <= 0x1E) || cp == 0x85 || cp == 0x2028 || cp == 0x2029;
+}
+
+/* Whether any character of [from, to) shows something. A grapheme that
+ * doesn't takes no width. */
+static inline int txt_shows(const char *text, size_t len, size_t from, size_t to) {
+    while (from < to) {
+        uint32_t cp;
+        from = txt_utf8_next(text, len, from, &cp);
+        if (!txt_ignorable(cp)) return 1;
+    }
+    return 0;
+}
+
+/* What the shaping calls of one layout share: the steps left, and the
+ * variable advances already found, by the caller's face number and glyph. */
+#define TXT_ADVANCE_SLOTS 1024u
+typedef struct {
+    uint64_t left;
+    uint32_t face;                          /* the plan's, set before each call */
+    uint32_t key[TXT_ADVANCE_SLOTS];        /* face << 16 | glyph, plus 1; 0: empty */
+    uint16_t advance[TXT_ADVANCE_SLOTS];
+} txt_shared;
+
+/* txt_shape, also saying how many steps of its budget were used (of lookups
+ * only when shared is NULL). With shared, lookups and variable advances are
+ * paid from shared->left too; what is left undone when it is gone stays
+ * undone, and advances are the defaults. */
 int txt_shape_run(const txt_plan *plan, const char *text, size_t len, txt_glyph *out, size_t cap, size_t *n,
-                  uint64_t *steps);
+                  txt_shared *shared, uint64_t *steps);
 
 #endif

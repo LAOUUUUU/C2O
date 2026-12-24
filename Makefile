@@ -50,6 +50,7 @@ include mk/display.mk
 include mk/k11a.mk
 include mk/k11b.mk
 include mk/g5.mk
+include mk/textdemo.mk
 include mk/disk.mk
 include mk/pci.mk
 include mk/net.mk

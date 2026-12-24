@@ -115,7 +115,7 @@ alone).
   whole word; `clock_ticks_to_ns` is exact at any frequency (long
   division); the never-called virtio-rng refill is gone.
 
-## Memory (fitting the 9 MiB `small-ram` machine)
+## Memory (fitting the `small-ram` machine)
 - A process's working directory is a shared, counted string on the heap
   (`struct cwd`, `process_cwd_get`/`cwd_put`): a child shares its parent's
   until one of them changes it; `chdir` swaps the pointer under the fd
@@ -125,7 +125,8 @@ alone).
 - ramfs keeps a file's first 16 pages in its node: files up to 64 KiB
   need no tree page.
 - With M2/W2 the initfs is about 2 MiB and lives twice (in the image and
-  unpacked): the `small-ram` case moved from 8 to 9 MiB.
+  unpacked): the `small-ram` case moved from 8 to 9 MiB, and to 10 MiB with
+  G7 T6.
 
 ## Jitter on Apple's hypervisor
 HVF gives the guest a 24 MHz counter and the M3 has a 128 KiB L1 cache:

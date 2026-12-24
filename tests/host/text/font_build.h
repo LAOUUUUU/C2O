@@ -59,9 +59,9 @@ static inline void simple_glyph(fb *f, const fpt *p, int np, const int *ends, in
 
 typedef struct {
     fb glyf;
-    uint32_t loca[64];
+    uint32_t loca[512];
     int nglyphs;                   /* loca[nglyphs] is the end */
-    int adv[64], lsb[64], nhm;
+    int adv[512], lsb[512], nhm;
     fb cmap;
     int long_loca, upem, typo;     /* typo: an OS/2 table with USE_TYPO_METRICS */
     const char *skip;              /* leave this table out */

@@ -1,0 +1,3 @@
+# G7: Esc ends /bin/textdemo.
+[esc]
+send-key esc

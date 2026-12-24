@@ -109,7 +109,7 @@ run_case disk-none "virt,gic-version=3" 4 \
   "c2o: test: disk-none: no block devices, no /dev/vd0" \
   "c2o: test: disk-none: all pages back"
 # The smallest machine with a disk: it costs one page and a 64 KiB buffer.
-MEM=9M INPUT="$EXIT" APPEND="" QEMU_EXTRA=$(disk_dev "$D" d0)
+MEM=10M INPUT="$EXIT" APPEND="" QEMU_EXTRA=$(disk_dev "$D" d0)
 run_case disk-small-ram "virt,gic-version=3" 1 \
   "c2o: disk: /dev/vd0: virtio-blk (legacy), 64 MiB" \
   "c2o: init: /bin/sh started" \

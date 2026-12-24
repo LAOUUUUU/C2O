@@ -197,11 +197,16 @@ static int open_font(txt_font *f, const uint8_t *d, size_t size, uint32_t index)
     return e ? e : choose_cmap(f);
 }
 
+/* The ids of opened fonts, so that caches can tell fonts apart after their
+ * memory is used again. The library's one writable global. */
+static uint64_t last_id;
+
 int txt_font_open(txt_font *f, const void *data, size_t size, uint32_t index) {
     if (!f) return TXT_EINVAL;
     __builtin_memset(f, 0, sizeof *f);
     int e = data ? open_font(f, data, size, index) : TXT_EINVAL;
     if (e) __builtin_memset(f, 0, sizeof *f);
+    else f->id = __atomic_add_fetch(&last_id, 1, __ATOMIC_RELAXED);
     return e;
 }
 
@@ -249,8 +254,10 @@ typedef struct {
     uint32_t *ends;                /* each contour's last point */
     uint32_t npts, cap_pts, nends, cap_ends;
     uint32_t components;
+    uint32_t decoded;              /* contours and points read, also when that fails */
     const int16_t *coord;          /* the instance's; NULL: the default */
     uint32_t work;                 /* variation steps spent */
+    uint64_t read;                 /* and tuple headers and shared numbers read */
 } outline;
 
 static void release(outline *o, void *p) { if (p) o->al.free(p, o->al.user); }
@@ -322,6 +329,7 @@ static int coordinates(outline *o, uint32_t first, uint32_t n, const uint8_t *g,
 static int simple(outline *o, const uint8_t *g, uint32_t len, uint32_t contours) {
     uint32_t at = 10;
     if (2 * contours + 2 > len - at) return TXT_EFORMAT; /* the ends and the instruction length */
+    o->decoded += contours;
     uint32_t n = 0;
     for (uint32_t i = 0; i < contours; i++, at += 2) {
         uint32_t end = u16(g + at);
@@ -334,6 +342,7 @@ static int simple(outline *o, const uint8_t *g, uint32_t len, uint32_t contours)
     at += skip;
     int e = reserve(o, n, contours);
     if (e) return e;
+    o->decoded += n;
     uint32_t first = o->npts;
     for (uint32_t i = 0; i < contours; i++) o->ends[o->nends++] = first + u16(g + 10 + 2 * i);
     /* the flags, kept where the on-curve marks go */
@@ -396,14 +405,19 @@ static int composite_moves(outline *o, uint32_t glyph, const uint8_t *g, uint32_
                            uint32_t *count, txt_phantoms *ph) {
     uint32_t n, mine;
     int e = components(o->f, g, len, &n, &mine);
-    if (e) return e;
+    if (e) {
+        o->decoded += n; /* composite_parts won't get to count them */
+        return e;
+    }
     int64_t *m = o->al.alloc(2 * (size_t)n * sizeof *m, o->al.user);
     if (!m) return TXT_ENOMEM;
     __builtin_memset(m, 0, 2 * (size_t)n * sizeof *m);
     *block = m;
     *count = n;
     txt_points pt = { .n = n, .x = m, .y = m + n };
-    return txt_gvar_glyph(o->f, o->coord, glyph, &pt, ph, &o->work);
+    e = txt_gvar_glyph(o->f, o->coord, glyph, &pt, ph, &o->work);
+    o->read += ph->read;
+    return e;
 }
 
 /* A composite: each component is decoded, then its points are transformed
@@ -490,6 +504,7 @@ static int vary(outline *o, uint32_t glyph, uint32_t first, uint32_t end, txt_ph
         pt.ends = o->ends + end;
     }
     int e = txt_gvar_glyph(o->f, o->coord, glyph, &pt, ph, &o->work);
+    o->read += ph->read;
     for (uint32_t i = 0; !e && i < n; i++) {
         o->pts[first + i].x = (float)((double)o->pts[first + i].x + (double)pt.x[i] / TXT_UNIT);
         o->pts[first + i].y = (float)((double)o->pts[first + i].y + (double)pt.y[i] / TXT_UNIT);
@@ -631,8 +646,9 @@ static int append(const outline *o, gfx_path *p) {
     return e;
 }
 
-int txt_glyph_outline_at(const txt_font *f, const txt_instance *in, uint32_t glyph, float scale, float x, float y,
-                         gfx_path *p) {
+int txt_outline_budget(const txt_font *f, const txt_instance *in, uint32_t glyph, float scale, float x, float y,
+                       gfx_path *p, uint64_t *budget, uint32_t *decoded) {
+    *decoded = 1;
     if (!f || !p || glyph >= f->num_glyphs) return TXT_EINVAL;
     if (!gfx_isfinite(scale) || !gfx_isfinite(x) || !gfx_isfinite(y)) return TXT_EINVAL;
     if (p->error) return from_gfx(p->error);
@@ -641,8 +657,14 @@ int txt_glyph_outline_at(const txt_font *f, const txt_instance *in, uint32_t gly
     o.f = f;
     o.al = p->al;
     o.coord = txt_var_active(f, in) ? in->coord : NULL;
+    /* the glyph may use TXT_MAX_VAR_WORK, or what the budget still has */
+    uint32_t room = *budget < TXT_MAX_VAR_WORK ? (uint32_t)*budget : TXT_MAX_VAR_WORK;
+    o.work = TXT_MAX_VAR_WORK - room;
     txt_phantoms ph;
     int e = decode(&o, glyph, 0, &ph);
+    if (o.decoded + o.components > 1) *decoded = o.decoded + o.components;
+    uint64_t cost = o.work - (TXT_MAX_VAR_WORK - room) + o.read;
+    *budget = cost < *budget && !(e == TXT_ELIMIT && room < TXT_MAX_VAR_WORK) ? *budget - cost : 0;
     if (!e && o.npts) {
         /* xMin goes to the left side bearing: the outer glyph's only */
         const uint8_t *g;
@@ -663,6 +685,13 @@ int txt_glyph_outline_at(const txt_font *f, const txt_instance *in, uint32_t gly
     release(&o, o.on);
     release(&o, o.ends);
     return e;
+}
+
+int txt_glyph_outline_at(const txt_font *f, const txt_instance *in, uint32_t glyph, float scale, float x, float y,
+                         gfx_path *p) {
+    uint64_t budget = UINT64_MAX; /* one glyph: bounded by itself */
+    uint32_t decoded;
+    return txt_outline_budget(f, in, glyph, scale, x, y, p, &budget, &decoded);
 }
 
 int txt_glyph_outline(const txt_font *f, uint32_t glyph, float scale, float x, float y, gfx_path *p) {

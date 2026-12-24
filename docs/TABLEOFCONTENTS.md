@@ -42,7 +42,7 @@
 - [decisions/008](decisions/008-pan-pauth-ranges.md): PAN, PAuth keys (EL0's own key), `ranges`
 - [modules/gfx.md](modules/gfx.md): c2o-gfx, the CPU drawing library: formats, paths, rasteriser, strokes, canvas, tests (G6)
 - [decisions/016](decisions/016-gfx-cpu-drawing-library.md): one deterministic CPU drawing library in 16-bit linear light
-- [modules/text.md](modules/text.md): c2o-text, the text library: font reader, outlines, variable fonts, shaping (kerning, ligatures, marks), line breaking, grapheme clusters, right-to-left text (G7, steps T1 to T5)
+- [modules/text.md](modules/text.md): c2o-text, the text library: font reader, outlines, variable fonts, shaping (kerning, ligatures, marks), line breaking, grapheme clusters, right-to-left text, paragraph layout, hit testing, glyph cache, drawing and `/bin/textdemo` (G7, steps T1 to T6)
 - [decisions/029](decisions/029-text-library.md): our own text library in steps; TrueType only; fonts are untrusted
 - [modules/auth.md](modules/auth.md): c2o-auth: passwords, the user database, login throttling, the audit log (U0)
 - [decisions/032](decisions/032-accounts-and-passwords.md): accounts, passwords and the audit log: formats, limits, what damage does

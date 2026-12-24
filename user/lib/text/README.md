@@ -4,13 +4,14 @@ c2o-text (G7): the text library. Step T1: open a font with TrueType
 outlines (also from a collection), map characters to glyphs, read metrics,
 and give a glyph's outline as a [c2o-gfx](../gfx/README.md) path. Step T2:
 variable fonts, at any weight or optical size the font has. Step T3: shaping
-for Latin, Greek and Cyrillic (ligatures, alternates, kerning, marks). No
-bidirectional algorithm or glyph cache yet. It is freestanding
-(only `memset`, `memcpy` and c2o-gfx from outside, memory from the path's
+for Latin, Greek and Cyrillic (ligatures, alternates, kerning, marks). Steps
+T4 and T5: Unicode text and right-to-left order. Step T6: paragraph layout,
+hit testing, a glyph cache and drawing. It is freestanding
+(only `memset`, `memcpy` and c2o-gfx from outside, memory from the caller's
 allocator), so the same files build for C2O user space and for the host
 tests. Rules and tests: [mk/text.mk](../../../mk/README.md),
 [tests/host/text/](../../../tests/host/text/README.md). Written from the
-OpenType specification.
+OpenType specification; the layout from UAX #9 and #14 and our own rules.
 
 ## Files
 | File | What |
@@ -21,6 +22,10 @@ OpenType specification.
 | [otl.c](otl.c) | What `GSUB`, `GPOS` and `GDEF` share (coverage, classes) and the plan: the lookups of a script, language and feature set. |
 | [shape.c](shape.c) | Shaping a run: `GSUB`, advances, `GPOS`, attachment, right-to-left order. |
 | [internal.h](internal.h) | What the files share. |
+| [layout.h](layout.h) | T6's API: paragraphs with styled runs in, lines and placed glyphs out; hit testing, caret, selection; the glyph cache and drawing; limits. |
+| [layout.c](layout.c) | Paragraphs, items, line breaking (each line shaped alone), tabs, ellipsis, alignment. |
+| [hit.c](hit.c) | Hit testing, the caret and selection rectangles, on grapheme clusters in both directions. |
+| [draw.c](draw.c) | The glyph cache (least recently used out, never what the current draw uses) and drawing through c2o-gfx. |
 | [ucd.h](ucd.h) | Unicode text: properties, UTF-8, grapheme clusters, line breaking. |
 | [utf8.c](utf8.c), [grapheme.c](grapheme.c), [linebreak.c](linebreak.c) | Strict decoding, UAX #29 and UAX #14, written from the annexes. |
 | [bidi.h](bidi.h), [bidi.c](bidi.c) | The bidirectional algorithm, UAX #9: levels per paragraph, visual runs per line. |

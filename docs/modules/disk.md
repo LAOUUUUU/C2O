@@ -345,7 +345,7 @@ exchange partition (D8) comes later.
   transport), `disk-4k` (4 KiB logical blocks), `disk-persist` (a pattern
   written and flushed in one boot is read by the next: two QEMU runs on
   one image, kept in one shard), `disk-ro`, `disk-two`, `disk-none`,
-  `disk-small-ram` (9 MiB with a disk).
+  `disk-small-ram` (10 MiB with a disk).
 - Under Apple's hypervisor on the M3 by hand: `tools/run-mac.sh --hvf
   --disk IMG` with `disk-rw`, then `disk-write` and `disk-read` across a
   reboot.

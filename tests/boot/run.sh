@@ -608,12 +608,13 @@ run_case ctrl-c-exec "virt,gic-version=3" 2 \
 INPUT=""
 
 # A tiny machine: the allocator and its self-test must cope without a free
-# 4 MiB block. 9 MiB since G5: the initfs is held twice (embedded in the
-# kernel and unpacked into ramfs), so /bin costs about 2x its size, and at
-# 8 MiB (3 MiB free) G5's programs no longer fit (tech debt in docs/state.md).
-MEM=9M INPUT="$EXIT"
+# 4 MiB block. 10 MiB since G7 T6 (9 since G5): the initfs is held twice
+# (embedded in the kernel and unpacked into ramfs), so /bin costs about 2x its
+# size, and at 9 MiB (3 MiB free) /bin/textdemo no longer fits (tech debt in
+# docs/state.md).
+MEM=10M INPUT="$EXIT"
 run_case small-ram "virt,gic-version=3" 1 \
-  "c2o: memory: 9 MiB RAM" \
+  "c2o: memory: 10 MiB RAM" \
   "c2o: pmm ok" \
   "c2o: powering off"
 # More RAM than the boot tables map (they cover 1-2 GiB): the rest joins

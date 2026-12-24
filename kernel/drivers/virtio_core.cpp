@@ -17,8 +17,8 @@ namespace {
 enum : uint32_t { ACKNOWLEDGE = 1, DRIVER = 2, DRIVER_OK = 4, FEATURES_OK = 8, NEEDS_RESET = 64, FAILED = 128 };
 
 // Each device on the heap as it is found (7.5 KiB each: 32 static slots
-// were 240 KiB of a 9 MiB small-ram machine). Never freed: drivers keep
-// pointers.
+// were 240 KiB, too much for the small-ram machine). Never freed: drivers
+// keep pointers.
 virtio_dev *devs[VIRTIO_MAX_DEVICES];
 int ndevs;
 int counts[32];

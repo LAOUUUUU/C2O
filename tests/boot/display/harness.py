@@ -23,6 +23,8 @@ G4 (the text console) adds actions keyed on the serial stream itself
   --at 'TEXT|N|vnc|WxH'     ... ask QEMU's VNC server for WxH (needs --vnc);
                             later replays draw at that size (valid while no
                             line wrapped or scrolled away before the resize)
+  --at 'TEXT|N|frame|TAG'   ... screendump while a program shows: it must equal
+                            the golden TAG
   --at 'TEXT|N|panic|TAG'   ... screendump the panic screen and decode its QR
                             code (screen-qr, CoreImage): it must hold the URL
                             the serial port printed ("c2o: panic url:")
@@ -330,7 +332,7 @@ def main():
                     for cmd in script.get(act["arg"], []):
                         run_script_line(qmp, cmd)
                     log.append("[harness] keys step %s sent" % act["arg"])
-                elif act["action"] in ("dump", "panic"):
+                elif act["action"] in ("dump", "panic", "frame"):
                     time.sleep(0.6)            # the console's flusher (20 ms) and the panic screen
                     while True:                # everything printed so far, before the dump
                         try:
@@ -349,7 +351,13 @@ def main():
                     qmp.cmd("screendump", **({"filename": path, "device": a.dump_device} if a.dump_device
                                              else {"filename": path}))
                     digest = hashlib.sha256(open(path, "rb").read()).hexdigest()
-                    if act["action"] == "dump":
+                    if act["action"] == "frame":
+                        want = goldens.get(tag)
+                        if want != digest:
+                            problems.append("frame %s: sha256 %s, golden %s (dump %s)" % (tag, digest, want, path))
+                        log.append("[harness] frame %s sha256 %s %s" % (tag, digest[:16],
+                                                                       "ok" if want == digest else "MISMATCH"))
+                    elif act["action"] == "dump":
                         check_replay(a, stream, console_from, console_size, path, digest, out, tag, problems, log)
                         want = goldens.get(tag)
                         if want and want != digest:

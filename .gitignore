@@ -16,3 +16,9 @@ __pycache__/
 /website-c2o/public/*.html
 /website-c2o/public/docs/
 /website-c2o/public/sitemap.xml
+
+# Fonts are never committed (FONT_DIR packs local copies)
+*.ttf
+*.otf
+*.ttc
+*.woff*

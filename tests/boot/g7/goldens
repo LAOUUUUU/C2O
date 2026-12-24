@@ -1,0 +1,4 @@
+# SHA-256 of each golden frame as QEMU's screendump writes it (binary PPM).
+# Written by goldens.py record from textdemo_replay's frames.
+textdemo-1024x768 df379cc91ce7c19141cb13f483ed5d7eaeb7cdc98c014e7fec08a87c1f37d20c
+textdemo-1280x800 50f0209f42619aaedffc6c980a960009446814b6a7876f7f4b1a8f7bc5f4a047

@@ -13,6 +13,7 @@
  * Our own code; the fonts are only read. */
 #include "gfx_test.h"
 #include "internal.h"
+#include "layout.h"
 #include <time.h>
 
 typedef struct { uint8_t *d; size_t n; txt_font f; } font;
@@ -267,7 +268,7 @@ static uint64_t shape(const txt_font *f, const txt_instance *in, const char *tag
     if (tag) ft.tag = TXT_TAG(tag[0], tag[1], tag[2], tag[3]);
     CHECK_EQ(txt_plan_init(&plan, f, in, TXT_TAG('l', 'a', 't', 'n'), 0, TXT_LTR, &ft, tag != NULL), TXT_OK);
     uint64_t steps = 0;
-    CHECK_EQ(txt_shape_run(&plan, text, len, GL, ROOM, &NGL, &steps), TXT_OK);
+    CHECK_EQ(txt_shape_run(&plan, text, len, GL, ROOM, &NGL, NULL, &steps), TXT_OK);
     return steps;
 }
 
@@ -424,6 +425,137 @@ static void shaping(const char *dir) {
     free(mono.d);
 }
 
+/* ---- layout and drawing (T6) ---- */
+
+static const char *const PARAS[] = {
+    "The quick brown fox jumps over the lazy dog. AVATAR To Ty: 0123456789, fi ffl -> != >=",
+    "\xce\x9e\xce\xb5\xcf\x83\xce\xba\xce\xb5\xcf\x80\xce\xac\xce\xb6\xcf\x89 \xcf\x84\xce\xb7\xce\xbd \xcf\x88\xcf\x85\xcf\x87\xce\xbf\xcf\x86\xce\xb8\xcf\x8c\xcf\x81\xce\xb1",
+    "\xd0\xa1\xd1\x8a\xd0\xb5\xd1\x88\xd1\x8c \xd0\xb6\xd0\xb5 \xd0\xb5\xd1\x89\xd1\x91 \xd1\x8d\xd1\x82\xd0\xb8\xd1\x85 \xd0\xbc\xd1\x8f\xd0\xb3\xd0\xba\xd0\xb8\xd1\x85 \xd0\xb1\xd1\x83\xd0\xbb\xd0\xbe\xd0\xba",
+    "Cr\xc3\xa8me br\xc3\xbbl\xc3\xa9""e, Ti\xe1\xba\xbfng Vi\xe1\xbb\x87t, e\xcc\x81 a\xcc\x88\xcc\x81 \xc5\x81\xc3\xb3""d\xc5\xba.",
+    "Mixed \xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d (world) 123 \xd9\x85\xd8\xb1\xd8\xad\xd8\xa8\xd8\xa7 end",
+};
+
+static void layouts(const char *dir) {
+    font inter, mono;
+    if (!load(&inter, dir, "inter/InterVariable.ttf") || !load(&mono, dir, "jetbrains/JetBrainsMono[wght].ttf"))
+        return;
+    static const txt_font *fall[2];
+    fall[0] = &mono.f;
+    static const int sizes[] = { 9 * 64, 11 * 64, 13 * 64, 13 * 64 + 17, 18 * 64, 32 * 64 };
+    static const uint32_t palette[] = { 0xFFECEFF4 };
+    size_t lines = 0, queries = 0;
+    txt_cache cache;
+    CHECK_EQ(txt_cache_init(&cache, &t_al, 1u << 20), TXT_OK);
+    gfx_image got = t_image(520, 400, GFX_RGBA16), ref = t_image(520, 400, GFX_RGBA16);
+    for (size_t t = 0; t < sizeof PARAS / sizeof *PARAS; t++)
+        for (size_t s = 0; s < sizeof sizes / sizeof *sizes; s++) {
+            txt_style sty = { .font = t == 1 ? &mono.f : &inter.f, .size = (uint32_t)sizes[s],
+                              .weight = (uint16_t)(s % 2 ? 600 : 0) };
+            txt_paragraph p = { .text = PARAS[t], .len = strlen(PARAS[t]), .styles = &sty, .nstyles = 1,
+                                .fallback = fall, .nfallback = 1, .direction = TXT_DIR_AUTO, .width = TXT_NO_WIDTH,
+                                .wrap = 1 };
+            txt_layout l;
+            CHECK_EQ(txt_layout_make(&l, &p, &t_al), TXT_OK);
+            CHECK_EQ(l.nlines, 1);
+            /* what was measured fits: the same width again is one line */
+            p.width = l.width;
+            txt_layout m;
+            CHECK_EQ(txt_layout_make(&m, &p, &t_al), TXT_OK);
+            CHECK_EQ(m.nlines, 1);
+            CHECK_EQ(m.width, l.width);
+            txt_layout_free(&m);
+            p.width = l.width - 1;
+            CHECK_EQ(txt_layout_make(&m, &p, &t_al), TXT_OK);
+            CHECK(m.nlines == 2);
+            txt_layout_free(&m);
+            for (int w = 60; w <= 500; w += 73) {
+                p.width = TXT_PX(w);
+                CHECK_EQ(txt_layout_make(&m, &p, &t_al), TXT_OK);
+                lines += m.nlines;
+                for (uint32_t i = 0; i < m.nlines; i++) {
+                    CHECK(m.lines[i].width <= p.width); /* no cluster here is wider */
+                    if (i) CHECK_EQ(m.lines[i].start, m.lines[i - 1].end);
+                }
+                /* every boundary's caret hits back to the same caret */
+                for (uint32_t at = 0; at <= p.len; at++) {
+                    if (at < p.len && !(m.graphemes[at / 8] >> (at % 8) & 1)) continue;
+                    for (int up = 0; up < 2; up++) {
+                        txt_caret c, d;
+                        CHECK_EQ(txt_layout_caret(&m, (txt_position){ at, (uint8_t)up }, &c), TXT_OK);
+                        txt_position q = txt_layout_hit(&m, c.x, c.top + c.height / 2);
+                        CHECK_EQ(txt_layout_caret(&m, q, &d), TXT_OK);
+                        CHECK(d.line == c.line && abs(d.x - c.x) <= 64); /* kerned boxes may overlap */
+                        queries++;
+                    }
+                }
+                txt_layout_free(&m);
+            }
+            /* cached masks against the outlines themselves */
+            p.width = TXT_PX(500);
+            CHECK_EQ(txt_layout_make(&m, &p, &t_al), TXT_OK);
+            gfx_canvas a, b;
+            gfx_canvas_init(&a, &got, &t_al);
+            gfx_canvas_init(&b, &ref, &t_al);
+            gfx_clear(&a, gfx_color_from_argb(0xFF000000));
+            gfx_clear(&b, gfx_color_from_argb(0xFF000000));
+            CHECK_EQ(txt_layout_draw(&m, &cache, &a, TXT_PX(3) + 7, TXT_PX(2), palette, 1), TXT_OK);
+            gfx_path path;
+            gfx_path_init(&path, &t_al);
+            gfx_paint paint = gfx_paint_solid(gfx_color_from_argb(palette[0]));
+            for (uint32_t r = 0; r < m.nruns; r++) {
+                const txt_face *f = &m.faces[m.runs[r].face];
+                for (uint32_t g = m.runs[r].first_glyph; g < m.runs[r].first_glyph + m.runs[r].nglyphs; g++) {
+                    int32_t x = TXT_PX(3) + 7 + m.glyphs[g].x, y = TXT_PX(2) + m.glyphs[g].y;
+                    gfx_path_reset(&path);
+                    CHECK_EQ(txt_glyph_outline_at(f->font, &f->in, m.glyphs[g].glyph,
+                                                  (float)f->size / 64.0f / (float)f->font->units_per_em,
+                                                  (float)((x + 8) >> 4) / 4.0f, (float)((y + 32) >> 6), &path),
+                             TXT_OK);
+                    gfx_fill_path(&b, &path, GFX_NONZERO, &paint, GFX_BLEND_SRC_OVER);
+                }
+            }
+            int most = 0;
+            for (size_t i = 0; i < (size_t)got.stride * (size_t)got.height; i += 2) {
+                uint16_t u, v;
+                memcpy(&u, got.data + i, 2);
+                memcpy(&v, ref.data + i, 2);
+                if (abs((int)u - (int)v) > most) most = abs((int)u - (int)v);
+            }
+            CHECK(most <= 300);
+            gfx_path_free(&path);
+            gfx_canvas_free(&a);
+            gfx_canvas_free(&b);
+            txt_layout_free(&m);
+            txt_layout_free(&l);
+        }
+    /* real fonts stay far inside a layout's steps, also a line a letter and
+     * at a weight that isn't the default */
+    static char many[20000];
+    static const char unit[] = "Waffle -> To (AV) != 1/2, e\xcc\x81 ";
+    for (size_t i = 0; i < sizeof many; i++) many[i] = unit[i % (sizeof unit - 1)];
+    double most = 0;
+    for (int which = 0; which < 2; which++)
+        for (int width = 0; width <= 1; width++) {
+            txt_style sty = { .font = which ? &mono.f : &inter.f, .size = TXT_PX(13), .weight = 600 };
+            txt_paragraph p = { .text = many, .len = sizeof many, .styles = &sty, .nstyles = 1,
+                                .width = width ? TXT_PX(300) : 0, .wrap = 1 };
+            txt_layout m;
+            CHECK_EQ(txt_layout_make(&m, &p, &t_al), TXT_OK);
+            double used = (double)m.steps / (TXT_LAYOUT_STEPS_BASE + (double)TXT_LAYOUT_STEPS_PER_BYTE * sizeof many);
+            if (used > most) most = used;
+            txt_layout_free(&m);
+        }
+    printf("layout steps: at most %.0f%% of the budget\n", most * 100);
+    CHECK(most < 0.4);
+    printf("layout: %zu lines, %zu caret round trips, cache %llu hits %llu misses %zu bytes\n", lines, queries,
+           (unsigned long long)cache.hits, (unsigned long long)cache.misses, cache.bytes);
+    txt_cache_free(&cache);
+    free(got.data);
+    free(ref.data);
+    free(inter.d);
+    free(mono.d);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2 || !*argv[1]) {
         fprintf(stderr, "usage: test_text_fonts FONT_DIR [STATIC_DIR]\n");
@@ -432,6 +564,7 @@ int main(int argc, char **argv) {
     sweep(argv[1], "inter/InterVariable.ttf");
     sweep(argv[1], "jetbrains/JetBrainsMono[wght].ttf");
     shaping(argv[1]);
+    layouts(argv[1]);
     if (argc > 2 && *argv[2]) compare(argv[1], argv[2]);
     CHECK_DONE("test_text_fonts");
 }

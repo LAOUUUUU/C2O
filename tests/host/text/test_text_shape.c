@@ -1255,7 +1255,7 @@ static void test_variation_steps(void) {
     CHECK_EQ(txt_plan_init(&PLAN, &F, &in, 0, 0, TXT_LTR, NULL, 0), TXT_OK);
     uint64_t steps = 0;
     clock_t t = clock();
-    CHECK_EQ(txt_shape_run(&PLAN, "a", 1, GL, 80, &NGL, &steps), TXT_OK);
+    CHECK_EQ(txt_shape_run(&PLAN, "a", 1, GL, 80, &NGL, NULL, &steps), TXT_OK);
     CHECK(seconds(t) < 1.0);
     CHECK_EQ(steps, TXT_WORK_BASE + TXT_WORK_PER_CHAR);
     /* two lists fit in one character's steps, three don't: nothing applied */
@@ -1466,7 +1466,7 @@ static uint64_t edit_steps(lnode *(*edit)(void), int times) {
     t[64] = 0;
     CHECK_EQ(txt_plan_init(&PLAN, &F, NULL, 0, 0, TXT_LTR, NULL, 0), TXT_OK);
     uint64_t steps = 0;
-    CHECK_EQ(txt_shape_run(&PLAN, t, 64, GL, 512, &NGL, &steps), TXT_OK);
+    CHECK_EQ(txt_shape_run(&PLAN, t, 64, GL, 512, &NGL, NULL, &steps), TXT_OK);
     return steps;
 }
 static lnode *edit_insert(void) { return lookup(2, 0, sequence(1, 2, I(1, 1))); }
@@ -1491,7 +1491,7 @@ static uint64_t nested_edit_steps(int times) {
     t[64] = 0;
     CHECK_EQ(txt_plan_init(&PLAN, &F, NULL, 0, 0, TXT_LTR, NULL, 0), TXT_OK);
     uint64_t steps = 0;
-    CHECK_EQ(txt_shape_run(&PLAN, t, 64, GL, 512, &NGL, &steps), TXT_OK);
+    CHECK_EQ(txt_shape_run(&PLAN, t, 64, GL, 512, &NGL, NULL, &steps), TXT_OK);
     return steps;
 }
 
@@ -1627,7 +1627,7 @@ static void run_one(const uint8_t *font, size_t size) {
     txt_glyph *out = malloc(cap * sizeof *out + 1);
     uint64_t steps = 0;
     clock_t t = clock();
-    int e = txt_shape_run(&plan, exact, len, out, cap, &n, &steps);
+    int e = txt_shape_run(&plan, exact, len, out, cap, &n, NULL, &steps);
     CHECK(seconds(t) < 1.0);
     CHECK(steps <= TXT_WORK_BASE + (uint64_t)TXT_WORK_PER_CHAR * len);
     invariants(&f, e, len, cap, out, n, rtl);

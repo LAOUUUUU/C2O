@@ -30,7 +30,7 @@ uint64_t ecam_pa;
 uint32_t bus_first, bus_last;
 uintptr_t bus_va[256];
 bool ecam_fixed;            // after pci_init: no new mappings (the walk made them under pci_lock)
-pci_func *funcs;            // on the heap, as many as were found (small-ram has 9 MiB)
+pci_func *funcs;            // on the heap, as many as were found (small-ram has 10 MiB)
 int nfuncs;
 const fdt *pci_fdt;         // the boot tree (static in main.c) and the host node, for interrupt-map
 int pci_host = -1;

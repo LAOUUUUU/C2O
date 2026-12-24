@@ -13,7 +13,8 @@
  *
  * Freestanding like c2o-gfx: memset and memcpy only, memory from the
  * path's allocator. A txt_font keeps pointers into the caller's bytes,
- * changes nothing after txt_font_open, and may be shared by threads. */
+ * changes nothing after txt_font_open, and may be shared by threads. Each
+ * opened font has an id of its own, never used again in the process. */
 #ifndef C2O_TEXT_H
 #define C2O_TEXT_H
 #include <stddef.h>
@@ -55,6 +56,7 @@ typedef struct txt_font {
     txt_table avar, gvar, hvar, mvar;
     uint32_t axes;                 /* fvar's axis records, from the file's start */
     uint16_t axis_size, axis_count; /* axis_count 0: not a variable font */
+    uint64_t id;                    /* set by txt_font_open: unique in the process */
 } txt_font;
 
 /* How many fonts the file holds (more than one: a collection), or an error. */

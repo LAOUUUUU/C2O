@@ -101,6 +101,12 @@ shell, with `-device virtio-tablet-device` or `virtio-mouse-device`) opens
 paints with c2o-gfx and flushes what changed; Esc ends it and the console
 comes back. One program at a time holds each device
 ([docs/modules/devices.md](docs/modules/devices.md)).
+With G7 it shows real text: `textdemo` lays out and draws paragraphs in
+several sizes, weights and scripts with c2o-text
+([docs/modules/text.md](docs/modules/text.md)). The fonts (Inter 4.1 and
+JetBrains Mono 2.304) are not in the repository: build with
+`make FONT_DIR=<dir>`, where `<dir>` holds `inter/InterVariable.ttf` and
+`jetbrains/JetBrainsMono[wght].ttf`. An image with them needs 12 MiB of RAM.
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).
@@ -243,7 +249,9 @@ personality ([docs/modules/mac-darwin.md](docs/modules/mac-darwin.md)); ordinary
 programs need dyld (M2 onward). Linux support comes later.
 **Desktop (G6, G10):** c2o-gfx, a CPU drawing library in `user/lib/gfx/`
 ([docs/modules/gfx.md](docs/modules/gfx.md); `/bin/paint` draws with it on
-the screen since G5), and the algorithms of Twinlight's
+the screen since G5), c2o-text, a text library in `user/lib/text/` (fonts,
+shaping, both writing directions, layout and a glyph cache; G7), and the
+algorithms of Twinlight's
 glass material that the window server will use
 ([docs/modules/glass.md](docs/modules/glass.md)).
 **Accounts (U0):** c2o-auth in `user/lib/auth/`, the tested core for

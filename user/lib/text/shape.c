@@ -769,8 +769,32 @@ static void apply_table(shaper *c, txt_table table, const txt_plan_lookup *list,
 
 /* ---- a run ---- */
 
+/* The steps of want that the layout still has. */
+static uint64_t within(const txt_shared *s, uint64_t want) { return s && s->left < want ? s->left : want; }
+
+static void pay(txt_shared *s, uint64_t used) {
+    if (s) s->left -= used < s->left ? used : s->left;
+}
+
+/* txt_advance_work through the layout's memo of variable advances. */
+static uint16_t remembered(txt_shared *s, const txt_font *f, const txt_instance *in, uint32_t glyph,
+                           uint64_t *budget) {
+    uint32_t key = (s->face << 16 | glyph) + 1;
+    uint32_t slot = (key * 2654435761u) >> 22; /* TXT_ADVANCE_SLOTS is 2^10 */
+    if (s->key[slot] == key) {
+        if (*budget) --*budget;
+        return s->advance[slot];
+    }
+    uint16_t advance = txt_advance_work(f, in, glyph, budget);
+    if (*budget) { /* a default for want of steps isn't remembered */
+        s->key[slot] = key;
+        s->advance[slot] = advance;
+    }
+    return advance;
+}
+
 /* Default_Ignorable_Code_Point (Unicode 18.0.0, DerivedCoreProperties). */
-static int ignorable(uint32_t cp) {
+int txt_ignorable(uint32_t cp) {
     static const uint32_t r[][2] = {
         { 0xAD, 0xAD }, { 0x34F, 0x34F }, { 0x61C, 0x61C }, { 0x115F, 0x1160 }, { 0x17B4, 0x17B5 },
         { 0x180B, 0x180F }, { 0x200B, 0x200F }, { 0x202A, 0x202E }, { 0x2060, 0x206F }, { 0x3164, 0x3164 },
@@ -799,7 +823,7 @@ static int characters(shaper *c, const char *text, size_t len) {
             uint32_t cls = txt_p_bidi(txt_ucd_props(cp)) == TXT_BIDI_NSM ? MARK : BASE;
             cls = glyph_class(c, glyph, cls);
             c->buf[c->n++] = (txt_glyph){ .glyph = glyph, .cluster = (uint32_t)start,
-                                          .flags = (uint8_t)(cls | (ignorable(cp) ? IGNORABLE : 0)) };
+                                          .flags = (uint8_t)(cls | (txt_ignorable(cp) ? IGNORABLE : 0)) };
         }
         start = end;
     }
@@ -827,7 +851,7 @@ static void attach(shaper *c) {
 }
 
 int txt_shape_run(const txt_plan *plan, const char *text, size_t len, txt_glyph *out, size_t cap, size_t *n,
-                  uint64_t *steps) {
+                  txt_shared *shared, uint64_t *steps) {
     if (!plan || !plan->font || !n || (!text && len) || (!out && cap) || len > TXT_MAX_RUN) return TXT_EINVAL;
     shaper c;
     __builtin_memset(&c, 0, sizeof c);
@@ -844,9 +868,12 @@ int txt_shape_run(const txt_plan *plan, const char *text, size_t len, txt_glyph 
     size_t chars = c.n;
     c.most = chars * TXT_MAX_GROWTH + TXT_GROWTH_SLACK;
     uint64_t budget = TXT_WORK_BASE + (uint64_t)TXT_WORK_PER_CHAR * c.n;
-    c.work = budget;
+    c.work = within(shared, budget);
 
+    uint64_t first_work = c.work, used;
     apply_table(&c, c.f->gsub, plan->gsub, plan->n_gsub);
+    used = first_work - c.work;
+    pay(shared, used);
     if (c.nospace) {
         *n = txt_shape_bound(len);
         return TXT_ENOSPACE;
@@ -860,16 +887,23 @@ int txt_shape_run(const txt_plan *plan, const char *text, size_t len, txt_glyph 
     c.n = c.gap = kept;
     /* a variable font's advances are computed one by one, so they have steps
      * of their own: enough for any one glyph, and the run's share */
-    uint64_t advances = TXT_MAX_VAR_WORK + (uint64_t)TXT_WORK_PER_CHAR * chars;
+    uint64_t advances = within(shared, TXT_MAX_VAR_WORK + (uint64_t)TXT_WORK_PER_CHAR * chars);
+    uint64_t first_advances = advances;
     for (size_t i = 0; i < kept; i++) {
-        uint32_t advance = txt_advance_work(c.f, &plan->in, out[i].glyph, &advances);
+        uint32_t advance = shared && plan->varied ? remembered(shared, c.f, &plan->in, out[i].glyph, &advances)
+                                                  : txt_advance_work(c.f, &plan->in, out[i].glyph, &advances);
         out[i].x_advance = (int32_t)advance * 64;
         out[i].y_advance = out[i].x_offset = out[i].y_offset = 0;
         out[i].attach = 0;
     }
 
+    pay(shared, first_advances - advances);
     c.gpos = 1;
+    c.work = within(shared, c.work);
+    first_work = c.work;
     apply_table(&c, c.f->gpos, plan->gpos, plan->n_gpos);
+    used += first_work - c.work;
+    pay(shared, first_work - c.work);
     /* an attached mark takes no room of its own */
     for (size_t i = 0; i < kept; i++)
         if (out[i].attach && (out[i].flags & CLASS) == MARK) out[i].x_advance = 0;
@@ -882,10 +916,10 @@ int txt_shape_run(const txt_plan *plan, const char *text, size_t len, txt_glyph 
         }
     attach(&c);
     *n = kept;
-    if (steps) *steps = budget - c.work;
+    if (steps) *steps = used;
     return TXT_OK;
 }
 
 int txt_shape(const txt_plan *plan, const char *text, size_t len, txt_glyph *out, size_t cap, size_t *n) {
-    return txt_shape_run(plan, text, len, out, cap, n, NULL);
+    return txt_shape_run(plan, text, len, out, cap, n, NULL, NULL);
 }

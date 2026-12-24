@@ -243,9 +243,10 @@ lock (`pci_msi_take` writes the entry outside it).
   broken hardware only).
 - ECAM buses are mapped only while `pci_init` walks them, under
   `pci_lock`; afterwards a bus that was never scanned reads all ones.
-- **Static memory counts against `small-ram` (9 MiB).** A static
+- **Static memory counts against `small-ram` (10 MiB).** A static
   `pci_func[64]` (22.5 KiB with the bridge fields) pushed the kernel from
-  4192 to 4224 KiB and `small-ram` could no longer start `/bin/sh`. The
+  4192 to 4224 KiB and `small-ram`, then 9 MiB, could no longer start
+  `/bin/sh`. The
   walk now runs in a heap scratch array, and only the functions found are
   kept (`kmalloc`).
 - Bus mastering (DMA from behind a bridge needs it on the bridges too) comes

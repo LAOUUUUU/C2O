@@ -60,7 +60,7 @@ A buddy allocator over 4 KiB pages. A block is 2^order pages (order 0-10,
   metadata skipping a free run too small for it; random stress uses every
   order.
 - Boot: `c2o: memory: 512 MiB RAM` and `c2o: pmm ok` in the el1 case, and a
-  `small-ram` case with 8 MiB of RAM.
+  `small-ram` case with 10 MiB of RAM.
 
 ## RAM budget
 At boot on QEMU virt with 512 MiB: the kernel image is 100 KiB (page-
