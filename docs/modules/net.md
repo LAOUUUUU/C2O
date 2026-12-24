@@ -18,7 +18,7 @@ c2o:/$ netinfo
 is off and has no address, until `netd` (later) or an administrator's
 `net_config` calls change that.
 
-# In the kernel (N1)
+## In the kernel (N1)
 
 | File | What |
 |---|---|
@@ -185,7 +185,7 @@ N0 was reviewed before; these are the parts to look at again.
 - **`net_if_renew`**: the cable was out, in one step.
 - Nothing changed in the rules of ARP, IP, ICMP or reassembly.
 
-# The core (N0)
+## The core (N0)
 Pure code without kernel calls, tested on the host. `mk/net.mk` also compiles
 it by itself to check that it is freestanding.
 

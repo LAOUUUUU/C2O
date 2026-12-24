@@ -307,8 +307,7 @@ void net_sock_info(struct net_stack *s, struct net_sock *k, struct net_sock_info
 
 static inline struct net_addr net_addr4(uint32_t v4)
 {
-    struct net_addr a = { .family = NET_AF_INET4 };
-    a.u.v4 = v4;
+    struct net_addr a = { .family = NET_AF_INET4, .u = { .v4 = v4 } };
     return a;
 }
 
