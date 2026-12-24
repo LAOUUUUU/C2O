@@ -35,3 +35,4 @@ One page per kernel module: how the code works, the files and tests that belong 
 | [pci.md](pci.md) | G-utm part 1. PCIe: the host bridge from the device tree, ECAM, enumeration, BAR sizing and placement by C2O, memory decoding, capability lists; register numbers by observation (clean room); tests. |
 | [permissions.md](permissions.md) | U1. Users, groups, modes and privileges: who a process is, what each file operation, signal and privileged call asks, the calls, tests. |
 | [auth.md](auth.md) | U0. c2o-auth: password hashing, the user database, login delays, the audit log; what the login service must do. |
+| [net.md](net.md) | N0. The network core: how to drive it, the API, behaviour, limits, what is not built. |

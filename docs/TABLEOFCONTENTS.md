@@ -46,6 +46,8 @@
 - [decisions/029](decisions/029-text-library.md): our own text library in steps; TrueType only; fonts are untrusted
 - [modules/auth.md](modules/auth.md): c2o-auth: passwords, the user database, login throttling, the audit log (U0)
 - [decisions/032](decisions/032-accounts-and-passwords.md): accounts, passwords and the audit log: formats, limits, what damage does
+- [modules/net.md](modules/net.md): the network core: packet buffers, ARP, IPv4, ICMP, UDP, routes, pure and host-tested (N0; not in the kernel image yet)
+- [decisions/031](decisions/031-network-core.md): the network core as pure code: who gives memory and time, ARP protection, strong host, limits
 - [modules/glass.md](modules/glass.md): Twinlight's glass material for the window server: pipeline, guarantees, tests (G10 host part)
 - [decisions/021](decisions/021-glass-material.md): the glass material: aligned pyramid, per-texel contrast floor, server-coloured foreground
 - [modules/display.md](modules/display.md): display API, ramfb, virtio core, virtio-gpu 2D, virtio-input, boot frame (G1-G3)

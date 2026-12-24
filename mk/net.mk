@@ -1,0 +1,69 @@
+# The network core (N0, decision 031): host tests, the network simulator,
+# the fuzzer, the tcpdump check and the freestanding check. Our own rules.
+#
+# Works on its own:   make -f mk/net.mk test-net
+# and is included by the root Makefile after mk/text.mk, so its test
+# programs also run in `make test-host`.
+#
+#   test-net       every network host test (ASan/UBSan, fatal), the tcpdump
+#                  check of a capture, and the freestanding check
+#
+# The core is not in the kernel image yet: kernel/net/ is outside the root
+# Makefile's source lists until N1 wraps it.
+
+B        ?= build
+HOSTCC   ?= clang
+NET_CC   ?= clang
+LLVM_NM  ?= llvm-nm
+NET_LD   ?= ld.lld
+
+NET_SRC  := $(wildcard kernel/net/core/*.c)
+NET_HDR  := kernel/include/net.h kernel/net/core/internal.h
+NET_T    := tests/host/net
+NET_HF   := -std=c11 -D_DEFAULT_SOURCE -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+            -fno-sanitize-recover=all -Ikernel/include -Itests/host -I$(NET_T)
+NET_TESTS := $(patsubst %,$(B)/host/test_net_%,basic arp ip frag route review) $(B)/host/test_netsim \
+             $(B)/host/fuzz_net $(B)/host/net_pcap
+
+HOST_TESTS += $(NET_TESTS)
+
+$(B)/host/test_net_%: $(NET_T)/test_net_%.c $(NET_T)/net_test.h $(NET_SRC) $(NET_HDR) mk/net.mk
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(NET_HF) $(filter %.c,$^) -o $@
+$(B)/host/test_netsim: $(NET_T)/test_netsim.c $(NET_T)/netsim.c $(NET_T)/netsim.h $(NET_T)/net_test.h \
+                       $(NET_SRC) $(NET_HDR) mk/net.mk
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(NET_HF) $(filter %.c,$^) -o $@
+$(B)/host/fuzz_net: $(NET_T)/fuzz_net.c $(NET_T)/net_test.h $(NET_SRC) $(NET_HDR) mk/net.mk
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(NET_HF) $(filter %.c,$^) -o $@
+# A program that writes a capture and has tcpdump read it (test-host runs
+# every HOST_TESTS entry without arguments).
+$(B)/host/net_pcap: $(B)/host/test_netsim $(NET_T)/check_pcap.py mk/net.mk
+	@printf '#!/bin/sh\nset -e\n%s %s\nexec python3 -I %s %s\n' \
+	  $(B)/host/test_netsim $(B)/host/net.pcap $(NET_T)/check_pcap.py $(B)/host/net.pcap > $@
+	@chmod +x $@
+
+# Freestanding: compiled with the kernel's flags, linked into one object;
+# only the kernel's own memory functions may be left undefined.
+NET_KFLAGS := --target=aarch64-none-elf -ffreestanding -fno-builtin -nostdlib -mgeneral-regs-only \
+              -fno-stack-protector -fno-pic -mcmodel=small -mno-outline-atomics -mbranch-protection=pac-ret \
+              -DC2O_KERNEL -O2 -std=c11 -Wall -Wextra -Werror -Wframe-larger-than=4096 -Wvla -ffixed-x18 \
+              -Ikernel/include
+NET_KOBJ := $(NET_SRC:kernel/net/core/%.c=$(B)/netcheck/%.o)
+$(B)/netcheck/%.o: kernel/net/core/%.c $(NET_HDR) mk/net.mk
+	@mkdir -p $(dir $@)
+	$(NET_CC) $(NET_KFLAGS) -c $< -o $@
+$(B)/netcheck/freestanding.ok: $(NET_KOBJ)
+	$(NET_LD) -r -o $(B)/netcheck/libnet.o $(NET_KOBJ)
+	@syms=$$($(LLVM_NM) -u $(B)/netcheck/libnet.o) || { echo "net: $(LLVM_NM) failed"; exit 1; }; \
+	bad=$$(printf '%s\n' "$$syms" | awk 'NF {print $$NF}' | sort -u | \
+	  grep -v -x -E 'memset|memcpy|memmove|memcmp' || true); \
+	if [ -n "$$bad" ]; then echo "net: outside symbols: $$bad"; exit 1; fi; touch $@
+
+.PHONY: test-net
+test-net: $(NET_TESTS) $(B)/netcheck/freestanding.ok
+	@for t in $(NET_TESTS); do $$t || exit 1; done
+	@# The freestanding check itself: without its symbol lister it must fail.
+	@if $(MAKE) -f mk/net.mk B=$(B)/no-nm LLVM_NM=c2o-no-such-nm $(B)/no-nm/netcheck/freestanding.ok >/dev/null 2>&1; \
+	then echo "net: the freestanding check passes without llvm-nm"; exit 1; fi

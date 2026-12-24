@@ -49,12 +49,16 @@ $(B)/user/gfx/%.o: $(GFX_DIR)/%.c $(GFX_HDR) mk/gfx.mk
 # outside the library stay undefined.
 $(B)/user/gfx/freestanding.ok: $(GFX_UOBJ)
 	$(GFX_LD) -r -o $(B)/user/gfx/libgfx.o $(GFX_UOBJ)
-	@bad=$$($(LLVM_NM) -u $(B)/user/gfx/libgfx.o | awk '{print $$NF}' | sort -u | grep -v -x -E 'memset|memcpy' || true); \
+	@syms=$$($(LLVM_NM) -u $(B)/user/gfx/libgfx.o) || { echo "gfx: $(LLVM_NM) failed"; exit 1; }; \
+	bad=$$(printf '%s\n' "$$syms" | awk 'NF {print $$NF}' | sort -u | grep -v -x -E 'memset|memcpy' || true); \
 	if [ -n "$$bad" ]; then echo "gfx: outside symbols: $$bad"; exit 1; fi; touch $@
 
 .PHONY: test-gfx bench-gfx gfx-goldens
 test-gfx: $(GFX_TESTS) $(B)/user/gfx/freestanding.ok
 	@for t in $(GFX_TESTS); do $$t || exit 1; done
+	@# The freestanding check itself: without its symbol lister it must fail.
+	@if $(MAKE) -f mk/gfx.mk B=$(B)/no-nm LLVM_NM=c2o-no-such-nm $(B)/no-nm/user/gfx/freestanding.ok >/dev/null 2>&1; \
+	then echo "gfx: the freestanding check passes without llvm-nm"; exit 1; fi
 
 bench-gfx: $(B)/gfx/bench_gfx
 	$(B)/gfx/bench_gfx
