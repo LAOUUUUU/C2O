@@ -29,6 +29,36 @@ void copy(void *d, const void *s, size_t n) {
     for (size_t k = 0; k < n; k++) o[k] = i[k];
 }
 
+// A program's pixels to the frame, whole words at a time (K3): FLUSH copies
+// millions of bytes. d and s have to be aligned alike for words. If both are on a
+// multiple of 4 only (the rows of one lie 4 bytes off the other's), it goes pixel
+// by pixel, else byte by byte. What is read may change meanwhile: each byte is
+// read once and only stored.
+using word [[gnu::may_alias]] = uint64_t;
+using pixel [[gnu::may_alias]] = uint32_t;
+void copy_px(uint8_t *d, const uint8_t *s, size_t n) {
+    uintptr_t both = reinterpret_cast<uintptr_t>(d) | reinterpret_cast<uintptr_t>(s);
+    uintptr_t off = reinterpret_cast<uintptr_t>(d) ^ reinterpret_cast<uintptr_t>(s);
+    if (both % 4 == 0) {
+        auto one = [&] {
+            *reinterpret_cast<pixel *>(d) = *reinterpret_cast<const pixel *>(s);
+            d += 4, s += 4, n -= 4;
+        };
+        if (off % 8 == 0) {
+            if (reinterpret_cast<uintptr_t>(d) % 8 && n >= 4) one();
+            for (; n >= 64; d += 64, s += 64, n -= 64) {
+                auto *o = reinterpret_cast<word *>(d);
+                auto *i = reinterpret_cast<const word *>(s);
+                word a = i[0], b = i[1], c = i[2], e = i[3], f = i[4], g = i[5], h = i[6], j = i[7];
+                o[0] = a, o[1] = b, o[2] = c, o[3] = e, o[4] = f, o[5] = g, o[6] = h, o[7] = j;
+            }
+            for (; n >= 8; d += 8, s += 8, n -= 8) *reinterpret_cast<word *>(d) = *reinterpret_cast<const word *>(s);
+        }
+        while (n >= 4) one();
+    }
+    copy(d, s, n);
+}
+
 uint32_t min32(uint32_t a, uint32_t b) { return a < b ? a : b; }
 
 long info(const devdisp_env *e, void *arg, size_t len, size_t *out_len) {
@@ -130,7 +160,7 @@ extern "C" void devctl_copy(uint8_t *(*page)(void *, void *, uint64_t), void *ct
         while (left) {
             uint64_t in_page = DEVCTL_PAGE - off % DEVCTL_PAGE;
             uint64_t k = left < in_page ? left : in_page;
-            copy(dst, page(ctx, buf, off / DEVCTL_PAGE) + off % DEVCTL_PAGE, k);
+            copy_px(dst, page(ctx, buf, off / DEVCTL_PAGE) + off % DEVCTL_PAGE, k);
             dst += k;
             off += k;
             left -= k;

@@ -45,6 +45,17 @@ MUTANTS = [
     ("core-namenul", CORE, "copy(o.name, info->name, sizeof o.name - 1);", "copy(o.name, info->name, sizeof o.name);", H, "test_devctl"),
     ("core-layout", CORE, "*npages = (static_cast<uint64_t>(*stride) * h + DEVCTL_PAGE - 1) / DEVCTL_PAGE;",
      "*npages = static_cast<uint64_t>(*stride) * h / DEVCTL_PAGE;", H, "test_devctl"),
+    # K3: whole words. Undefined behaviour (an address not a multiple of 8) counts as caught too.
+    ("k3-tail", CORE, "        while (n >= 4) one();\n    }\n    copy(d, s, n);", "        while (n >= 4) one();\n    }", H, "test_devctl"),
+    ("k3-pixel", CORE, "        while (n >= 4) one();\n    }\n    copy(d, s, n);", "    }", H, "test_devctl"),
+    ("k3-head", CORE, "            if (reinterpret_cast<uintptr_t>(d) % 8 && n >= 4) one();\n", "", H, "test_devctl"),
+    # Survives: rows and pages end on whole pixels, so n is never 1 to 3 there.
+    ("k3-short", CORE, "% 8 && n >= 4) one();", "% 8) one();", H, "test_devctl"),
+    ("k3-over", CORE, "for (; n >= 64; d += 64", "for (; n >= 60; d += 64", H, "test_devctl"),
+    ("k3-over8", CORE, "for (; n >= 8; d += 8", "for (; n >= 4; d += 8", H, "test_devctl"),
+    ("k3-order", CORE, "o[6] = h, o[7] = j;", "o[6] = j, o[7] = h;", H, "test_devctl"),
+    ("k3-alike", CORE, "if (off % 8 == 0) {", "if (off % 4 == 0) {", H, "test_devctl"),
+    ("k3-four", CORE, "if (both % 4 == 0) {", "if (both % 2 == 0) {", H, "test_devctl"),
     ("vfs-open", VFS, "if (!r && v->ops->open && (r = v->ops->open(v, f->flags))) {", "if (0) {", H, "test_vfs_dev"),
     ("vfs-refuse", VFS, "    if (!r && v->ops->open && (r = v->ops->open(v, f->flags))) {\n        LOCK();\n        vnode_put(v);\n        UNLOCK();\n    }",
      "    if (!r && v->ops->open && (r = v->ops->open(v, f->flags))) {\n    }", H, "test_vfs_dev"),

@@ -52,7 +52,10 @@ read(in, events, 24 * k)                       whole struct c2o_input_event only
 - **FLUSH** copies the rectangles (clipped to the buffer and the mode;
   `count` 0 = everything; up to 64) into the kernel's frame and shows them;
   it returns once the device has the pixels. Pixels outside the rectangles
-  are never touched.
+  are never touched. Rows are copied in whole 8-byte words (since G9.3). The
+  copy reads the shared pages through the kernel's own mapping, not through a
+  program's address: it can't fault, and PAN has no part in it. 1920x1080 takes
+  0.3 ms under the hypervisor on the M3 (2.4 ms byte by byte).
 - **WAIT** sleeps until the next tick of a 60 Hz clock from the generic
   counter and returns its number and the time. There is no vblank on
   virtio-gpu 2D or ramfb, so this is the pacing a program gets; it wakes
@@ -131,7 +134,8 @@ deliberate panic.
 
 ## Tests
 - **Host** (ASan + UBSan, in `make test-host`):
-  - `test_devctl`: buffer layout and limits; clipping at the edges and
+  - `test_devctl`: the copy in words against one byte by byte, for every start,
+    width and alignment; buffer layout and limits; clipping at the edges and
     past 2^32; every op's lengths (short, long, zero), no display, unknown
     ops; MAP reuse within a generation, a new buffer after a mode change,
     refused allocations and fds; FLUSH before MAP, count 65, a length that

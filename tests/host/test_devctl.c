@@ -432,6 +432,44 @@ static void test_copy_defence(void) {
     CHECK(F.live_bufs == 0);
 }
 
+/* K3: the copy goes in whole words, with a pixel before and after them. Every
+ * start and width, with rows that lie 0 to 7 bytes off the buffer's words, over
+ * pages and against a copy byte by byte: the same bytes, and none beside them. */
+static void test_copy_words(void) {
+    enum { WIDE = 48, HIGH = 3 };
+    fake_reset();
+    int err;
+    struct fbuf *b = fk_buf_new(0, 4, &err);
+    for (uint64_t i = 0; i < 4 * DEVCTL_PAGE; i++) b->pages[i / DEVCTL_PAGE][i % DEVCTL_PAGE] = (uint8_t)(i * 7 + i / 251);
+    unsigned wrong = 0;
+    /* The middle row crosses a page wherever it starts: 4,000 + 48 pixels and 4,096. */
+    static const uint32_t strides[] = { 192, 196, 4000, 4004, 4094 };
+    for (unsigned k = 0; k < sizeof strides / sizeof strides[0]; k++)
+        for (uint32_t skew = 0; skew < 8; skew++)
+            for (uint32_t pad = 0; pad < 8; pad += pad < 4 ? 1 : 4)
+                for (uint32_t x = 0; x < 12; x++)
+                    for (uint32_t w = 1; w <= WIDE - x; w += w < 20 ? 1 : 7) {
+                        uint32_t fs = WIDE * 4 + pad;
+                        size_t n = (size_t)fs * HIGH + 16;
+                        uint8_t *got = aligned_alloc(16, (n + 31) & ~(size_t)15), *want = malloc(n);
+                        memset(got, 0xee, n);
+                        memset(want, 0xee, n);
+                        struct display_surface s = { got + skew, WIDE, HIGH, fs };
+                        devctl_copy(fk_buf_page, 0, b, b->npages, strides[k], &s, (struct display_rect){ x, 0, w, HIGH });
+                        for (uint32_t y = 0; y < HIGH; y++)
+                            for (uint32_t i = 0; i < w * 4; i++) {
+                                uint64_t at = (uint64_t)y * strides[k] + x * 4 + i;
+                                want[skew + (size_t)y * fs + x * 4 + i] = b->pages[at / DEVCTL_PAGE][at % DEVCTL_PAGE];
+                            }
+                        wrong += memcmp(got, want, n) != 0;
+                        free(got);
+                        free(want);
+                    }
+    CHECK(wrong == 0);
+    fbuf_put(b);
+    CHECK(F.live_bufs == 0);
+}
+
 static void test_input(void) {
     struct input_device_info info;
     memset(&info, 'x', sizeof info);
@@ -600,6 +638,7 @@ int main(void) {
     test_map();
     test_flush();
     test_copy_defence();
+    test_copy_words();
     test_input();
     test_fuzz();
     fake_reset();

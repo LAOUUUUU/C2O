@@ -6,7 +6,7 @@
 .DEFAULT_GOAL := all
 
 HOSTCXX       ?= clang++
-HOSTCXXFLAGS  := -std=c++20 -O1 -g -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
+HOSTCXXFLAGS  := -std=c++20 -O1 -g -Wall -Wextra -Werror -fno-exceptions -fno-rtti -fno-sanitize-recover=all \
                  -fsanitize=address,undefined -Ikernel/include -Itests/host -DC2O_HOST_TEST
 DISP_HB       := $(B)/host/display
 
