@@ -89,7 +89,9 @@ struct pbuf *pb_copy(struct net_pool *p, const struct pbuf *b, uint32_t headroom
 struct pbuf *pb_alloc_keep(struct net_pool *p, uint32_t headroom, uint32_t len, uint32_t tailroom, size_t keep);
 /* Copies n bytes from from behind b's and gives a view of them: many small
  * things in one store, freed one by one. b keeps the room: only b may be
- * carved, never a clone of it. NULL: no room in b, or none in the pool. */
+ * carved, never a clone of it, and b is never trimmed: the next piece would
+ * then overwrite one that is still in use. NULL: no room in b, or none in
+ * the pool. */
 struct pbuf *pb_carve(struct pbuf *b, const void *from, uint32_t n);
 void pb_free(struct pbuf *b);           /* one pbuf; NULL is fine */
 void pb_free_chain(struct pbuf *b);     /* it and its frag chain */

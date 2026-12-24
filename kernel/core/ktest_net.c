@@ -48,6 +48,8 @@ void ktest_net(const struct fdt *f, int once) {
     uint64_t free0 = 0;
     struct net_usage u;
     for (int i = once; i < 2; i++) {
+        /* Another machine may be talking to this one already (net-two). */
+        settled(&u);
         free0 = pmm_free_pages();
         int st = 999, pid = process_spawn("/bin/nettest", args, n, 0);
         if (pid <= 0) panic("net test: can't start nettest (%d)", pid);

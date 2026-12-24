@@ -115,7 +115,7 @@ from 576 to 1500 (tested in steps of 7) and up to 65,535, with pools of 1,
 |---|---|---|
 | Waiting for ARP, whole | 129 KiB | 192 KiB with 1 MiB |
 | Its fragments being put together | 105 KiB (MTU 576 to 1500), 134 KiB (any) | 192 KiB with 1 MiB |
-| Leaving: the whole and all its fragments, for a moment | 435 KiB (MTU 891) | what is free, less the 1/8 kept |
+| Leaving: the whole and all its fragments, for a moment | 435 KiB (MTU 891, the worst from 576 to 1500) | what is free, less the 1/8 kept |
 | Arrived: the finished copy beside its fragments | 129 KiB more | what is free |
 
 The last two come from the free part of the pool, so with a small one that is
@@ -123,6 +123,11 @@ mostly full they can fail: a send says `ENOMEM`, or, when the datagram had
 waited for an address, the socket gets the error `ENOMEM`; one that arrives is
 lost and counted (`no_memory`). Below an MTU of 532 the peer's largest needs
 more than 128 fragments and is refused (`reass_limit`).
+
+That is the stack's side. The driver has 128 transmit slots and drops what
+finds none (`tx_full`): at MTU 576 one such datagram is 119 frames, so a
+second one right behind it can lose pieces on a slow device, and below an MTU
+of about 540 one alone has more frames than slots.
 
 ## Measured
 One Mac (M3), QEMU 11.1.3's user network, an echo server in Python, 16
@@ -265,7 +270,9 @@ Errors are `NET_E*`; `netabi_err` maps them to the system calls' codes.
   wait per entry; older ones are dropped. A burst to a new neighbour loses
   most of itself, ping replies to it included. Each waits in one piece; if
   there is no memory to cut it when the address comes, its socket gets
-  `ENOMEM`. A reply to a stranger waits only up to about 32 KiB. TCP will retransmit; UDP
+  `ENOMEM` (one that isn't connected finds it only in `C2O_SO_ERROR`). Late
+  errors go by ports and addresses: a new socket that took over the same ones
+  within those few seconds can get the old one's. A reply to a stranger waits only up to about 32 KiB. TCP will retransmit; UDP
   senders see loss.
 - **Reassembly.** Any overlap ends the whole datagram. An exact copy of a
   fragment is passed over. A source with 4 datagrams unfinished loses its

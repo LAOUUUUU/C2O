@@ -56,7 +56,7 @@ and time, and gives programs sockets.
 - **A datagram waits for its address whole** and is cut into fragments when it
   leaves. What a fragment costs jumps with its size (one of 1,100 bytes takes a
   page, as one of 3,000 does), so the largest datagram's cost 183 KiB at MTU
-  1500 and up to 306 KiB at others, and had no room to wait there. Whole it is 129 KiB
+  1500 and up to 306 KiB at others from 576 up, and had no room to wait there. Whole it is 129 KiB
   at any MTU, and it meets the MTU of the moment it goes. The price: if there
   is no memory for the pieces then, the send has long said yes; the socket
   gets an error instead (`ENOMEM`).
