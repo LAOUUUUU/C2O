@@ -35,6 +35,11 @@ uint64_t pmm_release_held(void);               /* pages added */
 
 uint64_t pmm_alloc(unsigned order);            /* address, or 0 if none */
 int pmm_free(uint64_t addr, unsigned order);   /* 0, or -1 if not an allocated block */
+/* Whole pages of RAM that were reserved at init and that the caller owns and
+ * no longer needs (the unpacked initfs): they join the free pages. All or
+ * nothing; returns the pages added, 0 for a bad range or one with pages the
+ * allocator already has or uses for itself. */
+uint64_t pmm_give(uint64_t base, uint64_t size);
 uint64_t pmm_free_pages(void);
 uint64_t pmm_total_pages(void);                /* RAM pages, reserved ones included */
 uint64_t pmm_meta_bytes(void);

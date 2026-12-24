@@ -103,3 +103,8 @@ See [decision 002](../decisions/002-kernel-address-space.md) for the layout.
   `STACK_VBASE` (`vm_stack_alloc`/`vm_stack_free`). See
   [smp.md](smp.md).
 - `ioremap` after `vm_init` and the page tables take the `vm` lock.
+
+**Pages given back** (2026-12-24): `pmm_give(base, size)` takes whole pages
+that were reserved at init and lets them join the free ones, all or nothing;
+it refuses pages the allocator already has and its own table. `vfs_init` uses
+it for the initfs archive (section `.initfs`, linker.ld), about 2.6 MiB.

@@ -185,6 +185,22 @@ static uint64_t pmm_unlocked_release_held(void) {
     return added;
 }
 
+static uint64_t pmm_unlocked_give(uint64_t base, uint64_t size) {
+    if (!meta || !size || (base | size) % PAGE_SIZE || base < lo) return 0;
+    uint64_t page = (base - lo) / PAGE_SIZE, n = size / PAGE_SIZE;
+    if (page >= npages || n > npages - page) return 0;
+    uint64_t table = ((uint64_t)(uintptr_t)meta - va_off - lo) / PAGE_SIZE;
+    if (page < table + meta_bytes / PAGE_SIZE && table < page + n) return 0;
+    for (uint64_t p = page; p < page + n; p++)
+        if (meta[p] != META_UNUSABLE) return 0;
+    for (uint64_t p = page; p < page + n; p++) {
+        meta[p] = META_ALLOC;
+        usable_pages++;
+        free_block(p, 0);
+    }
+    return n;
+}
+
 uint64_t pmm_free_pages(void) { return __atomic_load_n(&free_pages, __ATOMIC_RELAXED); }
 uint64_t pmm_total_pages(void) { return ram_pages; }
 uint64_t pmm_meta_bytes(void) { return meta_bytes; }
@@ -200,6 +216,12 @@ uint64_t pmm_alloc(unsigned order) {
 int pmm_free(uint64_t addr, unsigned order) {
     int r;
     LOCKED(r = pmm_unlocked_free(addr, order));
+    return r;
+}
+
+uint64_t pmm_give(uint64_t base, uint64_t size) {
+    uint64_t r;
+    LOCKED(r = pmm_unlocked_give(base, size));
     return r;
 }
 

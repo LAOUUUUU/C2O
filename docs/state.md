@@ -768,15 +768,11 @@
   since a `Treaddir` entry has none, and asking per entry would cost round
   trips. A fix belongs in the shell's `ls` (stat each file), or listings must
   say that the size is unknown. `stat` is right.
-- **The initfs is held twice** (found by G5, 2026-12-01): embedded in the
-  kernel image and unpacked into ramfs, so every KiB in `/bin` costs about
-  2 KiB of RAM. At 8 MiB the kernel (3,648 KiB with G5) leaves 3 MiB free
-  and the unpack failed with ENOSPC once G5 added `/bin/paint` (58 KiB,
-  already gc-sectioned) and `/bin/g5test` (21 KiB); the `small-ram` boot
-  case moved to 9 MiB, and to 10 MiB with G7 T6, when `/bin/textdemo`
-  (160 KiB, 46 of them Unicode tables) no longer fit at 9. Fonts packed with
-  `FONT_DIR` (1.2 MB) need about 2.4 MB more. Fix: free the embedded archive's pages after
-  unpacking, or let ramfs point at the archive's data copy-on-write.
+- **The smallest machine is 10 MiB.** Since 2026-12-24 the archive's pages are
+  given back once it is unpacked (`pmm_give`, 2.6 MiB), but while unpacking
+  both copies are there, and at 9 MiB that runs out. Fix: give pages back as
+  the files are copied. Fonts packed with `FONT_DIR` (1.2 MB) need about
+  2.4 MB more until then.
 - Mac (M2): dyld maps `/usr/lib/<name>` only (no `@rpath`, frameworks,
   re-exports, `dlopen`, TLV, opcode tables: M3); the program's slide is
   fixed and dyld's cycles through 16 places, and `getentropy` needs RNDR

@@ -11,6 +11,7 @@
 #include "pmm.h"
 #include "tty.h"
 #include "vfs.h"
+#include "vm.h"
 
 static long con_read(struct vnode *v, uint64_t off, const struct iobuf *io, size_t n) {
     (void)v; (void)off;
@@ -169,7 +170,7 @@ int devfs_add(const char *dir, const char *name, struct vnode *v) {
 }
 
 /* The archive tools/mkinitfs.py built, embedded by initfs_blob.S. */
-extern const uint8_t initfs_start[], initfs_end[];
+extern uint8_t initfs_start[], initfs_end[], initfs_pages_end[];
 
 void vfs_init(void) {
     uint64_t free0 = pmm_free_pages();
@@ -178,9 +179,14 @@ void vfs_init(void) {
     uint64_t bytes;
     int n = initfs_unpack(initfs_start, (size_t)(initfs_end - initfs_start), "/", &bytes);
     if (n < 0) panic("vfs: the initfs archive is damaged (%d)", n);
+    uint64_t used = free0 - pmm_free_pages();
+    /* The files are in the ramfs now: don't keep the archive as well. */
+    uint64_t back = pmm_give(virt_to_phys((uint64_t)(uintptr_t)initfs_start), (uint64_t)(initfs_pages_end - initfs_start));
     int r = vfs_mount("/dev", &dev_root);
     if (r) panic("vfs: can't mount devfs at /dev (%d)", r);
     if (devfs_add(0, "mounts", &vfs_mounts_node)) panic("vfs: no /dev/mounts");
-    kprintf("c2o: vfs: ramfs at /, %d entries from the initfs (%lu KiB in %lu pages), devfs at /dev\n", n,
-            (unsigned long)(bytes / 1024), (unsigned long)(free0 - pmm_free_pages()));
+    kprintf("c2o: vfs: ramfs at /, %d entries from the initfs (%lu KiB in %lu pages), devfs at /dev\n"
+            "c2o: vfs: %lu KiB of the kernel image given back\n", n,
+            (unsigned long)(bytes / 1024), (unsigned long)used,
+            (unsigned long)(back * PAGE_SIZE / 1024));
 }

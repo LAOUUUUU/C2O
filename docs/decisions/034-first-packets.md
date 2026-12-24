@@ -49,7 +49,7 @@ and time, and gives programs sockets.
   longer hold the largest datagram on its way through, hence 1/8 and 1 MiB;
   that is still less than the 640 KiB of a 10 MiB machine could really take
   before (2.3 MiB). But the limit is not set aside: such a machine has about
-  930 KiB free after boot (the initfs is held twice), so there the queues'
+  930 KiB free after boot (3.5 MiB since the initfs pages are given back, 2026-12-24), so there the queues'
   half fits, and with everything else at its worst memory ends first.
 - **How the pool is divided** (worst cases, tested to add up):
 

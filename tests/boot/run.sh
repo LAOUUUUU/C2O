@@ -111,6 +111,7 @@ run_case el1 "virt,gic-version=3" 4 \
   "c2o: smp: 4 cpus online" \
   "c2o: vfs: ramfs at /, " \
   "entries from the initfs" \
+  "of the kernel image given back" \
   "devfs at /dev" \
   "c2o: init: /bin/sh started (pid 1)" \
   "C2O shell. Type help for the commands." \
@@ -610,10 +611,9 @@ run_case ctrl-c-exec "virt,gic-version=3" 2 \
 INPUT=""
 
 # A tiny machine: the allocator and its self-test must cope without a free
-# 4 MiB block. 10 MiB since G7 T6 (9 since G5): the initfs is held twice
-# (embedded in the kernel and unpacked into ramfs), so /bin costs about 2x its
-# size, and at 9 MiB (3 MiB free) /bin/textdemo no longer fits (tech debt in
-# docs/state.md).
+# 4 MiB block. 10 MiB since G7 T6: the archive in the kernel image and the
+# files unpacked from it are both in memory for a moment, before the archive's
+# pages are given back.
 MEM=10M INPUT="$EXIT"
 run_case small-ram "virt,gic-version=3" 1 \
   "c2o: memory: 10 MiB RAM" \

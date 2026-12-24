@@ -37,6 +37,28 @@ int main(void) {
     CHECK(pmm_alloc(PMM_MAX_ORDER + 1) == 0);
     CHECK(pmm_free_pages() == start_free);
 
+    /* --- reserved pages handed over later (the unpacked initfs) --- */
+    CHECK(pmm_give(A + 1 * MiB, 32 * 1024 + 1) == 0);          /* not whole pages */
+    CHECK(pmm_give(A + 1 * MiB + 8, PG) == 0);
+    CHECK(pmm_give(A + 1 * MiB, 0) == 0);
+    CHECK(pmm_give(A + 1 * MiB + 48 * 1024, 32 * 1024) == 0);  /* half of it is free already */
+    CHECK(pmm_give(A + 32 * MiB, PG) == 0);                    /* past the end */
+    CHECK(pmm_give(A - PG, PG) == 0);
+    CHECK(pmm_give(A + 1 * MiB, ~0ull & ~(PG - 1)) == 0);      /* wraps */
+    for (uint64_t p = A; p < A + 32 * MiB; p += PG) {          /* the allocator's own table never goes */
+        if (overlaps(p, PG, res[0].base, res[0].size) || overlaps(p, PG, res[1].base, res[1].size)) continue;
+        CHECK(pmm_give(p, PG) == 0);
+    }
+    CHECK(pmm_free_pages() == start_free);
+    memset(arena + 1 * MiB, 0xa5, 64 * 1024);
+    CHECK(pmm_give(A + 1 * MiB, 32 * 1024) == 8);
+    CHECK(pmm_give(A + 1 * MiB, 32 * 1024) == 0);              /* once */
+    CHECK(pmm_free_pages() == start_free + 8 && pmm_total_pages() == total);
+    CHECK(pmm_give(A + 1 * MiB + 32 * 1024, 32 * 1024) == 8);
+    uint64_t whole = pmm_alloc(PMM_MAX_ORDER);                 /* joined with its neighbours */
+    CHECK(whole && pmm_free(whole, PMM_MAX_ORDER) == 0);
+    CHECK(pmm_init(ram, 1, res, 2, 0, ~0ull) == 0 && pmm_free_pages() == start_free);
+
     /* --- exhaust one page at a time: every page distinct and allowed --- */
     static uint64_t got[32 * 256];
     size_t n = 0;

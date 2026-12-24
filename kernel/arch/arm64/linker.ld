@@ -21,6 +21,7 @@ SECTIONS
     . = ALIGN(4096);
     __rodata_end = .;
     __data_start = .;
+    .initfs : { KEEP(*(.initfs)) }   /* whole pages: freed once unpacked */
     .data : { *(.data .data.*) }
     .bss (NOLOAD) : ALIGN(4096) {
         __bss_start = .;
