@@ -417,7 +417,7 @@ static void test_connecting(void) {
     CHECK(!knock("hi", 2, 0, 0) && !knock(0, 0, 0, 0));
     sys_channel_create(e);
     CHECK(!knock("hi", 2, &e[1], 1));                   /* bytes too: not how it is done */
-    CHECK(turn() && ws.nclients == 0 && fake_left() == before + 1);
+    CHECK(turn() && ws.nclients == 0 && fake_left() == before + 1 && !fake_queued(e[0]));
     sys_close(e[0]);
     sys_channel_create(e);
     sys_channel_create(f);
@@ -557,6 +557,8 @@ static void test_no_memory(void) {
     CHECK(done == 4 && fake.waited == 3 && fake.deadline == WS_NEVER);
     /* The same for the way in. */
     begin(&B, 101);
+    hello(&B);
+    go(&B);
     fake.no_recv = 1;
     turn();
     turn();

@@ -24,13 +24,14 @@ struct fake {
     struct ws_box last_box;
     /* What goes wrong: the next so many calls of a kind. */
     int no_pages, no_send, no_recv, no_map, no_state;
+    int skip_recv, skip_send;          /* no_recv, no_send count only after so many that work */
     int send_gone;                     /* the server's sends: refused, with the program still there */
     int flush_result;                  /* given once instead of showing */
     int screen_result;
     int no_channel, no_shm, no_mmap, no_write;   /* for programs */
     int write_lost;                    /* their writes: refused for good, though the other end is there */
     uint64_t deadline;                 /* the server's last wait's */
-    unsigned waits;
+    unsigned waits, alives;            /* how often the server asked */
     int32_t waited, waited_write;      /* how many items it had, and how many of them wanted room */
     int32_t dead;                      /* the process that is no more */
     int clock_step;                    /* every look at the clock moves it by this */

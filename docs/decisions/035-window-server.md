@@ -1,6 +1,6 @@
 # 035: the window server: one process, one thread, pure parts
 
-**Date:** 2026-12-24 · **Status:** accepted (G9; step G9.1 built)
+**Date:** 2026-12-24 · **Status:** accepted (G9; steps G9.1 and G9.2 built)
 
 ## Decision
 - **One user-space server, one thread, one loop,** as the build plan says
@@ -44,9 +44,21 @@
   rest on. So later parts don't have to touch it.
 - **A destroy gives one change per surface,** deepest first, and a slot is free
   only after the change has been passed on.
-- **An end nobody reads is not waited for.** A program that doesn't take its
-  events keeps one packet here once its channel is full, then it is
-  disconnected.
+- **An end nobody reads is not waited for.** Once a program's channel is full, its
+  events wait in a queue of 1,024 events or 128 KiB (G9.2). In it, events that only say
+  how things are now replace older ones; nothing else is dropped, and a full
+  queue ends the connection.
+- **Limits for all programs together leave each its share** (G9.2). The build plan only
+  had totals; with those alone, 8 connections that take 512 surfaces each would make
+  the next request of an innocent program its last. So the first few objects and
+  64 KiB of each program don't count, and what goes beyond comes from one store.
+- **A second thread closes descriptors** (G9.2): all that the parts close, as each may be
+  a program's. It is the one exception to the single thread, and shares nothing
+  with it but a ring of numbers.
+- **Whether a program answers is only asked after input** (G9.2), so an idle desktop
+  sleeps. Whether its process still exists is looked up when the loop runs anyway.
+- **What misbehaves is tested in an image of its own,** so that the test program
+  costs the normal image nothing.
 
 ## Choices in G9.1 that a later step changes
 | Now | Later |

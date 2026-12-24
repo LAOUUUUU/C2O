@@ -45,6 +45,7 @@
 #define WS_MAX_INPUTS    16
 #define WS_WAIT_MAX      64
 _Static_assert(WS_MAX_CLIENTS + WS_MAX_INPUTS + 2 <= WS_WAIT_MAX, "all of it fits one wait");
+#define WS_PROCESS_CLIENTS 4                 /* connections of one process */
 #define WS_MAX_POOL_BYTES (256ull << 20)     /* one program's shared memory */
 /* One program's turn before the next one has its own. */
 #define WS_TURN_PACKETS  8
@@ -266,11 +267,24 @@ struct ws_surface {
     struct popup_surface *popup_own;
 };
 
-/* Events on their way to one program: outq.c's alone, others call out_*. */
+/* Events on their way to one program: outq.c's alone, others call out_*. The
+ * queue is records as they will be sent, one after the other. Event i is
+ * q[at[i]..at[i+1]); those before `from` are sent, and `gone` of the others
+ * were joined into a later one. */
+#define WS_OUT_EVENTS 1024
+#define WS_OUT_BYTES  (128u << 10)
 struct ws_out {
-    struct win_writer w;                       /* the packet being filled, and its descriptors */
     uint64_t retry;                            /* the kernel had no memory: not before this; else 0 */
-    uint8_t buf[WIN_PACKET_BYTES];
+    uint64_t looked;                           /* when its process was last seen alive */
+    uint64_t pinged, ping;                     /* when the last PING was asked for, and its token; 0: none yet */
+    int waiting;                               /* for the answer to it */
+    int input;                                 /* it got input since */
+    uint32_t from, n, gone;
+    uint32_t nfds;
+    int32_t fds[WIN_PACKET_FDS];               /* those of the events, in order */
+    uint32_t at[WS_OUT_EVENTS + 2];            /* one more than may wait: it could still join another */
+    uint64_t key[WS_OUT_EVENTS + 1];           /* what it is about (outq.c); 0: joined */
+    uint8_t q[WS_OUT_BYTES] __attribute__((aligned(8)));
 };
 
 /* Each program has its own block of WS_CLIENT_BYTES from ws_sys.pages, given

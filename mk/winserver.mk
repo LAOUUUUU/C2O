@@ -40,6 +40,30 @@ $(G9_PROGS:%=$(B)/user/%.elf): $(G5_ULIB) user/user.ld
 $(B)/initfs.img: $(G9_PROGS:%=$(B)/user/%.elf)
 INITFS_EXTRA_ARGS += $(foreach p,$(G9_PROGS),file:bin/$(p)=$(B)/user/$(p).elf)
 
+# ---- The test image ----
+# /bin/winbad, the programs that misbehave (G9.2), must not cost every image
+# memory. So its boot cases have an image of their own: the same kernel with
+# another archive, with only what they need in it.
+G9T := $(B)/g9test
+G9T_PROGS := sh $(G9_PROGS) winbad
+$(B)/user/winbad.elf: $(G9_UB)/winbad.o $(G9_UB)/winhello_core.o $(G9_CLIENT) $(G5_ULIB) user/user.ld
+	$(ULD) --gc-sections -o $@ $(filter %.o,$^)
+$(G9T)/initfs.img: tools/mkinitfs.py $(G9T_PROGS:%=$(B)/user/%.elf) $(ROOTFS) mk/winserver.mk
+	@mkdir -p $(dir $@)
+	python3 tools/mkinitfs.py $@ dir:bin $(foreach p,$(G9T_PROGS),file:bin/$(p)=$(B)/user/$(p).elf) \
+	  dir:dev dir:etc $(foreach f,$(ROOTFS),file:etc/$(notdir $(f))=$(f)) dir:tmp
+$(G9T)/initfs_blob.S: kernel/core/initfs_blob.S mk/winserver.mk
+	@mkdir -p $(dir $@)
+	sed 's|"build/initfs.img"|"$(G9T)/initfs.img"|' $< > $@
+	@grep -q '$(G9T)/initfs.img' $@
+$(G9T)/initfs_blob.o: $(G9T)/initfs_blob.S $(G9T)/initfs.img
+	$(CC) $(KFLAGS) -c $< -o $@
+$(G9T)/c2o.img: $(KOBJ) $(G9T)/initfs_blob.o kernel/arch/arm64/linker.ld
+	$(LD) -T kernel/arch/arm64/linker.ld -nostdlib -o $(G9T)/c2o.elf $(filter-out %/core/initfs_blob.o,$(KOBJ)) $(G9T)/initfs_blob.o
+	$(OBJCOPY) -O binary $(G9T)/c2o.elf $@
+	python3 tools/check_image.py $@ $(G9T)/c2o.elf
+	@rm $(G9T)/c2o.elf
+
 # The pure parts reach the system only through struct ws_sys: no outside symbol,
 # and no system call in the code itself (sys_* are inline). The check is tried
 # on something that has each.
@@ -83,7 +107,7 @@ g9-goldens: $(G9_HB)/ws_replay
 	$(G9_HB)/ws_replay 1280 800 $(G9_HB)/frames
 	python3 tests/boot/g9/goldens.py check $(G9_HB)/frames
 test-host: g9-goldens $(G9_UB)/pure.ok
-test-g9-boot: $(B)/c2o.img g9-goldens $(B)/host/console_replay
+test-g9-boot: $(B)/c2o.img $(G9T)/c2o.img g9-goldens $(B)/host/console_replay
 	sh tests/boot/cases.d/g9.sh $(B)/c2o.img
 # The G9 cases in tests/boot/cases.d/g9.sh run under plain test-boot too.
-test-boot: g9-goldens
+test-boot: g9-goldens $(G9T)/c2o.img

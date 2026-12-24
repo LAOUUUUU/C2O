@@ -920,7 +920,7 @@ static void test_room(void) {
 static void test_unheard(void) {
     start();
     fake.no_send = 1000;
-    while (!C->over && C->out.w.records < WIN_PACKET_RECORDS)
+    while (!C->over && C->out.n < WS_OUT_EVENTS)
         out_put(&ws, C, WIN_DONE, &(struct win_token){ .token = 1 }, 0, 0, -1);
     CHECK(!C->over);
     int32_t fd = fake_pipe();

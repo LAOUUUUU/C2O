@@ -77,6 +77,23 @@ g9_case g9-nopriv $G9GPU --smp 2 \
   --expect "winhello: there is no window server" --expect "winserver: start it with desk" \
   --expect "desk: can't start nothing (-5)" --expect "all pages back"
 
+# Programs that misbehave (G9.2), next to one that goes on showing its window:
+# that has to come back in time all along, and its frame has to be the golden
+# one. They have an image of their own with /bin/winbad in it (mk/winserver.mk).
+G9BADIMG="$(dirname "$G9IMG")/g9test/c2o.img"
+g9_bad() {  # name CPUs attacks...
+  g9bad="$1"; g9smp="$2"; shift 2
+  g9_case "$g9bad" $G9GPU --img "$G9BADIMG" --smp "$g9smp" --timeout 150 \
+    --at "C2O shell.|1|type|desk -i \"winbad good\" \"winbad bad $*\"\r" --at "winbad: bad: done|1|type|\r" \
+    --at "$G9PR|2|dump|$g9bad-after" --at "$G9PR|2|type|exit\r" \
+    --expect "c2o: user: winbad: bad: done, $# attacks" --expect "c2o: user: winbad: good: done" \
+    --expect " frames, compose " --expect "c2o: user: desk: ended" --expect "all pages back"
+}
+g9_bad g9-bad-garbage 2 garbage huge
+g9_bad g9-bad-flood 2 flood hang pixels
+g9_bad g9-bad-fds 1 fds
+g9_bad g9-bad-kill 4 kill forkhold hoard
+
 if [ $g9standalone = 1 ]; then
   echo "g9 boot tests: $cases cases, $fails failed"
   [ $fails = 0 ]

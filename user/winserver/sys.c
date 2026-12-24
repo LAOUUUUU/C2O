@@ -31,14 +31,55 @@ static void s_pages_free(void *u, void *p, size_t bytes) {
     sys_munmap((uint64_t)(uintptr_t)p, bytes);
 }
 
+/* ---- closing ----
+ * A descriptor a program sent could be anything: the last one of a large file
+ * on a slow disk, or a channel full of such descriptors. Closing it may take
+ * long, so a second thread does that and nothing else.
+ * The ring can't overflow: a descriptor is in it once at most, and leaves it
+ * before its number is free again. */
+#define BEHIND_MAX 64              /* from here on nothing with descriptors is read: at least 32 stay free */
+static int32_t closing[C2O_FD_MAX];
+static uint32_t put_in, taken;
+_Static_assert(!(C2O_FD_MAX & (C2O_FD_MAX - 1)), "the counts may wrap");
+
+static int closer(void *arg) {
+    (void)arg;
+    for (;;) {
+        uint32_t n = __atomic_load_n(&put_in, __ATOMIC_ACQUIRE), i = taken;
+        if (i == n) {
+            sys_futex_wait(&put_in, n, 4, C2O_FUTEX_FOREVER);
+            continue;
+        }
+        int32_t fd = closing[i % C2O_FD_MAX];
+        __atomic_store_n(&taken, i + 1, __ATOMIC_RELEASE);
+        sys_close(fd);
+    }
+    return 0;
+}
+
+static void s_close(void *u, int32_t fd) {
+    static uint8_t stack[4096] __attribute__((aligned(16)));
+    static int runs;
+    (void)u;
+    if (!runs) runs = thread_start(closer, 0, stack, sizeof stack, 0, 0, C2O_THREAD_DETACHED) > 0;
+    if (!runs) {                                /* no memory for it: the next one tries again */
+        sys_close(fd);
+        return;
+    }
+    closing[put_in % C2O_FD_MAX] = fd;
+    __atomic_store_n(&put_in, put_in + 1, __ATOMIC_RELEASE);
+    sys_futex_wake(&put_in, 1);
+}
+
 static int s_recv(void *u, int32_t ch, struct ws_msg *m) {
     (void)u;
     struct c2o_sender from = { 0 };
-    struct c2o_msg q = { (uint64_t)(uintptr_t)m->buf, WIN_PACKET_BYTES, (uint64_t)(uintptr_t)m->fds, WIN_PACKET_FDS,
+    int behind = put_in - __atomic_load_n(&taken, __ATOMIC_ACQUIRE) > BEHIND_MAX;
+    struct c2o_msg q = { (uint64_t)(uintptr_t)m->buf, WIN_PACKET_BYTES, (uint64_t)(uintptr_t)m->fds, behind ? 0 : WIN_PACKET_FDS,
                          (uint64_t)(uintptr_t)&from, sizeof from };
     long r = sys_channel_read(ch, &q, 0);
     if (r == C2O_EAGAIN) return WS_AGAIN;
-    if (r == C2O_ENOMEM || r == C2O_EMFILE) return WS_NOMEM;   /* it stays in the channel */
+    if (r == C2O_ENOMEM || r == C2O_EMFILE || (r == C2O_EMSGSIZE && behind)) return WS_NOMEM;   /* it stays in the channel */
     if (r) return WS_GONE;
     m->len = (uint32_t)q.len;
     m->nfds = (uint32_t)q.nfds;
@@ -55,13 +96,6 @@ static int s_send(void *u, int32_t ch, const void *buf, uint32_t len, const int3
     default: return WS_GONE;
     }
 }
-/* A descriptor of a program's could be anything, a file on a slow disk too:
- * from G9.2 on a second thread closes those. */
-static void s_close(void *u, int32_t fd) {
-    (void)u;
-    sys_close(fd);
-}
-
 static int no_room(long r) { return r == C2O_ENOMEM || r == C2O_EAGAIN || r == C2O_EMFILE; }
 
 static int s_pool_map(void *u, int32_t fd, uint64_t bytes, const uint8_t **at) {

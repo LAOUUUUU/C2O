@@ -84,12 +84,64 @@ static void close_fds(struct ws *w) {
         if (m->fds[i] >= 0) w->sys->close(w->sys->u, m->fds[i]);
 }
 
+/* ---- turns ----
+ * Reading what programs sent ends WS_TURN_NS after the wait, the first half of
+ * it at most for new connections: then what has changed is shown and events go
+ * out, however much is still waiting. If there is a packet, at least one is read. */
+#define WS_TURN_NS    2000000ull
+#define WS_TURN_BYTES (256u << 10)             /* of one program, besides WS_TURN_PACKETS */
+static int spent(const struct ws *w, uint64_t ns) { return w->sys->now(w->sys->u) - w->now >= ns; }
+
+/* One packet from c, if there is one: its length, or -1: nothing for now. */
+static int64_t take_packet(struct ws *w, struct ws_client *c) {
+    struct ws_change ch;
+    int r = receive(w, c->ch);
+    if (r != WS_OK) {
+        if (r == WS_NOMEM) c->read_after = w->now + WS_RETRY_NS;   /* it is still there: again after a pause */
+        else if (r != WS_AGAIN) c->over = 1;
+        /* HELLO was written before the channel was sent: this one only takes a place. */
+        else if (!c->hello) session_fail(w, c, WIN_E_ORDER, WIN_HELLO, 0, "HELLO has to be there already");
+        return -1;
+    }
+    session_packet(w, c);
+    while (session_step(w, c, &ch)) route(w, &ch);
+    close_fds(w);
+    return w->msg.len;
+}
+
+static void end_programs(struct ws *w);
+
+/* Whether one more connection is too many, for this process or in all. */
+static int is_full(const struct ws *w, int32_t pid) {
+    int its = 0;
+    for (int i = 0; i < w->nclients; i++) its += w->client[i]->pid == pid;
+    return w->nclients == WS_MAX_CLIENTS || its >= WS_PROCESS_CLIENTS;
+}
+
+/* There is no place left: those that are over make room. New connections are
+ * taken before packets, so an end that was closed just before may not have been
+ * seen yet. What such a program sent last isn't read any more: with its end
+ * closed, everything it had is gone anyway (win_proto.h).
+ * This is one call for all of them. Asking for each whether its process is gone,
+ * and only another one holds the channel, is one for each: `dead` says whether to. */
+static void make_room(struct ws *w, int dead) {
+    struct ws_wait it[WS_MAX_CLIENTS];
+    int n = 0;
+    for (int i = 0; i < w->nclients; i++) it[n++] = (struct ws_wait){ w->client[i]->ch, 0, 0 };
+    w->sys->wait(w->sys->u, it, n, 0);          /* only looks; if that fails, nothing is known of them */
+    for (int i = 0; i < n; i++)
+        if ((it[i].got & WS_HUP) || (dead && !w->sys->alive(w->sys->u, w->client[i]->pid))) w->client[i]->over = 1;
+    end_programs(w);
+}
+
 /* A program connects by sending one end of a channel it made, and nothing
- * else (win_client.h). */
+ * else (win_client.h). Its first packet is read at once: so one that isn't a
+ * channel says so before anything waits on it. */
 static void take_connections(struct ws *w) {
+    int looked = 0;
     if (w->now < w->connect_after) return;
     w->connect_after = 0;
-    for (int i = 0; i < WS_TURN_CONNECTS; i++) {
+    for (int i = 0; i < WS_TURN_CONNECTS && !(i && spent(w, WS_TURN_NS / 2)); i++) {
         struct ws_msg *m = &w->msg;
         int r = receive(w, w->connect);
         if (r != WS_OK) {
@@ -99,41 +151,39 @@ static void take_connections(struct ws *w) {
         }
         if (m->nfds == 1 && !m->len) {
             struct ws_client *c = 0;
-            if (w->nclients == WS_MAX_CLIENTS) session_refuse(w, m->fds[0], WIN_E_LIMIT, "too many programs");
+            if (is_full(w, m->pid)) make_room(w, !looked++);
+            if (is_full(w, m->pid)) session_refuse(w, m->fds[0], WIN_E_LIMIT, "too many connections");
             else if (!(c = session_new(w, m->fds[0], m->pid))) session_refuse(w, m->fds[0], WIN_E_MEMORY, "no memory");
             if (c) {
                 w->client[w->nclients++] = c;
-                m->fds[0] = -1;
+                take_packet(w, c);              /* w->msg is another message now */
+                continue;
             }
         }
         close_fds(w);
     }
 }
 
-/* Also the first look at a new program's channel: one that isn't a channel
- * says so here, before anything waits on it. */
 static void take_packets(struct ws *w) {
-    for (int i = 0; i < w->nclients; i++) {
+    int i = 0, any = 0;                         /* one was read: from then on time counts */
+    for (; i < w->nclients && !(any && spent(w, WS_TURN_NS)); i++) {
         struct ws_client *c = w->client[i];
+        int64_t n, bytes = 0;
         if (w->now < c->read_after) continue;
         c->read_after = 0;
-        for (int k = 0; k < WS_TURN_PACKETS && !c->over; k++) {
-            struct ws_change ch;
-            int r = receive(w, c->ch);
-            if (r == WS_AGAIN) break;
-            if (r == WS_NOMEM) {                /* the message is still there: again after a pause */
-                c->read_after = w->now + WS_RETRY_NS;
-                break;
-            }
-            if (r != WS_OK) {
-                c->over = 1;
-                break;
-            }
-            session_packet(w, c);
-            while (session_step(w, c, &ch)) route(w, &ch);
-            close_fds(w);
+        for (int k = 0; k < WS_TURN_PACKETS && bytes < WS_TURN_BYTES && !c->over && !(k && spent(w, WS_TURN_NS)); k++) {
+            if ((n = take_packet(w, c)) < 0) break;
+            any = 1;
+            bytes += n;
         }
     }
+    /* Time was up: the next turn begins with those that had none. */
+    struct ws_client *had[WS_MAX_CLIENTS];
+    int rest = w->nclients - i;
+    if (!rest) return;
+    for (int k = 0; k < i; k++) had[k] = w->client[k];
+    for (int k = 0; k < rest; k++) w->client[k] = w->client[k + i];
+    for (int k = 0; k < i; k++) w->client[rest + k] = had[k];
 }
 
 static void end_program(struct ws *w, int i) {

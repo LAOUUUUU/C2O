@@ -65,6 +65,46 @@ static void ids_drop(struct ws_ids *t, uint32_t id) {
     for (t->n--; i < t->n; i++) t->ref[i] = t->ref[i + 1];
 }
 
+/* ---- all programs together ----
+ * What all have of one kind, and of memory, is limited too. The first few of
+ * each program (`sure`) are kept for it and never refused; what goes beyond
+ * comes from one store for all (`shared`). So one that takes all there is can't
+ * keep the others from having a few windows. */
+#define SURE_BYTES   (64u << 10)
+#define SHARED_BYTES ((16u << 20) - WS_MAX_CLIENTS * SURE_BYTES)
+static const struct share { size_t at; uint32_t sure, shared; } shares[] = {
+    { offsetof(struct ws_client, surfaces), 16, 4096 - WS_MAX_CLIENTS * 16 },
+    { offsetof(struct ws_client, buffers), 32, 8192 - WS_MAX_CLIENTS * 32 },
+    { offsetof(struct ws_client, pools), 16, 2048 - WS_MAX_CLIENTS * 16 },   /* mappings: one process may have 4,096 */
+    { offsetof(struct ws_client, offers), 1, 64 - WS_MAX_CLIENTS * 1 },
+};
+static uint32_t beyond(size_t n, uint32_t sure) { return n > sure ? (uint32_t)n - sure : 0; }
+
+/* Whether c, whose t this is, may not have one more in it. */
+static int all_taken(const struct ws *w, const struct ws_client *c, const struct ws_ids *t) {
+    const struct share *s = shares;
+    while ((const uint8_t *)c + s->at != (const uint8_t *)t) s++;
+    if (ids_held(t) < s->sure) return 0;
+    uint32_t n = 0;
+    for (int i = 0; i < w->nclients; i++)
+        n += beyond(ids_held((const struct ws_ids *)(const void *)((const uint8_t *)w->client[i] + s->at)), s->sure);
+    return n >= s->shared;
+}
+
+/* The memory a program's objects, lists and titles have touched. It goes back
+ * only with the program: free slots and blocks are used again, by itself. */
+static size_t bytes_of(const struct ws_client *c) {
+    return c->pools.made * sizeof c->pool[0] + c->buffers.made * sizeof c->buffer[0] +
+           c->surfaces.made * sizeof c->surface[0] + c->room.used;
+}
+/* Whether c may not have more than it ever had. */
+static int memory_taken(const struct ws *w, const struct ws_client *c) {
+    if (bytes_of(c) < SURE_BYTES) return 0;
+    size_t n = 0;
+    for (int i = 0; i < w->nclients; i++) n += beyond(bytes_of(w->client[i]), SURE_BYTES);
+    return n >= SHARED_BYTES;
+}
+
 static void slot_free(struct ws_ids *t, uint32_t slot) { t->free[t->nfree++] = (uint16_t)slot; }
 
 /* A slot for a new object, as the id's; NONE: the program broke a rule. */
@@ -75,6 +115,10 @@ static uint32_t ids_new(struct ws *w, struct ws_client *c, struct ws_ids *t, uin
     }
     if (ids_held(t) == t->max) {
         session_fail(w, c, WIN_E_LIMIT, op, id, "too many");
+        return NONE;
+    }
+    if (all_taken(w, c, t) || (!t->nfree && memory_taken(w, c))) {
+        session_fail(w, c, WIN_E_MEMORY, op, id, "too much for all programs together");
         return NONE;
     }
     uint32_t slot = t->nfree ? t->free[--t->nfree] : t->made++;
@@ -101,8 +145,14 @@ struct ws_surface *session_surface(struct ws_client *c, uint32_t id) {
  * 0: no room left, and it is over with the program. */
 static int keep(struct ws *w, struct ws_client *c, uint32_t op, uint32_t id, void **at, const void *from, size_t n) {
     void *p = 0;
+    size_t used = c->room.used;
     if (n && !(p = heap_alloc(n, &c->room))) {
         session_fail(w, c, WIN_E_MEMORY, op, id, "too much for one program");
+        return 0;
+    }
+    if (c->room.used != used && memory_taken(w, c)) {
+        heap_free(p, &c->room);
+        session_fail(w, c, WIN_E_MEMORY, op, id, "too much for all programs together");
         return 0;
     }
     if (n) __builtin_memcpy(p, from, n);

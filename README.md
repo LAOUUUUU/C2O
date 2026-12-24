@@ -115,8 +115,9 @@ JetBrains Mono 2.304) are not in the repository: build with
 `jetbrains/JetBrainsMono[wght].ttf`. An image with them needs 12 MiB of RAM.
 With G9 begins the desktop: `desk winhello` starts the window server and a
 program with a window, both without the system's rights; Ctrl-C ends them
-([docs/modules/window-server.md](docs/modules/window-server.md)). One picture
-in one window so far: input, frames and the rest come step by step.
+([docs/modules/window-server.md](docs/modules/window-server.md)). Pictures
+in windows so far; one that breaks the rules or never reads is ended, and the
+others go on. Input, frames and the rest come step by step.
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).

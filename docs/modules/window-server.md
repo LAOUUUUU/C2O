@@ -4,8 +4,10 @@
 ([window-protocol.md](window-protocol.md)); why it is built like this:
 [decision 035](../decisions/035-window-server.md); the steps:
 [the build plan](../../research/g9-window-server/RESEARCH.md).
-**Step G9.1 is built:** programs show pictures in windows. There is no input, no
-frame around a window, no pacing and no partial redraw yet.
+**Steps G9.1 and G9.2 are built:** programs show pictures in windows, and a
+program that breaks the rules, floods the server or never reads is contained: the
+others go on. What isn't contained yet is [listed](#what-keeps-it-safe). There is
+no input and no frame around a window yet.
 
 ## Using it
 ```
@@ -34,6 +36,8 @@ sh ── desk ─┬─ winserver  uid 20, URGENT     0 lifeline  1, 2 log  3 w
   is closed. Nothing ever comes back this way.
 - **The sender counts:** the kernel says who wrote each message. The process
   that connected is the only one a connection takes packets from.
+- **`HELLO` has to be in the channel already** when the server looks: it does so
+  at once, and a connection without one is closed.
 - **The lifeline** is a pipe only `desk` can write to. When `desk` is gone, for
   whatever reason, the server sees it closed and ends: programs disconnected,
   memory given back, its line of numbers printed. Ctrl-C ends programs and `desk`
@@ -62,13 +66,15 @@ sh ── desk ─┬─ winserver  uid 20, URGENT     0 lifeline  1, 2 log  3 w
 | `user/lib/heap.{c,h}` | The small heap paint and textdemo share (the server doesn't need it yet). |
 | `user/winhello.c`, `user/winhello_core.{c,h}` | The smallest program with a window; what it draws. |
 | `user/wintest.c` | What the boot cases run. |
+| `user/winbad.c` | Programs that misbehave, and a good one beside them. Only in the test image (`build/g9test/c2o.img`). |
 | `mk/winserver.mk` | Rules; `make test-ws`, `g9-goldens`, `test-g9-boot`. |
 
 ## One turn
 ```
 ws_turn: wait            lifeline, way in, programs; until the next deadline
-         take_connections   up to 64
-         take_packets       each program up to 8 packets; route() passes every change to the scene
+         take_connections   up to 64, for at most 1 ms; the first packet of each is read here
+         take_packets       each program up to 8 packets or 256 KiB, 2 ms in all since the wait;
+                            route() passes every change to the scene
          end_programs       those that left or broke a rule: their windows go
          show               compose the damaged boxes, FLUSH
          send               what each program has to be told
@@ -78,6 +84,11 @@ ws_turn: wait            lifeline, way in, programs; until the next deadline
   to send or read a message (`wait_many` can't tell when it has; a channel that
   couldn't be read isn't waited on meanwhile). A program found to be over late in
   a turn is ended at once in the next.
+- **When the time is up,** the programs that had no turn come first in the next one.
+  However slow the machine is, a turn handles one packet of a program if there is
+  any: only from then on does time count. A packet is
+  never interrupted: the longest found takes 1.8 ms on the M3 (below), so
+  reading ends at most about 4 ms after the wait.
 - **Showing comes before sending,** so for now `DONE` after a commit means it
   has been handed to the screen (unless the screen was busy).
 - **A resized screen** (`C2O_ESTALE` from FLUSH) gives a new buffer, and
@@ -148,21 +159,15 @@ spare).
 | Step | Its files | Fields it writes | Its lines in `main.c` |
 |---|---|---|---|
 | G9.2 | `session.c`, `outq.c`, `sys.c` (closing on a second thread), `winbad.c` | `ws_out`, `silent`, all marked session.c's | connections of one process, a new one without a `HELLO` waiting, time per turn, caps over all programs |
-| G9.3 | `scene.c`, `damage.c`, `compose.c`, `pace.{c,h}`, `server.c` (urgent class, numbers) | `above`, `below`, `at`, `whole`, `pace_own`, `ws.pace` | `show()`, the frame's deadline |
+| G9.3 | `scene.c`, `damage.c`, `compose.c`, `pace.{c,h}`, `server.c` (urgent class, numbers). Also hidden parts skipped, and **the cap on see-through layers** in `scene.c`: it counts nothing before G9.7 draws any | `above`, `below`, `at`, `whole`, `pace_own`, `ws.pace` | `show()`, the frame's deadline |
 | G9.4 | `seat.{c,h}`, `keymap.c`, `cursor.c`, `desk.c`, `sys.c` (`inputs`, `input`) | `seat_own`, `ws.seat`, `scene.cursor`, `scene.pointed`, `*state` | input before packets, its deadline, devices in `wait()`, in `route()` before the scene; in `ws_pressed` the focus follows the press, until G9.5. **It also brings a temporary way out by keyboard** |
 | G9.5 | `wm.{c,h}` | `want`, `px`, `py`, `placed`, `hidden`, `wm_own`, `ws.wm` | the first `CONFIGURE` moves to it; `ws_pressed` |
 | G9.6 | `frame.{c,h}`, `shadow.c`, `user/lib/ui_tokens.h`, `font.c` (the file; not pure) | `margin`, `frame_own`, `ws.frame`, `scene.frame` (`draw`, `hit`) | frame sizes in `settings`; in `route()` after `wm.c` and before the scene; after `send()` a look at each program's `silent` |
 | G9.7 | `popup.{c,h}`, then `scene.c`, `compose.c`, `wm.c` | `popup_own`, `ws.popup` | `route()`, `ws_pressed` before `wm.c`; the answers to requests not offered |
 
 ### Can each step be built like that? (checked 2026-12-24)
-- **G9.2: yes.** Ids, destroys and "gone" are here already, for offers too. The
-  queue grows inside `ws_out` (128 KiB still leaves over 384 KiB of room). Pings
-  need nothing in `main.c`: `out_deadline` wakes the loop, `pong` has the answer,
-  `ws_sys.alive` tells a dead process from a held channel. Caps over all
-  programs are sums of `ids_held` over `w->client`, not of `n`: a destroyed pool
-  that still has a buffer has no id any more, but stays mapped. A connection
-  whose first look finds no message can be closed at once: `HELLO` is written
-  before the channel is sent. Today 40 silent ones keep everybody else out.
+- **G9.2: built** (2026-12-24). Nothing in `ws.h` changed but `ws_out`, which is 78 KiB
+  larger, and one more limit (`WS_PROCESS_CLIENTS`). `silent` is there for G9.6.
 - **G9.3: yes.** Damage, opaque areas and tokens with their commit's number are
   kept; `session_answered` takes a token out. It shares no file with G9.2: that
   is why `outq.c` and `server.c` are files of their own. Both add lines to
@@ -227,18 +232,70 @@ limit (`WIN_E_LIMIT`), a pool or buffer that doesn't fit, a mask that isn't A8 o
 a circle of owners (`WIN_E_FORMAT`), no memory, also none left in the program's
 own block (`WIN_E_MEMORY`), no version in common (`WIN_E_VERSION`).
 
-## What keeps it safe already
+## Limits
+| Thing | One program | All | Over it |
+|---|---|---|---|
+| Connections | 4 a process | 40 | `FATAL` (`WIN_E_LIMIT`) and closed. First those that are over make room: their end is closed (packets still waiting there are dropped, as everything of theirs is gone), or their process is gone |
+| Surfaces, buffers, pools, offers | 512, 1,024, 128, 16 | 4,096, 8,192, 2,048, 64 | `WIN_E_LIMIT`; `WIN_E_MEMORY` when it is everybody's limit |
+| Memory for objects, lists, titles | what is left of its 1 MiB | 16 MiB | `WIN_E_MEMORY` |
+| Events it hasn't read | 1,024, 128 KiB or 16 descriptors, besides what is in its channel | | disconnected |
+| Packets a turn | 8, or 256 KiB | 2 ms | the next turn |
+
+**What each program has for sure:** 16 surfaces, 32 buffers, 16 pools, 1 offer and
+64 KiB of memory never count against the limits for all, so programs that take
+everything can't stop another from having a few windows. The rest is first come,
+first served (`shares` in `session.c`). The queues (at most 144 KiB each) aren't in
+the 16 MiB.
+
+## Events and answers (`outq.c`)
+- **While a program doesn't read,** its events wait here. These take the place of an
+  older one that hasn't been sent: `CONFIGURE` and `FRAME_DRAW` of the same surface,
+  `SETTINGS`, `OUTPUT` of the same screen; pointer moves, scroll moves and relative
+  moves (the last two added up) if no other input came in between. Everything
+  else is kept, in order.
+- `SETTINGS` and `OUTPUT` are changed where they stand in the queue, as a later
+  `CONFIGURE` may name the screen. The others go to the end.
+- **`PING`** goes out with input (every event from `CLOSE` up in `enum win_event`), at
+  most once a second. Without a `PONG` for 5 s the program is `silent` until one
+  comes; the frame shows it from G9.6 on. A program that gets no input is never
+  asked, so an idle desktop stays asleep.
+- **A process that is gone** while another one holds its channel open: looked up
+  once a second, but only when the loop runs anyway, and when all places are
+  taken. So such a window goes with the first click on it.
+
+## What keeps it safe
 - A packet is read through before any of it is acted on; one descriptor too many
   ends the connection, and every descriptor is closed.
 - A descriptor that isn't a channel is found out by the first read, before it
   could make the wait fail for everyone.
 - A program's pixels are read once each, into the screen's buffer, and nothing
   read there decides an address or a length.
-- One program's flood waits in its own channel; what a program doesn't read is
-  one packet here and then its end.
-- **Not yet (G9.2):** turns by time, a limit of connections per process, pings,
-  closing foreign descriptors on a second thread. A program sending many
-  requests can still make others wait.
+- One program's flood waits in its own channel, and turns are limited in time;
+  what a program doesn't read is limited and then its end.
+- **Descriptors are closed on a second thread** (`sys.c`), as closing the last one of
+  a large file, or a channel full of them, can take long. While more than 64
+  wait for that, packets with descriptors stay in their channels; others are read.
+  So at least 32 of the server's 256 stay free. **That doesn't count descriptors in the
+  outgoing queues:** today a program's holds at most the one of its `WELCOME`, 40 in all, and
+  they are in the sum. The step that adds offers (after G9) sends pipes with
+  `OFFER_SEND`, up to 16 in each queue: it needs a limit for all programs, or to count
+  them in `s_recv`.
+- Nothing is waited on before it was read once: the wait would fail for everybody
+  on something that can't be waited on.
+
+**Not contained:**
+- **The cost of drawing.** Every window in the damaged part is drawn, also those nobody
+  sees: 512 full-screen windows take 45 ms a frame on the host, 2,048 take 186 ms, and everybody
+  waits for that. G9.3 skips what is hidden behind opaque windows. See-through layers
+  (from G9.7 on) can't be skipped: those have the cap of the build plan's section 5, 8 screens'
+  worth for a program and 1,024 layers in all.
+- Four processes together can take all of the kernel's room for channel messages
+  (K11b's limit). Then nothing gets through until they give it back; the server
+  tries again every 10 ms and goes on (boot case: `hoard`).
+- A machine without memory: pages are filled in when they are touched, and a
+  process that touches one when there is none is ended by the kernel, the server
+  too. The kernel would have to reserve them.
+- One user can take all 40 places with 10 processes.
 
 ## Memory and time
 The server prints one line when it ends: frames, the mean and the longest time
@@ -256,9 +313,28 @@ of composing and of FLUSH, and its own pages. Measured 2026-12-24 with one
   and 0.47 ms at 1920x1080.
 - The screen's buffer (4 MiB at 1280x800) and the programs' pictures are shared
   memory, not counted above.
-- **In `/bin`:** the four programs are 145 KB. The smallest machine that boots
-  grew from at most 9.5 MiB to between 9.5 and 9.75 MiB, so the `small-ram` case
-  (10 MiB) has at least a quarter of a MiB left, and not more than half.
+- **In `/bin`:** the four programs of G9.1 are 145 KB.
+
+**Beside programs that misbehave** (2026-12-24, hypervisor on the M3, one run each; from
+the commit of a 640x400 window to the `DONE` after it was shown):
+| Next to it | Mean | Longest |
+|---|---|---|
+| nothing | 0.45 ms | 0.7 ms |
+| garbage, wrong sizes, never reading, changing pixels, wrong descriptors, killed programs, held channels | 0.46-0.50 ms | 0.6 ms |
+| a flood of 14 million requests a second on 4 connections | 3.0 ms | 5.1 ms |
+| all of the kernel's messages taken for 0.3 s | | 308 ms: until they are back |
+| the flood, all on one CPU | 34 ms | 90 ms |
+
+- On one CPU the flooding program and the server are equals, until the server's
+  thread is urgent (G9.3).
+- The longest packets on the host at -O2 (M3): 1,024 `COMMIT`s of a surface with 511
+  subs 1.8 ms, 999 `BUFFER_DESTROY`s 0.3 ms, 512 new windows 0.2 ms, all others tried
+  about 0.1 ms or less; the end of a program with 512 windows 0.02 ms.
+- Refusing a connection because all places are taken costs a look at every channel,
+  8 us for 40 of them on the M3: 0.5 ms a turn at most, inside the 1 ms new connections have.
+- **In `/bin`** G9.2 made the server's file 4 KB larger. The smallest machine that boots
+  has 10,000 KiB, before G9.2 and after it (steps of 8 KiB), so 240 KiB are left on
+  10 MiB. `winbad` (50 KB) is not in the normal image.
 
 ## Tests
 - **Host** (`make test-ws`, [tests/host/g9](../../tests/host/g9/README.md)): the
@@ -275,13 +351,30 @@ of composing and of FLUSH, and its own pages. Measured 2026-12-24 with one
   program that ignores everything and a server stuck on a full log), `g9-nopriv` (what the program may
   not do, reading what is typed or saying whom Ctrl-C ends among it, who the
   server is, starting things without desk).
-- **Mutants** (`tests/host/g9/mutate.py`): 324 over the session, events, scene,
-  composing, loop, library and heap; 321 caught, 11 of them by the session's
+- **Misbehaving programs** (G9.2). Host: `test_ws_out` (what is joined, against a
+  model with 300,000 events; limits, partly sent queues, pings), `test_ws_bad` (places,
+  turns, everybody's limits, tricks with channels, then 300,000 packets in about 10,000
+  sessions of anything, while one program shows picture after picture and each is
+  there within a bounded number of turns). Boot, in an image of their own: `g9-bad-garbage`
+  (garbage, sizes that would wrap), `-flood` (flood, never reading, pixels that change
+  while they are read), `-fds` (pipes, files, channels as pools and as connections, on
+  one CPU), `-kill` (killed at any moment, a dead program's channel held by another,
+  all of the kernel's messages taken). Beside each `winbad good` goes on showing its
+  window, fails if one takes 10 s, and its frame has to be the golden one.
+- **Mutants** (`tests/host/g9/mutate.py`): 426 over the session, events, scene,
+  composing, loop, library and heap; 423 caught, 11 of them by the session's
   random test alone (`r-...` and two more). The three others change nothing
   one could see: `u-over` and `m-turn` (a program that is over isn't told
   anything more either way), `p-empty` (the loops skip an empty box too).
+  By hand with the boot cases: seven of `sys.c`'s closing thread and `alive`, six
+  caught. The seventh, no limit on what waits to be closed, only takes the 32 spare
+  descriptors away: a full table holds messages back as well.
 
 ## Traps
+- A client that hasn't been read yet must have `read_after` set, or the wait sees a
+  descriptor nobody has looked at.
+- `w->msg` is another message after `take_packet`: the way in's own has to be done with.
+- `w->client` changes its order when a turn runs out of time.
 - `ws_open` and `ws_close` bracket everything: the host tests fail on one
   mapping or descriptor left.
 - The shell's quotes are double quotes: `desk "wintest hold"`.

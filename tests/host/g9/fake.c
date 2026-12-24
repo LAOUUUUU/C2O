@@ -298,7 +298,7 @@ static void f_pages_free(void *u, void *p, size_t n) { (void)u; unmap(p, n); }
 static int f_recv(void *u, int32_t ch, struct ws_msg *m) {
     (void)u;
     struct message info;
-    if (of(ch) && of(ch)->head && less(&fake.no_recv)) return WS_NOMEM;
+    if (of(ch) && of(ch)->head && !less(&fake.skip_recv) && less(&fake.no_recv)) return WS_NOMEM;
     long r = channel_read(ch, m->buf, WIN_PACKET_BYTES, m->fds, WIN_PACKET_FDS, &info);
     if (r) return r == C2O_EAGAIN ? WS_AGAIN : WS_GONE;
     m->len = info.len;
@@ -308,7 +308,7 @@ static int f_recv(void *u, int32_t ch, struct ws_msg *m) {
 }
 static int f_send(void *u, int32_t ch, const void *buf, uint32_t len, const int32_t *fds, uint32_t nfds) {
     (void)u;
-    if (less(&fake.no_send)) return WS_NOMEM;
+    if (!less(&fake.skip_send) && less(&fake.no_send)) return WS_NOMEM;
     if (less(&fake.send_gone)) return WS_GONE;
     long r = channel_write(ch, buf, len, fds, nfds, SERVER_PID);
     return !r ? WS_OK : r == C2O_EAGAIN ? WS_AGAIN : WS_GONE;
@@ -337,7 +337,11 @@ static int f_state_new(void *u, struct win_state **page, int32_t *fd) {
 }
 static void f_state_free(void *u, struct win_state *p) { (void)u; unmap(p, sizeof *p); }
 
-static int f_alive(void *u, int32_t pid) { (void)u; return pid != fake.dead; }
+static int f_alive(void *u, int32_t pid) {
+    (void)u;
+    fake.alives++;
+    return pid != fake.dead;
+}
 
 static uint32_t *buffer;
 static int f_screen(void *u, struct ws_screen *s) {

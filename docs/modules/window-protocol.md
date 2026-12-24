@@ -8,13 +8,15 @@ The window server is being built in steps:
 [window-server.md](window-server.md) says what it does so far.
 
 ## The connection
-1. The program gets one end of a channel and sends `HELLO` with the versions
-   it speaks and, if a launcher gave it one, an activation token.
+1. The program makes a channel, writes `HELLO` into it (the versions it speaks
+   and, if a launcher gave it one, an activation token), and then sends the
+   server the other end. A connection without a `HELLO` waiting is closed.
 2. The server answers `WELCOME` (the version chosen, the limits, a read-only
    state page), then `SETTINGS` and one `OUTPUT` for each screen.
 3. `SYNC` and `DONE` mark a point: everything before it has been handled.
 4. `PING` must be answered within 5 s, from the thread that handles events;
-   otherwise the program's windows are shown as not responding.
+   otherwise the program's windows are shown as not responding. It comes after
+   input, at most once a second.
 5. After `FATAL`, or when either end closes, everything the program had is
    gone.
 
