@@ -8,6 +8,10 @@
 IMG="$1"
 [ -f "$IMG" ] || { echo "no image: $IMG"; exit 2; }
 OUT=$(mktemp -d)
+# Disk images live here: gone also when the run is stopped (40 stopped runs
+# had left 2.3 GB).
+trap 'rm -rf "$OUT"' EXIT
+trap 'exit 130' INT TERM HUP
 fails=0
 cases=0
 seen=0
