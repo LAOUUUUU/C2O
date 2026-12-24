@@ -6,9 +6,14 @@
  * jetbrains/JetBrainsMono[wght].ttf. STATIC_DIR, if given, holds the static
  * JetBrains Mono fonts (JetBrainsMono-Thin.ttf and so on): instances of the
  * variable font must have their advances, and outlines close to theirs.
+ *
+ * Shaping: kerning, figures, ligatures and accents, with the steps used and
+ * the time taken. The exact kerning values and accent places are Inter 4.1's,
+ * read from its tables by a separate script.
  * Our own code; the fonts are only read. */
 #include "gfx_test.h"
 #include "internal.h"
+#include <time.h>
 
 typedef struct { uint8_t *d; size_t n; txt_font f; } font;
 
@@ -250,6 +255,175 @@ static void compare(const char *dir, const char *statics) {
     free(v.d);
 }
 
+/* ---- shaping ---- */
+
+#define ROOM 8192
+static txt_glyph GL[ROOM];
+static size_t NGL;
+
+static uint64_t shape(const txt_font *f, const txt_instance *in, const char *tag, const char *text, size_t len) {
+    static txt_plan plan;
+    txt_feature ft = { 0, 1 };
+    if (tag) ft.tag = TXT_TAG(tag[0], tag[1], tag[2], tag[3]);
+    CHECK_EQ(txt_plan_init(&plan, f, in, TXT_TAG('l', 'a', 't', 'n'), 0, TXT_LTR, &ft, tag != NULL), TXT_OK);
+    uint64_t steps = 0;
+    CHECK_EQ(txt_shape_run(&plan, text, len, GL, ROOM, &NGL, &steps), TXT_OK);
+    return steps;
+}
+
+static void row(const txt_font *f, const txt_instance *in, const char *tag, const char *label, const char *text) {
+    shape(f, in, tag, text, strlen(text));
+    printf("  %-22s", label);
+    for (size_t i = 0; i < NGL; i++) {
+        printf(" %u:%g", GL[i].glyph, GL[i].x_advance / 64.0);
+        if (GL[i].x_offset || GL[i].y_offset) printf("<%g,%g>", GL[i].x_offset / 64.0, GL[i].y_offset / 64.0);
+    }
+    printf("\n");
+}
+
+/* The outlines of a shaped text, at one pixel per font unit. */
+static void draw(const txt_font *f, const txt_instance *in, const char *text, gfx_path *p) {
+    shape(f, in, NULL, text, strlen(text));
+    gfx_path_reset(p);
+    int32_t pen = 0;
+    for (size_t i = 0; i < NGL; i++) {
+        CHECK_EQ(txt_glyph_outline_at(f, in, GL[i].glyph, 1, (float)(pen + GL[i].x_offset) / 64.0f,
+                                      (float)-GL[i].y_offset / 64.0f, p), TXT_OK);
+        pen += GL[i].x_advance;
+    }
+}
+
+/* A letter and combining accents against the precomposed character. thickest:
+ * -1 where the font draws the precomposed one another way. */
+static void alike(const txt_font *f, const txt_instance *in, const char *label, const char *apart,
+                  const char *whole, int thickest) {
+    gfx_path p, q;
+    gfx_path_init(&p, &t_al);
+    gfx_path_init(&q, &t_al);
+    draw(f, in, apart, &p);
+    size_t glyphs = NGL;
+    int32_t wide = 0;
+    for (size_t i = 0; i < NGL; i++) wide += GL[i].x_advance;
+    draw(f, in, whole, &q);
+    int thick = thickness(&p, &q);
+    printf("  %-22s %zu glyph(s), advance %g against %g, difference %d pixels thick\n", label, glyphs,
+           wide / 64.0, GL[0].x_advance / 64.0, thick);
+    CHECK_EQ(wide, GL[0].x_advance);
+    if (thickest >= 0) CHECK(thick <= thickest);
+    gfx_path_free(&p);
+    gfx_path_free(&q);
+}
+
+/* Both ligature glyphs differ from the characters' own, at their width. */
+static void changes(const txt_font *f, const char *text) {
+    shape(f, NULL, NULL, text, strlen(text));
+    CHECK_EQ(NGL, strlen(text));
+    for (size_t i = 0; i < NGL; i++) {
+        CHECK(GL[i].glyph != txt_glyph_index(f, (uint8_t)text[i]));
+        CHECK_EQ(GL[i].x_advance, 600 * 64);
+    }
+}
+
+static void digits(const txt_font *f, const char *tag, int want_equal) {
+    shape(f, NULL, tag, "0123456789", 10);
+    CHECK_EQ(NGL, 10);
+    int equal = 1;
+    for (size_t i = 1; i < NGL; i++) equal &= GL[i].x_advance == GL[0].x_advance;
+    CHECK_EQ(equal, want_equal);
+}
+
+static void cost(const txt_font *f, const txt_instance *in) {
+    static const char *const s = "The quick (brown) fox != jumps -> over the lazy dog. www.AVATAR.To "
+                                 "0123 e\xcc\x81 \xce\x91\xce\xb2 \xd0\x93\xd0\xb0 ";
+    static char big[4096];
+    size_t len = 0, l = strlen(s);
+    while (len + l < 3000) {
+        memcpy(big + len, s, l);
+        len += l;
+    }
+    uint64_t steps = 0;
+    clock_t t = clock();
+    for (int i = 0; i < 20; i++) steps = shape(f, in, NULL, big, len);
+    double us = (double)(clock() - t) * 1e6 / CLOCKS_PER_SEC / 20;
+    printf("  %zu bytes: %zu glyphs, %.0f steps a byte (of %u a character), %.0f us with sanitizers on\n", len,
+           NGL, (double)steps / (double)len, TXT_WORK_PER_CHAR, us);
+    CHECK(steps / len < TXT_WORK_PER_CHAR / 4);
+}
+
+static void shaping(const char *dir) {
+    font inter, mono;
+    if (!load(&inter, dir, "inter/InterVariable.ttf") || !load(&mono, dir, "jetbrains/JetBrainsMono[wght].ttf"))
+        return;
+    const txt_font *f = &inter.f;
+    printf("shaping, Inter: glyph:advance<x,y>\n");
+    static const char *const pairs[] = { "AV", "To", "Ty" };
+    static const int kern[] = { -140, -160, -128 };
+    for (int i = 0; i < 3; i++) {
+        row(f, NULL, NULL, pairs[i], pairs[i]);
+        CHECK_EQ(GL[0].x_advance, 64 * (txt_advance(f, txt_glyph_index(f, (uint8_t)pairs[i][0])) + kern[i]));
+    }
+    row(f, NULL, NULL, "0123456789", "0123456789");
+    digits(f, NULL, 0);
+    row(f, NULL, "tnum", "0123456789 tnum", "0123456789");
+    digits(f, "tnum", 1);
+    row(f, NULL, NULL, "->", "->");
+    row(f, NULL, NULL, "e U+0301", "e\xcc\x81");
+    row(f, NULL, NULL, "x U+0323 b", "x\xcc\xa3" "b");
+    CHECK_EQ(GL[1].x_advance, 0); /* the font gives this mark 495; it is attached */
+    static const char *const accents[][3] = {
+        { "e U+0301", "e\xcc\x81", "\xc3\xa9" },
+        { "E U+0301", "E\xcc\x81", "\xc3\x89" },
+        { "i U+0301", "i\xcc\x81", "\xc3\xad" },
+        { "a U+0323", "a\xcc\xa3", "\xe1\xba\xa1" },
+        { "o U+0308", "o\xcc\x88", "\xc3\xb6" },
+        { "e U+0302 U+0301", "e\xcc\x82\xcc\x81", "\xe1\xba\xbf" },
+    };
+    /* Vietnamese: the accents stack by the anchors; the precomposed glyph has
+     * the acute beside the circumflex */
+    for (size_t i = 0; i < 6; i++) alike(f, NULL, accents[i][0], accents[i][1], accents[i][2], i < 5 ? 0 : -1);
+    shape(f, NULL, NULL, accents[5][1], strlen(accents[5][1]));
+    CHECK_EQ(GL[1].x_offset, -838 * 64);
+    CHECK_EQ(GL[1].y_offset, 440 * 64);
+    static const float weights[] = { 100, 900 };
+    static const int stack[][2] = { { -794, 445 }, { -924, 464 } }, av[] = { -140, -180 };
+    for (int w = 0; w < 2; w++) {
+        txt_instance in;
+        txt_instance_init(&in, f);
+        CHECK_EQ(txt_instance_set(&in, f, TXT_TAG('w', 'g', 'h', 't'), weights[w]), TXT_OK);
+        printf(" at weight %g\n", (double)weights[w]);
+        row(f, &in, NULL, "AV", "AV");
+        CHECK_EQ(GL[0].x_advance, 64 * (txt_advance_at(f, &in, txt_glyph_index(f, 'A')) + av[w]));
+        row(f, &in, NULL, "e U+0302 U+0301", "e\xcc\x82\xcc\x81");
+        CHECK_EQ(GL[1].x_offset, stack[w][0] * 64);
+        CHECK_EQ(GL[1].y_offset, stack[w][1] * 64);
+    }
+    cost(f, NULL);
+    /* a varied instance also pays for its variation data: the advances stay
+     * the font's to the end of a long run */
+    txt_instance bold;
+    txt_instance_init(&bold, f);
+    CHECK_EQ(txt_instance_set(&bold, f, TXT_TAG('w', 'g', 'h', 't'), 900), TXT_OK);
+    cost(f, &bold);
+    CHECK_EQ(GL[NGL - 1].x_advance, 64 * txt_advance_at(f, &bold, GL[NGL - 1].glyph));
+
+    f = &mono.f;
+    printf("shaping, JetBrains Mono\n");
+    static const char *const codes[] = { "!=", "=>", "->", "==", "<=", "::" };
+    for (int i = 0; i < 6; i++) {
+        row(f, NULL, NULL, codes[i], codes[i]);
+        changes(f, codes[i]);
+    }
+    /* 2.304 has no ligature for these: no contextual lookup takes w */
+    row(f, NULL, NULL, "www", "www");
+    for (size_t i = 0; i < NGL; i++) CHECK_EQ(GL[i].glyph, txt_glyph_index(f, 'w'));
+    row(f, NULL, NULL, "e U+0301", "e\xcc\x81");
+    /* its precomposed accents are drawn a little apart from its marks */
+    for (size_t i = 0; i < 6; i++) alike(f, NULL, accents[i][0], accents[i][1], accents[i][2], i < 5 ? 0 : -1);
+    cost(f, NULL);
+    free(inter.d);
+    free(mono.d);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2 || !*argv[1]) {
         fprintf(stderr, "usage: test_text_fonts FONT_DIR [STATIC_DIR]\n");
@@ -257,6 +431,7 @@ int main(int argc, char **argv) {
     }
     sweep(argv[1], "inter/InterVariable.ttf");
     sweep(argv[1], "jetbrains/JetBrainsMono[wght].ttf");
+    shaping(argv[1]);
     if (argc > 2 && *argv[2]) compare(argv[1], argv[2]);
     CHECK_DONE("test_text_fonts");
 }

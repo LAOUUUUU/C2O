@@ -6,6 +6,8 @@
  * its metrics, and give a glyph's outline as a c2o-gfx path.
  * T2: variable fonts. A txt_instance holds a place on the font's axes
  * (weight, optical size, ...) and the *_at calls take one.
+ * T3: shaping. A txt_plan and txt_shape turn a run of text into glyphs with
+ * their places.
  * A font is untrusted: every offset and count in it is checked before use,
  * and work on one glyph is bounded.
  *
@@ -25,6 +27,7 @@ enum {
     TXT_EFORMAT = -3,      /* the font breaks the format's rules */
     TXT_EUNSUPPORTED = -4, /* a valid font we don't read (CFF outlines, ...) */
     TXT_ELIMIT = -5,       /* a glyph over the limits below */
+    TXT_ENOSPACE = -6,     /* txt_shape: the caller's glyph array is too small */
 };
 
 #define TXT_MAX_DEPTH 8            /* composites inside composites */
@@ -41,6 +44,7 @@ typedef struct txt_font {
     const uint8_t *data;
     size_t size;
     txt_table hmtx, cmap, loca, glyf;
+    txt_table gdef, gsub, gpos;    /* layout; a length of 0: none */
     uint32_t cmap_sub;             /* the chosen subtable, from the file's start */
     uint16_t cmap_format;          /* 4 or 12; 0: no usable one (every character is glyph 0) */
     uint16_t units_per_em, num_glyphs, num_hmetrics;
@@ -108,5 +112,75 @@ typedef struct {
     int16_t ascent, descent, line_gap; /* as in txt_font */
 } txt_metrics;
 void txt_metrics_at(const txt_font *f, const txt_instance *in, txt_metrics *m);
+
+/* ---- shaping (T3) ---- */
+
+/* The limits of txt_plan_init and txt_shape; see shape.c and otl.c. */
+#define TXT_MAX_PLAN_LOOKUPS 512     /* lookups chosen, per table */
+#define TXT_MAX_PLAN_WORK (1u << 16) /* lookup indices read for a plan, per table */
+#define TXT_MAX_GROWTH 4             /* glyphs per character of the run ... */
+#define TXT_GROWTH_SLACK 64          /* ... plus these */
+#define TXT_MAX_NEST 6               /* contextual lookups inside one another */
+#define TXT_MAX_CONTEXT 64           /* input glyphs of one context or ligature */
+#define TXT_MAX_LOOKBACK 256         /* glyphs passed over to find a mark's base */
+#define TXT_WORK_BASE (1u << 16)     /* steps for one run ... */
+#define TXT_WORK_PER_CHAR 4096u      /* ... plus these for each character */
+#define TXT_MAX_RUN (1u << 27)       /* bytes of text in one run */
+
+/* A feature to turn on or off. value 0: off. 1: on. A larger value picks
+ * that alternate (counted from 1) where the feature offers several. */
+typedef struct {
+    uint32_t tag, value;
+} txt_feature;
+
+typedef enum { TXT_LTR, TXT_RTL } txt_direction;
+
+typedef struct {
+    uint16_t lookup, value;
+} txt_plan_lookup;
+
+/* The lookups that a font applies to one script, language and feature set,
+ * found once. The caller owns it (about 4 KB); it keeps the pointer to the
+ * font, copies the instance and may be shared by threads. The members are
+ * txt_shape's. */
+typedef struct {
+    const txt_font *font;
+    txt_instance in;
+    uint8_t rtl, varied;
+    uint16_t n_gsub, n_gpos;
+    uint32_t classes, attach_classes, mark_sets, store; /* in GDEF; 0: none */
+    txt_plan_lookup gsub[TXT_MAX_PLAN_LOOKUPS], gpos[TXT_MAX_PLAN_LOOKUPS];
+} txt_plan;
+
+/* in may be NULL (the default instance). script is an OpenType tag such as
+ * TXT_TAG('l','a','t','n'), or 0; a script the font doesn't name gets its
+ * DFLT. language is an OpenType language tag such as TXT_TAG('T','R','K',' '),
+ * or 0 for the script's default. ccmp, locl, rlig, liga, calt, clig, kern,
+ * mark and mkmk are on unless features says otherwise; later entries win.
+ * Broken layout tables are left out, not an error. */
+int txt_plan_init(txt_plan *plan, const txt_font *f, const txt_instance *in, uint32_t script, uint32_t language,
+                  txt_direction direction, const txt_feature *features, size_t nfeatures);
+
+/* One shaped glyph. Advances and offsets are in font units times 64; x to
+ * the right, y up. cluster: the byte offset in the text where the glyph's
+ * cluster (a grapheme cluster, or several that a ligature joined) starts. */
+typedef struct {
+    uint32_t glyph, cluster;
+    int32_t x_advance, y_advance, x_offset, y_offset;
+    /* txt_shape's own notes; not for the caller */
+    uint32_t attach, pen;
+    uint16_t lig;
+    uint8_t comp, flags;
+} txt_glyph;
+
+/* A glyph capacity that txt_shape never finds too small for len bytes. */
+size_t txt_shape_bound(size_t len);
+
+/* Shapes one run of UTF-8 text with the plan. Glyphs come in visual order
+ * (left to right, also for TXT_RTL, where brackets are mirrored). The run is
+ * shaped alone: text around it is not looked at. *n is the number of glyphs.
+ * TXT_ENOSPACE: out is too small, and *n is a capacity that is enough (out's
+ * contents are then meaningless). No memory is allocated. */
+int txt_shape(const txt_plan *plan, const char *text, size_t len, txt_glyph *out, size_t cap, size_t *n);
 
 #endif

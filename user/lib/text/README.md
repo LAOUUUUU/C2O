@@ -3,8 +3,9 @@
 c2o-text (G7): the text library. Step T1: open a font with TrueType
 outlines (also from a collection), map characters to glyphs, read metrics,
 and give a glyph's outline as a [c2o-gfx](../gfx/README.md) path. Step T2:
-variable fonts, at any weight or optical size the font has. No
-kerning, shaping, line breaking or glyph cache yet. It is freestanding
+variable fonts, at any weight or optical size the font has. Step T3: shaping
+for Latin, Greek and Cyrillic (ligatures, alternates, kerning, marks). No
+bidirectional algorithm or glyph cache yet. It is freestanding
 (only `memset`, `memcpy` and c2o-gfx from outside, memory from the path's
 allocator), so the same files build for C2O user space and for the host
 tests. Rules and tests: [mk/text.mk](../../../mk/README.md),
@@ -17,7 +18,9 @@ OpenType specification.
 | [text.h](text.h) | The public API: open a font, glyph for a character, advance width, outline; axes, instances and the calls that take one; errors and limits. |
 | [font.c](font.c) | The table directory and collections, `head`, `maxp`, `hhea`, `hmtx`, `OS/2`, `cmap` formats 4 and 12, `loca`, `glyf` simple and composite glyphs, checked as untrusted input. |
 | [var.c](var.c) | Variable fonts: `fvar`, `avar`, `gvar`, `HVAR`, `MVAR`, in integer arithmetic. |
-| [internal.h](internal.h) | What `font.c` and `var.c` share. |
+| [otl.c](otl.c) | What `GSUB`, `GPOS` and `GDEF` share (coverage, classes) and the plan: the lookups of a script, language and feature set. |
+| [shape.c](shape.c) | Shaping a run: `GSUB`, advances, `GPOS`, attachment, right-to-left order. |
+| [internal.h](internal.h) | What the files share. |
 | [ucd.h](ucd.h) | Unicode text: properties, UTF-8, grapheme clusters, line breaking. |
 | [utf8.c](utf8.c), [grapheme.c](grapheme.c), [linebreak.c](linebreak.c) | Strict decoding, UAX #29 and UAX #14, written from the annexes. |
 | [bidi.h](bidi.h), [bidi.c](bidi.c) | The bidirectional algorithm, UAX #9: levels per paragraph, visual runs per line. |
@@ -26,5 +29,7 @@ OpenType specification.
 ## What is not read
 Fonts with CFF outlines (`OTTO`) and composites that place a part by
 matching points give `TXT_EUNSUPPORTED`. A `cmap` with no format 4 or 12
-Unicode subtable opens, and every character is glyph 0. Checksums and
+Unicode subtable opens, and every character is glyph 0. In shaping, cursive
+attachment, `FeatureVariations`, device tables and the old `kern` table are
+not read. Checksums and
 hinting instructions are ignored.

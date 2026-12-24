@@ -47,7 +47,8 @@ $(B)/user/ucd/%.o: $(UCD_DIR_SRC)/%.c $(UCD_DIR_SRC)/ucd.h $(UCD_DIR_SRC)/bidi.h
 	$(UCD_CC) $(UCD_UFLAGS) -c $< -o $@
 $(B)/user/ucd/freestanding.ok: $(UCD_UOBJ)
 	$(UCD_LD) -r -o $(B)/user/ucd/libucd.o $(UCD_UOBJ)
-	@bad=$$($(LLVM_NM) -u $(B)/user/ucd/libucd.o | awk '{print $$NF}' | sort -u | grep -v -x -E 'memset|memcpy' || true); \
+	@syms=$$($(LLVM_NM) -u $(B)/user/ucd/libucd.o) || exit 1; \
+	bad=$$(printf '%s\n' "$$syms" | awk 'NF {print $$NF}' | sort -u | grep -v -x -E 'memset|memcpy' || true); \
 	if [ -n "$$bad" ]; then echo "ucd: outside symbols: $$bad"; exit 1; fi; touch $@
 
 .PHONY: test-ucd ucd-tables

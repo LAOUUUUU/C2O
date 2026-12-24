@@ -9,8 +9,9 @@
  *
  * The font is untrusted, as in font.c: every offset, count and packed run
  * is checked where it is read. A glyph's work is bounded: at most 4095
- * tuples, and for those that apply, TXT_MAX_VAR_WORK points looked at or
- * listed, all components of one glyph together. */
+ * tuples a part, and for those that apply, TXT_MAX_VAR_WORK points looked at
+ * or listed, all components of one glyph together. A variation store's
+ * region lists are paid for from the caller's budget. */
 #include "internal.h"
 #pragma STDC FP_CONTRACT OFF
 
@@ -335,6 +336,7 @@ static void apply_contours(const txt_points *pt, int64_t s) {
 
 /* ---- gvar ---- */
 
+
 /* One tuple that applies: its points (of its own or the shared ones), then
  * the x deltas of all of them, then the y deltas. */
 static int tuple(const txt_points *pt, point_list list, const uint8_t *deltas, const uint8_t *end, int64_t s,
@@ -383,6 +385,7 @@ static int tuple(const txt_points *pt, point_list list, const uint8_t *deltas, c
 int txt_gvar_glyph(const txt_font *f, const int16_t *coord, uint32_t glyph, const txt_points *pt,
                    txt_phantoms *ph, uint32_t *work) {
     ph->x0 = ph->x1 = 0;
+    ph->read = 0;
     if (!f->gvar.len) return TXT_OK;
     const uint8_t *t = f->data + f->gvar.off; /* the header checked by txt_var_open */
     uint32_t axes = f->axis_count, shared_count = u16(t + 6), array = u32(t + 16), a, b;
@@ -398,17 +401,20 @@ int txt_gvar_glyph(const txt_font *f, const int16_t *coord, uint32_t glyph, cons
     if (a == b) return TXT_OK;
     const uint8_t *g = t + array + a;
     uint32_t len = b - a;
+    int e;
     if (len < 4) return TXT_EFORMAT;
     uint32_t count = u16(g) & 0x0fff, data = u16(g + 2), head = 4;
     if (data > len) return TXT_EFORMAT;
+    ph->read = count * axes; /* what reading the headers costs */
 
     /* the point numbers shared by tuples start the data */
     point_list common = { 0 };
-    int have_common = u16(g) & 0x8000, e;
+    int have_common = u16(g) & 0x8000;
     if (have_common) {
         if ((e = open_points(&common, g + data, g + len))) return e;
         point_list skip = common;
         uint32_t p;
+        ph->read += skip.left;
         while (skip.left && !skip.all)
             if ((e = next_point(&skip, pt->n + 4, &p))) return e;
         data = (uint32_t)(skip.p - g);
@@ -458,8 +464,8 @@ int txt_gvar_glyph(const txt_font *f, const int16_t *coord, uint32_t glyph, cons
 
 /* The move (2^-32 units) of delta set outer/inner of the store that starts
  * at offset `at` of the table. */
-static int store_move(const txt_font *f, txt_table table, uint32_t at, const int16_t *coord, uint32_t outer,
-                      uint32_t inner, int64_t *move) {
+int txt_store_move(const txt_font *f, txt_table table, uint32_t at, const int16_t *coord, uint32_t outer,
+                   uint32_t inner, int64_t *move, uint64_t *budget) {
     *move = 0;
     if (outer == 0xffff && inner == 0xffff) return TXT_OK; /* no variation */
     const uint8_t *s = f->data + table.off + at;
@@ -479,6 +485,13 @@ static int store_move(const txt_font *f, txt_table table, uint32_t at, const int
     uint32_t row = count + words, start = 6 + 2 * count;
     if (len - off < start || (uint64_t)row * (inner + 1) > len - off - start) return TXT_EFORMAT;
     const uint8_t *v = d + start + (size_t)row * inner;
+    /* a set may list 65535 regions of TXT_MAX_AXES axes: pay first */
+    uint64_t cost = (uint64_t)count * axes;
+    if (cost > *budget) {
+        *budget = 0;
+        return TXT_ELIMIT;
+    }
+    *budget -= cost;
     for (uint32_t i = 0; i < count; i++) {
         uint32_t r = u16(d + 6 + 2 * (size_t)i);
         if (r >= regions) return TXT_EFORMAT;
@@ -491,7 +504,7 @@ static int store_move(const txt_font *f, txt_table table, uint32_t at, const int
 }
 
 /* The advance's move from HVAR, which must be there. */
-int txt_hvar_advance(const txt_font *f, const int16_t *coord, uint32_t glyph, int64_t *move) {
+int txt_hvar_advance(const txt_font *f, const int16_t *coord, uint32_t glyph, int64_t *move, uint64_t *budget) {
     const uint8_t *t = f->data + f->hvar.off;
     uint32_t len = f->hvar.len, at = u32(t + 8), outer = 0, inner = glyph;
     *move = 0;
@@ -511,7 +524,7 @@ int txt_hvar_advance(const txt_font *f, const int16_t *coord, uint32_t glyph, in
         outer = entry >> bits;
         inner = entry & ((1u << bits) - 1);
     }
-    return store_move(f, f->hvar, u32(t + 4), coord, outer, inner, move);
+    return txt_store_move(f, f->hvar, u32(t + 4), coord, outer, inner, move, budget);
 }
 
 /* ---- metrics ---- */
@@ -530,7 +543,9 @@ static void vary_metric(const txt_font *f, const int16_t *coord, uint32_t tag, i
         const uint8_t *r = t + 12 + (size_t)size * i;
         if (u32(r) != tag) continue;
         int64_t move;
-        if (!store_move(f, f->mvar, u16(t + 10), coord, u16(r + 4), u16(r + 6), &move)) *value = moved(*value, move);
+        uint64_t budget = UINT64_MAX; /* at most three of these a call */
+        if (!txt_store_move(f, f->mvar, u16(t + 10), coord, u16(r + 4), u16(r + 6), &move, &budget))
+            *value = moved(*value, move);
         return;
     }
 }

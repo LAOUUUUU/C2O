@@ -123,7 +123,8 @@ uint32_t txt_glyph_index(const txt_font *f, uint32_t codepoint) {
 /* ---- opening ---- */
 
 enum { T_HEAD, T_MAXP, T_HHEA, T_HMTX, T_CMAP, T_LOCA, T_GLYF, T_REQUIRED,
-       T_OS2 = T_REQUIRED, T_FVAR, T_AVAR, T_GVAR, T_HVAR, T_MVAR, T_COUNT };
+       T_OS2 = T_REQUIRED, T_FVAR, T_AVAR, T_GVAR, T_HVAR, T_MVAR,
+       T_GDEF, T_GSUB, T_GPOS, T_COUNT };
 
 static int open_font(txt_font *f, const uint8_t *d, size_t size, uint32_t index) {
     int fonts = txt_font_count(d, size);
@@ -141,7 +142,7 @@ static int open_font(txt_font *f, const uint8_t *d, size_t size, uint32_t index)
         TAG('h', 'e', 'a', 'd'), TAG('m', 'a', 'x', 'p'), TAG('h', 'h', 'e', 'a'), TAG('h', 'm', 't', 'x'),
         TAG('c', 'm', 'a', 'p'), TAG('l', 'o', 'c', 'a'), TAG('g', 'l', 'y', 'f'), TAG('O', 'S', '/', '2'),
         TAG('f', 'v', 'a', 'r'), TAG('a', 'v', 'a', 'r'), TAG('g', 'v', 'a', 'r'), TAG('H', 'V', 'A', 'R'),
-        TAG('M', 'V', 'A', 'R'),
+        TAG('M', 'V', 'A', 'R'), TAG('G', 'D', 'E', 'F'), TAG('G', 'S', 'U', 'B'), TAG('G', 'P', 'O', 'S'),
     };
     txt_table t[T_COUNT];
     __builtin_memset(t, 0, sizeof t);
@@ -174,6 +175,9 @@ static int open_font(txt_font *f, const uint8_t *d, size_t size, uint32_t index)
     f->cmap = t[T_CMAP];
     f->loca = t[T_LOCA];
     f->glyf = t[T_GLYF];
+    f->gdef = t[T_GDEF]; /* checked where otl.c and shape.c read them */
+    f->gsub = t[T_GSUB];
+    f->gpos = t[T_GPOS];
     f->units_per_em = (uint16_t)upem;
     f->num_glyphs = (uint16_t)glyphs;
     f->num_hmetrics = (uint16_t)metrics;
@@ -511,7 +515,7 @@ static int decode(outline *o, uint32_t glyph, int depth, txt_phantoms *ph) {
 
 /* The phantom points' moves alone, for the advance: no memory needed. */
 static int phantoms(const txt_font *f, const int16_t *coord, uint32_t glyph, int depth, uint32_t *work,
-                    txt_phantoms *ph) {
+                    uint64_t *read, txt_phantoms *ph) {
     const uint8_t *g;
     uint32_t len, n = 0, mine = f->num_glyphs;
     int e = glyph_bytes(f, glyph, &g, &len);
@@ -520,30 +524,45 @@ static int phantoms(const txt_font *f, const int16_t *coord, uint32_t glyph, int
     if (contours < 0) {
         if (depth >= TXT_MAX_DEPTH) return TXT_ELIMIT;
         if ((e = components(f, g, len, &n, &mine))) return e;
+        *read += n;
     } else if (contours) {
         if (2 * (uint32_t)contours > len - 10) return TXT_EFORMAT;
         n = u16(g + 8 + 2 * (size_t)contours) + 1; /* the last contour's end */
     }
     txt_points pt = { .n = n };
-    if ((e = txt_gvar_glyph(f, coord, glyph, &pt, ph, work))) return e;
-    return mine < f->num_glyphs ? phantoms(f, coord, mine, depth + 1, work, ph) : TXT_OK;
+    e = txt_gvar_glyph(f, coord, glyph, &pt, ph, work);
+    *read += ph->read;
+    if (e) return e;
+    return mine < f->num_glyphs ? phantoms(f, coord, mine, depth + 1, work, read, ph) : TXT_OK;
 }
 
-uint16_t txt_advance_at(const txt_font *f, const txt_instance *in, uint32_t glyph) {
+uint16_t txt_advance_work(const txt_font *f, const txt_instance *in, uint32_t glyph, uint64_t *budget) {
     uint16_t advance = txt_advance(f, glyph);
     if (!f || glyph >= f->num_glyphs || !txt_var_active(f, in)) return advance;
     int64_t move;
     if (f->hvar.len) {
-        if (txt_hvar_advance(f, in->coord, glyph, &move)) return advance;
+        if (txt_hvar_advance(f, in->coord, glyph, &move, budget)) return advance;
     } else {
         txt_phantoms ph;
-        uint32_t work = 0;
-        if (phantoms(f, in->coord, glyph, 0, &work, &ph)) return advance;
+        if (!*budget) return advance;
+        /* one glyph may use TXT_MAX_VAR_WORK, or what the budget still has */
+        uint32_t room = *budget < TXT_MAX_VAR_WORK ? (uint32_t)*budget : TXT_MAX_VAR_WORK;
+        uint32_t work = TXT_MAX_VAR_WORK - room;
+        uint64_t read = 0;
+        int e = phantoms(f, in->coord, glyph, 0, &work, &read, &ph);
+        uint64_t cost = work - (TXT_MAX_VAR_WORK - room) + read;
+        *budget = cost < *budget && !(e == TXT_ELIMIT && room < TXT_MAX_VAR_WORK) ? *budget - cost : 0;
+        if (e) return advance;
         move = ph.x1 - ph.x0;
     }
     int64_t one = (int64_t)1 << 32, v = advance * one + move + one / 2; /* halves up */
     if (v < 0) return 0;
     return v / one > 0xffff ? 0xffff : (uint16_t)(v / one);
+}
+
+uint16_t txt_advance_at(const txt_font *f, const txt_instance *in, uint32_t glyph) {
+    uint64_t budget = UINT64_MAX; /* one glyph: bounded by itself */
+    return txt_advance_work(f, in, glyph, &budget);
 }
 
 static gfx_point middle(gfx_point a, gfx_point b) {

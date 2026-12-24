@@ -1,6 +1,6 @@
 # 029: c2o-text, our own text library, in steps
 
-**Date:** 2026-12-23 · **Status:** accepted (G7; steps T1 and T2 built)
+**Date:** 2026-12-23 · **Status:** accepted (G7; steps T1 to T4 built)
 
 ## Decision
 - **One freestanding C library, `user/lib/text/`,** next to `c2o-gfx`: it
@@ -76,6 +76,56 @@
   dead code, now removed).
 - **Review:** a second model read every bound and the arithmetic limits;
   nothing to fix.
+
+## T3 as built (2026-12-23)
+- **A plan, then runs.** `txt_plan_init` finds the lookups of a script,
+  language and feature set into 4 KB of the caller's; `txt_shape` reads only
+  that. Features apply to the whole run: there are no per-glyph masks yet, so
+  turning `frac` on affects every digit of the run.
+- **No memory.** Glyphs live in the caller's array, which holds a gap where
+  the last edit was, so a run that grows or shrinks stays linear. The notes a
+  glyph needs are members of `txt_glyph`. Shaping uses about 4 KB of stack.
+- **Contexts without recursion:** a fixed stack of 6 matched contexts.
+- **Limits.** 4 glyphs per character and 64 more (real fonts decompose a
+  letter into two or three); 6 nested contexts and 64 input glyphs (far above
+  what the two fonts use); a mark's base at most 256 glyphs back, so a long
+  pile of accents can't cost the square of its length; 512 lookups per table
+  (JetBrains Mono uses 157); 65,536 + 4,096 steps per character for a run.
+  Inter takes about 114 steps a byte of mixed text, JetBrains Mono about 313.
+  Work never fails a run: what is left undone stays undone.
+- **Variation data is paid for too.** A delta set may list 65,535 regions, so
+  a store lookup costs regions times axes, charged before the loop: to the
+  run's steps for `GPOS` values and anchors, and for advances to an allowance
+  of their own, so that a hostile `GPOS` can't take the widths away (and the
+  reverse). Region scalars aren't remembered between lookups: it isn't needed
+  for the bound, and the plan stays small.
+- **Lookup flags** are applied to the glyphs around the current one, not to
+  the current one, as the specification says.
+- **Marks that attach lose their advance.** The specification doesn't say so,
+  but Inter 4.1 needs it: its combining dot below is 495 units wide.
+- **Default-ignorable characters** are dropped after `GSUB`, so kerning
+  reaches across a soft hyphen. A soft hyphen still blocks a ligature.
+- **Left out:** cursive attachment (nothing in our scripts uses it, and it
+  belongs with the Arabic pack), `FeatureVariations` (neither font has it),
+  the old `kern` table (both fonts kern in `GPOS` or are monospaced).
+  `curs`, `dist`, `rclt` and `rvrn` are not on by default; neither font has
+  them. Check them against the feature registry before adding scripts.
+- **JetBrains Mono 2.304 has no `www` ligature:** no contextual lookup takes
+  `w`.
+- **Tests:** `test_text_shape`: every lookup type, format and flag on fonts
+  built in memory with exact glyphs and positions, the limits, every layout
+  table cut at every length and 320,000 mutated fonts with random text, under
+  ASan and UBSan. Real fonts: kerning, accents at three weights and code
+  ligatures; values checked against a separate reading of the fonts' tables.
+- **Review:** a second model read the code: memory-safe; it found the
+  uncharged variation data and a NULL class table read as a table. Both fixed,
+  with tests.
+- **Mutation checks:** 66 mutants of `otl.c` and `shape.c`, 65 caught, 1
+  equivalent; two other equivalent ones pointed at dead code, now removed.
+  The tests added for the survivors found one bug: a mark after a ligature's
+  last letter didn't note which part it was on.
+  After the review, 30 more on the changed parts: 29 caught, 1 that only
+  saves time.
 
 ## T4 as built (2026-12-23)
 Built before T2 and T3: it needs no font.

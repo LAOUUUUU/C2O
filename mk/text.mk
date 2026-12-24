@@ -19,13 +19,14 @@ TEXT_DIR   := user/lib/text
 TEXT_SRC   := $(wildcard $(TEXT_DIR)/*.c)
 TEXT_HDR   := $(wildcard $(TEXT_DIR)/*.h)
 TEXT_FLAGS := -I$(TEXT_DIR) -Itests/host/text
-TEXT_TESTS := $(B)/host/test_text_font $(B)/host/test_text_var
+TEXT_TESTS := $(B)/host/test_text_font $(B)/host/test_text_var $(B)/host/test_text_shape
 
 TEXT_FONTS := $(B)/host/test_text_fonts
 
 HOST_TESTS += $(TEXT_TESTS)
 
 $(B)/host/test_text_%: tests/host/text/test_text_%.c tests/host/text/font_build.h tests/host/text/font_var_build.h \
+                       tests/host/text/font_layout_build.h \
                        tests/host/gfx/gfx_test.h \
                        $(TEXT_SRC) $(TEXT_HDR) $(GFX_SRC) $(GFX_HDR) mk/gfx.mk mk/text.mk
 	@mkdir -p $(dir $@)
@@ -47,7 +48,8 @@ $(B)/user/text/%.o: $(TEXT_DIR)/%.c $(TEXT_HDR) $(GFX_HDR) mk/gfx.mk mk/text.mk
 $(B)/user/text/freestanding.ok: $(TEXT_UOBJ) $(GFX_UOBJ)
 	@mkdir -p $(dir $@)
 	$(GFX_LD) -r -o $(B)/user/text/libtext.o $(TEXT_UOBJ) $(GFX_UOBJ)
-	@bad=$$($(LLVM_NM) -u $(B)/user/text/libtext.o | awk '{print $$NF}' | sort -u | grep -v -x -E 'memset|memcpy' || true); \
+	@syms=$$($(LLVM_NM) -u $(B)/user/text/libtext.o) || exit 1; \
+	bad=$$(printf '%s\n' "$$syms" | awk 'NF {print $$NF}' | sort -u | grep -v -x -E 'memset|memcpy' || true); \
 	if [ -n "$$bad" ]; then echo "text: outside symbols: $$bad"; exit 1; fi; touch $@
 
 .PHONY: test-text
