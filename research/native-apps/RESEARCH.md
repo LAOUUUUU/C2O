@@ -165,6 +165,9 @@ packages.debian.org (sizes), webkit.org/licensing-webkit.
 
 ### 1. The command family
 
+**Changed 2026-12-24 (decision [038](../../docs/decisions/038-one-command.md)):** one command, `c2o`, in one
+file, with the short names as links to it, instead of one program for each. The rules below hold.
+
 #### 1.1 One style for every command
 | Part | Rule |
 |---|---|
