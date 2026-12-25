@@ -35,7 +35,7 @@ KSRC_C   := $(filter-out kernel/net/core/tcp%.c,$(KSRC_C))
 KSRC_CXX := $(wildcard kernel/drivers/*.cpp)
 KOBJ := $(KSRC_S:%.S=$(B)/%.o) $(KSRC_C:%.c=$(B)/%.o) $(KSRC_CXX:%.cpp=$(B)/%.o)
 
-HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_fdt $(B)/host/test_pmm $(B)/host/test_pgtable \
+HOST_TESTS := $(B)/host/test_kfmt $(B)/host/test_kstring $(B)/host/test_fdt $(B)/host/test_pmm $(B)/host/test_pgtable \
               $(B)/host/test_sync $(B)/host/test_runq $(B)/host/test_elf $(B)/host/test_uaccess \
               $(B)/host/test_kmalloc $(B)/host/test_path $(B)/host/test_ldisc $(B)/host/test_initfs \
               $(B)/host/test_vfs $(B)/host/test_cred $(B)/host/test_vfs_perm $(B)/host/test_registry $(B)/host/test_uvm $(B)/host/test_fold \
@@ -215,6 +215,11 @@ $(B)/c2o.img: $(B)/c2o.elf
 	@! llvm-objdump -d $(B)/kernel/lib/string.o | grep -E "\sb(l)?\s.*<(memset|memcpy|memmove|memcmp|strlen|strcmp|strncmp)>$$" || \
 	  { echo "string.o calls a library function"; exit 1; }
 
+# Under other names, so they don't take the place of the test's own C library.
+$(B)/host/test_kstring: tests/host/test_kstring.c kernel/lib/string.c
+	@mkdir -p $(dir $@)
+	$(HOSTCC) $(HOSTFLAGS) -fno-builtin -DSTRING_TEST -c kernel/lib/string.c -o $@.o
+	$(HOSTCC) $(HOSTFLAGS) tests/host/test_kstring.c $@.o -o $@
 $(B)/host/test_kfmt: tests/host/test_kfmt.c kernel/core/kfmt.c
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) $^ -o $@
