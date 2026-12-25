@@ -7,7 +7,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <p class="eyebrow">ARM64 &middot; C and C++ &middot; written from scratch</p>
 <h1>A small system from scratch. Everything else on demand.</h1>
 <p class="lead">C2O is an operating system for ARM64 and Apple Silicon Macs. The base stays tiny; a Hub is meant to add Windows, Mac and Linux support only when you need it.</p>
-<p class="measure">Today the kernel boots on every core, protects and maps memory, runs a shell and its programs from a RAM disk, and installs signed modules. Command-line programs built for Windows and for Mac already run on it, and it draws on a virtual screen. It runs no apps with windows yet, and there is nothing to download.</p>
+<p class="measure">Today the kernel boots on every core, runs a shell, keeps files on its own disk file system, has users and permissions (no logins yet), sends its first network packets and puts programs' pictures into windows on a virtual screen. Command-line programs built for Windows and for Mac already run on it. You can't click those windows yet, it runs no Windows or Mac apps with windows, and there is nothing to download.</p>
 <p class="measure">C2O is source-available under the <a href="https://github.com/LAOUUUUU/C2O/blob/main/LICENSE.md">PolyForm Noncommercial License 1.0.0</a>: free for personal, hobby, research and other noncommercial use, schools and charities included. Commercial use needs permission.</p>
 <div class="actions">
 <a class="button" href="/docs/">Read the docs</a>
@@ -19,6 +19,7 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 
 <figure class="wrap term">
 <div class="term-frame">
+<div class="term-title"><span class="term-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>c2o: boot log</span></div>
 <p class="term-cmd">$ <span>qemu-system-aarch64</span> -machine virt,gic-version=3,virtualization=on -cpu cortex-a76 -smp 4 -m 512M -nographic -kernel c2o.img</p>
 <pre class="no-copy"><code><span class="ln">c2o: console pl011 at 0x0000000009000000 (from the device tree)</span><span class="ln">c2o: gicv3: distributor 0x0000000008000000, 288 interrupt lines</span><span class="ln">c2o: gicv3: cpu 0 redistributor 0x00000000080a0000</span><span class="ln">c2o: timer: virtual timer INTID 27, counter 62500000 Hz, 100 Hz tick</span><span class="ln hi">Hello from C2O</span><span class="ln">c2o: entered at EL2, running at EL1</span><span class="ln">c2o: cpu id midr 0x414fd0b1 mpidr 0x80000000</span><span class="ln">c2o: kernel at 0xffff000040200000, device tree at 0x0000000048000000, 1048576 bytes</span><span class="ln">c2o: memory: 512 MiB RAM, 510 MiB free; kernel 608 KiB, page metadata 128 KiB</span><span class="ln ok">c2o: pmm ok</span><span class="ln ok">c2o: mmu: kernel tables on (text RX, rodata R, data RW, RAM linear map, null guard)</span><span class="ln">c2o: c++ constructors ran, 3 drivers registered</span><span class="ln">c2o: psci 1.1 (smc)</span><span class="ln">c2o: timer: 31 ticks in 305 ms (31 interrupts)</span><span class="ln ok">c2o: timer ok</span><span class="ln ok">c2o: sched: on (20 ms slices)</span><span class="ln">c2o: smp: cpu 1 up (mpidr 0x1)</span><span class="ln">c2o: smp: cpu 2 up (mpidr 0x2)</span><span class="ln">c2o: smp: cpu 3 up (mpidr 0x3)</span><span class="ln ok">c2o: smp: 4 cpus online</span><span class="ln">c2o: proc: formats elf; personalities c2o (svc #0xc2), test (svc #0x7e)</span><span class="ln">c2o: powering off (psci smc)</span></code></pre>
 </div>
@@ -69,9 +70,9 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <div class="stack-layers">
 <div class="layer partial"><p class="layer-name">Hub packs <small>signing and install done in K7; first parts of the Windows and Mac packs run</small></p><ul><li class="on"><code>hub</code> command</li><li class="on">Windows Support, console programs and DLLs</li><li class="on">Mac Support, command-line programs and dyld</li><li>Linux Support</li><li>x86-64 translator</li><li>Drivers</li><li>File formats</li></ul></div>
 <div class="layer partial"><p class="layer-name">Personalities <small>native in K5; Darwin and NT in the first packs</small></p><ul><li class="on">C2O native, <code>svc #0xC2</code></li><li class="on">Darwin, command line</li><li class="on">NT, console</li><li>Linux</li></ul></div>
-<div class="layer"><p class="layer-name">Kernel, in C <small>K1-K11b done</small></p><ul><li class="on">Boot</li><li class="on">Traps and interrupts</li><li class="on">Pages and MMU</li><li class="on">Threads, all cores</li><li class="on">Processes and ELF</li><li class="on">Files and a shell</li><li class="on">Signed modules</li><li class="on">Memory mapping</li><li class="on">Threads in programs, futexes, signals, pipes</li><li class="on">Files, symlinks, clock, random numbers</li><li class="on">Shared memory</li><li class="on">Messaging between programs</li></ul></div>
-<div class="layer"><p class="layer-name">Drivers, in C++ <small>found in the device tree</small></p><ul><li class="on">PL011 serial</li><li class="on">GICv3</li><li class="on">Arm timer</li><li class="on">Display and input (virtio, ramfb)</li></ul></div>
-<div class="layer partial"><p class="layer-name">Machines</p><ul><li class="on">QEMU virt</li><li class="on">M3 Mac, Apple's hypervisor</li><li>M1, M2 bare metal</li></ul></div>
+<div class="layer"><p class="layer-name">Kernel, in C <small>K1-K11b done</small></p><ul><li class="on">Boot</li><li class="on">Traps and interrupts</li><li class="on">Pages and MMU</li><li class="on">Threads, all cores</li><li class="on">Processes and ELF</li><li class="on">Files and a shell</li><li class="on">Signed modules</li><li class="on">Memory mapping</li><li class="on">Threads in programs, futexes, signals, pipes</li><li class="on">Files, symlinks, clock, random numbers</li><li class="on">Shared memory</li><li class="on">Messaging between programs</li><li class="on">Disk file system</li><li class="on">Users and permissions</li><li class="on">UDP and ping</li></ul></div>
+<div class="layer"><p class="layer-name">Drivers, in C++ <small>found in the device tree</small></p><ul><li class="on">PL011 serial</li><li class="on">GICv3</li><li class="on">Arm timer</li><li class="on">Display and input (virtio, ramfb)</li><li class="on">Disk, shared folder, network, PCI</li></ul></div>
+<div class="layer partial"><p class="layer-name">Machines</p><ul><li class="on">QEMU virt</li><li class="on">M3 Mac, Apple's hypervisor</li><li class="on">UTM</li><li>M1, M2 bare metal</li></ul></div>
 </div>
 <figcaption><b>Fig. 2.</b> The layers, top to bottom. Bright items run today; the rest are planned. <a href="/hub">How packs work</a>.</figcaption>
 </figure>
@@ -99,6 +100,12 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <li>Windows ARM64 console <code>.exe</code> programs through our own ntdll, with DLLs loaded at start and at run time (W1, W2)</li>
 <li>Mac command-line programs, with our own dyld and libSystem (M1, M2)</li>
 <li>Display and input drivers, a text console on screen with our own font, a program that draws and reads input (<code>/bin/paint</code>), our own 2D drawing library and the glass material (host part)</li>
+<li>A window server: programs show pictures in windows that lie over each other (no input or window frames yet)</li>
+<li>A disk with our own journaled file system, and a folder shared from the Mac</li>
+<li>Users, permissions and named privileges (no logins yet)</li>
+<li>A virtual network card with UDP sockets and <code>ping</code></li>
+<li>Runs in UTM with screen and disk; typing and pointing need a settings change</li>
+<li>A text library that reads fonts, shapes and lays out text (<code>/bin/textdemo</code>)</li>
 <li>Pointer authentication and PAN, and a QR code on every panic, also drawn on screen (<a href="/panic">read one</a>)</li>
 </ul>
 </div>
@@ -108,7 +115,8 @@ description: A small operating system in C and C++ for ARM64 and Apple Silicon M
 <li>The first real pack: streaming installs and an offline release key</li>
 <li>Windows: the core libraries, threads, windows and <code>.msi</code> installers (W3 next)</li>
 <li>Mac: the Objective-C runtime, frameworks and <code>.app</code> programs (M3 next), then Linux</li>
-<li>The window server and the Twinlight desktop: C2O is meant to boot to a GUI</li>
+<li>Mouse and keyboard in windows, then the Twinlight desktop: C2O is meant to boot to a GUI</li>
+<li>TCP sockets, then the rest of networking</li>
 <li>Bare-metal Apple Silicon, starting with M1 and M2</li>
 </ul>
 </div>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1100" preserveAspectRatio="xMidYMin slice">
+  <!-- C2O's own wallpaper: flat hexagons from the mark, dark enough that any text on top stays readable. -->
+  <path fill="#0B1420" d="M1090 40 1371 202.5V527.5L1090 690 809 527.5V202.5Z"/>
+  <path fill="#0A2038" d="M1310 40 1591 202.5V527.5L1310 690 1029 527.5V202.5Z"/>
+  <path fill="#0A2038" d="M1200 103.5 1371 202.5V527.5L1200 626.5 1029 527.5V202.5Z"/>
+  <path fill="#07111E" d="M170 640 360 750V970L170 1080 -20 970V750Z"/>
+  <path fill="#081A30" d="M320 640 510 750V970L320 1080 130 970V750Z"/>
+</svg>

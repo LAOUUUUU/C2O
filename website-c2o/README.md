@@ -32,6 +32,7 @@ runtime packages.
 | `scripts/build.mjs` | layout, docs pages from `../docs/**/*.md`, search index, sitemap |
 | `scripts/markdown.mjs` | the Markdown converter (build time only) |
 | `public/assets/style.css` | the whole look; colour tokens at the top |
+| `scripts/schematic.mjs` | the roadmap map: its parts, links, statuses and both layouts, drawn as SVG at build time |
 | `public/assets/site.js` | the only script: search, copy buttons, docs menu, contents highlight |
 | `public/assets/search.mjs` | search ranking over `/search.json` (loaded when search opens) |
 | `public/assets/panic.mjs` | the `/panic` decoder (loaded on that page only) |
@@ -114,6 +115,8 @@ bomb, and 3,000 mangled links that must only ever give a `PanicError`.
   `../README.md`; label anything else "planned". The roadmap page is written by
   hand; a test fails if `docs/roadmap.md` gains or loses a phase, but not if a
   status changes, so update it with each milestone.
+- **When a part's status changes:** its node in `scripts/schematic.mjs` (done,
+  now, planned). Tests keep nodes from overlapping and labels inside their boxes.
 - **At each kernel milestone:** the milestone rows, the numbers (milestones
   done, boot cases, mutation checks) and Fig. 2 in `pages/index.html`; the K
   table in `pages/roadmap.html`; `pages/compatibility.html`. The boot log in
@@ -135,10 +138,18 @@ bomb, and 3,000 mangled links that must only ever give a `PanicError`.
   `python3 scripts/favicon-ico.py public/favicon.ico <the three PNGs>`. `public/assets/og.png` (1200x630, link previews) is drawn from
   the mark's geometry: `python3 scripts/og-image.py ../brand/c2o-mark-geometry.json public/assets/og.png`.
   If the mark changes, copy the files again and redraw `og.png`.
+- **Look:** Twinlight, the design of C2O's own desktop
+  (`../research/desktop/RESEARCH.md`): content is opaque, controls (header,
+  phone bar, search, docs menu, buttons) are translucent glass, corners are
+  rounded, motion is springs. Describe it only in C2O's own terms.
 - **Colours:** the tokens at the top of `public/assets/style.css`. `--blue` and
-  `--deep` are too dark for text on black; a test enforces this. Tests also
-  keep the CSS flat (no gradients, shadows, blur, rounded corners) and on
-  system fonts.
+  `--deep` are too dark for text on black. `--glass-thin` carries only the main
+  text colour, `--glass` also the secondary one; a test checks both stay
+  readable over a white backdrop.
+- **Fallbacks:** glass turns solid for reduced transparency, more contrast and
+  browsers without `backdrop-filter`; motion only runs without a reduced-motion
+  setting. No gradients, no web fonts, only files from this site. The tests
+  enforce these. `public/assets/wallpaper.svg` is our own drawing.
 - **Security headers:** `src/http.ts` and `public/_headers` must match.
 - **Keep `no-transform`** on pages (`public/_headers`, `src/download-page.ts`).
   Without it the zone added a Cloudflare analytics beacon and a bot-check

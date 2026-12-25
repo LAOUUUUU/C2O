@@ -106,6 +106,12 @@ describe("built pages", () => {
 		}
 	});
 
+	it("links every milestone row on the roadmap to its page", () => {
+		const rows = [...pages["roadmap.html"].matchAll(/<th scope="row">([\s\S]*?)<\/th>/g)].map((m) => m[1]);
+		expect(rows.length).toBeGreaterThanOrEqual(12);
+		for (const row of rows) expect(row).toMatch(/^<a href="\/docs\/[^"]+">K\d+[ab]?<\/a>$/);
+	});
+
 	it("has a roadmap entry for every phase in docs/roadmap.md", () => {
 		const phases = [...readFileSync(join(docs, "roadmap.md"), "utf8").matchAll(/^### (\d+)\./gm)].map((m) => m[1]);
 		expect(phases.length).toBeGreaterThan(0);
@@ -207,26 +213,110 @@ describe("the look", () => {
 		return (x + 0.05) / (y + 0.05);
 	};
 
-	it("uses the agreed colours", () => {
-		expect([token("black"), token("text"), token("steel"), token("blue"), token("deep"), token("light")]).toEqual([
-			"#000000", "#E8EDF2", "#A8B9CC", "#00599C", "#004482", "#659AD2",
+	const rule = (re) => [...css.matchAll(re)].map((m) => m[0]);
+	// The stylesheet with every block of one at-rule taken out (braces counted).
+	const without = (start) => {
+		let rest = css;
+		for (;;) {
+			const at = rest.indexOf(start);
+			if (at < 0) return rest;
+			let depth = 0;
+			let end = rest.indexOf("{", at);
+			do depth += rest[end] === "{" ? 1 : rest[end] === "}" ? -1 : 0;
+			while (++end < rest.length && depth > 0);
+			rest = rest.slice(0, at) + rest.slice(end);
+		}
+	};
+	const hex = (channels) => `#${channels.map((c) => Math.round(c).toString(16).padStart(2, "0")).join("")}`;
+
+	it("uses the Twinlight colours, the desktop's own tokens", () => {
+		expect([
+			token("black"), token("surface-1"), token("surface-2"), token("surface-3"),
+			token("text"), token("steel"), token("muted"), token("blue"), token("light"),
+		]).toEqual([
+			"#000000", "#0B0D10", "#14171B", "#1C2026",
+			"#F2F4F7", "#A8B9CC", "#7C8A99", "#00599C", "#418AD1",
 		]);
 		expect(css).toMatch(/body\s*{[^}]*background:\s*var\(--black\)/);
 	});
 
 	it("only colours text with pairs that reach 4.5:1", () => {
-		for (const name of ["text", "steel", "light"]) expect(contrast(token(name), token("black"))).toBeGreaterThanOrEqual(4.5);
-		// Text on the flat colour blocks.
-		for (const [fg, bg] of [["white", "blue"], ["white", "deep"], ["black", "steel"], ["black", "light"]])
+		for (const name of ["text", "steel", "muted", "light"])
+			for (const surface of ["black", "surface-1"])
+				expect(contrast(token(name), token(surface)), `${name} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+		for (const name of ["text", "steel"]) expect(contrast(token(name), token("surface-3"))).toBeGreaterThanOrEqual(4.5);
+		for (const [fg, bg] of [["white", "blue"], ["white", "deep"], ["black", "steel"]])
 			expect(contrast(token(fg), token(bg)), `${fg} on ${bg}`).toBeGreaterThanOrEqual(4.5);
-		// Every `color:` declaration uses one of the readable tokens.
 		const used = [...css.matchAll(/(?<![-\w])color:\s*([^;}]+)/g)].map((m) => m[1].trim());
-		for (const value of used) expect(value).toMatch(/^(var\(--(text|steel|light|white|black)\)|inherit)$/);
+		for (const value of used) expect(value).toMatch(/^(var\(--(text|steel|muted|light|white|black)\)|inherit)$/);
 	});
 
-	it("stays flat and square, with system fonts", () => {
-		expect(css).not.toMatch(/gradient|blur|box-shadow|text-shadow|backdrop-filter|filter:|@import|@font-face|url\(/i);
-		expect(css).not.toMatch(/border-radius/);
+	// The desktop's rule for its glass, kept here too: text on it stays readable
+	// over anything, so the worst case (white behind) is checked.
+	it("keeps each glass tint strong enough for its text over a white backdrop", () => {
+		// Thin glass (the bars) carries only the main text colour; standard glass
+		// also carries the secondary one.
+		for (const [name, texts] of [["glass-thin", ["text"]], ["glass", ["text", "steel"]]]) {
+			const glass = css.match(new RegExp(`--${name}:\\s*rgb\\((\\d+) (\\d+) (\\d+) / (0\\.\\d+)\\)`));
+			expect(glass, name).not.toBeNull();
+			const alpha = Number(glass[4]);
+			const worst = hex([1, 2, 3].map((i) => Number(glass[i]) * alpha + 255 * (1 - alpha)));
+			for (const text of texts) expect(contrast(token(text), worst), `${text} on ${name}`).toBeGreaterThanOrEqual(4.5);
+		}
+	});
+
+	it("draws glass with the shared tint, and stays solid where glass is unwanted", () => {
+		const blurred = rule(/[^{}]*{[^{}]*(?<!-webkit-)backdrop-filter:[^{}]*}/g).filter((r) => !/backdrop-filter:\s*none/.test(r));
+		expect(blurred.length).toBeGreaterThan(0);
+		for (const block of blurred) {
+			expect(block, block).toMatch(/-webkit-backdrop-filter:/);
+			expect(block, block).toMatch(/background(-color)?:\s*var\(--glass(-thin)?\)/);
+		}
+		// Each fallback turns the glass tint solid, so nothing shows through.
+		for (const query of ["(prefers-reduced-transparency: reduce)", "(prefers-contrast: more)"]) {
+			const block = css.slice(css.indexOf(`@media ${query}`));
+			expect(css, query).toContain(`@media ${query}`);
+			expect(block, query).toMatch(/--glass:\s*var\(--surface-\d\)/);
+			expect(block, query).toMatch(/--glass-thin:\s*var\(--surface-\d\)/);
+		}
+		expect(css).toMatch(/@supports not \(\(backdrop-filter:[^{]+{[^}]*--glass:\s*var\(--surface-\d\)/);
+		expect(css).toContain("@media (forced-colors: active)");
+	});
+
+	it("moves things only for people who haven't asked for less motion", () => {
+		const still = without("@media (prefers-reduced-motion: no-preference)").replace(/@keyframes[^{]+{(?:[^{}]*{[^{}]*})*[^{}]*}/g, "");
+		expect(still).not.toMatch(/(?<![-\w])(animation|transition)(-[a-z]+)?:/);
+	});
+
+	it("keeps flat fills, system fonts and only its own files", () => {
+		expect(css).not.toMatch(/gradient|@import|@font-face|text-shadow/i);
+		for (const [, url] of css.matchAll(/url\(\s*["']?([^"')]+)/g))
+			expect(url.startsWith("/assets/") || url.startsWith("#"), url).toBe(true);
+		for (const [, path] of css.matchAll(/url\(\s*["']?(\/assets\/[^"')]+)/g))
+			expect(existsSync(join(root, "public", path)), path).toBe(true);
+	});
+
+	// The desktop's design is described in its own terms only (STATUS.md rule 9).
+	it("keeps every focused element clear of the phone bar", () => {
+		expect(css).toMatch(/@media \(max-width: 43\.99rem\) {[^@]*scroll-padding-bottom:/);
+	});
+
+	it("keeps links readable on top of the wallpaper's shapes", () => {
+		const svg = readFileSync(join(root, "public/assets/wallpaper.svg"), "utf8");
+		const fills = [...svg.matchAll(/fill="(#[0-9a-fA-F]{6})"/g)].map((m) => m[1]);
+		expect(fills.length).toBeGreaterThan(0);
+		for (const fill of fills) expect(contrast(token("light"), fill), fill).toBeGreaterThanOrEqual(4.5);
+	});
+
+	it("keeps the key hint on the bar in the main text colour", () => {
+		expect(css).toMatch(/\.search-button kbd\s*{[^}]*color:\s*var\(--text\)/);
+	});
+
+	it("compares its design to nobody else's", () => {
+		const text = [...Object.values(pages).filter((_, i) => !Object.keys(pages)[i].startsWith("docs/")), css,
+			readFileSync(join(root, "public/assets/site.js"), "utf8"),
+			readFileSync(join(root, "../research/website-glass/EXTERNAL.md"), "utf8")].join("\n");
+		expect(text).not.toMatch(/liquid\s*glass|macos[- ](like|style)|like macos|apple[- ](like|style)|inspired by|apple\.com/i);
 	});
 
 	it("lets pages run and fetch only from their own origin", () => {

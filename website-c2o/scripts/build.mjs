@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { renderSchematic } from "./schematic.mjs";
 import { escapeHtml, toHtml } from "./markdown.mjs";
 
 const SITE = "https://getc2o.com";
@@ -487,7 +488,7 @@ export function build({ out = join(root, "public"), docs = join(root, "../docs")
 		.sort()
 		.map((file) => {
 			const page = readPage(join(pagesDir, file));
-			const body = withIds(page.body);
+			const body = withIds(page.body).replace("<!-- schematic -->", () => renderSchematic());
 			return {
 				...page,
 				body,

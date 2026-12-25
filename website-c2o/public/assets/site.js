@@ -185,6 +185,49 @@ document.documentElement.classList.add("js");
 		update();
 	}
 
+	// The roadmap schematic: pointing at a part (or tabbing to it) lights what it
+	// is built on and what comes right after it; a button stops the motion.
+	function schematic() {
+		const figure = document.querySelector(".schematic");
+		if (!figure) return;
+		const pause = figure.querySelector(".s-pause");
+		pause.addEventListener("click", () => {
+			const still = figure.classList.toggle("still");
+			pause.setAttribute("aria-pressed", String(still));
+		});
+		for (const map of figure.querySelectorAll(".s-map")) {
+			const links = [...map.querySelectorAll("[data-from]")];
+			const parts = [...map.querySelectorAll("[data-node]")];
+			const light = (id) => {
+				const lit = new Set([id]);
+				for (const link of links) if (link.dataset.from === id) lit.add(link.dataset.to);
+				// Walk back to the start; the kernel bus stands for the whole kernel.
+				const queue = [id];
+				while (queue.length) {
+					const to = queue.pop();
+					for (const link of links) {
+						const from = link.dataset.from;
+						if (link.dataset.to === to && !lit.has(from)) {
+							lit.add(from);
+							queue.push(from);
+						}
+					}
+				}
+				if (lit.has("bus")) for (const part of parts) if (/^k\d/.test(part.dataset.node)) lit.add(part.dataset.node);
+				map.classList.add("picking");
+				for (const part of parts) part.classList.toggle("lit", lit.has(part.dataset.node));
+				for (const link of links) link.classList.toggle("lit", lit.has(link.dataset.from) && lit.has(link.dataset.to));
+			};
+			const clear = () => map.classList.remove("picking");
+			for (const part of parts) {
+				part.addEventListener("pointerenter", () => light(part.dataset.node));
+				part.addEventListener("pointerleave", clear);
+				part.addEventListener("focus", () => light(part.dataset.node));
+				part.addEventListener("blur", clear);
+			}
+		}
+	}
+
 	// /panic: the decoder runs only on that page (panic.mjs never sends anything).
 	function panicPage() {
 		if (!document.getElementById("_panic")) return;
@@ -203,6 +246,7 @@ document.documentElement.classList.add("js");
 		docsMenu();
 		contentsHighlight();
 		panicPage();
+		schematic();
 	};
 	if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
 	else start();
