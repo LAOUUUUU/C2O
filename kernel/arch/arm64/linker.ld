@@ -21,7 +21,7 @@ SECTIONS
     . = ALIGN(4096);
     __rodata_end = .;
     __data_start = .;
-    .initfs : { KEEP(*(.initfs)) }   /* whole pages: freed once unpacked */
+    .initfs : { KEEP(*(.initfs)) }   /* whole pages: freed once unpacked. First, as random.c reads on into it */
     .data : { *(.data .data.*) }
     .bss (NOLOAD) : ALIGN(4096) {
         __bss_start = .;
@@ -47,3 +47,4 @@ SECTIONS
     __image_size = __kernel_end - __kernel_start;
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }
+ASSERT(initfs_start == __rodata_end, "the initfs has to be right after the read-only data: random.c reads across both")

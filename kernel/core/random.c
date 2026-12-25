@@ -204,7 +204,7 @@ unsigned jitter_credit(const uint64_t *d, unsigned n) {
 #define RESEED_S    300                      /* RNDR again after 5 minutes */
 
 static uint64_t counter(void) { return read_sysreg(cntvct_el0); }
-extern char __text_start[], __rodata_end[];
+extern char __text_start[], __rodata_end[], initfs_pages_end[];
 
 static int rndr(uint64_t *v) {
     uint64_t x, ok;
@@ -236,12 +236,15 @@ static unsigned add_rndr(int want) {
 static uint8_t jbuf[16384];
 static uint64_t jstate = 0x853c49e6748fea9bull;
 static unsigned jsteps = 256;
+static const char *jend = initfs_pages_end;    /* how far the walk goes; the initfs is right after __rodata_end */
 static uint64_t jitter_sample(void) {
-    /* Reads spread over the kernel's text and read-only data (megabytes,
-     * the initfs included: past the caches, so their timing varies; always
-     * mapped, unlike the stack guards) and writes into a small buffer. */
+    /* Reads spread over the kernel's text, its read-only data and the initfs
+     * (megabytes: past the caches, so their timing varies; without the initfs,
+     * 0.6 MiB, it hardly does) and writes into a small buffer. All of it is
+     * mapped, unlike the stack guards. The initfs is there only in the early
+     * stage: vfs_init gives its pages away. */
     const uint8_t *img = (const uint8_t *)__text_start;
-    uint64_t span = (uint64_t)(__rodata_end - __text_start), t0 = counter(), x = jstate, acc = 0;
+    uint64_t span = (uint64_t)(jend - __text_start), t0 = counter(), x = jstate, acc = 0;
     for (unsigned i = 0; i < jsteps; i++) {
         x = x * 6364136223846793005ull + 1442695040888963407ull;
         acc += img[(x >> 20) % span];
@@ -337,6 +340,7 @@ void random_early(uint64_t dtb_phys, uint8_t keys[32]) {
         uint64_t budget = read_sysreg(cntfrq_el0) / 10;         /* 100 ms */
         if ((b = jitter_gather(&pool, RNG_SEED_BITS - bits, budget))) { bits += b; srcs |= RNG_JITTER; }
     }
+    jend = __rodata_end;
     if (!bits) early_counter_only = 1;
     v[0] = counter();                                           /* the time all of that took */
     sha512_update(&pool, v, 8);
