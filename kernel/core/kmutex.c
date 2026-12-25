@@ -30,6 +30,12 @@ void kmutex_unlock(struct kmutex *m) {
     if (m->owner != thread_current()) panic("kmutex %s released by a thread that doesn't hold it", m->name);
     m->owner = 0;
     __atomic_store_n(&m->locked, 0, __ATOMIC_SEQ_CST);
+    /* First free for all to see, then the look for who waits: the other way
+     * round one that counts itself in just now finds the lock taken, isn't
+     * seen, and sleeps for ever. STLR then LDAR is enough for that on a CPU, but
+     * not under QEMU's emulation (11.1 on an Arm host: 1 run in 7 of the
+     * channel test hung with 8 CPUs). */
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
     if (__atomic_load_n(&m->waiters, __ATOMIC_SEQ_CST)) waitq_wake_all(&m->q);
 }
 
