@@ -82,7 +82,7 @@ net_user() {  # name machine cpus word device-arguments [expected lines...]
   rm -f "$cap"
   APPEND="" QEMU_EXTRA=""
 }
-MMIO="-device virtio-net-device" PCI="-device virtio-net-pci"
+MMIO="-device virtio-net-device" PCI="-device virtio-net-pci,romfile="
 MODERN="-global virtio-mmio.force-legacy=false $MMIO"
 for n in 1 4; do
   net_user net-user-${n}cpu "virt,gic-version=3" $n gw,PORT "$MMIO" \
@@ -179,7 +179,7 @@ print(*(x.getsockname()[1] for x in s))')
     timeout $((60 * ${BOOT_SLOW:-1})) qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a76 -smp 2 -m 256M \
       -nographic -monitor none -serial stdio -nic none -kernel "$IMG" -append "c2o.test=net-once c2o.nettest=$6 c2o.net=$5/24" \
       -netdev "dgram,id=n0,local.type=inet,local.host=127.0.0.1,local.port=$2,remote.type=inet,remote.host=127.0.0.1,remote.port=$3" \
-      -device "virtio-net-pci,netdev=n0,mac=$4" $7 > "$1" 2>&1 </dev/null
+      -device "virtio-net-pci,romfile=,netdev=n0,mac=$4" $7 > "$1" 2>&1 </dev/null
   }
   two "$OUT/net-two-b.log" "$b" "$a" 52:54:00:00:00:0b 10.7.0.2 serve "" &
   NETPID=$!

@@ -46,6 +46,7 @@ struct Disk {
     kmutex lock;
     waitq wq;                        // a request finished, a slot freed, or the device died
     volatile int dead;               // the device broke the protocol: every request fails
+    const char *why;                 // the first reason somebody gave for that, for the log
     int abandoned;                   // under lock: the device was reset (no more DMA)
     uint64_t timeout_s;              // TIMEOUT_S, or less for a test
     volatile int hold_next;          // test: the next request to reach the queue isn't announced (one
@@ -85,12 +86,16 @@ bool is_dead(Disk *d) { return __atomic_load_n(&d->dead, __ATOMIC_ACQUIRE) != 0;
 // the callers' buffers can't be kept, which only a device that ignores
 // its reset could exploit: logged.)
 void bury(Disk *d, const char *why) {
+    // The first reason counts: once dead is set, a thread waiting on a request
+    // may get to the lock before us and only knows that its request failed.
+    const char *none = nullptr;
+    __atomic_compare_exchange_n(&d->why, &none, why, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
     __atomic_store_n(&d->dead, 1, __ATOMIC_RELEASE);
     kmutex_lock(&d->lock);
     if (!d->abandoned) {
         d->abandoned = 1;
         int r = virtio_abandon(d->v);
-        kprintf("c2o: disk: %s: %s; the device is reset%s and every request fails\n", d->bd.name, why,
+        kprintf("c2o: disk: %s: %s; the device is reset%s and every request fails\n", d->bd.name, d->why,
                 r ? " (it never finished)" : "");
     }
     kmutex_unlock(&d->lock);
