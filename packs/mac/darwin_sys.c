@@ -46,6 +46,12 @@ int darwin_errno(long e) {
     case C2O_EPROTONOSUPPORT: return DARWIN_EPROTONOSUPPORT;
     case C2O_ENOTCONN: return DARWIN_ENOTCONN;
     case C2O_EPROTO: return DARWIN_EPROTO;
+    case C2O_EINPROGRESS: return DARWIN_EINPROGRESS;
+    case C2O_EALREADY: return DARWIN_EALREADY;
+    case C2O_EISCONN: return DARWIN_EISCONN;
+    case C2O_ECONNRESET: return DARWIN_ECONNRESET;
+    case C2O_ETIMEDOUT: return DARWIN_ETIMEDOUT;
+    case C2O_EPIPE: return DARWIN_EPIPE;
     case DARWIN_ERR_NOTSUP: return DARWIN_ENOTSUP;
     case DARWIN_ERR_IO: return DARWIN_EIO;
     default: return DARWIN_EIO;                /* an error this table doesn't know yet */

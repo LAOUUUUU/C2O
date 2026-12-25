@@ -172,21 +172,31 @@ int devfs_add(const char *dir, const char *name, struct vnode *v) {
 /* The archive tools/mkinitfs.py built, embedded by initfs_blob.S. */
 extern uint8_t initfs_start[], initfs_end[], initfs_pages_end[];
 
+/* The archive's pages go back as its files are unpacked: a small machine
+ * never has to hold everything twice. */
+static uint8_t *archive_kept = initfs_start;
+static uint64_t archive_back;                       /* pages */
+static void archive_passed(const void *upto) {
+    uint64_t n = (uint64_t)((const uint8_t *)upto - archive_kept) & ~(uint64_t)(PAGE_SIZE - 1);
+    if (!n) return;
+    archive_back += pmm_give(virt_to_phys((uint64_t)(uintptr_t)archive_kept), n);
+    archive_kept += n;
+}
+
 void vfs_init(void) {
     uint64_t free0 = pmm_free_pages();
     struct vnode *root = ramfs_new();
     if (!root || vfs_mount("/", root)) panic("vfs: can't mount the root ramfs");
     uint64_t bytes;
-    int n = initfs_unpack(initfs_start, (size_t)(initfs_end - initfs_start), "/", &bytes);
+    int n = initfs_unpack(initfs_start, (size_t)(initfs_end - initfs_start), "/", &bytes, archive_passed);
     if (n < 0) panic("vfs: the initfs archive is damaged (%d)", n);
-    uint64_t used = free0 - pmm_free_pages();
-    /* The files are in the ramfs now: don't keep the archive as well. */
-    uint64_t back = pmm_give(virt_to_phys((uint64_t)(uintptr_t)initfs_start), (uint64_t)(initfs_pages_end - initfs_start));
+    archive_passed(initfs_pages_end);               /* its last page */
+    uint64_t used = free0 + archive_back - pmm_free_pages();
     int r = vfs_mount("/dev", &dev_root);
     if (r) panic("vfs: can't mount devfs at /dev (%d)", r);
     if (devfs_add(0, "mounts", &vfs_mounts_node)) panic("vfs: no /dev/mounts");
     kprintf("c2o: vfs: ramfs at /, %d entries from the initfs (%lu KiB in %lu pages), devfs at /dev\n"
             "c2o: vfs: %lu KiB of the kernel image given back\n", n,
             (unsigned long)(bytes / 1024), (unsigned long)used,
-            (unsigned long)(back * PAGE_SIZE / 1024));
+            (unsigned long)(archive_back * PAGE_SIZE / 1024));
 }

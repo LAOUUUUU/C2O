@@ -2,9 +2,7 @@
  * Ports and echo identifiers come from the random source (RFC 6056,
  * algorithm 1). Our own code. */
 #include "internal.h"
-#ifdef C2O_NET_TCP
 #include "tcp_int.h"
-#endif
 
 /* ---- queues and errors ---- */
 
@@ -57,13 +55,11 @@ void sock_fail(struct net_stack *s, const uint8_t *ip, size_t len, const struct 
      * nothing from the wire speaks about the loopback. */
     if ((arrived && src != arrived) || (ip_is_loop(src) && ifindex != NET_LOOPBACK))
         return;
-#ifdef C2O_NET_TCP
     if (ip[9] == IP_TCP) {
         if (!arrived)           /* those from the wire go to tcp_icmp, which looks closer */
             tcp_unsent(s, src, dst, t, e);
         return;
     }
-#endif
     int type = ip[9] == IP_UDP ? NET_SOCK_UDP : ip[9] == IP_ICMP && t[0] == 8 ? NET_SOCK_ECHO : 0;
     if (!type)
         return;
@@ -384,7 +380,7 @@ struct pbuf *net_sock_buf(struct net_stack *s, uint32_t len)
     /* The UDP or ICMP header goes in front, before the others. */
     if (len > NET_UDP_MAX)
         return NULL;
-    return pb_alloc_keep(&s->pool, NET_HEADROOM + UDP_HLEN, len, ETH_MIN, s->pool.limit / NET_POOL_KEEP);
+    return pb_alloc_keep(&s->pool, NET_HEADROOM + UDP_HLEN, len, ETH_MIN, net_keep(s));
 }
 
 int net_sock_send_buf(struct net_stack *s, struct net_sock *k, struct pbuf *b, const struct net_addr *to,

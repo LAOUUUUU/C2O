@@ -1,5 +1,6 @@
 /* netabi.h. Our own code. */
 #include "netabi.h"
+#include "net_tcp.h"
 
 int netabi_err(int e)
 {
@@ -22,6 +23,14 @@ int netabi_err(int e)
     case NET_EEXIST: return C2O_EEXIST;
     case NET_ENOENT: return C2O_ENOENT;
     case NET_EPROTO: return C2O_EPROTO;
+    case NET_EINPROGRESS: return C2O_EINPROGRESS;
+    case NET_EALREADY: return C2O_EALREADY;
+    case NET_EISCONN: return C2O_EISCONN;
+    case NET_ENOTCONN: return C2O_ENOTCONN;
+    case NET_ECONNRESET: return C2O_ECONNRESET;
+    case NET_ETIMEDOUT: return C2O_ETIMEDOUT;
+    case NET_EPIPE: return C2O_EPIPE;
+    case NET_EDQUOT: return C2O_EAGAIN;     /* a limit, as others give */
     default: return C2O_EINVAL;
     }
 }

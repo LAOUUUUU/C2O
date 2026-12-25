@@ -83,9 +83,8 @@ installed packs live there and come back after a reboot, and
 and show the mounts. The first
 packets (N1): with `-netdev user,id=n0 -device virtio-net-device,netdev=n0`
 and `c2o.net=10.0.2.15/24,10.0.2.2` on the kernel's command line C2O is on a
-network: UDP and ping sockets as file descriptors (calls 78-85), `ping` and
-`netinfo` ([docs/modules/net.md](docs/modules/net.md)); TCP exists as
-host-tested code only (N2a), no DHCP yet.
+network: TCP, UDP and ping sockets as file descriptors (calls 78-88), `ping`,
+`nc` and `netinfo` ([docs/modules/net.md](docs/modules/net.md)). No DHCP yet.
 The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where

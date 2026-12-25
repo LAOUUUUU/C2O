@@ -207,7 +207,8 @@ static void test_errno(void) {
         { C2O_EMSGSIZE, 40 }, { C2O_EADDRINUSE, 48 }, { C2O_EADDRNOTAVAIL, 49 }, { C2O_ENETUNREACH, 51 },
         { C2O_EHOSTUNREACH, 65 }, { C2O_ECONNREFUSED, 61 }, { C2O_EDESTADDRREQ, 39 }, { C2O_ENETDOWN, 50 },
         { C2O_ENODEV, 6 }, { C2O_ENOTSOCK, 38 }, { C2O_EAFNOSUPPORT, 47 }, { C2O_EPROTONOSUPPORT, 43 },
-        { C2O_ENOTCONN, 57 }, { C2O_EPROTO, 100 },
+        { C2O_ENOTCONN, 57 }, { C2O_EPROTO, 100 }, { C2O_EINPROGRESS, 36 }, { C2O_EALREADY, 37 },
+        { C2O_EISCONN, 56 }, { C2O_ECONNRESET, 54 }, { C2O_ETIMEDOUT, 60 }, { C2O_EPIPE, 32 },
     };
     for (size_t i = 0; i < sizeof map / sizeof map[0]; i++) CHECK(darwin_errno(map[i].c2o) == map[i].darwin);
     /* anything else (a future error) is EIO, never 0 or negative */

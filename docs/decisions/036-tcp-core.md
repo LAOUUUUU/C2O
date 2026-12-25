@@ -1,7 +1,8 @@
 # 036: TCP in the network core (N2a)
 
 **Date:** 2026-12-24 · **Status:** built and host-tested, reviewed once with
-the findings fixed (below), not in the kernel image; follows the approved plan
+the findings fixed (below); in the kernel since [037](037-stream-sockets.md), which
+removed the conditionals; follows the approved plan
 ([research/system-services/RESEARCH.md](../../research/system-services/RESEARCH.md),
 section 1 and milestone N2)
 

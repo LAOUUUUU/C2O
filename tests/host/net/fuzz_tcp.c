@@ -379,7 +379,7 @@ static void program(void)
     case 17: {
         /* Something happens between get and put. */
         struct net_span v[3], w[3];
-        long a = net_tcp_send_get(s, c, rnd(20000), v, 1 + (int)rnd(3)), b = net_tcp_recv_get(s, c, rnd(20000), w, 1 + (int)rnd(3));
+        long a = net_tcp_send_get(s, c, rnd(20000), v, 1 + (int)rnd(3), (int)rnd(2)), b = net_tcp_recv_get(s, c, rnd(20000), w, 1 + (int)rnd(3));
         for (int k = 0; k < 3; k++) {
             segment();
             tcp_check(s);

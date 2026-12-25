@@ -42,6 +42,13 @@ const struct cred *vfs_cred(void) { return 0; }
 static int64_t fake_now = 1000000000ll * 1700000000ll;
 int64_t clock_file_ns(void) { return fake_now; }
 
+/* The part of an archive that is done with is gone. */
+static uint8_t *passed_from;
+static void passed(const void *upto) {
+    CHECK((const uint8_t *)upto > passed_from);
+    while (passed_from < (const uint8_t *)upto) *passed_from++ = 0xee;
+}
+
 /* ---- a tiny device file system: one directory with "zero" ---- */
 static int dev_reads;
 static long dev_read(struct vnode *v, uint64_t off, const struct iobuf *io, size_t n) {
@@ -578,14 +585,35 @@ int main(void) {
         size_t n = fp ? fread(img, 1, sizeof img, fp) : 0;
         if (fp) fclose(fp);
         uint64_t bytes;
-        int entries = initfs_unpack(img, n, "/", &bytes);
+        static uint8_t whole[sizeof img];
+        memcpy(whole, img, n);
+        passed_from = img;
+        int entries = initfs_unpack(img, n, "/", &bytes, passed);
         CHECK(entries > 10);
+        CHECK(passed_from == img + n);          /* all of it was given up, and the files are whole */
+        struct initfs_iter it;
+        struct initfs_entry e;
+        CHECK(initfs_open(&it, whole, n) == 0);
+        while (initfs_next(&it, &e) == 1) {
+            static char name[300];
+            static uint8_t got[C2O_IO_MAX];
+            struct file *f;
+            if (e.type != INITFS_FILE) continue;
+            int l = snprintf(name, sizeof name, "/%.*s", (int)e.name_len, e.name);
+            struct iobuf io = IOBUF_KERNEL(got);
+            CHECK(vfs_open("/", name, (size_t)l, C2O_O_READ, &f) == 0);
+            uint64_t at = 0;
+            for (long k; (k = vfs_read(f, &io, sizeof got)) > 0; at += (uint64_t)k)
+                CHECK(at + (uint64_t)k <= e.size && !memcmp(got, e.data + at, (size_t)k));
+            CHECK(at == e.size);
+            vfs_close(f);
+        }
         CHECK(vfs_stat("/", S("/bin/sh"), &st) == 0 && st.type == C2O_T_FILE && st.size > 1000);
         CHECK(vfs_stat("/", S("/etc/motd"), &st) == 0);
         CHECK(vfs_stat("/", S("/tmp"), &st) == 0 && st.type == C2O_T_DIR);
         printf("vfs: unpacked %d entries, %llu bytes\n", entries, (unsigned long long)bytes);
-        CHECK(initfs_unpack(img, n - 1, "/", &bytes) < 0);
-        CHECK(initfs_unpack(img, n, "/nope", &bytes) == C2O_ENOENT);
+        CHECK(initfs_unpack(whole, n - 1, "/", &bytes, 0) < 0);
+        CHECK(initfs_unpack(whole, n, "/nope", &bytes, 0) == C2O_ENOENT);
         rm_rf("/bin"); rm_rf("/etc"); rm_rf("/tmp"); rm_rf("/share");   /* /share: K7's test packs */
         CHECK(count_dir("/") == 1);
     }

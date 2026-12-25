@@ -1,4 +1,5 @@
-/* What ping, netinfo and nettest share: error texts, addresses as text.
+/* What the network's programs share: error texts, addresses as text, and the
+ * short way to a TCP connection (N2b).
  * Our own code. */
 #ifndef C2O_NETS_H
 #define C2O_NETS_H
@@ -19,6 +20,10 @@ static inline const char *net_err(long e) {
     case C2O_EPROTONOSUPPORT: return "protocol not supported";
     case C2O_ENOTCONN: return "not connected";
     case C2O_EPROTO: return "protocol error";
+    case C2O_ETIMEDOUT: return "the other end doesn't answer";
+    case C2O_ECONNRESET: return "connection reset by the other end";
+    case C2O_EPIPE: return "the connection is closed";
+    case C2O_EINPROGRESS: return "no answer in time";
     case C2O_EMSGSIZE: return "message too big";
     case C2O_EPRIV: return "only an administrator may";
     case C2O_EACCES: return "permission denied";
@@ -61,6 +66,47 @@ static inline int net_parse(const char *s, struct c2o_sockaddr *out) {
     }
     if (*s) return -1;
     *out = a;
+    return 0;
+}
+
+/* The same, and a port behind it as the next word. */
+static inline int net_parse_port(const char *s, const char *port, struct c2o_sockaddr *out) {
+    unsigned long p;
+    if (net_parse(s, out) || net_number(&port, 65535, &p) || *port) return -1;
+    out->port = (uint16_t)p;
+    return 0;
+}
+
+/* A connection to a: its fd, or an error. deadline: monotonic ns, ~0 = as
+ * long as TCP tries (about 3 minutes). */
+static inline long net_dial(const struct c2o_sockaddr *a, uint64_t deadline) {
+    long fd = sys_socket(C2O_AF_INET, C2O_SOCK_STREAM, 0, 0);
+    if (fd < 0) return fd;
+    long r = sys_connect_until(fd, a, sizeof *a, C2O_MSG_DEADLINE, deadline);
+    if (r) sys_close(fd);
+    return r ? r : fd;
+}
+
+/* A listener on a (address 0.0.0.0: every one of ours): its fd, or an error. */
+static inline long net_serve(const struct c2o_sockaddr *a, long backlog) {
+    long fd = sys_socket(C2O_AF_INET, C2O_SOCK_STREAM, 0, 0);
+    if (fd < 0) return fd;
+    long r = sys_bind(fd, a, sizeof *a);
+    if (!r) r = sys_listen(fd, backlog);
+    if (r) sys_close(fd);
+    return r ? r : fd;
+}
+
+/* All n bytes (one write takes at most C2O_IO_MAX): 0 or an error. Pipes and
+ * files, too. */
+static inline long net_write_all(long fd, const void *b, size_t n) {
+    const char *p = b;
+    while (n) {
+        long r = sys_write((int)fd, p, n);
+        if (r <= 0) return r ? r : C2O_EPIPE;
+        p += r;
+        n -= (size_t)r;
+    }
     return 0;
 }
 

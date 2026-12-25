@@ -99,13 +99,17 @@
  * socket's fd as on any other. */
 #define SYS_SOCKET    78      /* socket(family, type, protocol, flags C2O_SOCK_NONBLOCK): fd */
 #define SYS_BIND      79      /* bind(fd, const struct c2o_sockaddr *, len): 0 */
-#define SYS_CONNECT   80      /* connect(fd, const struct c2o_sockaddr *, len): 0 */
-#define SYS_SEND_BATCH 81     /* send_batch(fd, struct c2o_sockmsg *, n, flags C2O_MSG_*): how many were sent */
-#define SYS_RECV_BATCH 82     /* recv_batch(fd, struct c2o_sockmsg *, n, flags C2O_MSG_*): how many came */
+#define SYS_CONNECT   80      /* connect(fd, const struct c2o_sockaddr *, len, flags C2O_MSG_*, deadline): 0 */
+#define SYS_SEND_BATCH 81     /* send_batch(fd, struct c2o_sockmsg *, n, flags C2O_MSG_*, deadline): how many were sent */
+#define SYS_RECV_BATCH 82     /* recv_batch(fd, struct c2o_sockmsg *, n, flags C2O_MSG_*, deadline): how many came */
 #define SYS_SOCK_NAME 83      /* sock_name(fd, C2O_NAME_*, struct c2o_sockaddr *, len): the address's size */
 #define SYS_SOCK_OPT  84      /* sock_opt(fd, C2O_SO_*, buf, len, set): 0 (set 1), or the bytes given (set 0) */
 #define SYS_NET_CONFIG 85     /* net_config(C2O_NET_*, arg, len): see there */
-#define SYS_COUNT     86
+/* N2b: TCP (decision 037) */
+#define SYS_LISTEN    86      /* listen(fd, backlog, flags 0): 0 */
+#define SYS_ACCEPT    87      /* accept(fd, struct c2o_sockaddr *peer or 0, len, flags, deadline): the connection's fd */
+#define SYS_SHUTDOWN  88      /* shutdown(fd, C2O_SHUT_*): 0 */
+#define SYS_COUNT     89
 #define C2O_FSYNC_DATA 1      /* fsync: the data and the size only (c2fs: the same as 0) */
 #define C2O_MOUNT_RDONLY 1    /* mount: read-only */
 
@@ -352,7 +356,9 @@ struct c2o_sigframe {
  * be faster). deadline: monotonic ns, 0 = only look, ~0 = none. HUP is
  * reported unasked. An fd closed during the wait stays waited on.
  *   FD     id = fd; pipes, the console, /dev/input/N, timers, channels, sockets; files and
- *          directories are always ready; others C2O_EINVAL
+ *          directories are always ready; others C2O_EINVAL. A STREAM socket: READ also at the
+ *          end and for an error, WRITE also for one and when connecting has succeeded or
+ *          failed, HUP when both directions are over; a listener: READ when accept has one
  *   FUTEX  id = address, size 1, 2, 4 or 8: READ when the value isn't
  *          `value`. Not counted by futex_wake
  *   CHILD  id = pid or -1: READ when one has ended (wait won't block) */
@@ -572,6 +578,13 @@ struct c2o_dirent {
 #define C2O_EPROTONOSUPPORT (-45) /* a socket type or protocol the kernel doesn't have */
 #define C2O_ENOTCONN      (-46) /* the socket has no peer */
 #define C2O_EPROTO        (-47) /* the other side doesn't speak this protocol, or found our datagram malformed */
+/* N2b: TCP. C2O_ETIMEDOUT: the other end no longer answers, the connection is
+ * over (a deadline of one's own that passes is C2O_EAGAIN). C2O_EPIPE: this
+ * end has finished sending, or the connection is over (no signal comes). */
+#define C2O_EINPROGRESS   (-48) /* the connection is being made; wait_many says WRITE when that is decided */
+#define C2O_EALREADY      (-49) /* ... since an earlier connect */
+#define C2O_EISCONN       (-50) /* it is connected already */
+#define C2O_ECONNRESET    (-51) /* the other end ended the connection at once (or this one did: C2O_SHUT_ABORT) */
 
 /* The exit status of a process the kernel killed. Programs' own codes are
  * 0-255, so these can't be forged. */
@@ -623,7 +636,7 @@ struct c2o_cred {
 #endif
 
 /* ---- N1: sockets (decision 034, docs/modules/net.md) ----
- * UDP and ICMP echo ("ping") over IPv4. The structures leave room for IPv6
+ * TCP, UDP and ICMP echo ("ping") over IPv4. The structures leave room for IPv6
  * (a family, 16 address bytes, a scope and a flow label), for local sockets
  * (an address is passed with its length) and for ancillary data (ctl).
  *
@@ -634,20 +647,22 @@ struct c2o_cred {
 #define C2O_AF_LOCAL 1               /* later */
 #define C2O_AF_INET  4
 #define C2O_AF_INET6 6               /* later */
-#define C2O_SOCK_STREAM 1            /* later: TCP */
+#define C2O_SOCK_STREAM 1            /* TCP (N2b) */
 #define C2O_SOCK_DGRAM  2
 #define C2O_PROTO_ICMP 1             /* DGRAM: echo requests and their replies */
-#define C2O_PROTO_TCP  6
+#define C2O_PROTO_TCP  6             /* STREAM: the default (0) */
 #define C2O_PROTO_UDP  17            /* DGRAM: the default (0) */
 #define C2O_SOCK_NONBLOCK 1          /* socket: as C2O_SO_NONBLOCK */
-/* Sockets still open, counted for who made them: C2O_EAGAIN past a limit. 256
+/* DGRAM sockets still open, counted for who made them: C2O_EAGAIN past a limit. 256
  * in all, for NET_ADMIN's holders too; the last 32 only for them, and the two
- * limits below not for them. (A machine under 32 MiB has fewer, in proportion.) */
+ * limits below not for them. (A machine under 32 MiB has fewer, in proportion.)
+ * STREAM sockets have no part in this: their limits are TCP's, by user
+ * (docs/modules/net.md), and give C2O_EAGAIN, too. */
 #define C2O_SOCK_PROC 64             /* by one process */
 #define C2O_SOCK_USER 96             /* by one user, in all processes */
 #define C2O_SOCK_BATCH 64            /* messages per send_batch or recv_batch */
 #define C2O_DGRAM_MAX 65507          /* bytes in one IPv4 datagram */
-#define C2O_PORT_RESERVED 1024       /* binding a UDP port below needs C2O_PRIV_NET_ADMIN (C2O_EPRIV) */
+#define C2O_PORT_RESERVED 1024       /* binding a port below needs C2O_PRIV_NET_ADMIN (C2O_EPRIV) */
 #ifndef __ASSEMBLER__
 /* INET and INET6: 32 bytes. For ICMP echo, port is the identifier in bind
  * and names, and the sequence number in messages. */
@@ -658,7 +673,11 @@ struct c2o_sockaddr {
     uint8_t addr[16];                /* as on the wire; INET uses the first 4, the rest are 0 */
     uint32_t flow, pad;              /* INET6: flow label; else 0 */
 };
-/* One datagram of a batch. send: buf and len are the data, addr the
+/* STREAM: the messages are pieces of one stream, taken or filled in order;
+ * addr is 0; done says how much of a piece went; a piece that didn't go
+ * whole is the last. recv: done 0 is the other end's last word (nothing more
+ * will come), full is done.
+ * DGRAM: one datagram of a batch. send: buf and len are the data, addr the
  * destination (0: the peer). recv: buf and len the room; addr, if not 0,
  * is filled with who sent it. ctl and ctl_len are 0. */
 struct c2o_sockmsg {
@@ -681,19 +700,84 @@ struct c2o_sockerr {
 #endif
 /* send_batch and recv_batch stop at the first message that fails: its error
  * if it is the first, else the count of those before it. recv_batch waits
- * for the first message only and takes what else is there. Sending doesn't
- * wait: C2O_ENOMEM when the network's memory is used up. A datagram that
- * left may still be lost without anyone saying so. */
-#define C2O_MSG_DONTWAIT 1           /* recv: C2O_EAGAIN instead of waiting */
+ * for the first message only and takes what else is there. Sending a datagram
+ * doesn't wait: C2O_ENOMEM when the network's memory is used up. One that
+ * left may still be lost without anyone saying so.
+ *
+ * STREAM: sending waits until all of it is taken over by the kernel (not:
+ * has arrived). read and write work, too: read gives what is there, at least
+ * a byte, 0 at the end. Two threads that send at once may have their text
+ * mixed. Bytes that went before a signal, an error or a deadline are
+ * counted, and an error is then the next call's. A send that never has to
+ * wait looks at signals and its deadline after every 32 KiB.
+ *
+ * connect: after C2O_EINTR or C2O_EINPROGRESS the same call goes on waiting
+ * (one that may not wait gives C2O_EALREADY). If it was decided meanwhile,
+ * the first call after that tells: 0 or the error; then C2O_EISCONN. */
+#define C2O_MSG_DONTWAIT 1           /* C2O_EAGAIN instead of waiting (connect: C2O_EINPROGRESS) */
 #define C2O_MSG_TRUNC    2           /* out: the datagram was longer than the room; the rest is gone */
+#define C2O_MSG_MORE     4           /* STREAM, send: more text follows at once, a short segment may wait for it */
+#define C2O_MSG_PEEK     8           /* STREAM, recv: what is read stays there */
+#define C2O_MSG_DEADLINE 16          /* the call's last argument is a deadline, as wait_many's: monotonic ns, 0 = only
+                                      * look, ~0 = none. When it passes the call gives what DONTWAIT gives */
+/* accept: C2O_SOCK_NONBLOCK (for the new socket) and C2O_MSG_DEADLINE. The
+ * new socket has the listener's options but NONBLOCK, and counts for the
+ * listener's user. On an error no connection is lost (C2O_EMFILE...). */
+#define C2O_BACKLOG_MAX  128         /* listen: connections that may wait for accept; more is cut to this */
+#define C2O_SHUT_RD    1             /* no more reading: what comes is thrown away, read gives 0 */
+#define C2O_SHUT_WR    2             /* no more sending: what is queued goes, then the other end reads 0 */
+#define C2O_SHUT_ABORT 4             /* alone: the connection ends now (RST), what is queued is lost; a listener stops
+                                      * listening. Close alone sends the rest and ends in good order */
 #define C2O_NAME_LOCAL 0             /* port 0: not bound yet */
-#define C2O_NAME_PEER  1             /* C2O_ENOTCONN without one */
+#define C2O_NAME_PEER  1             /* C2O_ENOTCONN without one. STREAM: there is one from the moment the connection
+                                      * is made (also half closed, and until its last state, TIME_WAIT, is over); none
+                                      * while connecting, and none once it is over, by an error or in good order */
 /* Options: a uint32_t unless said otherwise. */
-#define C2O_SO_NONBLOCK  1           /* reads give C2O_EAGAIN instead of waiting */
+#define C2O_SO_NONBLOCK  1           /* every call as with C2O_MSG_DONTWAIT */
 #define C2O_SO_TTL       2           /* 1..255 (64) */
-#define C2O_SO_BROADCAST 3           /* may send to broadcast addresses (else C2O_EACCES) */
+#define C2O_SO_BROADCAST 3           /* DGRAM: may send to broadcast addresses (else C2O_EACCES) */
 #define C2O_SO_IFINDEX   4           /* only through this interface, also while it has no address; 0: any */
 #define C2O_SO_ERROR     5           /* get only: struct c2o_sockerr, then cleared */
+/* STREAM only (N2b). A listener's are its new connections', too. */
+#define C2O_SO_NODELAY   6           /* 0 or 1: a short segment doesn't wait for the answer to the one before */
+#define C2O_SO_KEEPALIVE 7           /* 0 or 1: ask an idle peer whether it is still there */
+#define C2O_SO_KEEPIDLE  8           /* ... after so many s (7200) */
+#define C2O_SO_KEEPINTVL 9           /* ... again every so many s (75) */
+#define C2O_SO_KEEPCNT   10          /* ... and give up after so many questions (9), 1..255 */
+#define C2O_SO_USER_TIMEOUT 11       /* ms without an answer to something sent until C2O_ETIMEDOUT (300000); 0: never */
+#define C2O_SO_SNDBUF    12          /* bytes; cut to what is possible, 4064 to 1032256. It takes memory only when used */
+#define C2O_SO_RCVBUF    13          /* the same; over 65535 set it before connect or listen */
+#define C2O_SO_REUSEADDR 14          /* 0 or 1, reads 1: old connections never keep a port from a new listener, and two
+                                      * listeners never share one, whatever this says */
+#define C2O_SO_INFO      15          /* get only: struct c2o_tcpinfo, cut to len; its real size is the result */
+#ifndef __ASSEMBLER__
+struct c2o_tcpinfo {                 /* more may be added at the end */
+    uint32_t state;                  /* C2O_TCP_* */
+    int32_t error;                   /* what the next call will say; it stays */
+    int32_t soft_error;              /* the last trouble on the way that didn't end it */
+    uint32_t flags;                  /* C2O_TCPI_* */
+    uint32_t unread, unsent, unacked;   /* bytes */
+    uint32_t waiting;                /* a listener: connections for accept */
+    uint32_t mss, cwnd, snd_wnd, rcv_wnd;   /* bytes */
+    uint32_t rtt_us, rto_ms;
+    uint32_t retries;                /* of the oldest segment without an answer */
+    uint32_t mem;                    /* bytes of the kernel's memory it holds */
+};
+#endif
+#define C2O_TCPI_SACK 1
+#define C2O_TCPI_TIMESTAMPS 2
+#define C2O_TCPI_ECN 4
+#define C2O_TCP_CLOSED      0
+#define C2O_TCP_LISTEN      1
+#define C2O_TCP_SYN_SENT    2
+#define C2O_TCP_SYN_RCVD    3
+#define C2O_TCP_ESTABLISHED 4
+#define C2O_TCP_FIN_WAIT_1  5
+#define C2O_TCP_FIN_WAIT_2  6
+#define C2O_TCP_CLOSE_WAIT  7
+#define C2O_TCP_CLOSING     8
+#define C2O_TCP_LAST_ACK    9
+#define C2O_TCP_TIME_WAIT   10
 
 /* net_config. The GET operations are for everyone; the others need
  * C2O_PRIV_NET_ADMIN (C2O_EPRIV). arg is len bytes, the structure named.

@@ -167,7 +167,6 @@ static inline struct net_stats rig_stats(struct rig *r)
     return st;
 }
 
-#ifdef C2O_NET_TCP
 #include "net_tcp.h"
 /* A handle for tests that are not about owners. */
 static inline struct net_tcp *t_open(struct net_stack *s, uint64_t now)
@@ -176,7 +175,6 @@ static inline struct net_tcp *t_open(struct net_stack *s, uint64_t now)
     net_tcp_open(s, NET_TCP_NO_OWNER, &c, now);
     return c;
 }
-#endif
 
 /* ---- hex and builders ---- */
 static inline size_t unhex(const char *h, uint8_t *out)

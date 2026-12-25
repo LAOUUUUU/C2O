@@ -200,4 +200,5 @@ Research briefs under `research/` record the sources read.
   the decision, read as text from rfc-editor.org. The congestion control tests
   compare against a model and against the examples in RFC 9937, not against
   another implementation. `tcpdump` reads a capture as an independent checker.
-  No TCP implementation's source was read.
+  No TCP implementation's source was read. N2b (decision 037) used nothing more;
+  the Mac pack's new error numbers are from the public `sys/errno.h`.

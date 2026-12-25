@@ -3,12 +3,7 @@
 #ifndef C2O_NET_INTERNAL_H
 #define C2O_NET_INTERNAL_H
 #include "net.h"
-/* TCP (decision 036) is built for the host tests only until the kernel has
- * stream sockets (N2b): the image is made without C2O_NET_TCP and is the
- * same as before. The conditionals go then. */
-#ifdef C2O_NET_TCP
 #include "net_tcp.h"
-#endif
 
 /* The kernel has these in kernel/lib/string.c; the host in libc. */
 void *memcpy(void *d, const void *s, size_t n);
@@ -101,7 +96,6 @@ struct net_sock {
     void *ready_ctx;
 };
 
-#ifdef C2O_NET_TCP
 #define TCP_HASH 256
 struct tcp_ep;
 struct tcp_mini;
@@ -117,6 +111,7 @@ struct tcp_stack {
     size_t used;                        /* control blocks, small blocks and buffers */
     size_t shared, shared_max;          /* what buffers take beyond the minimum each connection has for itself */
     uint32_t conns, conn_max;           /* full blocks, each with its minimums set aside */
+    uint32_t reserve;                   /* of them, for net_tcp_open_reserved only */
     uint32_t syns, syn_max, tws, tw_max;
     struct tcp_ep *hash[TCP_HASH];
     struct net_tcp *all, *listeners;
@@ -130,7 +125,6 @@ struct tcp_stack {
     uint16_t port_next[16];             /* RFC 6056 3.3.4 */
     struct net_tcp_stats st;
 };
-#endif
 
 struct net_stack {
     struct net_env env;
@@ -150,14 +144,13 @@ struct net_stack {
     size_t rq_min;                      /* of each queue, these bytes are its own ... */
     size_t rq_room, rq_shared;          /* ... and the rest is shared: how much there is, how much is used */
     uint32_t arp_max, reass_max;        /* bytes */
+    size_t keep;                        /* what programs send leaves so much of the pool free, see net_keep */
     struct bucket err_bucket, echo_bucket;
     struct bucket err_dest[NET_ERR_DESTS];      /* by a keyed hash of the destination */
     uint8_t id_key[16];
     uint16_t id_next[64];               /* RFC 7739 5.3: counters with random starts */
     struct net_stats st;
-#ifdef C2O_NET_TCP
     struct tcp_stack tcp;
-#endif
 };
 
 /* What IPv4 input knows about a datagram it hands up. */
@@ -168,9 +161,7 @@ struct ip4_info {
     uint8_t l2bcast;            /* came in a link-layer broadcast or multicast */
     uint8_t bcast;              /* dst is a broadcast or multicast address */
     uint8_t unconfigured;       /* the interface has no address: bound sockets only */
-#ifdef C2O_NET_TCP
     uint8_t ecn;                /* the header's last two bits (RFC 3168 5) */
-#endif
 };
 
 /* How a datagram will leave. */
@@ -179,10 +170,8 @@ struct ip4_path {
     int ifindex;
     int bcast;
     int stranger;               /* a reply to somebody who wrote to us */
-#ifdef C2O_NET_TCP
     uint8_t ecn;
     uint8_t df;                 /* routers must not cut it (RFC 1191) */
-#endif
 };
 
 /* stack.c */
@@ -192,12 +181,18 @@ int net_if_has(const struct netif *n, uint32_t a);
 int net_is_dbcast(const struct netif *n, uint32_t a);   /* a subnet's broadcast address */
 int net_bucket_take(struct bucket *b, uint64_t now, uint32_t rate, uint32_t burst, uint32_t cost);
 
-#ifdef C2O_NET_TCP
 /* pbuf.c: memory of the pool that is no packet buffer, counted the same way. */
 void *pb_raw_take(struct net_pool *p, size_t n, size_t keep);
 void pb_raw_give(struct net_pool *p, void *m, size_t n);
 size_t pb_raw_cost(const struct net_pool *p, size_t n);
-#endif
+
+/* What stays free of the pool when programs send: an eighth of what is not
+ * TCP's part, and all that TCP has not taken of its own. So neither can take
+ * what the other was promised. (Also without the lock: a moment's figure.) */
+static inline size_t net_keep(const struct net_stack *s)
+{
+    return s->keep + (s->tcp.max - __atomic_load_n(&s->tcp.used, __ATOMIC_RELAXED));
+}
 
 /* siphash.c */
 uint64_t net_siphash(const uint8_t key[16], const void *p, size_t n);

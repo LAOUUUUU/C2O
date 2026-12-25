@@ -5,7 +5,9 @@
  * Locks: the stack's lock is a sleeping one (kmutex "net"), because work
  * under it copies and sums up to 64 KiB and must not hold off interrupts.
  * Taken before it: "sockets" (sock.c: the list of descriptors and its
- * limits, held while the core makes a socket). Taken inside it: only a driver's own
+ * limits, held while the core makes a socket); a stream socket's "socket read"
+ * and "socket write" (held while a program's memory is copied, so a process's
+ * vm_lock comes inside them). Taken inside it: only a driver's own
  * transmit lock. The heap (rank 35), a device's queues (45), the
  * scheduler (50) and the random generator (65) are used under it. It is
  * never taken with the VFS lock held, and never in an interrupt: a driver's
@@ -58,9 +60,12 @@ struct process;
 long netk_config(struct process *p, uint64_t op, uint64_t arg, uint64_t len);
 long sock_create(struct process *p, uint64_t family, uint64_t type, uint64_t proto, uint64_t flags);
 long sock_bind(struct process *p, long fd, uint64_t addr, uint64_t len);
-long sock_connect(struct process *p, long fd, uint64_t addr, uint64_t len);
-long sock_send_batch(struct process *p, long fd, uint64_t msgs, uint64_t n, uint64_t flags);
-long sock_recv_batch(struct process *p, long fd, uint64_t msgs, uint64_t n, uint64_t flags);
+long sock_connect(struct process *p, long fd, uint64_t addr, uint64_t len, uint64_t flags, uint64_t deadline);
+long sock_listen(struct process *p, long fd, uint64_t backlog, uint64_t flags);
+long sock_accept(struct process *p, long fd, uint64_t addr, uint64_t len, uint64_t flags, uint64_t deadline);
+long sock_shutdown(struct process *p, long fd, uint64_t how);
+long sock_send_batch(struct process *p, long fd, uint64_t msgs, uint64_t n, uint64_t flags, uint64_t deadline);
+long sock_recv_batch(struct process *p, long fd, uint64_t msgs, uint64_t n, uint64_t flags, uint64_t deadline);
 long sock_name(struct process *p, long fd, uint64_t which, uint64_t addr, uint64_t len);
 long sock_opt(struct process *p, long fd, uint64_t opt, uint64_t buf, uint64_t len, uint64_t set);
 unsigned sock_count(void);              /* open ones (tests) */

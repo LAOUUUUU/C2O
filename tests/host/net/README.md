@@ -30,6 +30,8 @@ No test touches a real network.
 | [test_tcp_loss.c](test_tcp_loss.c) | RACK-TLP and recovery step by step; transfers over netsim under every impairment, sequence numbers and timestamps that wrap, small windows, changing MTUs, no needless timeouts, fairness, ECN, loopback; speeds. Writes a capture when given a path. |
 | [test_tcp_cc.c](test_tcp_cc.c) | CUBIC against a model in floating point, PRR against RFC 9937's examples, HyStart++. |
 | [test_tcp_mem.c](test_tcp_mem.c) | TCP on the kernel's real heap: what connections cost, the budget, a greedy neighbour, every allocation failing. |
+| [test_tcp_kernel.c](test_tcp_kernel.c) | N2b: what the kernel needs from TCP: the others' memory stays theirs, options read back, errors seen and left for later, a connection put back into the queue, the end of all that is closed. |
+| [test_sock.c](test_sock.c), [sock_env.h](sock_env.h) | N2b: the kernel's own socket calls (`kernel/net/sock.c`, `stream.c`) on streams, with POSIX threads and a small kernel around them. `test_sock [ms at random]`. |
 | [fuzz_tcp.c](fuzz_tcp.c) | Bent segments, programs, ICMP, time and failing memory at random. `fuzz_tcp [segments] [seed]`, 200,000 by default. |
 | [tcp_rig.h](tcp_rig.h), [tcp_pair.h](tcp_pair.h), [tcp_check.h](tcp_check.h) | A scripted peer; two stacks with programs; what must hold inside after every step. |
 | [bench_tcp.c](bench_tcp.c) | Speed on this machine: `make -f mk/net.mk bench-tcp`. |

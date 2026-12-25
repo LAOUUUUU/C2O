@@ -260,8 +260,10 @@ void ramfs_free_empty(struct vnode *root);
 uint64_t ramfs_data_pages(void);
 
 /* Unpack an initfs archive (initfs.h) under dir (canonical). Returns the
- * number of entries, or a negative error (then some may be unpacked). */
-int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *bytes);
+ * number of entries, or a negative error (then some may be unpacked).
+ * passed, if not 0, is told after each entry how far the archive is done
+ * with: nothing before that is read again, so its memory may go. */
+int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *bytes, void (*passed)(const void *upto));
 
 /* K9: 1 if the calling thread holds the VFS lock (lock-order checks). */
 int vfs_lock_held(void);

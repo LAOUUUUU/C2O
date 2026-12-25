@@ -590,7 +590,7 @@ static struct net_tcp *promote(struct net_stack *s, struct net_tcp *l, const str
                                const struct tcp_in *g, uint32_t rtt_us, uint64_t now)
 {
     struct net_tcp *c;
-    if (l->x.l.n >= l->x.l.backlog || tcp_new(s, l->ep.owner, 1, &c, now)) {
+    if (l->x.l.n >= l->x.l.backlog || tcp_new(s, l->ep.owner, OPEN_OUTSIDE, &c, now)) {
         s->tcp.st.accept_full++;
         return NULL;
     }

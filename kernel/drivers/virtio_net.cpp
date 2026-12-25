@@ -145,11 +145,11 @@ pbuf *collect(Nic *n, unsigned i, uint32_t used) {
 
 void bury(Nic *n) {
     n->buried = 1;
+    netk_link(&n->dev, 0);               // first: whoever finds the interface down finds the link out
     net_if_set_up(netk_stack(), n->dev.ifindex, 0, netk_now());   // a send under way ends first
     int r = virtio_abandon(n->v);
     kprintf("c2o: net: net%d: the device broke the protocol; it is reset%s and the interface is dead\n",
             n->dev.ifindex - 2, r ? " (it never finished)" : "");
-    netk_link(&n->dev, 0);
     if (r) return;                       // it may still read and write its buffers: they are kept
     kmutex_lock(&n->tx_lock);
     for (pbuf *&b : n->tx) {

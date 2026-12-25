@@ -197,7 +197,8 @@ uint32_t tcp_ts_off(struct net_stack *s, const struct tcp_ep *e);
 /* A full block for the owner at that place, or why not. It may take the place
  * of a closed connection of that owner; when all blocks are taken also of
  * somebody else's, but not for a connection that comes from outside. */
-int tcp_new(struct net_stack *s, uint8_t owner, int outside, struct net_tcp **out, uint64_t now);
+enum { OPEN_USUAL = 0, OPEN_OUTSIDE, OPEN_RESERVED };   /* RESERVED: may use the blocks kept back */
+int tcp_new(struct net_stack *s, uint8_t owner, int how, struct net_tcp **out, uint64_t now);
 void tcp_charge(struct net_stack *s, uint8_t owner, size_t n);      /* bytes taken ... */
 void tcp_credit(struct net_stack *s, uint8_t owner, size_t n);      /* ... and given back */
 size_t tcp_own_left(const struct net_stack *s, uint8_t owner);      /* shared bytes it may still take */

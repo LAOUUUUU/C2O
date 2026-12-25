@@ -3,7 +3,7 @@
  * decision 034. Our own code. */
 #include "nets.h"
 
-#define MAX_COUNTERS 128
+#define MAX_COUNTERS 160
 static struct c2o_netcount c[MAX_COUNTERS];
 
 static void prefixed(const struct c2o_sockaddr *a, uint32_t prefix) {

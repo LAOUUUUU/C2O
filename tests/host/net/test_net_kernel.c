@@ -423,7 +423,7 @@ static void senders_keep_out(void)
     int n = 0;
     while (n < 2000 && (b[n] = net_sock_buf(r.s, 60000)))
         n++;
-    int most = (int)(net_pool(r.s)->limit / 8 * 7 / 60000);     /* 61, more with TCP's part */
+    int most = (int)(NET_POOL_DEFAULT / 8 * 7 / 60000);     /* 61: TCP's part is not theirs, used or not */
     CHECK(n > most - 3 && n <= most);
     struct net_usage u;
     net_usage_get(r.s, &u);

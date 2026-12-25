@@ -1,6 +1,7 @@
 /* netabi.c: errors, addresses, names and the boot option. Our own code. */
 #include <stdlib.h>
 #include "check.h"
+#include "net_tcp.h"
 #include "netabi.h"
 
 static int opt(const char *s, struct netabi_boot *b)
@@ -54,13 +55,17 @@ int main(void)
     /* every core error has a code of its own */
     int seen[64] = { 0 };
     CHECK(netabi_err(NET_OK) == 0);
-    for (int e = NET_EINVAL; e >= NET_EPROTO; e--) {
+    for (int e = NET_EINVAL; e >= NET_EPIPE; e--) {
         int c = netabi_err(e);
         CHECK(c < 0 && c > -64);
         CHECK(!seen[-c]++);
     }
     CHECK(netabi_err(NET_EMSGSIZE) == C2O_EMSGSIZE && netabi_err(NET_ECONNREFUSED) == C2O_ECONNREFUSED);
     CHECK(netabi_err(NET_EHOSTUNREACH) == C2O_EHOSTUNREACH && netabi_err(NET_ENETUNREACH) == C2O_ENETUNREACH);
+    CHECK(netabi_err(NET_EINPROGRESS) == C2O_EINPROGRESS && netabi_err(NET_EALREADY) == C2O_EALREADY);
+    CHECK(netabi_err(NET_EISCONN) == C2O_EISCONN && netabi_err(NET_ECONNRESET) == C2O_ECONNRESET);
+    CHECK(netabi_err(NET_ETIMEDOUT) == C2O_ETIMEDOUT && netabi_err(NET_EPIPE) == C2O_EPIPE);
+    CHECK(netabi_err(NET_EDQUOT) == C2O_EAGAIN);        /* a limit has one code, whoever sets it */
     CHECK(netabi_err(-99) == C2O_EINVAL);
 
     CHECK(sizeof(struct c2o_sockaddr) == 32 && sizeof(struct c2o_sockmsg) == 72 && sizeof(struct c2o_sockerr) == 40);

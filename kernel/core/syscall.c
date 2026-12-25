@@ -803,13 +803,13 @@ static long sys_socket(struct process *p, struct trap_frame *f) {
 }
 static long sys_bind(struct process *p, struct trap_frame *f) { return sock_bind(p, (long)f->x[0], f->x[1], f->x[2]); }
 static long sys_connect(struct process *p, struct trap_frame *f) {
-    return sock_connect(p, (long)f->x[0], f->x[1], f->x[2]);
+    return sock_connect(p, (long)f->x[0], f->x[1], f->x[2], f->x[3], f->x[4]);
 }
 static long sys_send_batch(struct process *p, struct trap_frame *f) {
-    return sock_send_batch(p, (long)f->x[0], f->x[1], f->x[2], f->x[3]);
+    return sock_send_batch(p, (long)f->x[0], f->x[1], f->x[2], f->x[3], f->x[4]);
 }
 static long sys_recv_batch(struct process *p, struct trap_frame *f) {
-    return sock_recv_batch(p, (long)f->x[0], f->x[1], f->x[2], f->x[3]);
+    return sock_recv_batch(p, (long)f->x[0], f->x[1], f->x[2], f->x[3], f->x[4]);
 }
 static long sys_sock_name(struct process *p, struct trap_frame *f) {
     return sock_name(p, (long)f->x[0], f->x[1], f->x[2], f->x[3]);
@@ -817,6 +817,13 @@ static long sys_sock_name(struct process *p, struct trap_frame *f) {
 static long sys_sock_opt(struct process *p, struct trap_frame *f) {
     return sock_opt(p, (long)f->x[0], f->x[1], f->x[2], f->x[3], f->x[4]);
 }
+static long sys_listen(struct process *p, struct trap_frame *f) {
+    return sock_listen(p, (long)f->x[0], f->x[1], f->x[2]);
+}
+static long sys_accept(struct process *p, struct trap_frame *f) {
+    return sock_accept(p, (long)f->x[0], f->x[1], f->x[2], f->x[3], f->x[4]);
+}
+static long sys_shutdown(struct process *p, struct trap_frame *f) { return sock_shutdown(p, (long)f->x[0], f->x[1]); }
 static long sys_net_config(struct process *p, struct trap_frame *f) {
     return netk_config(p, f->x[0], f->x[1], f->x[2]);
 }
@@ -861,6 +868,8 @@ static long (*const native_calls[SYS_COUNT])(struct process *, struct trap_frame
     [SYS_CONNECT] = sys_connect,             [SYS_SEND_BATCH] = sys_send_batch,
     [SYS_RECV_BATCH] = sys_recv_batch,       [SYS_SOCK_NAME] = sys_sock_name,
     [SYS_SOCK_OPT] = sys_sock_opt,           [SYS_NET_CONFIG] = sys_net_config,
+    [SYS_LISTEN] = sys_listen,               [SYS_ACCEPT] = sys_accept,
+    [SYS_SHUTDOWN] = sys_shutdown,
 };
 
 long svc_native(struct trap_frame *f, uint64_t nr) {

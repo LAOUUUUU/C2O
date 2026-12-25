@@ -1455,7 +1455,7 @@ int fd_copy(struct fdtable *dst, struct fdtable *src, const int32_t *map, long n
 
 /* ---- the initial archive ---- */
 
-int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *bytes) {
+int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *bytes, void (*passed)(const void *upto)) {
     struct initfs_iter it;
     struct initfs_entry e;
     if (initfs_open(&it, archive, len)) return C2O_ENOEXEC;
@@ -1501,6 +1501,7 @@ int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *by
             *bytes += e.size;
         }
         n++;
+        if (passed) passed(it.base + it.pos);
     }
     path_put(abs);
     return r < 0 ? C2O_ENOEXEC : n;

@@ -3,7 +3,7 @@
 
 struct pbuf *net_txbuf(struct net_stack *s, uint32_t len, int data)
 {
-    struct pbuf *b = pb_alloc_keep(&s->pool, NET_HEADROOM, len, ETH_MIN, data ? s->pool.limit / NET_POOL_KEEP : 0);
+    struct pbuf *b = pb_alloc_keep(&s->pool, NET_HEADROOM, len, ETH_MIN, data ? net_keep(s) : 0);
     if (!b)
         s->st.no_memory++;
     return b;

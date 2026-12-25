@@ -84,7 +84,7 @@ owner, or a holder of a privilege, may).
 | `DEVICES` | `/dev/display0`, `/dev/input/N`, `/dev/console` (a program that inherited the console open keeps it) |
 | `URGENT` | urgent threads |
 | `AUDIT` | making, removing and cutting append-only files |
-| `NET_ADMIN` | changing interfaces, addresses and routes, the network's counters and hardware addresses, UDP ports under 1024, more than 64 sockets (N1) |
+| `NET_ADMIN` | changing interfaces, addresses and routes, the network's counters and hardware addresses, TCP and UDP ports under 1024, more than 64 UDP sockets, the last eighth of all TCP connections (N1, N2b) |
 
 `USERS`, `UPDATE`, `TIME`, `POWER` and `LOG` are defined for later
 milestones; nothing asks for them yet.

@@ -1657,9 +1657,9 @@ static void pieces(void)
     t_init(&T);
     t_accept(&T);
     struct net_span v[4];
-    long n = net_tcp_send_get(S, T.c, 10000, v, 4);
+    long n = net_tcp_send_get(S, T.c, 10000, v, 4, 0);
     CHECK(n == 10000 && v[0].n == 4064 && v[1].n == 4064 && v[2].n == 10000 - 8128 && v[3].n == 0);
-    CHECK(net_tcp_send_get(S, T.c, 1, v + 3, 1) == NET_EALREADY);
+    CHECK(net_tcp_send_get(S, T.c, 1, v + 3, 1, 0) == NET_EALREADY);
     for (int i = 0; i < 3; i++)
         memset(v[i].p, 'a' + i, v[i].n);
     NONE(&T);
@@ -1674,7 +1674,7 @@ static void pieces(void)
     }
     CHECK(got == 1448 * 3 && t_info(&T).unsent == 5000 - got);
     /* The connection dies between get and put: the pieces stay, then go. */
-    n = net_tcp_send_get(S, T.c, 100, v, 1);
+    n = net_tcp_send_get(S, T.c, 100, v, 1, 0);
     CHECK(n == 100);
     t_send(&T, ACK, T.snd, T.rcv, "abcdef", 6);
     struct net_span r[2];
@@ -1694,7 +1694,7 @@ static void pieces(void)
     /* Nothing written after all: nothing kept. */
     t_init(&T);
     t_accept(&T);
-    CHECK(net_tcp_send_get(S, T.c, 9000, v, 4) == 9000);
+    CHECK(net_tcp_send_get(S, T.c, 9000, v, 4, 0) == 9000);
     net_tcp_send_put(S, T.c, 0, 0, NOW);
     CHECK(t_info(&T).mem == sizeof(struct net_tcp) && t_left(&T) == 0);
     t_done(&T);

@@ -104,12 +104,12 @@ static int owner_at(const struct net_stack *s, uint32_t id)
 
 void tcp_charge(struct net_stack *s, uint8_t owner, size_t n)
 {
-    s->tcp.used += n;
+    __atomic_fetch_add(&s->tcp.used, n, __ATOMIC_RELAXED);      /* net_keep looks without the lock */
     s->tcp.owner[owner].bytes += n;
 }
 void tcp_credit(struct net_stack *s, uint8_t owner, size_t n)
 {
-    s->tcp.used -= n;
+    __atomic_fetch_sub(&s->tcp.used, n, __ATOMIC_RELAXED);
     s->tcp.owner[owner].bytes -= n;
 }
 
@@ -187,6 +187,7 @@ void tcp_init(struct net_stack *s, size_t limit, const struct net_config *cfg)
     t->small = pb_raw_cost(&s->pool, sizeof(struct tcp_mini));
     size_t n = limit / 2 / t->unit, k = limit / 32 / t->small;
     t->conn_max = n < NET_TCP_CONNS ? (uint32_t)n : NET_TCP_CONNS;
+    t->reserve = cfg && cfg->tcp_reserve ? t->conn_max / cfg->tcp_reserve : 0;
     t->syn_max = k < 256 ? (uint32_t)k : 256;
     t->tw_max = k < 1024 ? (uint32_t)k : 1024;
     t->shared_max = limit - t->conn_max * t->unit - (t->syn_max + t->tw_max) * t->small;
@@ -199,7 +200,7 @@ void tcp_init(struct net_stack *s, size_t limit, const struct net_config *cfg)
 
 /* Would there be a place for one more full block if all went that may be
  * ended for it? */
-static int could_have_room(const struct net_stack *s, uint8_t owner, int outside)
+static int could_have_room(const struct net_stack *s, uint8_t owner, int how, uint32_t cap)
 {
     const struct tcp_stack *t = &s->tcp;
     const struct tcp_owner *o = &t->owner[owner];
@@ -215,14 +216,15 @@ static int could_have_room(const struct net_stack *s, uint8_t owner, int outside
     if (o->id != NET_TCP_NO_OWNER
         && ((o->conns >= t->own_conns && !o->closed) || charged(t, o) + t->unit - own > t->own_bytes))
         return NET_EDQUOT;
-    return t->conns >= t->conn_max && !(outside ? o->closed : closed) ? NET_ENOSPC : NET_OK;
+    return t->conns - (how == OPEN_OUTSIDE ? o->closed : closed) >= cap ? NET_ENOSPC : NET_OK;
 }
 
-int tcp_new(struct net_stack *s, uint8_t owner, int outside, struct net_tcp **out, uint64_t now)
+int tcp_new(struct net_stack *s, uint8_t owner, int how, struct net_tcp **out, uint64_t now)
 {
     struct tcp_stack *t = &s->tcp;
     struct tcp_owner *o = &t->owner[owner];
-    int limited = o->id != NET_TCP_NO_OWNER, e = could_have_room(s, owner, outside);
+    uint32_t cap = t->conn_max - (how == OPEN_RESERVED ? 0 : t->reserve);
+    int limited = o->id != NET_TCP_NO_OWNER, e = could_have_room(s, owner, how, cap);
     if (e)
         return e;
     /* The memory first: nothing ends for a block that then cannot be had. */
@@ -237,8 +239,8 @@ int tcp_new(struct net_stack *s, uint8_t owner, int outside, struct net_tcp **ou
     /* TIME-WAITs before text that is still on its way. */
     while (found && limited && charged(t, o) + t->unit > t->own_bytes)
         found = end_orphan(s, owner, 1, now) || end_time_wait(s, owner) || end_orphan(s, owner, 0, now);
-    while (found && t->conns >= t->conn_max)
-        found = end_orphan(s, outside ? owner : -1, 0, now);
+    while (found && t->conns >= cap)
+        found = end_orphan(s, how == OPEN_OUTSIDE ? owner : -1, 0, now);
     if (!found) {
         pb_raw_give(&s->pool, c, sizeof(*c));
         return NET_ENOSPC;
@@ -678,16 +680,26 @@ static void leave(struct net_stack *s, uint64_t now)
     net_unlock(s);
 }
 
-int net_tcp_open(struct net_stack *s, uint32_t owner, struct net_tcp **out, uint64_t now)
+static int open_for(struct net_stack *s, uint32_t owner, int how, struct net_tcp **out, uint64_t now)
 {
     *out = NULL;
     net_lock(s);
     int at = owner_at(s, owner);
     if (at >= 0 && !in_use(&s->tcp.owner[at]))
         s->tcp.owner[at].id = owner;
-    int e = at < 0 ? NET_ENOSPC : tcp_new(s, (uint8_t)at, 0, out, now);
+    int e = at < 0 ? NET_ENOSPC : tcp_new(s, (uint8_t)at, how, out, now);
     leave(s, now);
     return e;
+}
+
+int net_tcp_open(struct net_stack *s, uint32_t owner, struct net_tcp **out, uint64_t now)
+{
+    return open_for(s, owner, OPEN_USUAL, out, now);
+}
+
+int net_tcp_open_reserved(struct net_stack *s, uint32_t owner, struct net_tcp **out, uint64_t now)
+{
+    return open_for(s, owner, OPEN_RESERVED, out, now);
 }
 
 void net_tcp_owner_get(struct net_stack *s, uint32_t owner, struct net_tcp_owner *out)
@@ -794,6 +806,26 @@ int net_tcp_accept(struct net_stack *s, struct net_tcp *l, struct net_tcp **out)
     return e;
 }
 
+void net_tcp_unaccept(struct net_stack *s, struct net_tcp *l, struct net_tcp *c, uint64_t now)
+{
+    net_lock(s);
+    if (l->state != NET_TCP_LISTEN || c->state == NET_TCP_CLOSED) {
+        if (c->state != NET_TCP_CLOSED && c->state != NET_TCP_TIME_WAIT)
+            tcp_send_rst(s, c, now);
+        tcp_free(s, c);
+    } else {
+        c->ready = NULL;
+        c->listener = l;
+        c->aq_next = l->x.l.head;
+        l->x.l.head = c;
+        if (!l->x.l.tail)
+            l->x.l.tail = c;
+        l->x.l.n++;
+        tcp_wake(l);
+    }
+    leave(s, now);
+}
+
 /* RFC 6056 algorithm 4: a keyed offset for each peer, and one of 16 counters. */
 static int pick_port(struct net_stack *s, struct net_tcp *c)
 {
@@ -887,12 +919,13 @@ void tcp_out_event(struct net_stack *s, struct net_tcp *c)
     tcp_wake(c);
 }
 
-/* Can the program send now? NET_OK, or why not. */
-static int send_state(struct net_tcp *c)
+/* Can the program send now? NET_OK, or why not. later: an error stays. */
+static int send_state(struct net_tcp *c, int later)
 {
     if (c->error) {
         int e = c->error;
-        c->error = 0;
+        if (!later)
+            c->error = 0;
         return e;
     }
     if (c->state == NET_TCP_SYN_SENT || c->state == NET_TCP_SYN_RCVD)
@@ -904,9 +937,9 @@ static int send_state(struct net_tcp *c)
     return NET_OK;
 }
 
-static long send_get(struct net_stack *s, struct net_tcp *c, size_t n, struct net_span *v, int nv)
+static long send_get(struct net_stack *s, struct net_tcp *c, size_t n, struct net_span *v, int nv, int later)
 {
-    int e = c->flags & F_TX_HELD ? NET_EALREADY : send_state(c);
+    int e = c->flags & F_TX_HELD ? NET_EALREADY : send_state(c, later);
     if (e || !n)
         return e;
     uint32_t room = c->sndbuf > c->tx_len ? c->sndbuf - c->tx_len : 0, got = 0;
@@ -931,7 +964,8 @@ static long send_get(struct net_stack *s, struct net_tcp *c, size_t n, struct ne
     return got;
 }
 
-static void send_put(struct net_stack *s, struct net_tcp *c, uint32_t n, int more, uint64_t now)
+/* How many of the n bytes were taken over. */
+static uint32_t send_put(struct net_stack *s, struct net_tcp *c, uint32_t n, int more, uint64_t now)
 {
     c->flags &= ~(uint32_t)F_TX_HELD;
     if (c->flags & F_FIN || (c->state != NET_TCP_ESTABLISHED && c->state != NET_TCP_CLOSE_WAIT))
@@ -940,27 +974,34 @@ static void send_put(struct net_stack *s, struct net_tcp *c, uint32_t n, int mor
     uint8_t *p;
     for (uint32_t k; have < n && (k = tb_span(&c->tx, c->tx_len + have, &p)); have += k)
         ;
-    c->tx_len += min32(n, have);
+    n = min32(n, have);
+    c->tx_len += n;
     tb_cut(s, c, TX, c->tx_len);
     tcp_tx_idle(s, c);
+    /* In a full buffer nothing can follow, whatever the program has: what is
+     * there goes now, or only a timer would move it. */
+    if (more && !tcp_tx_space(s, c))
+        more = 0;
     c->flags = (c->flags & ~(uint32_t)F_MORE) | (more ? F_MORE : 0);
     if (n || !more)
         tcp_output(s, c, now);
+    return n;
 }
 
-long net_tcp_send_get(struct net_stack *s, struct net_tcp *c, size_t n, struct net_span *v, int nv)
+long net_tcp_send_get(struct net_stack *s, struct net_tcp *c, size_t n, struct net_span *v, int nv, int later)
 {
     net_lock(s);
-    long r = send_get(s, c, n, v, nv);
+    long r = send_get(s, c, n, v, nv, later);
     net_unlock(s);
     return r;
 }
 
-void net_tcp_send_put(struct net_stack *s, struct net_tcp *c, uint32_t n, int more, uint64_t now)
+uint32_t net_tcp_send_put(struct net_stack *s, struct net_tcp *c, uint32_t n, int more, uint64_t now)
 {
     net_lock(s);
-    send_put(s, c, n, more, now);
+    n = send_put(s, c, n, more, now);
     leave(s, now);
+    return n;
 }
 
 long net_tcp_send(struct net_stack *s, struct net_tcp *c, const void *buf, size_t n, int more, uint64_t now)
@@ -971,7 +1012,7 @@ long net_tcp_send(struct net_stack *s, struct net_tcp *c, const void *buf, size_
     net_lock(s);
     do {
         struct net_span v[4];
-        r = send_get(s, c, n - done, v, 4);
+        r = send_get(s, c, n - done, v, 4, done != 0);
         if (r <= 0)
             break;
         uint32_t k = 0;
@@ -1268,6 +1309,28 @@ int net_tcp_set(struct net_stack *s, struct net_tcp *c, int opt, uint32_t v, uin
     return e;
 }
 
+int net_tcp_get(struct net_stack *s, struct net_tcp *c, int opt, uint32_t *v)
+{
+    net_lock(s);
+    int e = NET_OK;
+    switch (opt) {
+    case NET_TCP_NODELAY: *v = !!(c->flags & F_NODELAY); break;
+    case NET_TCP_KEEPALIVE: *v = !!(c->flags & F_KEEP); break;
+    case NET_TCP_ECN: *v = !!(c->flags & F_WANT_ECN); break;
+    case NET_TCP_KEEPIDLE: *v = c->keepidle_s; break;
+    case NET_TCP_KEEPINTVL: *v = c->keepintvl_s; break;
+    case NET_TCP_KEEPCNT: *v = c->keepcnt; break;
+    case NET_TCP_USER_TIMEOUT: *v = c->user_ms; break;
+    case NET_TCP_SNDBUF: *v = c->sndbuf; break;
+    case NET_TCP_RCVBUF: *v = c->rcvbuf; break;
+    case NET_TCP_TTL: *v = c->ep.ttl; break;
+    case NET_TCP_IFINDEX: *v = c->ep.ifindex; break;
+    default: e = NET_EINVAL;
+    }
+    net_unlock(s);
+    return e;
+}
+
 void net_tcp_info(struct net_stack *s, struct net_tcp *c, struct net_tcp_info *o)
 {
     memset(o, 0, sizeof(*o));
@@ -1278,6 +1341,7 @@ void net_tcp_info(struct net_stack *s, struct net_tcp *c, struct net_tcp_info *o
     o->rport = c->ep.rport;
     o->state = c->state;
     o->ifindex = c->ep.ifindex;
+    o->error = c->error;
     o->mem = (uint32_t)pb_raw_cost(&s->pool, sizeof(*c)) + c->used[RX] + c->used[TX];
     if (c->state == NET_TCP_LISTEN) {
         o->accept_waiting = c->x.l.n;
@@ -1317,4 +1381,14 @@ void net_tcp_usage_get(struct net_stack *s, struct net_tcp_usage *o)
                                  .time_waits = t->tws, .time_wait_max = t->tw_max, .bytes = t->used, .max = t->max,
                                  .shared = t->shared, .shared_max = t->shared_max };
     net_unlock(s);
+}
+
+void net_tcp_drop_closed(struct net_stack *s, uint64_t now)
+{
+    net_lock(s);
+    while (end_orphan(s, -1, 0, now))
+        ;
+    while (end_time_wait(s, -1))
+        ;
+    leave(s, now);
 }

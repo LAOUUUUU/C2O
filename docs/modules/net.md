@@ -1,19 +1,21 @@
-# The network (N0, N1, N2a)
+# The network (N0, N1, N2)
 
-UDP and ping over IPv4: a virtio-net driver, a pure core (packet buffers,
+TCP, UDP and ping over IPv4: a virtio-net driver, a pure core (packet buffers,
 Ethernet II, ARP, IPv4, ICMP, UDP, routes, loopback) and sockets as file
 descriptors. Plan:
 [research/system-services/RESEARCH.md](../../research/system-services/RESEARCH.md)
 section 1; decisions [031](../decisions/031-network-core.md) (the core) and
-[034](../decisions/034-first-packets.md) (driver, kernel, calls). TCP exists in
-the core and its host tests ("TCP (N2a)" below, decision
-[036](../decisions/036-tcp-core.md)), not in the kernel yet. No IPv6 or DHCP.
+[034](../decisions/034-first-packets.md) (driver, kernel, calls),
+[036](../decisions/036-tcp-core.md) (TCP in the core) and
+[037](../decisions/037-stream-sockets.md) (TCP sockets). No IPv6 or DHCP.
 
 ## Using it
 ```
 qemu ... -netdev user,id=n0 -device virtio-net-device,netdev=n0 -append "c2o.net=10.0.2.15/24,10.0.2.2"
 c2o:/$ ping 10.0.2.2
 c2o:/$ netinfo
+c2o:/$ nc 10.0.2.2 8080
+c2o:/$ nc -l 7000
 ```
 `c2o.net=ADDRESS/PREFIX[,GATEWAY]` sets up net0. Without it every interface
 is off and has no address, until `netd` (later) or an administrator's
@@ -26,9 +28,10 @@ is off and has no address, until `netd` (later) or an administrator's
 | `kernel/include/virtio_net.h`, `kernel/drivers/virtio_net_core.cpp` | the driver's pure part: features, configuration, receive slots, what can be a frame |
 | `kernel/drivers/virtio_net.cpp` | the driver |
 | `kernel/include/netk.h`, `kernel/net/netk.c` | the stack in the kernel: lock, memory, thread, interfaces, `c2o.net=`, `net_config` |
-| `kernel/net/sock.c` | sockets as files, calls 78-84 |
+| `kernel/net/sock.c` | sockets as files, calls 78-84 and 86-88 |
+| `kernel/net/stream.c`, `kernel/net/sock_int.h` | what is TCP's own in them |
 | `kernel/include/netabi.h`, `kernel/net/netabi.c` | pure: errors, addresses, names, the boot option |
-| `user/ping.c`, `user/netinfo.c`, `user/nettest.c`, `user/nets.h` | programs |
+| `user/ping.c`, `user/netinfo.c`, `user/nc.c`, `user/nettest.c`, `user/tcptest.c`, `user/nets.h` | programs |
 
 ## The path of a frame
 - **In:** the device fills one of 128 slots (fewer for a large MTU: 512 KiB
@@ -57,14 +60,15 @@ Structures and rules are in `kernel/include/c2o_abi.h`.
 
 | Call | What |
 |---|---|
-| 78 `socket(family, type, protocol, flags)` | `INET`, `DGRAM`, `UDP` (default) or `ICMP` (echo); `C2O_SOCK_NONBLOCK` |
+| 78 `socket(family, type, protocol, flags)` | `INET`; `STREAM` (TCP), or `DGRAM` with `UDP` (default) or `ICMP` (echo); `C2O_SOCK_NONBLOCK` |
 | 79 `bind(fd, addr, len)` | port 0: one of the kernel's choice. Under 1024: `NET_ADMIN`, else `EPRIV` |
-| 80 `connect(fd, addr, len)` | fixes the peer and our address; errors from the net then reach reads and sends |
-| 81 `send_batch(fd, msgs, n, flags)` | up to 64 datagrams; never waits |
-| 82 `recv_batch(fd, msgs, n, flags)` | waits for the first (unless `DONTWAIT`), takes what else is there |
+| 80 `connect(fd, addr, len, flags, deadline)` | TCP: below. Datagrams: fixes the peer and our address; errors from the net then reach reads and sends |
+| 81 `send_batch(fd, msgs, n, flags, deadline)` | up to 64 datagrams; never waits |
+| 82 `recv_batch(fd, msgs, n, flags, deadline)` | waits for the first (unless `DONTWAIT`), takes what else is there |
 | 83 `sock_name(fd, which, addr, len)` | our address or the peer's |
 | 84 `sock_opt(fd, opt, buf, len, set)` | `NONBLOCK`, `TTL`, `BROADCAST`, `IFINDEX`, `ERROR` |
 | 85 `net_config(op, arg, len)` | interfaces, addresses, routes (looking: everyone), changes and counters (`NET_ADMIN`) |
+| 86 `listen`, 87 `accept`, 88 `shutdown` | TCP only, below |
 
 - **As files:** `read` and `write` are one datagram each, up to 65,507 bytes
   whole; `read` drops what doesn't fit (`recv_batch` says so). `fstat` type 9.
@@ -79,6 +83,63 @@ Structures and rules are in `kernel/include/c2o_abi.h`.
   sequence number in messages.
 - **Privileges** are checked when something is asked for: a socket bound to
   port 53 keeps it when passed to somebody else.
+
+## TCP sockets (N2b)
+| Call | On a `STREAM` socket |
+|---|---|
+| `connect` | waits until the connection is made or has failed. May not wait: `EINPROGRESS`, then WRITE in `wait_many`, then `SO_ERROR` |
+| `listen(fd, backlog, 0)` | up to 128 finished connections wait for `accept` |
+| `accept(fd, addr, len, flags, deadline)` | a new fd; `C2O_SOCK_NONBLOCK` is for that one |
+| `send_batch`, `write` | the messages are pieces of one text; waits until all is taken; `done` of the last says how much |
+| `recv_batch`, `read` | what is there, at least a byte; 0 bytes: the other end is done. `C2O_MSG_PEEK` leaves it there |
+| `shutdown(fd, how)` | `SHUT_WR`: the rest goes, then the end. `SHUT_RD`: what comes is thrown away. `SHUT_ABORT`: reset now; a listener stops |
+| `close` | the kernel sends the rest and ends the connection by itself (at most about 5 minutes, longer only while it gets on); with unread text it is a reset |
+| `sock_opt` | `NODELAY`, `KEEPALIVE`, `KEEPIDLE`, `KEEPINTVL`, `KEEPCNT`, `USER_TIMEOUT`, `SNDBUF`, `RCVBUF`, `REUSEADDR`, `INFO`, and `NONBLOCK`, `TTL`, `IFINDEX`, `ERROR` |
+
+- **A deadline**: the flag `C2O_MSG_DEADLINE` and monotonic ns as the last
+  argument. When it passes the call says what one that may not wait says:
+  `EAGAIN`, or `EINPROGRESS` from `connect`. The connection goes on.
+  `ETIMEDOUT` always means that the peer no longer answers and all is over.
+- **What a call moved is counted** also when a signal, a deadline or an error
+  ends it. The error is then the next call's. It is told once, to whoever
+  asks first; after that reading gives 0 and sending `EPIPE` (no signal).
+- **`C2O_MSG_MORE`** keeps a last short segment back until more follows, or
+  until the buffer is full.
+- **A send that never has to wait** (a peer that reads as fast) looks at its
+  deadline and at signals after every 32 KiB.
+- **The peer's address** (`sock_name`) is there from the moment the connection
+  is made until its last state is over; before and after it is `ENOTCONN`.
+- **`connect` again** after `EINTR` or `EINPROGRESS` goes on waiting; if it was
+  decided meanwhile, the first call tells (0 or the error), later ones say
+  `EISCONN`.
+- **`shutdown(SHUT_WR)`** while another thread sends: the end goes behind the
+  piece that is being copied, and the send counts exactly what went.
+- **Several threads** may use one socket. Two that send at once can have their
+  text mixed in pieces of 32 KiB; what one read returns is in one piece.
+- **`wait_many`**: READ for text, the end or an error (a listener: somebody
+  waits); WRITE for room, an error, or when connecting is decided; HUP when
+  both directions are over. A socket that was never connected shows all three.
+- **On an error of `accept` no connection is lost**: without a free fd
+  (`EMFILE`) it waits for the next call.
+- **A listener's options** are its new connections', `NONBLOCK` excepted.
+- **In a program**: `net_dial`, `net_serve` and `net_write_all` in
+  `user/nets.h`.
+
+How it waits, and which lock is held when: [decision
+037](../decisions/037-stream-sockets.md), "Kernel".
+
+| Machine | TCP's memory at most | Connections | One user's | Kept for `NET_ADMIN` | Largest buffer |
+|---|---|---|---|---|---|
+| 10 MiB | 640 KiB | 36 | 13 | 4 | 70 KiB |
+| 64 MiB | 4 MiB | 231 | 86 | 28 | 473 KiB |
+| 448 MiB and more | 28 MiB | 1,024 | 384 | 128 | 1,008 KiB |
+
+Past a limit `socket` gives `EAGAIN`; a stranger's connection stays half open
+until there is room. The limits count for the user who made the socket or the
+listener, whatever the number of processes, and `NET_ADMIN` doesn't lift them. The last eighth of all
+connections is for sockets that a holder of `NET_ADMIN` opens, so that people
+who take all they can leave an administrator some; connections from outside
+never get one of those, whoever listens.
 
 ## Memory and limits
 | Limit | Value |
@@ -150,11 +211,31 @@ work (so all of it slower than the table): no difference beyond the noise.
 1472 bytes, emulated: before 3,368, 3,139 (1 CPU) and 3,695, 4,234 (4 CPUs);
 after 3,903, 3,134 and 3,819, 3,988 datagrams a second.
 
+### TCP (N2b)
+The baseline of the plan: `tcptest tcp-rate` under Apple's hypervisor on the
+same Mac, 1 GiB each way through QEMU's user network to a Python program (it
+compares the SHA-256, the guest compares every byte that comes back), and 256
+MiB from one thread to another over the loopback. No segment was sent again.
+
+| Mbit/s | To the host | From the host | Loopback |
+|---|---|---|---|
+| 1 CPU | 830 | 1,377 | 10,441 |
+| 4 CPUs | 784 | 1,688 | 10,468 |
+
+On a Mac busy with other work it was down to a quarter of that. Until the
+kernel's `memcpy` and `memset` worked in words (2026-12-25) the loopback made
+3,200 Mbit/s and the way to the host 730 to 800: the checksum, still two bytes
+at a time, is the next thing there.
+
+What holds a transfer to the host back is the way, not the stack: QEMU's
+network offers a window of 65,535 bytes without scaling and takes about 14 us
+for each frame. The window is always full, and the round trip of 0.6 ms is the
+time it takes to empty. Larger segments to the device (N5) are the answer.
+
 ## Not in N1
 Checksum and segmentation offloads, `EVENT_IDX`, several queues, polling
 without interrupts (every frame costs one while the thread runs); recovery of
-a dead device; `MSG_PEEK`, buffer sizes, address reuse, disconnecting; a
-receive with a deadline (use `wait_many`); multicast; ancillary data.
+a dead device; `MSG_PEEK` on datagrams, buffer sizes and address reuse for datagrams, disconnecting; multicast; ancillary data.
 
 ## What N1 changed in the core
 N0 was reviewed before; these are the parts to look at again.
@@ -186,10 +267,8 @@ N0 was reviewed before; these are the parts to look at again.
 - **`net_if_renew`**: the cable was out, in one step.
 - Nothing changed in the rules of ARP, IP, ICMP or reassembly.
 
-## TCP (N2a)
-Pure code like the rest of the core, driven by host tests only. The kernel is
-built without `C2O_NET_TCP`: its image has none of this. Interface:
-`kernel/include/net_tcp.h`. Decision [036](../decisions/036-tcp-core.md) has
+## TCP in the core (N2a)
+Pure code like the rest of the core. Interface: `kernel/include/net_tcp.h`. Decision [036](../decisions/036-tcp-core.md) has
 the reasons and what departs from the plan and the RFCs.
 
 | File | What |
@@ -202,7 +281,7 @@ the reasons and what departs from the plan and the RFCs.
 | `kernel/net/core/tcp_cc.c` | CUBIC, HyStart++, PRR; no connection in it |
 | `kernel/net/core/tcp_buf.c` | the budget and the chunked buffers |
 
-## TCP: for N2b
+## TCP: driving it
 - **A handle** is a connection or a listener. `open` takes the owner (the
   user) and says why when it fails: `NET_EDQUOT`, `NET_ENOSPC`, `NET_ENOMEM`.
   Then `bind` and
@@ -226,8 +305,11 @@ the reasons and what departs from the plan and the RFCs.
   microseconds of the same clock.
 - **Accounting:** `net_config.tcp_limit` (default 4 MiB) is added to the pool.
   `net_tcp_usage_get`, `net_tcp_info` and `net_tcp_owner_get` say what is
-  held. Limits for each owner are the core's; a limit for each process, as UDP
-  has, would be N2b's.
+  held. The owner is the user.
+- **For the kernel** (N2b): `net_tcp_get` reads an option back,
+  `net_tcp_unaccept` puts a connection back into the listener's queue,
+  `net_tcp_drop_closed` ends all that no program holds, `later` in
+  `net_tcp_send_get` leaves an error for the next call.
 
 ## TCP: memory
 Counted as the kernel's heap charges it, measured on that heap:
@@ -247,7 +329,7 @@ Counted as the kernel's heap charges it, measured on that heap:
 | 512 KiB | 28 | 123 | 123 | 232 KiB |
 | 128 KiB, the least | 7 | 30 | 30 | 58 KiB |
 
-The code is 48 KB when it is built in. One owner may have 3/8 of the connections, 3/8 of the
+The code is 48 KB. One owner may have 3/8 of the connections, 3/8 of the
 small blocks and half of the bytes. A buffer is at most a quarter of the shared part and 1,008 KiB. An idle
 connection has no chunks, no records and no directory.
 
@@ -288,15 +370,43 @@ about 7 (CUBIC's own answer to random loss). Two transfers on one 20 Mbit/s
 link: 96 % used, Jain's index 0.98.
 
 ## TCP: not built
-Stream sockets (N2b); a path MTU cache, probing upwards, Accurate ECN (N2c, if
+A path MTU cache, probing upwards, Accurate ECN (N2c, if
 wanted); pacing; undoing a reduction that was not needed; urgent data; Fast
 Open (the plan says no).
 
 ## TCP: tests
 `tests/host/net/test_tcp_*.c` and `fuzz_tcp.c`, part of `make test-host`; the
 inside of both stacks is counted anew after every step (`tcp_check.h`). A
-million segments: `make -f mk/net.mk fuzz-tcp-long`. The older network tests
-with TCP built in: `make -f mk/net.mk test-net-both`.
+million segments: `make -f mk/net.mk fuzz-tcp-long`.
+
+## TCP sockets: tests
+- **Host**: `test_sock.c` runs the kernel's own `sock.c` and `stream.c` on the
+  real core with POSIX threads (`sock_env.h` is the kernel around them): what
+  each call says, waiting and what ends it, bad memory, fds that run out,
+  limits, eight threads at random, all memory back. Run once under
+  ThreadSanitizer, too. `test_tcp_kernel.c`: what the core got for this.
+- **Boot** (`net-tcp-*`, 16 cases; `NET_HVF=1` adds three): `/bin/tcptest` over
+  the loopback (calls, signals and closing under blocked threads, a child's
+  listener, an fd through a channel, a process that dies, 100 clients of one
+  server), threads at random, one user's limit on three machine sizes, 10
+  MiB; `tcphost.py` behind QEMU's user network: echo, reset, refused, an
+  address nobody has, 5 MB each way, 50 clients that come through a forwarded
+  port; `tcppeer.py`, a host with a TCP of its own that says nothing, plays
+  with its window, sends thousands of wrong segments between right ones,
+  floods with 3,000 SYNs while an honest client connects, and resets; two
+  C2Os with four connections, over a good cable and one that loses, doubles
+  and reorders frames (`relay.py`). `tcpdump` reads what the guest sent.
+
+**Mutation checks** (102, of the socket calls, judged by the host tests): 96
+caught, 20 of them only after better tests; one of those tests showed that an
+error behind an empty first message of a batch was lost. The six that live:
+a cap on reads that the callers have, too; a flush after everything went; a
+check of the option number that the core repeats; two ways to say "no
+deadline" (a deadline the clock never reaches does the same); and taking the
+wake-up away from a connection that goes back into the queue, before its
+socket is freed (the moment between the two is too short to hit).
+Of the code changed after the review 28 more: 27 caught, 4 of them only after
+better tests; the other one can't be told apart.
 
 ## The core (N0)
 Pure code without kernel calls, tested on the host. `mk/net.mk` also compiles
@@ -468,7 +578,7 @@ bytes after its IP header leaves in n divided by (MTU - 20, rounded down to
 a multiple of 8), rounded up: at most 45 for the largest at MTU 1500, 1365
 at MTU 68.
 
-`struct net_stack` is 15.9 KB, a socket 104 bytes. The kernel build of the
+`struct net_stack` was 15.9 KB before TCP, a socket 104 bytes. The kernel build of the
 core is 33.8 KB of code with no data or bss.
 
 ## Ready for IPv6

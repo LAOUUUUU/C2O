@@ -7,6 +7,7 @@
 #include "kfmt.h"
 #include "kmalloc.h"
 #include "kmutex.h"
+#include "net_tcp.h"
 #include "netabi.h"
 #include "pmm.h"
 #include "process.h"
@@ -17,6 +18,7 @@
 
 #define POLL_BUDGET 64                  /* frames from one device before the others and the timers get a turn */
 #define POOL_MIN (1024u << 10)
+#define TCP_POOL_MAX (28u << 20)        /* with the other 4 MiB the plan's 32 */
 #define NS_PER_MS 1000000ull
 
 static struct kmutex net_mutex = KMUTEX_INIT("net");
@@ -34,6 +36,7 @@ static void env_free(void *ctx, void *p, size_t n) { (void)ctx; (void)n; kfree(p
 static void env_lock(void *ctx) { (void)ctx; kmutex_lock(&net_mutex); }
 static void env_unlock(void *ctx) { (void)ctx; kmutex_unlock(&net_mutex); }
 static size_t env_size(void *ctx, size_t n) { (void)ctx; return kmalloc_share(n); }
+static uint64_t env_usec(void *ctx) { (void)ctx; return clock_monotonic_ns() / 1000; }
 static void env_random(void *ctx, void *buf, size_t n) { (void)ctx; random_bytes(buf, n); }
 
 struct net_stack *netk_stack(void) { return stack; }
@@ -105,7 +108,8 @@ static int net_thread(void *arg)
 void netk_init(void)
 {
     static const struct net_env env = { .alloc = env_alloc, .free = env_free, .lock = env_lock,
-                                        .unlock = env_unlock, .random = env_random, .size = env_size };
+                                        .unlock = env_unlock, .random = env_random, .size = env_size,
+                                        .usec = env_usec };
     /* 4 MiB, but at most 1/8 of a small machine's memory. These are the
      * bytes the heap really gives up. 1 MiB is the least with which the
      * largest datagram fits in every place it passes (stack.c, net_new). */
@@ -113,6 +117,9 @@ void netk_init(void)
     uint64_t part = pmm_total_pages() * PAGE_SIZE / 8;
     if (cfg.pool_limit > part)
         cfg.pool_limit = part < POOL_MIN ? POOL_MIN : part;
+    /* TCP's own part: 1/16 of the memory, taken only as it is used. */
+    cfg.tcp_limit = part / 2 < TCP_POOL_MAX ? part / 2 : TCP_POOL_MAX;
+    cfg.tcp_reserve = 8;                /* NET_ADMIN's, as with datagram sockets */
     stack = net_new(&env, &cfg);
     if (!stack)
         kprintf("c2o: net: no memory for the network stack\n");
@@ -277,9 +284,15 @@ static long counters(struct process *p, uint64_t at, uint64_t len)
 #define X(n) #n,
         NET_STATS(X)
 #undef X
+#define X(n) "tcp_" #n,
+        NET_TCP_STATS(X)
+#undef X
     };
     enum { CORE = sizeof(names) / sizeof(names[0]) };
-    struct net_stats st;
+    struct {
+        struct net_stats net;
+        struct net_tcp_stats tcp;
+    } st;
     _Static_assert(sizeof(st) == CORE * sizeof(uint64_t), "a name for each counter");
     int n = CORE;
     for (int i = 0; i < ndevs; i++)
@@ -289,7 +302,8 @@ static long counters(struct process *p, uint64_t at, uint64_t len)
     struct c2o_netcount *c = kmalloc((size_t)n * sizeof(*c));
     if (!c)
         return C2O_ENOMEM;
-    net_stats_get(stack, &st);
+    net_stats_get(stack, &st.net);
+    net_tcp_stats_get(stack, &st.tcp);
     int k = 0;
     for (; k < CORE; k++) {
         ksnprintf(c[k].name, sizeof(c[k].name), "%s", names[k]);

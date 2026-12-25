@@ -55,9 +55,7 @@ static void le32(FILE *f, uint32_t v)
     fwrite(b, 1, 4, f);
 }
 
-#ifdef C2O_NET_TCP
 static uint64_t sim_usec(void *ctx) { return *((struct tenv *)ctx)->us + ((struct tenv *)ctx)->us_off; }
-#endif
 
 /* The router's "fragmentation needed" (RFC 1191 4), from the far end's address. */
 static void too_big(struct sim *m, struct sim_port *from, const uint8_t *f, unsigned mtu)
@@ -183,9 +181,7 @@ int sim_node_with(struct sim *m, const struct net_config *cfg)
     nd->e.rng = m->rng + 1000 + (uint64_t)n;
     nd->e.us = &m->us;
     nd->e.env.size = rig_size;
-#ifdef C2O_NET_TCP
     nd->e.env.usec = sim_usec;
-#endif
     nd->s = net_new(&nd->e.env, cfg);
     if (!nd->s)
         abort();

@@ -196,6 +196,22 @@ static inline long sys_sock_name(long fd, long which, struct c2o_sockaddr *a, si
 static inline long sys_sock_opt(long fd, long opt, void *buf, size_t len, long set) {
     return c2o_syscall6(SYS_SOCK_OPT, fd, opt, (long)buf, (long)len, set, 0);
 }
+/* N2b: TCP (decision 037). The _until forms: flags C2O_MSG_* and, with
+ * C2O_MSG_DEADLINE, a deadline (monotonic ns). */
+static inline long sys_connect_until(long fd, const struct c2o_sockaddr *a, size_t len, long flags, uint64_t deadline) {
+    return c2o_syscall6(SYS_CONNECT, fd, (long)a, (long)len, flags, (long)deadline, 0);
+}
+static inline long sys_send_batch_until(long fd, struct c2o_sockmsg *m, long n, long flags, uint64_t deadline) {
+    return c2o_syscall6(SYS_SEND_BATCH, fd, (long)m, n, flags, (long)deadline, 0);
+}
+static inline long sys_recv_batch_until(long fd, struct c2o_sockmsg *m, long n, long flags, uint64_t deadline) {
+    return c2o_syscall6(SYS_RECV_BATCH, fd, (long)m, n, flags, (long)deadline, 0);
+}
+static inline long sys_listen(long fd, long backlog) { return c2o_syscall(SYS_LISTEN, fd, backlog, 0); }
+static inline long sys_accept(long fd, struct c2o_sockaddr *peer, size_t len, long flags, uint64_t deadline) {
+    return c2o_syscall6(SYS_ACCEPT, fd, (long)peer, (long)len, flags, (long)deadline, 0);
+}
+static inline long sys_shutdown(long fd, long how) { return c2o_syscall(SYS_SHUTDOWN, fd, how, 0); }
 static inline long sys_net_config(long op, void *arg, size_t len) {
     return c2o_syscall(SYS_NET_CONFIG, op, (long)arg, (long)len);
 }

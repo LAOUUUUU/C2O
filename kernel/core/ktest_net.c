@@ -1,5 +1,6 @@
 /* Boot-time test for the network (N1, decision 034): c2o.test=net with
- * c2o.nettest=WORD,WORD... runs /bin/nettest with those arguments, twice
+ * c2o.nettest=WORD,WORD... runs /bin/nettest (/bin/tcptest for a WORD that
+ * begins with "tcp-") with those arguments, twice
  * (the first run fills the caches, the ARP table's entries included), and
  * wants every buffer, socket and page back after the second. c2o.test=net-once:
  * one run (its other end is there only once).
@@ -8,6 +9,7 @@
 #include "c2o_abi.h"
 #include "kernel.h"
 #include "ktest.h"
+#include "net_tcp.h"
 #include "netk.h"
 #include "pmm.h"
 #include "process.h"
@@ -32,7 +34,23 @@ static size_t arguments(const struct fdt *f) {
     return n;
 }
 
+/* Connections nobody holds any more end by themselves. What is left then are
+ * TIME-WAITs of a minute: those go here. */
+static void connections_end(void) {
+    struct net_tcp_usage t;
+    for (int i = 0;; i++) {
+        net_tcp_usage_get(netk_stack(), &t);
+        if (!t.conns && !t.syns) break;
+        if (i == 200) panic("net test: %u connections and %u handshakes don't end", t.conns, t.syns);
+        thread_sleep_ms(50);
+    }
+    net_tcp_drop_closed(netk_stack(), netk_now());
+    net_tcp_usage_get(netk_stack(), &t);
+    if (t.bytes || t.shared) panic("net test: TCP keeps %lu bytes", (unsigned long)t.bytes);
+}
+
 static void settled(struct net_usage *u) {
+    connections_end();
     /* What waits for an address or for its fragments goes by itself, and the
      * device gives back what it sent. */
     for (int i = 0; i < 400; i++) {
@@ -45,19 +63,20 @@ static void settled(struct net_usage *u) {
 void ktest_net(const struct fdt *f, int once) {
     size_t n = arguments(f);
     int dead = n > 8 && !strcmp(args + 8, "dead");
+    const char *prog = n > 8 && !strncmp(args + 8, "tcp-", 4) ? "/bin/tcptest" : "/bin/nettest";
     uint64_t free0 = 0;
     struct net_usage u;
     for (int i = once; i < 2; i++) {
         /* Another machine may be talking to this one already (net-two). */
         settled(&u);
         free0 = pmm_free_pages();
-        int st = 999, pid = process_spawn("/bin/nettest", args, n, 0);
-        if (pid <= 0) panic("net test: can't start nettest (%d)", pid);
+        int st = 999, pid = process_spawn(prog, args, n, 0);
+        if (pid <= 0) panic("net test: can't start %s (%d)", prog, pid);
         if (dead && !i) {
             thread_sleep_ms(1500);
             if (virtio_net_test_kill(0)) panic("net test: no device to kill");
         }
-        if (process_wait(pid, &st, 0) != pid || st) panic("net test: nettest ended with %d", st);
+        if (process_wait(pid, &st, 0) != pid || st) panic("net test: %s ended with %d", prog, st);
         process_reap_kernel_children();
         if (process_count()) panic("net test: %d processes left", process_count());
         settled(&u);

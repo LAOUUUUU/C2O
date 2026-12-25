@@ -1,8 +1,7 @@
 /* TCP in the network core (milestone N2a, decision 036, docs/modules/net.md):
- * the interface the kernel's stream sockets (N2b) will use. Until then only
- * host tests do: the code is behind C2O_NET_TCP, which the kernel image does
- * not define. Pure code like the rest of the core: memory, lock, time and
- * random bytes come from net_env, nothing here waits.
+ * the interface of the kernel's stream sockets (kernel/net/stream.c, decision
+ * 037). Pure code like the rest of the core: memory, lock, time and random
+ * bytes come from net_env, nothing here waits.
  *
  * Handles and lifetime are those of net.h's sockets: whoever calls a
  * net_tcp_* function holds its own reference across the call, and
@@ -99,6 +98,10 @@ void net_tcp_owner_get(struct net_stack *s, uint32_t owner, struct net_tcp_owner
  * table of TIME-WAITs is everybody's, too: when it is full the oldest goes,
  * the owner's own if it has one. */
 int net_tcp_open(struct net_stack *s, uint32_t owner, struct net_tcp **out, uint64_t now);
+/* The same, and the blocks that net_config.tcp_reserve keeps back may be used,
+ * too (the kernel: for administrators). The owner's limits hold as ever, and
+ * connections from outside never get one of those. */
+int net_tcp_open_reserved(struct net_stack *s, uint32_t owner, struct net_tcp **out, uint64_t now);
 /* The last call. A connection sends what is queued and then FIN; if there is
  * unread data, or more arrives, the peer gets a RST (RFC 9293 SHLD-3). A
  * listener resets whoever still waits to be accepted. */
@@ -115,6 +118,10 @@ int net_tcp_bind(struct net_stack *s, struct net_tcp *t, const struct net_addr *
 int net_tcp_listen(struct net_stack *s, struct net_tcp *t, int backlog);
 /* NET_OK and a new handle, or NET_EAGAIN. */
 int net_tcp_accept(struct net_stack *s, struct net_tcp *t, struct net_tcp **out);
+/* What accept gave, back to the head of t's queue: the caller found no place
+ * for it. It is no handle any more; if it or the listener has ended
+ * meanwhile, it is gone. */
+void net_tcp_unaccept(struct net_stack *s, struct net_tcp *t, struct net_tcp *c, uint64_t now);
 /* NET_EINPROGRESS: NET_TCP_OUT comes up when it is connected, or NET_TCP_ERR.
  * A further call gives NET_EALREADY, NET_EISCONN or the error. A handle is
  * for one connection: once that has failed or ended, NET_EINVAL. */
@@ -123,7 +130,8 @@ int net_tcp_connect(struct net_stack *s, struct net_tcp *t, const struct net_add
 /* Bytes taken, perhaps fewer than n. NET_EAGAIN: the buffer is full; the
  * peer's acknowledgements will bring NET_TCP_OUT. NET_ENOMEM: the pool has
  * nothing and nothing of ours is on its way, so no event will come: try
- * again later. more: do not send a last short segment yet. */
+ * again later. more: do not send a last short segment yet, unless the buffer
+ * is full: then there is nothing to wait for. */
 long net_tcp_send(struct net_stack *s, struct net_tcp *t, const void *buf, size_t n, int more, uint64_t now);
 /* Bytes; 0: the peer has finished (or n is 0); NET_EAGAIN; or an error. */
 long net_tcp_recv(struct net_stack *s, struct net_tcp *t, void *buf, size_t n, int peek, uint64_t now);
@@ -138,10 +146,14 @@ long net_tcp_recv(struct net_stack *s, struct net_tcp *t, void *buf, size_t n, i
  * no event comes when the first is done: a kernel with several readers (or
  * writers) of one connection makes them take turns with a lock of its own
  * for each direction, held from get to put and never while waiting for an
- * event. peek counts as a get. */
+ * event. peek counts as a get.
+ * send_put returns how many of the n bytes it took over: none if the
+ * connection ended, or its sending was shut, since the get.
+ * later: the caller has sent some already and will tell that first. An error
+ * is then returned but stays, for the next call to tell. */
 struct net_span { uint8_t *p; uint32_t n; };
-long net_tcp_send_get(struct net_stack *s, struct net_tcp *t, size_t n, struct net_span *v, int nv);
-void net_tcp_send_put(struct net_stack *s, struct net_tcp *t, uint32_t n, int more, uint64_t now);
+long net_tcp_send_get(struct net_stack *s, struct net_tcp *t, size_t n, struct net_span *v, int nv, int later);
+uint32_t net_tcp_send_put(struct net_stack *s, struct net_tcp *t, uint32_t n, int more, uint64_t now);
 long net_tcp_recv_get(struct net_stack *s, struct net_tcp *t, size_t n, struct net_span *v, int nv);
 void net_tcp_recv_put(struct net_stack *s, struct net_tcp *t, uint32_t n, uint64_t now);
 
@@ -164,12 +176,14 @@ enum { NET_TCP_NODELAY = 1, NET_TCP_KEEPALIVE, NET_TCP_KEEPIDLE, NET_TCP_KEEPINT
        NET_TCP_SNDBUF, NET_TCP_RCVBUF, NET_TCP_TTL, NET_TCP_IFINDEX,
        NET_TCP_ECN };               /* ask for ECN when connecting (off); a peer that asks always gets it */
 int net_tcp_set(struct net_stack *s, struct net_tcp *t, int opt, uint32_t value, uint64_t now);
+int net_tcp_get(struct net_stack *s, struct net_tcp *t, int opt, uint32_t *value);
 
 struct net_tcp_info {
     struct net_addr laddr, raddr;
     uint16_t lport, rport;
     uint8_t state, ifindex;
     uint8_t retries;                /* of the oldest segment; from 3 on the path is in trouble (RFC 9293 R1) */
+    int error;                      /* waits to be told (net_tcp_error), which this does not do */
     int soft_error;                 /* the last thing ICMP or the route table said, 0: nothing */
     uint32_t mss, cwnd, ssthresh, srtt_us, rto_ms, snd_wnd, rcv_wnd;
     uint32_t unsent, unacked, unread;       /* bytes */
@@ -199,6 +213,9 @@ struct net_tcp_usage {
     size_t shared, shared_max;      /* of it, what buffers take beyond each connection's own minimum */
 };
 void net_tcp_usage_get(struct net_stack *s, struct net_tcp_usage *out);
+/* Ends all that no program holds any more: closed connections (RST) and
+ * TIME-WAITs. For the end of a machine, and for tests that count. */
+void net_tcp_drop_closed(struct net_stack *s, uint64_t now);
 #ifdef __cplusplus
 }
 #endif
