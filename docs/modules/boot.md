@@ -36,7 +36,7 @@
 | `kernel/drivers/pl011.cpp` | PL011 console |
 | `kernel/arch/arm64/vectors.S` | EL1 vectors: report the fault and stop (K2 handles them) |
 | `kernel/core/exception.c` | `C2O EXCEPTION:` report with ESR/ELR/FAR/SPSR |
-| `kernel/lib/string.c` | mem*/str* (the build checks they never call themselves) |
+| `kernel/lib/string.c` | mem*/str* (the build checks they never call themselves). Copying and filling go in words, 32 bytes a step, at any alignment: normal memory only, never a device's (`test_kstring`). |
 
 ## Tests
 - `make test-host`: `kfmt` (37 checks), `fdt` (43 checks + 3000 rounds of

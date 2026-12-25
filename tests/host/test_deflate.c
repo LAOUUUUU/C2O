@@ -166,8 +166,8 @@ int main(void) {
     printf("test_deflate: %d streams (%d fixed, %d dynamic), log-like text to %ld%%\n", nfiles, nfixed,
            ndynamic, text_in ? text_out * 100 / text_in : 0);
 
-    char cmd[512];
-    snprintf(cmd, sizeof cmd,
+    char cmd[4096];                             /* the script and a path of any sensible length */
+    int len = snprintf(cmd, sizeof cmd,
              "python3 -I -c 'import sys,zlib\n"
              "d,n=sys.argv[1],int(sys.argv[2]); bad=0\n"
              "for i in range(n):\n"
@@ -180,6 +180,7 @@ int main(void) {
              "  if got!=raw or o.unused_data or not o.eof: print(i,\"differs\"); bad+=1\n"
              "print(\"python zlib:\",n-bad,\"of\",n,\"streams inflate to their input\"); sys.exit(1 if bad else 0)' %s %d",
              DIR, nfiles);
+    CHECK(len > 0 && (size_t)len < sizeof cmd);
     CHECK(system(cmd) == 0);
     CHECK_DONE("test_deflate");
 }
