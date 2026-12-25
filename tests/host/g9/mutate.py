@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mutation checks for the window server's pure parts, the program library and
-the heap (G9.1).
+the heap (G9.1), many windows and the pace of frames (G9.3).
 
   mutate.py SCRATCH_COPY [NAME-REGEX]
 
@@ -24,15 +24,19 @@ SCN = "user/winserver/scene.c"
 CMP = "user/winserver/compose.c"
 MAIN = "user/winserver/main.c"
 SEAT = "user/winserver/seat.c"
+DMG = "user/winserver/damage.c"
+PACE = "user/winserver/pace.c"
 HDR = "user/winserver/ws.h"
 CLI = "user/lib/win/win_client.c"
 HEAP = "user/lib/heap.c"
+G = ("test_ws_scene 20000", "test_ws_scene")    # fewer scenes first
+P = ("test_ws_pace",)
 W, C, H = ("test_ws",), ("test_win_client",), ("test_heap",)
 S = ("test_ws_session", "test_ws")             # the second only if the first misses it
 O = ("test_ws_out", "test_ws")
 B = ("test_ws_bad", "test_ws_out")
 R = ("test_ws_session random",)                # its random test alone has to catch it
-SRC = ["tests/host/g9/fake.c", MAIN, SES, OUT, SCN, CMP, SEAT, "user/lib/win/win_codec.c", CLI, HEAP, "user/winhello_core.c"]    # a new part: here too
+SRC = ["tests/host/g9/fake.c", MAIN, SES, OUT, SCN, DMG, CMP, PACE, SEAT, "user/lib/win/win_codec.c", CLI, HEAP, "user/winhello_core.c"]    # a new part: here too
 
 # name, file, old, new, test. Three can't be caught and say why.
 MUTANTS = [
@@ -175,7 +179,6 @@ MUTANTS = [
     ("i-never-made", SES, "if (slot == NONE && id > t->last) session_fail", "if (0) session_fail", S),
     ("i-gone-fatal", SES, "if (slot == NONE && id > t->last) session_fail", "if (slot == NONE) session_fail", S),
     ("k-leak", SES, "    heap_free(*at, &c->room);\n", "", S),
-    ("k-no-room", SES, "    if (n && !(p = heap_alloc(n, &c->room))) {", "    if (n && !(p = heap_alloc(n, &c->room)) && 0) {", S),
     ("k-over", SES, "heap_init(&c->room, (uint8_t *)c + used, WS_CLIENT_BYTES - used);", "heap_init(&c->room, (uint8_t *)c + used, WS_CLIENT_BYTES);", S),
     # ---- session.c: who has a buffer ----
     ("u-pool-early", SES, "    if (--p->uses) return;\n", "    --p->uses;\n", S),
@@ -329,11 +332,6 @@ MUTANTS = [
     ("s-before-hello", SES, "if (!c->hello && c->rec.op != WIN_HELLO) {", "if (0) {", W),
     ("s-goes-on", SES, "if (!c->reading || c->over) return 0;", "if (!c->reading) return 0;", S),
     # ---- scene.c ----
-    ("d-empty", SCN, "    if (box_empty(b)) return;\n", "", W),
-    ("d-x0", SCN, "if (a->x0 < b.x0) b.x0 = a->x0;", "", W),
-    ("d-y0", SCN, "if (a->y0 < b.y0) b.y0 = a->y0;", "", W),
-    ("d-x1", SCN, "if (a->x1 > b.x1) b.x1 = a->x1;", "", W),
-    ("d-y1", SCN, "if (a->y1 > b.y1) b.y1 = a->y1;", "", W),
     ("c-unclipped", SCN, "damage_add(&s->damage, box_and(b, (struct ws_box){ 0, 0, s->w, s->h }));", "damage_add(&s->damage, b);", W),
     ("c-resize-old", SCN, "    s->damage.n = 0; ", "    ", W),
     ("c-resize-none", SCN, "    scene_damage(s, (struct ws_box){ 0, 0, w, h });\n", "", W),
@@ -342,13 +340,10 @@ MUTANTS = [
     ("c-nobuffer", SCN, "    if (!c->buffer) return;\n", "", W),
     ("c-dst", SCN, "    if (!uw) {", "    if (1) {", W),
     ("c-src", SCN, "uw = units(c->src.w ? c->src.w : ", "uw = units(0 ? c->src.w : ", W),
-    ("c-top-above", SCN, "    if (s->top) s->top->above = f;\n    else s->bottom = f;", "    if (s->top) s->top->above = f;\n    s->bottom = f;", W),
-    ("c-top-below", SCN, "    f->below = s->top;\n", "    f->below = 0;\n", W),
     ("c-out-above", SCN, "if (f->above) f->above->below = f->below;", "if (f->above) ;", W),
     ("c-out-below", SCN, "if (f->below) f->below->above = f->above;", "if (f->below) ;", W),
     ("c-old-place", SCN, "    scene_damage(s, f->whole);                  /* where it was */\n", "", W),
     ("c-new-place", SCN, "f->at.y1 + m->bottom };\n    scene_damage(s, f->whole);\n", "f->at.y1 + m->bottom };\n", W),
-    ("c-placed-again", SCN, "        f->placed = 1;\n", "", W),
     ("c-placed-empty", SCN, "if (!f->placed && w && h) {", "if (!f->placed) {", W),
     ("c-middle", SCN, "h < s->h ? (s->h - h) / 2 : 0;", "(s->h - h) / 2;", W),
     ("c-roles", SCN, "if (!f || f->role != WIN_ROLE_WINDOW) return; ", "if (!f) return; ", W),
@@ -359,27 +354,10 @@ MUTANTS = [
     ("c-gone-seen", SCN, "        scene_damage(s, f->whole);\n        take_out(s, f);", "        take_out(s, f);", W),
     ("c-gone-stays", SCN, "        scene_damage(s, f->whole);\n        take_out(s, f);", "        scene_damage(s, f->whole);", W),
     # ---- compose.c ----
-    ("p-alpha", CMP, "from[i] & 0xffffff;", "from[i];", W),
-    ("p-mask", CMP, "if (!p || p->format == WIN_A8) return;", "if (!p) return;", W),
-    ("p-none", CMP, "if (!p || p->format == WIN_A8) return;", "if (p->format == WIN_A8) return;", W),
-    ("p-clip-window", CMP, "    b = box_and(b, f->at);\n", "", W),
-    ("p-clip-buffer", CMP, "    b = box_and(b, (struct ws_box){ f->at.x0, f->at.y0, f->at.x0 + (int32_t)p->w - sx, f->at.y0 + (int32_t)p->h - sy });\n", "", W),
-    ("p-clip-w", CMP, "f->at.x0 + (int32_t)p->w - sx,", "f->at.x0 + (int32_t)p->w,", W),
-    ("p-clip-h", CMP, "f->at.y0 + (int32_t)p->h - sy }", "f->at.y0 + (int32_t)p->h }", W),
-    # The loops don't run for an empty box either; the check keeps the pointers in range.
-    ("p-empty", CMP, "    if (box_empty(b)) return;\n", "", W),
-    ("p-row", CMP, "(y - f->at.y0 + sy) * p->stride;", "(y - f->at.y0 + sy) * p->w * 4;", W),
-    ("p-stride", CMP, "copy_row(to->px + (int64_t)y * to->stride + b.x0,", "copy_row(to->px + (int64_t)y * to->w + b.x0,", W),
-    ("p-black-x", CMP, "x < b.x1; x++) row[x] = 0;", "x <= b.x1; x++) row[x] = 0;", W),
-    ("p-black-y", CMP, "for (int32_t y = b.y0; y < b.y1; y++) {\n        uint32_t *row", "for (int32_t y = b.y0 + 1; y < b.y1; y++) {\n        uint32_t *row", W),
-    ("p-order", CMP, "f = s->bottom; f; f = f->above", "f = s->top; f; f = f->below", W),
-    ("p-frame-under", CMP, "if (framed) s->frame.draw(s->frame.u, f, 0, to, part);", "", S),
-    ("p-frame-box", CMP, "s->frame.draw && !box_empty(part);", "s->frame.draw != 0;", S),
     ("p-cursor", CMP, "    if (s->cursor.draw) s->cursor.draw(s->cursor.u, 0, 1, to, b);\n", "", S),
-    ("p-and-y1", HDR, "if (a.y1 > b.y1) a.y1 = b.y1;", "", W),
-    ("p-and-x0", HDR, "if (a.x0 < b.x0) a.x0 = b.x0;", "", W),
+    ("p-and-y1", HDR, "if (a.y1 > b.y1) a.y1 = b.y1;", "", G),
+    ("p-and-x0", HDR, "if (a.x0 < b.x0) a.x0 = b.x0;", "", G),
     # ---- main.c ----
-    ("m-again-now", MAIN, "if (!d->n || w->now < w->show_after) return;", "if (!d->n) return;", W),
     ("m-stale", MAIN, "if (take_screen(w) != WS_OK) w->stop = WS_BAD;", "take_screen(w);", W),
     ("m-bad", MAIN, "    default: w->stop = WS_BAD;\n    }", "    default: break;\n    }", W),
     ("m-shown", MAIN, "        d->n = 0;\n", "", W),
@@ -395,7 +373,6 @@ MUTANTS = [
     ("m-last-words", MAIN, "    out_send(w, c);                             /* the FATAL, if it can still be told */\n", "", W),
     ("m-hole", MAIN, "    w->client[i] = w->client[--w->nclients];", "    --w->nclients;", W),
     ("m-end-order", MAIN, "for (int i = w->nclients - 1; i >= 0; i--)", "for (int i = 0; i < w->nclients; i++)", W),
-    ("m-deadline-show", MAIN, "w->scene.damage.n ? w->show_after : WS_NEVER;", "WS_NEVER;", W),
     ("m-deadline-retry", MAIN, "        t = sooner(t, out_deadline(c));\n", "", W),
     ("m-deadline-over", MAIN, "        if (c->over) return 0; ", "        ", W),
     ("m-deadline-read", MAIN, "        if (c->read_after) t = sooner(t, c->read_after);\n", "", W),
@@ -460,6 +437,209 @@ MUTANTS = [
     ("l-show-damage", CLI, ".all = 1 };\n    struct win_commit", ".all = 0 };\n    struct win_commit", C),
     ("l-show-commit", CLI, "    if (!r) r = win_add(c, WIN_COMMIT, &m, 0, 0, 0, 0);\n", "", C),
     ("l-show-serial", CLI, ".configure = configure };", ".configure = 0 };", C),
+    # ---- damage.c ----
+    ("d-empty", DMG, "    if (box_empty(b)) return;\n", "", G),
+    ("d-x0", DMG, "    if (b.x0 < a.x0) a.x0 = b.x0;\n", "", G),
+    ("d-y1", DMG, "    if (b.y1 > a.y1) a.y1 = b.y1;\n", "", G),
+    ("d-area-32", DMG, "return (int64_t)(b.x1 - b.x0) * (b.y1 - b.y0);", "return (b.x1 - b.x0) * (b.y1 - b.y0);", G),
+    ("d-free", DMG, "growth(d->box[i], b) > 0) i++;", "growth(d->box[i], b) >= 0) i++;", G),
+    ("d-never", DMG, "growth(d->box[i], b) > 0) i++;", "1) i++;", G),
+    ("d-full", DMG, "if (d->n < WS_DAMAGE_MAX) {", "if (d->n <= WS_DAMAGE_MAX) {", G),
+    ("d-few", DMG, "if (d->n < WS_DAMAGE_MAX) {", "if (d->n < WS_DAMAGE_MAX - 1) {", G),
+    ("d-least", DMG, "if (g < least) least = g, i = k, j = m;", "if (g < least) i = k, j = m;", G),
+    ("d-not-b", DMG, "m <= d->n; m++) {", "m < d->n; m++) {", G),
+    ("d-pair-lost", DMG, "                d->box[j] = b;\n", "", G),
+    ("d-join-kept", DMG, "        b = both(b, d->box[i]);\n        d->box[i] = d->box[--d->n];", "        b = both(b, d->box[i]);", G),
+    ("d-join-lost", DMG, "        b = both(b, d->box[i]);\n        d->box[i]", "        d->box[i]", G),
+    # ---- scene.c: order, what changed ----
+    ("e-in-above", SCN, "    if (f->below) f->below->above = f;\n", "    if (f->below) ;\n", G),
+    ("e-in-below", SCN, "    f->below = g ? g->below : s->top;\n", "    f->below = g ? g->below : 0;\n", G),
+    ("e-in-top", SCN, "    else s->top = f;\n    if (f->below)", "    if (f->below)", G),
+    ("e-above-other", SCN, "o ? below ? o : o->above :", "o ? o :", G),
+    ("e-below-other", SCN, "o ? below ? o : o->above :", "o ? o->above :", G),
+    ("e-top", SCN, ": below ? s->bottom : 0);", ": s->bottom);", G),
+    ("e-bottom", SCN, ": below ? s->bottom : 0);", ": 0);", G),
+    ("e-place-size", SCN, " && (ch->rec->f.window_place.what & WIN_PLACE_POS)) {", ") {", G),
+    ("e-place-early", SCN, "        f->placed = 1;\n        f->px = win_px(", "        f->px = win_px(", G),
+    ("e-place-y", SCN, "win_px(ch->rec->f.window_place.r.y,", "win_px(ch->rec->f.window_place.r.x,", G),
+    ("e-same-opaque", SCN, "!(c->what & WS_HAS_OPAQUE) && ", "", G),
+    ("e-same-format", SCN, "o->format == now.format &&", "", G),
+    ("e-same-w", SCN, "o->w == now.w && ", "", G),
+    ("e-same-scale", SCN, "o->scale == now.scale && ", "", G),
+    ("e-same-h", SCN, "o->h == now.h && ", "", G),
+    ("e-same-dst", SCN, "o->dst_h == now.dst_h &&", "1 &&", G),
+    ("e-same-dst-w", SCN, "o->dst_w == now.dst_w && ", "", G),
+    ("e-same-src-h", SCN, "&& o->src.h == now.src.h;", ";", G),
+    ("e-same-src", SCN, "o->src.x == now.src.x && ", "", G),
+    ("e-quiet", SCN, "    if (!d->all && !d->n && !(c->what & WS_HAS_BUFFER)) return;\n", "", P),
+    ("e-new-quiet", SCN, "    if (!d->all && !d->n && !(c->what & WS_HAS_BUFFER)) return;\n", "    if (!d->all && !d->n) return;\n", G),
+    ("e-damage-all", SCN, "    if (!d->n) damage_add(&s->damage, in);\n", "", G),
+    ("e-damage-in", SCN, "damage_add(&s->damage, box_and(b, in));", "damage_add(&s->damage, b);", G),
+    # The scenes with a layout of their own say `all`, and one to one the edges are whole pixels: only the test
+    # of the exact box sees it.
+    ("e-damage-out", SCN, "{ b.x0 - 1, b.y0 - 1, b.x1 + 1, b.y1 + 1 }", "{ b.x0, b.y0, b.x1, b.y1 }", G),
+    ("e-hidden-never", SCN, "    if (hidden(s, f, in)) return;\n", "", G),
+    ("e-hidden-part", SCN, "b.x0 >= o[i].x0 && b.y0 >= o[i].y0 && b.x1 <= o[i].x1", "b.y0 >= o[i].y0 && b.x1 <= o[i].x1", G),
+    ("e-hidden-below", SCN, "g = f->above; g && left--; g = g->above", "g = f; g && left--; g = g->above", G),
+    ("e-pixels-in", SCN, "first = whole ? 65535 : 0,", "first = 0,", G),
+    ("e-pixels-out", SCN, "last = whole ? 0 : 65535;", "last = 65535;", G),
+    ("e-pixels-32", SCN, "((r->x + (int64_t)r->w) * k + last)", "(int32_t)((uint32_t)(r->x + r->w) * (uint32_t)k + (uint32_t)last)", G),
+    ("e-opaque-corner", SCN, "        in = box_and(in, (struct ws_box){ f->at.x0 + c, f->at.y0 + c, f->at.x1 - c, f->at.y1 - c });\n", "        (void)c;\n", G),
+    ("e-opaque-argb", SCN, "f->cur.buffer->format == WIN_XRGB8888 || o->all) return 1;", "1) return 1;", G),
+    ("e-opaque-all", SCN, "f->cur.buffer->format == WIN_XRGB8888 || o->all) return 1;", "f->cur.buffer->format == WIN_XRGB8888) return 1;", G),
+    ("e-opaque-many", SCN, "i < o->n && i < WS_OPAQUE_MAX; i++", "i < o->n; i++", G),
+    ("e-opaque-clip", SCN, "b[n] = box_and(in, pixels(s, f, &o->r[i], 1));", "b[n] = pixels(s, f, &o->r[i], 1);", G),
+    ("e-picture-mask", SCN, "|| p->format == WIN_A8 ||", "||", G),
+    ("e-picture-none", SCN, "        if (left[i] <= 0) return (struct ws_box){ 0 };\n", "", W),
+    ("e-picture-end", SCN, "+ from[i] - 1) / from[i] / 2;", ") / from[i] / 2;", G),
+    ("e-picture-max", SCN, "        if (n[i] > to[i]) n[i] = to[i];\n", "", G),
+    ("e-picture-src", SCN, "(int64_t)p->h * WIN_FX - c->src.y }", "(int64_t)p->h * WIN_FX }", G),
+    ("e-input-all", SCN, "    return a->all;\n}", "    return 0;\n}", G),
+    ("e-input-place", SCN, "    y -= f->at.y0;\n", "", G),
+    ("e-input-edge", SCN, "x < win_px(r->x + r->w, s->scale)", "x <= win_px(r->x + r->w, s->scale)", G),
+    # ---- compose.c ----
+    ("p-alpha", CMP, "to[k] = from[k] & 0xffffff;", "to[k] = from[k];", G),
+    ("p-colour-kept", CMP, "to[k] = (rb & 0xff00ff) | (g & 0xff) << 8;", "to[k] = rb | (g & 0xff) << 8;", G),
+    ("p-over-rb", CMP, "        rb |= 0x1000100 - (rb >> 8 & 0x10001);", "       ", G),
+    ("p-over-g", CMP, "        g |= 0x100 - (g >> 8);\n", "", G),
+    ("p-round-rb", CMP, "* left + 0x800080,", "* left,", G),
+    ("p-round-g", CMP, "* left + 0x80;", "* left;", G),
+    ("p-255", CMP, "g = ((g + (g >> 8)) >> 8)", "g = (g >> 8)", G),
+    ("p-half", CMP, "(int64_t)src * 2 * to + from,", "(int64_t)src * 2 * to,", G),
+    ("p-rest", CMP, "        if (rest >= a.den) x++, rest -= a.den;\n", "", G),
+    ("p-rest-late", CMP, "if (rest >= a.den)", "if (rest > a.den)", G),
+    ("p-piece", CMP, "fetch(own, row, ax, x - f->at.x0, n);", "fetch(own, row, ax, b.x0 - f->at.x0, n);", W),
+    ("p-row", CMP, "(p->at + sy * p->stride);", "(p->at + sy * p->w * 4);", G),
+    ("p-stride", CMP, "uint32_t *out = to->px + (int64_t)y * to->stride;", "uint32_t *out = to->px + (int64_t)y * to->w;", W),
+    ("p-frame-area", CMP, "s->frame.draw ? f->whole : scene_picture(f)", "scene_picture(f)", G),
+    # ---- compose.c: bands, layers ----
+    ("p-edge-top", CMP, "        if (k->b.y0 > y && k->b.y0 < end) end = k->b.y0;\n", "", G),
+    ("p-edge-end", CMP, "        if (k->b.y1 > y && k->b.y1 < end) end = k->b.y1;\n", "", G),
+    ("p-list-out", CMP, "        if (scene_left_out(f)) continue;\n", "", G),
+    # ---- scene.c: which windows are drawn ----
+    ("w-out-at", SCN, "        if (box_empty(box_and(f->whole, p)) || scene_left_out(f)) continue;\n", "        if (box_empty(box_and(f->whole, p))) continue;\n", G),
+    ("a-outside", SCN, "        if (box_empty(box_and(f->whole, p)) || scene_left_out(f)) continue;\n", "        if (scene_left_out(f)) continue;\n", S),
+    ("w-pid", SCN, "while (i < *n && p[i].pid != pid) i++;", "", G),
+    ("w-cost-seen", SCN, "    if (box_empty(in)) return (struct cost){ 0, 0 };\n", "", G),
+    ("w-flip", SCN, "        f->pace_own->left_out = out;\n        scene_damage(s, f->whole);\n", "        f->pace_own->left_out = out;\n", G),
+    ("m-choose", MAIN, "    scene_choose(&w->scene);\n", "", P),
+    # ---- compose.c: layers, the open pixels of a row, pieces ----
+    ("p-direct-x", CMP, "(const void *)row + (b.x0 + l->dx)", "(const void *)row + b.x0", G),
+    ("p-direct-y", CMP, "(uint32_t)(y + l->dy) * p->stride;", "(uint32_t)y * p->stride;", G),
+    ("p-direct-blend", CMP, "    if (opaque && l->plain) {", "    if (l->plain) {", G),
+    ("p-hides", CMP, "int opaque = l->hides || p->format == WIN_XRGB8888;", "int opaque = p->format == WIN_XRGB8888;", G),
+    ("p-xrgb", CMP, "int opaque = l->hides || p->format == WIN_XRGB8888;", "int opaque = l->hides;", G),
+    ("p-outside", CMP, "    if (!l->plain) b = box_and(b, scene_picture(f));\n", "", G),
+    ("p-plain-scaled", CMP, "k.plain = ax.step == ax.den && ay.step == ay.den;", "k.plain = 1;", G),
+    ("p-plain-y", CMP, "k.plain = ax.step == ax.den && ay.step == ay.den;", "k.plain = ax.step == ax.den;", G),
+    ("p-plain-rest", CMP, "        k.plain = k.plain && area(box_and(all, scene_picture(f))) == area(all);\n", "", G),
+    ("p-bits-high", CMP, "(hi >= 64 ? ~0ull : ~(~0ull << hi))", "~0ull", G),
+    ("p-stretch-end", CMP, "    *e = x < b ? x : b;\n", "    *e = x;\n", G),
+    # Survives: an empty stretch draws nothing.
+    ("p-stretch-start", CMP, "(x += __builtin_ctzll(v)) >= b) return 0;", "(x += __builtin_ctzll(v)) > b) return 0;", G),
+    ("p-stretch-word", CMP, "& ~0ull >> x % 64)) x", ")) x", G),
+    ("p-seen-first", CMP, "    for (a = x; stretch(open, &x, b, &e); x = e) {}\n", "    a = x;\n", G),
+    ("p-seen-never", CMP, "    if (!stretch(open, &x, b, &e)) return 0;\n", "    if (!stretch(open, &x, b, &e)) x = a, e = b;\n", G),
+    ("p-closed", CMP, "open[w] &= ~bits(w, x0, x1);", ";", G),
+    ("p-closed-word", CMP, "for (int w = x0 / 64; w * 64 < x1; w++)", "for (int w = x0 / 64; w < x1 / 64; w++)", G),
+    ("p-left", CMP, "            left -= e - x;\n", "            left -= e - x + 1;\n", G),
+    ("p-cut-rows", CMP, "if (y < k->top || y >= k->end) n += seen", "if (0) n += seen", G),
+    ("p-cut-left", CMP, "                n += seen(&p[n], open, k, x0, c0 < x1 ? c0 : x1);\n", "", G),
+    ("p-cut-right", CMP, "                n += seen(&p[n], open, k, c1 > x0 ? c1 : x0, x1);\n", "", G),
+    ("p-row-end", CMP, "if (y < k->b.y0 || y >= k->b.y1) continue;", "if (y < k->b.y0) continue;", G),
+    ("p-end-black", CMP, "    for (x = 0; stretch(open, &x, b.x1 - b.x0, &e); x = e) p[n++] = (struct piece){ x, e, 0 };\n", "", G),
+    ("p-black-x", CMP, "x < part.x1; x++) row[x] = 0;", "x <= part.x1; x++) row[x] = 0;", G),
+    ("p-black-y", CMP, "for (; part.y0 < end; part.y0++) {", "for (part.y0++; part.y0 < end; part.y0++) {", G),
+    ("p-frame-under", CMP, "        if (s->frame.draw) s->frame.draw(s->frame.u, k->f, 0, to, part);\n", "", G),
+    ("p-frame-over", CMP, "        if (s->frame.draw) s->frame.draw(s->frame.u, k->f, 1, to, part);\n", "", G),
+    ("p-order", CMP, "    while (n--) {\n", "    for (int all = n, q = 0; q < all; q++) {\n        n = q;\n", G),
+    ("p-largest", CMP, "if (area(hide[i]) > area(most)) most = hide[i];", "most = hide[i];", G),
+    # Survives: an empty box has no pixel to hide.
+    ("p-list-hide", CMP, "            if (box_empty(hide[i])) continue;\n            if (area", "            if (area", G),
+    ("p-list-full", CMP, "            if (l->n == WS_LOOK) return; ", "            if (l->n >= WS_LOOK - 1) return; ", G),
+    ("p-list-end", CMP, "        if (l->n == WS_LOOK) return;\n        k.b = all;", "        if (l->n >= WS_LOOK - 1) return;\n        k.b = all;", G),
+    ("p-list-rest", CMP, "        if (area(most) == area(all)) continue;\n", "        if (n) continue;\n", G),
+    ("p-wide", CMP, "x < b.x1; x += WIDE) {", "x < b.x0 + 1; x += WIDE) {", G),
+    # ---- scene.c: order, what is shown, which windows are drawn ----
+    ("w-order-self", SCN, "    if (under == f || under == f->above) return; ", "    if (under == f->above) return; ", G),
+    ("w-order-there", SCN, "    if (under == f || under == f->above) return; ", "    if (under == f) return; ", G),
+    ("w-order-damage", SCN, "    scene_damage(s, f->whole);\n    take_out(s, f);\n    put_in", "    take_out(s, f);\n    put_in", G),
+    ("e-input", SCN, "(!takes_input(s, f, x, y) || box_empty(scene_picture(f)))", "(box_empty(scene_picture(f)))", G),
+    ("e-input-shown", SCN, "(!takes_input(s, f, x, y) || box_empty(scene_picture(f)))", "(!takes_input(s, f, x, y))", P),
+    ("w-out-picture", SCN, "{ return scene_left_out(f) ? (struct ws_box){ 0 } : picture(f); }", "{ return picture(f); }", P),
+    ("w-out-opaque", SCN, "    return scene_left_out(f) ? 0 : opaque(s, f, b);", "    return opaque(s, f, b);", G),
+    ("w-out-kept", SCN, ", now.left_out = o->left_out;", ";", G),
+    ("e-keep-list", SCN, "now.next = o->next, now.prev = o->prev, now.waits = o->waits, ", "", P),
+    ("w-shown-screen", SCN, "    return !box_empty(box_and(scene_picture(f), (struct ws_box){ 0, 0, s->w, s->h }));", "    (void)s;\n    return !box_empty(scene_picture(f));", P),
+    ("w-cost-most", SCN, "if (!box_empty(b[i]) && area(b[i]) > most) most = area(b[i]);", "most += area(b[i]);", G),
+    ("w-cost-empty", SCN, "if (!box_empty(b[i]) && area(b[i]) > most)", "if (area(b[i]) > most)", G),
+    ("w-cost-screen", SCN, "        b[i] = box_and(b[i], screen);\n", "", G),
+    ("w-cost-rest", SCN, "{ n + (rest > 0), plain", "{ n + 1, plain", G),
+    ("w-cost-twice", SCN, "plain ? rest : 2 * rest }", "rest }", G),
+    ("w-cost-src", SCN, "&& !c->src.w && !c->dst_w;", "&& !c->dst_w;", G),
+    ("w-share", SCN, "if (has[i] || a > one) continue;", "if (has[i]) continue;", G),
+    ("w-share-room", SCN, "            room -= a;\n", "", G),
+    ("w-share-most", SCN, "one = room / left < most ? room / left : most;", "one = room / left;", G),
+    ("w-share-area", SCN, "share(p, n, 1, room.through, room.through)", "share(p, n, 1, room.through, screen * 100)", G),
+    ("w-first", SCN, "((o->first = c.through <= room.through))", "((o->first = 1))", G),
+    ("w-first-room", SCN, "            room.through -= c.through;\n", "", G),
+    ("w-first-boxes", SCN, "            room.boxes -= c.boxes;\n", "", G),
+    ("w-top", SCN, "if (!o->windows++) out = !o->first;\n            else {", "{", G),
+    ("w-opaque-area", SCN, "(c.through && o->used.through > one.through)", "(o->used.through > one.through)", G),
+    ("w-no-area", SCN, " || (c.through && o->used.through > one.through)", "", G),
+    ("w-damage", SCN, "    if (sum > screen) scene_damage", "    if (0) scene_damage", G),
+    # ---- pace.c, session.c ----
+    ("f-shown", PACE, "t.commit == s->commits && scene_shown(&w->scene, s);", "t.commit == s->commits;", P),
+    ("f-prev", PACE, "        o->prev = w->pace->last;\n", "        o->prev = 0;\n", P),
+    ("f-tail", PACE, "        w->pace->last = s;\n", "        if (!w->pace->last) w->pace->last = s;\n", P),
+    ("f-out-last", PACE, "    else p->last = o->prev;\n", "", P),
+    ("f-out-waits", PACE, "    else p->last = o->prev;\n    o->waits = 0;", "    else p->last = o->prev;", P),
+    ("f-room", PACE, "session_room(w, ch->c, sizeof *o, ch->op, s->id)", "heap_alloc(sizeof *o, &ch->c->room)", B),
+    ("k-no-room", SES, "    if (!p) {\n        session_fail(w, c, WIN_E_MEMORY, op, id, \"too much for one program\");\n        return 0;\n    }\n", "", S),
+    # ---- pace.c ----
+    ("f-window", PACE, "    p->window = PACE_WINDOW_NS;\n", "", P),
+    ("f-next-now", PACE, "uint64_t k = now / p->every + 1;", "uint64_t k = now / p->every;", P),
+    ("f-next-twice", PACE, "    return k > p->made ? k : p->made + 1;", "    return k;", P),
+    ("f-chosen", PACE, "if (p->every && !p->next) p->next", "if (p->every) p->next", P),
+    ("f-forgotten", PACE, "        p->next = 0;\n        return WS_NEVER;", "        return WS_NEVER;", P),
+    ("f-never", PACE, "    if (!w->scene.damage.n && !p->waiting) {", "    if (!w->scene.damage.n) {", P),
+    ("f-busy", PACE, "    return t > w->show_after ? t : w->show_after;", "    return t;", P),
+    ("f-early", PACE, "p->next * p->every - p->window : 0;", "p->next * p->every : 0;", P),
+    ("f-made", PACE, "    if (p->next) p->made = p->next;\n", "", P),
+    # Survives: the wait before the next frame finds nothing to do and forgets it too.
+    ("f-made-next", PACE, "    if (p->next) p->made = p->next;\n    p->next = 0;\n", "    if (p->next) p->made = p->next;\n", P),
+    ("f-last", PACE, "int shown = t.commit == s->commits && ", "int shown = ", P),
+    ("f-want-shown", PACE, "if (t.want & WIN_WANT_SHOWN) {", "if (1) {", P),
+    ("f-want-draw", PACE, "if (t.want & WIN_WANT_DRAW) {", "if (1) {", P),
+    ("f-time", PACE, "            e.time = time;\n            out_put", "            out_put", P),
+    ("f-time-never", PACE, "e.time = shown ? time : 0;", "e.time = time;", P),
+    ("f-flags", PACE, "            e.flags = 0;\n", "", P),
+    ("f-first", PACE, "        session_answered(s, 0);\n", "        session_answered(s, s->nframes - 1);\n", P),
+    ("f-asked-again", PACE, "    if (!s->nframes || o->waits) return;", "    if (!s->nframes) return;", P) ,
+    ("f-out-prev", PACE, "    if (o->next) o->next->pace_own->prev = o->prev;\n", "    if (o->next) ;\n", P),
+    ("f-out-first", PACE, "    else p->waiting = o->next;\n", "", P),
+    ("f-out-next", PACE, "    if (o->prev) o->prev->pace_own->next = o->next;\n    else p->waiting", "    if (!o->prev) p->waiting", P),
+    ("f-gone-waits", PACE, "        done_waiting(w->pace, o);\n        heap_free", "        heap_free", P),
+    ("f-gone-kept", PACE, "        heap_free(o, &ch->c->room);\n", "", P),
+    ("f-cleared", PACE, "            *o = (struct pace_surface){ 0 };\n", "", P),
+    ("f-few", PACE, "if (p->n >= PACE_RECENT) set_window(p);", "set_window(p);", P),
+    ("f-top", PACE, "p->window = top[3] + PACE_SLACK_NS;", "p->window = top[2] + PACE_SLACK_NS;", P),
+    ("f-top-order", PACE, "                v = t;\n", "", P),
+    ("f-slack", PACE, "p->window = top[3] + PACE_SLACK_NS;", "p->window = top[3];", P),
+    ("f-most", PACE, "    if (p->window > p->every * 3 / 4) p->window = p->every * 3 / 4;\n", "", P),
+    ("f-recent", PACE, "p->recent[p->n++ % PACE_RECENT] = t2 - t0;", "p->recent[p->n++ % PACE_RECENT] = t1 - t0;", P),
+    ("f-drawn", PACE, "    if (drawn) {", "    if (1) {", P),
+    ("f-kinds", PACE, "{ t1 - t0, t2 - t1, t2 - t0 }", "{ t2 - t1, t2 - t1, t2 - t0 }", P),
+    ("f-step-top", PACE, "    if (us >> 20) return PACE_STEPS - 1; ", "    ", P),
+    ("f-step", PACE, "    return (e - 4) * 16 + (uint32_t)(us >> (e - 4));", "    return (e - 4) * 16 + (uint32_t)(us >> (e - 4)) - 1;", P),
+    ("f-step-end", PACE, "((i % 16 + 17) << e) - 1", "((i % 16 + 16) << e)", P),
+    ("f-share", PACE, "* percent + 99) / 100;", "* percent) / 100;", P),
+    # ---- main.c: frames ----
+    ("m-early", MAIN, "    if (due == WS_NEVER || w->now < due) return;", "    if (due == WS_NEVER) return;", P),
+    ("m-nobody", MAIN, "        pace_made(w, 0, t0, t0, t0);\n", "", P),
+    ("m-made", MAIN, "        pace_made(w, 1, t0, t1, t2);\n", "", P),
+    ("m-pace-route", MAIN, "    pace_change(w, ch);\n", "", P),
+    ("m-deadline-show", MAIN, "    uint64_t t = pace_due(w); ", "    uint64_t t = WS_NEVER; ", P),
     # ---- what the random test alone has to catch ----
     ("r-no-release", SES, "    out_put(w, c, WIN_BUFFER_RELEASE, &e, 0, 0, -1);\n", "    (void)e;\n", R),
     ("r-release-twice", SES, "    b->owed = 0;\n", "", R),
@@ -473,7 +653,6 @@ MUTANTS = [
     # ---- what is at a point ----
     ("a-margin", SCN, "*part = box_empty(box_and(f->at, p)) ? WS_ON_NOTHING : WS_ON_CONTENT;", "*part = WS_ON_CONTENT;", S),
     ("a-hook", SCN, "if (s->frame.hit) *part", "if (0) *part", S),
-    ("a-outside", SCN, "        if (box_empty(box_and(f->whole, p))) continue;\n", "", S),
     ("a-through", SCN, "        if (*part) return f;\n", "        return f;\n", S),
     ("a-order", SCN, "f = s->top; f; f = f->below) {\n        if (box_empty", "f = s->bottom; f; f = f->above) {\n        if (box_empty", S),
     ("a-none", SCN, "    *part = WS_ON_NOTHING;\n    return 0;", "    return 0;", S),
@@ -503,7 +682,7 @@ def main():
     limits = dict(os.environ, ASAN_OPTIONS="hard_rss_limit_mb=2000")
     # What a mutant doesn't change is built once.
     built = {}
-    for f in SRC + ["tests/host/g9/%s.c" % t for t in sorted(set(S + C + H + O + B))]:
+    for f in SRC + ["tests/host/g9/%s.c" % t for t in sorted(set(S + C + H + G[1:] + P + O + B))]:
         built[f] = os.path.join(work, os.path.basename(f) + ".o")
         subprocess.run(cc(work) + ["-c", f, "-o", built[f]], cwd=root, check=True)
 

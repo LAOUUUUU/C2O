@@ -9,6 +9,14 @@
  *                     until the server is gone
  *   wintest stay      the same, but nothing makes it end: not Ctrl-C, nor a
  *                     server that is gone
+ *   wintest three     three connections with a window each, over each other:
+ *                     raised, moved, changed, gone (wintest_core.c), with the
+ *                     harness's marker after each
+ *   wintest pace [N]  120 frames, a part of 300x200 in one of three windows; N
+ *                     threads that never rest beside it. Each FRAME has to be
+ *                     answered once and in order
+ *   wintest full      the same with a window as large as the screen, all of it new
+ *                     each time (for the times the server prints)
  * From the shell, as the system:
  *   wintest ends      desk with a holding program, ended in every way there is:
  *                     the program, the server or desk killed, desk asked to end,
@@ -17,6 +25,7 @@
 #include "c2o.h"
 #include "win_client.h"
 #include "winhello_core.h"
+#include "wintest_core.h"
 
 #define NAME "wintest"
 #define T(ok, what, v) do { if (!(ok)) fail(NAME, what, (long)(v)); } while (0)
@@ -45,10 +54,8 @@ static void show_window(char **envp) {
     T(f.f.configure.surface == window, "CONFIGURE", f.f.configure.surface);
     T(!(r = win_picture_new(&c, &p, WINHELLO_W, WINHELLO_H, WIN_XRGB8888)), "a picture", r);
     winhello_draw(p.px, p.w, p.h);
-    struct win_token t = { .token = 42 };
-    T(!(r = win_show(&c, window, &p, f.f.configure.serial)) && !(r = win_add(&c, WIN_SYNC, &t, 0, 0, 0, 0)), "commit", r);
-    /* The server shows before it sends: after DONE it is on the screen. */
-    T(wait_for(WIN_DONE).f.token.token == 42, "DONE", 0);
+    T(!(r = wintest_ask(&c, window, 42)) && !(r = win_show(&c, window, &p, f.f.configure.serial)), "commit", r);
+    T(!wintest_shown(&c, 42), "FRAME_SHOWN", c.fatal.code);
 }
 
 static int done(void) {
@@ -58,13 +65,115 @@ static int done(void) {
     return 0;
 }
 
-static int first(char **envp) {
-    show_window(envp);
-    print("c2o: display: frame done g9-first\n");
+/* The harness looks at the screen, then says so. */
+static void frame_done(const char *tag) {
+    print("c2o: display: frame done ");
+    print(tag);
+    print("\n");
     print_flush();
     char buf[16];
     T(sys_read(0, buf, sizeof buf) > 0, "no answer on stdin", 0);
+}
+
+static int first(char **envp) {
+    show_window(envp);
+    frame_done("g9-first");
     return done();
+}
+
+static int three(char **envp) {
+    int r = wintest_three(win_env_fd(envp), frame_done);
+    T(!r, "the step that went wrong", r);
+    print("c2o: user: wintest: done\n");
+    return 0;
+}
+
+/* ---- the pace ---- */
+#define FRAMES 120
+static volatile int rest;
+static int busy(void *arg) {
+    (void)arg;
+    while (!rest) {}
+    return 0;
+}
+
+/* A window with two pictures, drawn in turn. */
+struct moving { uint32_t window; struct win_picture p[2]; };
+static void moving_new(struct moving *m, uint32_t w, uint32_t h, int32_t x, int32_t y) {
+    struct win_window_place at = { .what = WIN_PLACE_POS, .r = { x * WIN_FX, y * WIN_FX, 0, 0 } };
+    m->window = at.surface = win_window(&c);
+    long r = m->window ? 0 : 1;
+    for (int i = 0; !r && i < 2; i++) r = win_picture_new(&c, &m->p[i], w, h, WIN_XRGB8888);
+    T(!r && !(r = win_add(&c, WIN_WINDOW_PLACE, &at, 0, 0, 0, 0)), "a window", r);
+}
+/* Frame n of it: w x h pixels from 20, 20 on are new (0: all). */
+static void moving_draw(struct moving *m, uint32_t n, uint32_t w, uint32_t h) {
+    struct win_picture *q = &m->p[n % 2];
+    uint32_t x0 = w ? 20 : 0, y0 = x0;
+    if (!w) w = q->w, h = q->h;
+    for (uint32_t y = y0; y < y0 + h; y++) {
+        uint32_t *row = q->px + (uint64_t)y * (q->stride / 4), colour = (y + n * 4) % 64 < 32 ? 0x00599c : 0x1c2026;
+        for (uint32_t x = x0; x < x0 + w; x++) row[x] = colour;
+    }
+    struct win_attach a = { .surface = m->window, .buffer = q->id, .scale = WIN_FX };
+    struct win_rects d = { .surface = m->window, .count = 1 };
+    struct win_rect part = { (int32_t)x0 * WIN_FX, (int32_t)y0 * WIN_FX, (int32_t)w * WIN_FX, (int32_t)h * WIN_FX };
+    struct win_frame f = { .surface = m->window, .want = WIN_WANT_DRAW | WIN_WANT_SHOWN, .token = n };
+    struct win_commit k = { .surface = m->window };
+    struct win_piece one = { &part, sizeof part };
+    T(!win_add(&c, WIN_ATTACH, &a, 0, 0, 0, 0) && !win_add(&c, WIN_DAMAGE, &d, &one, 1, 0, 0) &&
+      !win_add(&c, WIN_FRAME, &f, 0, 0, 0, 0) && !win_add(&c, WIN_COMMIT, &k, 0, 0, 0, 0), "a frame", n);
+}
+static uint64_t told(uint16_t op, uint32_t n, uint32_t flags) {
+    struct win_record ev;
+    do T(win_event(&c, &ev, ~0ull) == 1, "the connection ended", c.fatal.code);
+    while (ev.op != WIN_FRAME_SHOWN && ev.op != WIN_FRAME_DRAW);
+    T(ev.op == op && ev.f.frame_event.token == n && ev.f.frame_event.flags == flags, "another answer than frame", n);
+    return ev.f.frame_event.time;
+}
+
+static int pace(char **envp, const char *threads, int full) {
+    static struct moving m[3];
+    static uint8_t stack[8][4096] __attribute__((aligned(16)));
+    long tid[8], r = win_connect(&c, win_env_fd(envp), "c2o.wintest");
+    T(!r, "connect", r);
+    struct win_record o = wait_for(WIN_OUTPUT);
+    int nbusy = threads[0] >= '1' && threads[0] <= '8' ? threads[0] - '0' : 0;
+    for (int i = 0; i < nbusy; i++)
+        T((tid[i] = thread_start(busy, 0, stack[i], sizeof stack[i], 0, 0, 0)) > 0, "a thread", tid[i]);
+    int last = full ? 0 : 2;
+    if (full) moving_new(&m[0], o.f.output.px_w, o.f.output.px_h, 0, 0);
+    else for (int i = 0; i < 3; i++) moving_new(&m[i], 640, 400, 100 + 150 * i, 80 + 100 * i);
+    for (int i = 0; i <= last; i++) {
+        moving_draw(&m[i], 1000, 0, 0);
+        told(WIN_FRAME_SHOWN, 1000, WIN_SHOWN_HANDED);
+        told(WIN_FRAME_DRAW, 1000, 0);
+    }
+    uint64_t from = 0, was = 0, longest = 0;
+    for (uint32_t n = 1; n <= FRAMES; n++) {
+        moving_draw(&m[0], n, full ? 0 : 300, 200);
+        uint64_t t = told(WIN_FRAME_SHOWN, n, WIN_SHOWN_HANDED);
+        T(t > was && t <= (uint64_t)sys_clock_ns(C2O_CLOCK_MONOTONIC), "the time of frame", n);
+        told(WIN_FRAME_DRAW, n, 0);
+        if (n == 1) from = t;
+        else if (t - was > longest) longest = t - was;
+        was = t;
+    }
+    /* Three for one time: only the last is shown, and one FRAME_DRAW is enough. */
+    for (uint32_t n = 1; n <= 3; n++) moving_draw(&m[0], FRAMES + n, 0, 0);
+    for (uint32_t n = 1; n <= 3; n++) {
+        told(WIN_FRAME_SHOWN, FRAMES + n, n == 3 ? WIN_SHOWN_HANDED : WIN_SHOWN_DISCARDED);
+    }
+    told(WIN_FRAME_DRAW, FRAMES + 3, 0);
+    rest = 1;
+    for (int i = 0; i < nbusy; i++) sys_thread_join(tid[i], 0, 0);
+    win_close(&c);
+    print("c2o: user: wintest: 120 frames, each told once and in order ok: ");
+    print_num((long)((was - from) / (FRAMES - 1) / 1000));
+    print(" us each, at most ");
+    print_num((long)(longest / 1000));
+    print("\n");
+    return 0;
 }
 
 static int nopriv(char **envp) {
@@ -224,10 +333,13 @@ static int ends(void) {
 int main(int argc, char **argv, char **envp) {
     const char *mode = argc > 1 ? argv[1] : "";
     if (!strcmp(mode, "first")) return first(envp);
+    if (!strcmp(mode, "three")) return three(envp);
+    if (!strcmp(mode, "pace")) return pace(envp, argc > 2 ? argv[2] : "", 0);
+    if (!strcmp(mode, "full")) return pace(envp, "", 1);
     if (!strcmp(mode, "nopriv")) return nopriv(envp);
     if (!strcmp(mode, "hold")) return hold(envp, 0);
     if (!strcmp(mode, "stay")) return hold(envp, 1);
     if (!strcmp(mode, "ends")) return ends();
-    print("wintest first|nopriv|hold|stay (from desk), wintest ends\n");
+    print("wintest first|three|pace|full|nopriv|hold|stay (from desk), wintest ends\n");
     return 2;
 }

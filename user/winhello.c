@@ -28,11 +28,11 @@ int main(int argc, char **argv, char **envp) {
     struct win_record ev;
     while ((r = win_event(&c, &ev, ~0ull)) == 1) {
         if (ev.op == WIN_CONFIGURE && !p.busy) {   /* it may have any size: ours */
-            struct win_token seen = { .token = 1 };
+            struct win_frame seen = { .surface = window, .want = WIN_WANT_SHOWN, .token = 1 };
             p.busy = 1;
-            if ((r = win_show(&c, window, &p, ev.f.configure.serial)) || (r = win_add(&c, WIN_SYNC, &seen, 0, 0, 0, 0)))
+            if ((r = win_add(&c, WIN_FRAME, &seen, 0, 0, 0, 0)) || (r = win_show(&c, window, &p, ev.f.configure.serial)))
                 fail(NAME, "show", r);
-        } else if (ev.op == WIN_DONE) {
+        } else if (ev.op == WIN_FRAME_SHOWN) {
             print("c2o: user: winhello: on the screen\n");
             print_flush();
         } else if (ev.op == WIN_BUFFER_RELEASE) {

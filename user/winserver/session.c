@@ -141,12 +141,10 @@ struct ws_surface *session_surface(struct ws_client *c, uint32_t id) {
 }
 
 /* ---- a program's room ---- */
-/* *at becomes a copy of these n bytes (none: NULL), what it was is given back.
- * 0: no room left, and it is over with the program. */
-static int keep(struct ws *w, struct ws_client *c, uint32_t op, uint32_t id, void **at, const void *from, size_t n) {
-    void *p = 0;
+void *session_room(struct ws *w, struct ws_client *c, size_t n, uint32_t op, uint32_t id) {
     size_t used = c->room.used;
-    if (n && !(p = heap_alloc(n, &c->room))) {
+    void *p = heap_alloc(n, &c->room);
+    if (!p) {
         session_fail(w, c, WIN_E_MEMORY, op, id, "too much for one program");
         return 0;
     }
@@ -155,6 +153,14 @@ static int keep(struct ws *w, struct ws_client *c, uint32_t op, uint32_t id, voi
         session_fail(w, c, WIN_E_MEMORY, op, id, "too much for all programs together");
         return 0;
     }
+    return p;
+}
+
+/* *at becomes a copy of these n bytes (none: NULL), what it was is given back.
+ * 0: no room left, and it is over with the program. */
+static int keep(struct ws *w, struct ws_client *c, uint32_t op, uint32_t id, void **at, const void *from, size_t n) {
+    void *p = 0;
+    if (n && !(p = session_room(w, c, n, op, id))) return 0;
     if (n) __builtin_memcpy(p, from, n);
     heap_free(*at, &c->room);
     *at = p;

@@ -49,6 +49,24 @@ g9_case g9-first-ramfb --device ramfb --append "c2o.display=1280x800" \
   --at "$G9PR|2|type|exit\r" \
   --expect "c2o: display: ramfb 1280x800" --expect "c2o: user: wintest: done" --expect "c2o: user: desk: ended" \
   --expect "all pages back"
+# Three programs' windows over each other: one lets what is below through, one is
+# shown larger than its picture. Then one is raised, one moved, one changed in
+# part, and one goes. Every frame equals the host's.
+g9_case g9-three $G9GPU --smp 2 \
+  --at "C2O shell.|1|type|desk -i \"wintest three\"\r" --at "$G9PR|2|dump|g9-three-after" --at "$G9PR|2|type|exit\r" \
+  --expect "c2o: display: frame done g9-three-close" --expect "c2o: user: wintest: done" \
+  --expect "c2o: user: desk: ended" --expect "all pages back"
+# The pace: 120 frames, each FRAME answered once and in order, and three commits
+# at once give one frame. Then the same with a thread that never rests on every
+# CPU: the server's is urgent. (Under emulation nothing is said about times.)
+g9_case g9-pace $G9GPU --smp 2 \
+  --at "C2O shell.|1|type|desk \"wintest pace\"\r" --at "$G9PR|2|type|exit\r" \
+  --expect "c2o: user: wintest: 120 frames, each told once and in order ok" --expect " frames, compose " \
+  --expect "c2o: user: desk: ended" --expect "all pages back"
+g9_case g9-hog $G9GPU --smp 2 \
+  --at "C2O shell.|1|type|desk \"wintest pace 2\"\r" --at "$G9PR|2|type|exit\r" \
+  --expect "c2o: user: wintest: 120 frames, each told once and in order ok" --expect " frames, compose " \
+  --expect "c2o: user: desk: ended" --expect "all pages back"
 # Every way to end: winhello until Ctrl-C; then the program, the server and
 # desk killed and desk asked to end, three times each. Each time the screen is
 # free, nobody is left, and at the end every page is back. Once more desk is

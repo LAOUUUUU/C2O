@@ -3,9 +3,10 @@
  *
  *   desk -i "winbad good" "winbad bad"
  *
- *   winbad good       winhello's window, shown again and again until there is a
- *                     line on its input. Each time has to come back within
- *                     10 s. Then the frame must be the golden one
+ *   winbad good       a window with two pictures in turn until there is a line on
+ *                     its input. Each has to be on the screen within 10 s, as
+ *                     FRAME_SHOWN says. Then winhello's, and the frame must be the
+ *                     golden one
  *   winbad bad [N..]  every attack below, or those named, one after the other.
  *                     Each checks what became of it and says so
  *   winbad victim|holder|hoarder FD...   what the attacks start themselves
@@ -71,46 +72,60 @@ static uint32_t lost(struct win_client *c, const char *what) {
 
 /* ---- the good one ---- */
 static struct win_client c;
-static struct win_picture pic;
+static struct win_picture pic[2];
+
+/* Shows this picture: how long until it was on the screen. */
+static uint64_t shown(uint32_t window, int which, uint64_t token) {
+    struct win_record ev;
+    struct win_frame f = { .surface = window, .want = WIN_WANT_SHOWN, .token = token };
+    uint64_t t0 = now();
+    long r = win_add(&c, WIN_FRAME, &f, 0, 0, 0, 0);
+    if (!r) r = win_show(&c, window, &pic[which], 0);
+    T(!r, "commit", r);
+    T(wait_for(&c, WIN_FRAME_SHOWN, &ev), "FRAME_SHOWN", c.fatal.code);
+    T(ev.f.frame_event.token == token && ev.f.frame_event.flags == WIN_SHOWN_HANDED, "it wasn't shown", ev.f.frame_event.flags);
+    uint64_t took = now() - t0;
+    T(took < 10000 * MS, "too slow (ms)", took / MS);
+    return took;
+}
 
 static int good(void) {
     struct win_record ev;
     join(&c);
     uint32_t window = win_window(&c);
     T(wait_for(&c, WIN_CONFIGURE, &ev), "CONFIGURE", c.fatal.code);
-    T(!win_picture_new(&c, &pic, WINHELLO_W, WINHELLO_H, WIN_XRGB8888), "a picture", 0);
-    winhello_draw(pic.px, pic.w, pic.h);
+    for (int i = 0; i < 2; i++) T(!win_picture_new(&c, &pic[i], WINHELLO_W, WINHELLO_H, WIN_XRGB8888), "a picture", i);
+    winhello_draw(pic[0].px, pic[0].w, pic[0].h);
+    for (uint32_t i = 0; i < WINHELLO_W * WINHELLO_H; i++) pic[1].px[i] = pic[0].px[i] ^ 0xffffff;
     uint64_t start = now(), slowest = 0, all = 0;
-    long shown = 0;
-    for (;;) {
-        struct win_token t = { .token = (uint64_t)++shown };
-        uint64_t t0 = now();
-        long r = win_show(&c, window, &pic, 0);
-        if (!r) r = win_add(&c, WIN_SYNC, &t, 0, 0, 0, 0);
-        T(!r, "commit", r);
-        T(wait_for(&c, WIN_DONE, &ev) && ev.f.token.token == t.token, "DONE", c.fatal.code);
-        uint64_t took = now() - t0;
-        T(took < 10000 * MS, "too slow (ms)", took / MS);
+    uint64_t n = 0;
+    struct c2o_wait w = { C2O_WAIT_FD, C2O_WAIT_READ, 0, 0, 0, 0 };
+    do {
+        n++;
+        uint64_t took = shown(window, n % 2, n);
         all += took;
         if (took > slowest) slowest = took;
-        struct c2o_wait w = { C2O_WAIT_FD, C2O_WAIT_READ, 0, 0, 0, 0 };
-        if (sys_wait_many(&w, 1, in_ms(4), 0) > 0) break;       /* a program at about 200 pictures a second */
-    }
+    } while (sys_wait_many(&w, 1, 0, 0) <= 0);
     print("c2o: user: winbad: good: ");
-    print_num(shown);
+    print_num((long)n);
     print(" pictures in ");
     print_num((long)((now() - start) / MS));
-    print(" ms, each back after ");
-    print_num((long)(all / (uint64_t)shown / 1000));
+    print(" ms, each on the screen after ");
+    print_num((long)(all / n / 1000));
     print(" us, the slowest after ");
     print_num((long)(slowest / 1000));
     print(" us\n");
     char line[16];
     T(sys_read(0, line, sizeof line) > 0, "the line", 0);
+    /* The attackers' connections were closed before that line came, but their windows
+     * may still be on the screen: the server sees the end of a connection at the
+     * latest a turn after it, so the second of these frames is without them. */
+    shown(window, 1, n + 1);
+    shown(window, 0, n + 2);
     print("c2o: display: frame done g9-first\n");
     print_flush();
     T(sys_read(0, line, sizeof line) > 0, "no answer on stdin", 0);
-    win_picture_free(&pic);
+    for (int i = 0; i < 2; i++) win_picture_free(&pic[i]);
     win_close(&c);
     print("c2o: user: winbad: good: done\n");
     return 0;

@@ -33,6 +33,7 @@ struct fake {
     uint64_t deadline;                 /* the server's last wait's */
     unsigned waits, alives;            /* how often the server asked */
     int32_t waited, waited_write;      /* how many items it had, and how many of them wanted room */
+    int sleeps;                        /* a wait with nothing there: the clock goes on to its deadline */
     int32_t dead;                      /* the process that is no more */
     int clock_step;                    /* every look at the clock moves it by this */
 };

@@ -2,6 +2,7 @@
  * in main.c). It runs as a service user who may do nothing special but have an
  * urgent thread. Our own code. */
 #include "c2o.h"
+#include "pace.h"
 #include "sys.h"
 
 #define NAME "winserver"
@@ -11,6 +12,16 @@ static struct ws ws;
 static void number(const char *before, uint64_t v) {
     print(before);
     print_num((long)v);
+}
+
+/* "compose 120, 340 (at most 800)": what half of the frames took at most, what
+ * 95 of 100 did, and the longest, in us. */
+static void times(const char *what, int kind, uint64_t most) {
+    uint32_t half = pace_took(ws.pace, kind, 50), more = pace_took(ws.pace, kind, 95);
+    if (most && more > most / 1000) more = (uint32_t)(most / 1000);     /* the table rounds up */
+    number(what, half < more ? half : more);
+    number(", ", more);
+    if (most) number(" (at most ", most / 1000), print(")");
 }
 
 int main(void) {
@@ -27,19 +38,20 @@ int main(void) {
         print("winserver: start it with desk\n");
         return 2;
     }
+    /* A busy program on every CPU doesn't keep frames waiting. Without the
+     * privilege they come when they can. */
+    sys_thread_class(0, C2O_CLASS_URGENT);
     if (ws_open(&ws, &ws_system, CONNECT_FD, LIFE_FD) != WS_OK) fail(NAME, "no buffer for the screen", 0);
     while (ws_turn(&ws)) {}
     struct c2o_vmstats vm = { 0 };
     sys_vm_stats(0, &vm);
     ws_close(&ws);
     const struct ws_stats *t = &ws.stats;
-    uint64_t n = t->frames ? t->frames : 1;
     number("c2o: user: winserver: ", t->frames);
-    number(" frames, compose ", t->compose_ns / n / 1000);
-    number(" us (at most ", t->compose_max / 1000);
-    number("), flush ", t->flush_ns / n / 1000);
-    number(" us (at most ", t->flush_max / 1000);
-    number("), ", vm.private_pages * 4);
+    times(" frames, compose ", PACE_COMPOSE, t->compose_max);
+    times(", flush ", PACE_FLUSH, t->flush_max);
+    times(", both ", PACE_WORK, 0);
+    number(" us, ", vm.private_pages * 4);
     print(ws.stop == 1 ? " KiB of its own\n" : " KiB of its own; the screen or the wait failed\n");
     return ws.stop == 1 ? 0 : 1;
 }

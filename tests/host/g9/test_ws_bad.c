@@ -342,7 +342,7 @@ static void test_whole_memory(void) {
     static struct win_area area[WIN_MAX_AREAS];
     size_t surface = sizeof(struct ws_surface);
     for (int i = 0; i < WIN_MAX_AREAS; i++) area[i] = (struct win_area){ .r = { 0, 0, 1, 1 }, .kind = 1 };
-    for (int kind = 0; kind < 3; kind++) {
+    for (int kind = 0; kind < 4; kind++) {
         up();
         /* Two that have a bit more than what is sure; then others take the rest,
          * a title and its areas (2 KiB each with their blocks) at a time. */
@@ -389,9 +389,10 @@ static void test_whole_memory(void) {
         CHECK_STR(done_with(1), "there");
         if (kind == 0) window(&many[1], 42);
         if (kind == 1) title(1, 41, 1024), title(1, 39, 1024);
-        if (kind < 2) {
+        if (kind == 2) commit(&many[1], 41);            /* what is kept of a window that was shown */
+        if (kind < 3) {
             CHECK_STR(done_with(1), "ended");
-            CHECK(fatal.code == WIN_E_MEMORY && fatal.op == (kind ? WIN_WINDOW_TITLE : WIN_SURFACE_CREATE));
+            CHECK(fatal.code == WIN_E_MEMORY && fatal.op == ((const uint16_t[]){ WIN_SURFACE_CREATE, WIN_WINDOW_TITLE, WIN_COMMIT })[kind]);
         } else {                                        /* and one that has little isn't touched by it */
             in(&many[39], 400);
             for (id = 1; id <= 15; id++) window(&many[39], id), title(39, id, 1024);
@@ -541,6 +542,10 @@ static void some_request(struct bad *b) {
         if (m->op == WIN_BUFFER_CREATE && any(400))
             f.buffer_create = (struct win_buffer_create){ .id = w[2], .pool = named(b), .offset = any(3) * 64, .w = 1 + any(16),
                                                           .h_px = 1 + any(16), .stride = 64, .format = 1 + any(3) };
+        if (m->op == WIN_POPUP_PLACE && any(20))
+            f.popup_place = (struct win_popup_place){ .surface = named(b), .anchor = { word() % 100, 0, any(50), any(50) },
+                                                      .w = 1 + (int32_t)any(900), .h_fx = 1 + (int32_t)any(900),
+                                                      .side = WIN_SIDE_BELOW, .align = WIN_ALIGN_START };
         if (m->elem) {
             size = any(4) * m->elem->size;
             for (size_t i = 0; i < size / 4; i++) ((uint32_t *)(void *)tail)[i] = any(3) ? any(1000) : word();

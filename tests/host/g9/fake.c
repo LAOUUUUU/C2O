@@ -281,13 +281,16 @@ static int f_wait(void *u, struct ws_wait *it, int n, uint64_t deadline) {
     fake.deadline = deadline;
     fake.waited = n;
     fake.waited_write = 0;
+    int any = 0;
     if (n > WS_WAIT_MAX) broken("too many things to wait for");
     for (int i = 0; i < n; i++) {
         int got = state_of(it[i].fd);
         if (got < 0) return WS_BAD;            /* one bad item fails the whole wait */
         it[i].got = (uint32_t)got & (it[i].want | WS_HUP);
         fake.waited_write += (it[i].want & WS_WRITE) != 0;
+        any |= it[i].got != 0;
     }
+    if (fake.sleeps && !any && deadline != WS_NEVER && deadline > fake.now) fake.now = deadline;
     return WS_OK;
 }
 static void *f_pages(void *u, size_t n) {

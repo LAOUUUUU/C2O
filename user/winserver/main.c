@@ -5,13 +5,14 @@
  *   (input: G9.4)
  *   take_packets       each program's turn; every change goes through route()
  *   end_programs       those that left or broke a rule
- *   show               compose what changed, and show it
+ *   show               when it is time for a frame: compose what changed, and show it
  *   send               what each program has to be told
  *
- * As showing comes before sending, a DONE says that everything committed
- * before its SYNC has been handed to the screen, if the screen took it. (From
- * G9.3 on frames have their own times, and FRAME_SHOWN says it.) */
-#include "ws.h"
+ * Frames have their own times (pace.c): what a program committed is on the
+ * screen when FRAME_SHOWN says so. DONE only says that it was handled. */
+#include "pace.h"
+
+static struct pace pace;
 
 /* ---- the screen ---- */
 /* A buffer for the screen as it is now. All of it has to be drawn. */
@@ -31,8 +32,14 @@ static int take_screen(struct ws *w) {
 static void show(struct ws *w) {
     struct ws_damage *d = &w->scene.damage;
     const struct ws_sys *s = w->sys;
-    if (!d->n || w->now < w->show_after) return;
+    uint64_t due = pace_due(w);
+    if (due == WS_NEVER || w->now < due) return;
     uint64_t t0 = s->now(s->u);
+    if (!d->n) {                                /* nothing looks different, but somebody asked */
+        pace_made(w, 0, t0, t0, t0);
+        return;
+    }
+    scene_choose(&w->scene);
     for (int i = 0; i < d->n; i++) compose_box(&w->scene, &w->screen, d->box[i]);
     uint64_t t1 = s->now(s->u);
     int r = s->flush(s->u, &w->screen, d->box, d->n);
@@ -45,6 +52,7 @@ static void show(struct ws *w) {
         w->stats.flush_ns += t2 - t1;
         if (t1 - t0 > w->stats.compose_max) w->stats.compose_max = t1 - t0;
         if (t2 - t1 > w->stats.flush_max) w->stats.flush_max = t2 - t1;
+        pace_made(w, 1, t0, t1, t2);
         break;
     case WS_AGAIN: w->show_after = w->now + WS_RETRY_NS; break;
     case WS_STALE:                              /* another size: the next turn draws it anew */
@@ -62,6 +70,7 @@ static void route(struct ws *w, const struct ws_change *ch) {
         ch->s->want.states = WIN_ST_ACTIVE;     /* no size: the program's own choice. From G9.5 on wm.c's */
         session_configure(w, ch->s);
     }
+    pace_change(w, ch);
     scene_change(&w->scene, ch);
 }
 
@@ -208,8 +217,8 @@ static void send(struct ws *w) {
 static uint64_t sooner(uint64_t a, uint64_t b) { return a < b ? a : b; }
 
 /* When something has to be done even if nothing comes in. */
-static uint64_t next_deadline(const struct ws *w) {
-    uint64_t t = w->scene.damage.n ? w->show_after : WS_NEVER;   /* in the past: at once */
+static uint64_t next_deadline(struct ws *w) {
+    uint64_t t = pace_due(w);                   /* the next frame's; in the past: at once */
     if (w->connect_after) t = sooner(t, w->connect_after);
     for (int i = 0; i < w->nclients; i++) {
         const struct ws_client *c = w->client[i];
@@ -241,6 +250,8 @@ int ws_open(struct ws *w, const struct ws_sys *sys, int32_t connect, int32_t lif
     w->sys = sys;
     w->connect = connect;
     w->life = life;
+    w->pace = &pace;
+    pace_open(&pace);
     /* Frames are drawn from G9.6 on: until then they take no room. */
     w->settings = (struct win_settings){ .flags = WIN_PREF_DARK, .text_scale = WIN_FX, .repeat_delay_ms = 400,
                                          .repeat_ms = 33, .double_ms = 400, .pointer_scale = WIN_FX };

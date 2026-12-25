@@ -229,7 +229,8 @@ enum win_event {
     WIN_SETTINGS,              /* at the start, then changes */
     WIN_BUFFER_RELEASE = 0x8010, /* the server reads it no more: no surface shows it, has it attached or has
                                 * it as its mask or cursor. Once, however often it was committed */
-    WIN_FRAME_DRAW = 0x8020,   /* a good moment to draw the next one */
+    WIN_FRAME_DRAW = 0x8020,   /* a good moment to draw the next one. The newest for a surface may stand for
+                                * those before it: it answers every WANT_DRAW up to its own */
     WIN_FRAME_SHOWN,
     WIN_CONFIGURE = 0x8040,
     WIN_CLOSE,                 /* the user asked; the program decides */

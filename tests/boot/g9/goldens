@@ -1,3 +1,8 @@
 # SHA-256 of each golden frame as QEMU's screendump writes it (binary PPM).
 # Written by goldens.py record from ws_replay's frames.
 g9-first 3a4df52d16b3159545620e716205efaa1c7d3e0c4479cf623b078ccf2fb67108
+g9-three 1b0267a270c67109256c9f3622586af4114cc77f4cdc966d2b6efe23d0ae2d60
+g9-three-close 649c6c24e16979f4f6a858afbd02009492b06608bc05b09e4841ce1a6ce3cb4f
+g9-three-move 66084936bb0b85fc024d40ab42cd770f371d29a81380d0cfd653efac0b9d6a35
+g9-three-part 6d698edfa6f2883df8a3ff7f2ba498196f8f2efa5b5377eab13fccd287436a9c
+g9-three-raise 86cae6352a47189c60f3a1a65821a8c184a907d8583c69a01522d61f21ccbf80

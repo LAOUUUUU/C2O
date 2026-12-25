@@ -939,10 +939,10 @@ static void test_unheard(void) {
 }
 
 /* ---- what other parts draw ---- */
-static int drawn[3];
+static int drawn[3];                                    /* pixels before and after the content; calls for the cursor */
 static void around(void *u, const struct ws_surface *f, int over, const struct ws_screen *to, struct ws_box b) {
     CHECK(u == drawn && f && !box_empty(b));
-    drawn[over]++;
+    drawn[over] += (b.x1 - b.x0) * (b.y1 - b.y0);
     for (int32_t y = b.y0; y < b.y1; y++)
         for (int32_t x = b.x0; x < b.x1; x++)
             if (!over || (x == f->at.x0 && y == f->at.y0)) to->px[(int64_t)y * to->stride + x] = over ? 0xffffff : 0x808080;
@@ -968,7 +968,7 @@ static void test_paint(void) {
     GIVES("COMMIT1");
     turn();
     CHECK(s->at.x0 == 110 && s->at.y0 == 70 && s->whole.x0 == 108 && s->whole.y0 == 50 && s->whole.x1 == 213 && s->whole.y1 == 134);
-    CHECK(drawn[0] == 1 && drawn[1] == 1 && drawn[2] == 1 && fake.last_box.x0 == 108 && fake.last_box.y1 == 134);
+    CHECK(drawn[0] == 105 * 84 && drawn[1] == 105 * 84 && drawn[2] == 1 && fake.last_box.x0 == 108 && fake.last_box.y1 == 134);
     CHECK(at(108, 50) == 0x808080 && at(107, 50) == 0 && at(212, 133) == 0x808080 && at(110, 70) == 0xffffff &&
           at(111, 70) == pixel(1, 1, 0));
     /* Moved, with another margin: the old place is drawn too, and all of it stays

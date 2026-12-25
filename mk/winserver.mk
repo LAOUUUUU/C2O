@@ -21,9 +21,11 @@ WS_HDR := $(wildcard $(WS_DIR)/*.h) user/lib/heap.h $(WINPROTO_HDR)
 # ---- User space ----
 # A section per function, and only what is called is linked: programs in /bin
 # cost memory on the smallest machines. (UFLAGS is set after this file is
-# included: =.)
-G9_UFLAGS = $(UFLAGS) -I$(WINPROTO_DIR) -ffunction-sections -fdata-sections
-$(G9_UB)/%.o: user/%.c $(WS_HDR) user/winhello_core.h user/lib/c2o.h kernel/include/c2o_abi.h \
+# included: =.) For the same reason small code: 16 KB less in all. Only what touches
+# every pixel is built to be fast.
+G9_UFLAGS = $(UFLAGS) -Os -I$(WINPROTO_DIR) -ffunction-sections -fdata-sections
+$(G9_UB)/winserver/compose.o: G9_UFLAGS = $(UFLAGS) -I$(WINPROTO_DIR) -ffunction-sections -fdata-sections
+$(G9_UB)/%.o: user/%.c $(WS_HDR) user/winhello_core.h user/wintest_core.h user/lib/c2o.h kernel/include/c2o_abi.h \
                mk/winserver.mk
 	@mkdir -p $(dir $@)
 	$(CC) $(G9_UFLAGS) -c $< -o $@
@@ -33,7 +35,7 @@ G9_PURE := $(WS_PURE:%=$(G9_UB)/winserver/%.o) $(G9_UB)/lib/heap.o $(G9_CODEC)
 $(B)/user/winserver.elf: $(G9_PURE) $(G9_UB)/winserver/sys.o $(G9_UB)/winserver/server.o
 $(B)/user/desk.elf: $(G9_UB)/desk.o
 $(B)/user/winhello.elf: $(G9_UB)/winhello.o $(G9_UB)/winhello_core.o $(G9_CLIENT)
-$(B)/user/wintest.elf: $(G9_UB)/wintest.o $(G9_UB)/winhello_core.o $(G9_CLIENT)
+$(B)/user/wintest.elf: $(G9_UB)/wintest.o $(G9_UB)/wintest_core.o $(G9_UB)/winhello_core.o $(G9_CLIENT)
 G9_PROGS := desk winserver winhello wintest
 $(G9_PROGS:%=$(B)/user/%.elf): $(G5_ULIB) user/user.ld
 	$(ULD) --gc-sections -o $@ $(filter %.o,$^)
@@ -81,8 +83,8 @@ $(G9_UB)/pure.ok: $(G9_PURE) $(G9_UB)/pure_probe_CALL.o $(G9_UB)/pure_probe_SYMB
 
 # ---- Host ----
 G9_HSRC := tests/host/g9/fake.c $(WS_PURE:%=$(WS_DIR)/%.c) $(WINPROTO_DIR)/win_codec.c $(WINPROTO_DIR)/win_client.c \
-           user/lib/heap.c user/winhello_core.c
-G9_HDEP := $(G9_HSRC) tests/host/g9/fake.h tests/host/g9/ws_prog.h tests/host/g9/c2o.h tests/host/check.h $(WS_HDR) user/winhello_core.h \
+           user/lib/heap.c user/winhello_core.c user/wintest_core.c
+G9_HDEP := $(G9_HSRC) tests/host/g9/fake.h tests/host/g9/ws_prog.h tests/host/g9/c2o.h tests/host/check.h $(WS_HDR) user/winhello_core.h user/wintest_core.h \
            kernel/include/c2o_abi.h mk/winserver.mk
 # tests/host/g9 comes first: its c2o.h stands in for user/lib's.
 G9_HFLAGS := -Itests/host/g9 -Itests/host -Ikernel/include -I$(WINPROTO_DIR) -I$(WS_DIR) -Iuser -Iuser/lib

@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include "check.h"
 #include "fake.h"
+#include "pace.h"
 
 #pragma GCC diagnostic ignored "-Wmissing-field-initializers"   /* struct want: the rest is 0 */
 #pragma GCC diagnostic ignored "-Wunused-function"              /* not every test needs all of this */
@@ -23,6 +24,7 @@ static void up(void) {
     sys_channel_create(e);
     life = fake_pipe();
     CHECK(ws_open(&ws, &fake_sys, e[0], life) == WS_OK);
+    ws.pace->every = 0;                /* every turn may show: test_ws_pace.c has the frames' times */
     way = e[1];
     fake.turn = turn;
     CHECK(turn());                     /* the empty desktop */
@@ -166,7 +168,10 @@ static const char *last_two(const char *line) {
     CHECK(fatal.code == (want) && fatal.op == (about)); end(p); CHECK(ws.nclients == 0); } while (0)
 
 /* ---- the screen ---- */
-struct want { uint32_t id; int32_t x, y, w, h; uint32_t sx, sy; };
+struct want { uint32_t id; int32_t x, y, w, h; uint32_t sx, sy, bw, bh; };   /* bw, bh: so many of its pixels fill w, h */
+static uint32_t of_picture(int32_t at, uint32_t from, int32_t to) {
+    return from ? (uint32_t)((2 * (int64_t)at + 1) * from / (2 * (int64_t)to)) : (uint32_t)at;
+}
 /* The screen shows exactly these pictures, the later ones on top, else black. */
 static int shows(const struct want *v, int n) {
     for (int32_t y = 0; y < fake.h; y++)
@@ -174,7 +179,8 @@ static int shows(const struct want *v, int n) {
             uint32_t c = 0;
             for (int i = 0; i < n; i++)
                 if (x >= v[i].x && x < v[i].x + v[i].w && y >= v[i].y && y < v[i].y + v[i].h)
-                    c = pixel(v[i].id, (uint32_t)(x - v[i].x) + v[i].sx, (uint32_t)(y - v[i].y) + v[i].sy);
+                    c = pixel(v[i].id, of_picture(x - v[i].x, v[i].bw, v[i].w) + v[i].sx,
+                              of_picture(y - v[i].y, v[i].bh, v[i].h) + v[i].sy);
             if (fake.shown[(size_t)y * (size_t)fake.w + (size_t)x] != c) {
                 fprintf(stderr, "at %d,%d: %06x, want %06x\n", x, y, fake.shown[(size_t)y * (size_t)fake.w + (size_t)x], c);
                 return 0;

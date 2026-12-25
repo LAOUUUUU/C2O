@@ -1,6 +1,6 @@
 # 035: the window server: one process, one thread, pure parts
 
-**Date:** 2026-12-24 · **Status:** accepted (G9; steps G9.1 and G9.2 built)
+**Date:** 2026-12-24 · **Status:** accepted (G9; steps G9.1 to G9.3 built)
 
 ## Decision
 - **One user-space server, one thread, one loop,** as the build plan says
@@ -63,14 +63,41 @@
 ## Choices in G9.1 that a later step changes
 | Now | Later |
 |---|---|
-| Every turn shows, then sends, so `DONE` after a commit means "shown" | G9.3: frames at 60 Hz, `FRAME_SHOWN` says it |
-| A commit redraws the whole window, one damage box | G9.3: `DAMAGE`, up to 16 boxes |
-| Pixels are copied one to one, without their alpha; scaled content is cut, not scaled | G9.7 |
+| Every turn shows, then sends, so `DONE` after a commit means "shown" | G9.3 (done): frames at 60 Hz, `FRAME_SHOWN` says it |
+| A commit redraws the whole window, one damage box | G9.3 (done): `DAMAGE`, up to 16 boxes |
 | The first content puts a window in the middle; new ones are on top | G9.5 |
 | `desk` doesn't open the input devices: nothing would read them, and Ctrl-C on the keyboard is the way out | G9.4 |
 | The server ending ends everything | G9.9: `desk` starts it again |
 | `seat.c` has the calls between input, window rules, popups and frames, and does nothing | G9.4 |
 | Requests outside the first set are checked, then do nothing | their steps |
+
+## Choices in G9.3
+- **Bands from the top down** instead of cutting damage by each window's shape: a
+  pixel is drawn by one opaque window at most, whatever programs open, and a box
+  has no list that can grow without end.
+- **What a frame costs has a limit, and each program its share.** Counting 8 screens'
+  worth and 1,024 layers from the top down, as the plan has it, would let one
+  program's windows push all others off the screen. So every program's (a process's)
+  topmost window comes first, and what is left is shared evenly.
+- **Whole windows are left out, not layers at single pixels.** The first version let 8
+  see-through layers count at each pixel, chosen by program. It had to work that out
+  wherever windows cross, and 512 thin windows took 45 to 60 ms. Now the area is
+  counted once before a frame, and drawing needs no choice: a bit for each open pixel of a
+  row and one look at each layer. Every step of that has a fixed limit. 256 boxes instead of the
+  plan's 1,024: the time for narrow windows grows with their number.
+- **Raising a window draws all of it again.** Drawing only what others hid of it means
+  looking at every window it passes, and a program can ask for that a thousand times in
+  one packet.
+- **ARGB is blended and other sizes are shown now,** though the plan has see-through
+  windows and scaling in G9.7. Without them, hidden parts and damage would have been
+  built on a picture that is wrong. Both are simple: 8 bits as encoded, the nearest
+  pixel. Linear light, smoothing and a window's opacity come with G9.7, when the
+  drawing library is in the server.
+- **A frame waits for its time,** also after a long rest: a change is on the screen
+  up to 1/60 s later. The first frame after a rest could be made at once; to be
+  looked at when there is a pointer to follow (G9.4).
+- **What a program's `DAMAGE` says is believed.** Checking it would mean keeping a
+  copy of every window.
 
 ## Not chosen
 - **Signals to end the server:** a killed `desk` can't send any.

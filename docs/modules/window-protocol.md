@@ -50,8 +50,20 @@ COMMIT              makes it current, all at once
 - **Gone or never made:** the server knows only the highest id of each kind. A
   request about a lower one that isn't there does nothing; what is made of or on
   something gone is gone from the start.
+- **`DAMAGE` is believed.** Say `all` when the buffer has another size or format, or
+  is laid out differently (`scale`, `src`, `dst`). A new buffer without any `DAMAGE`
+  counts as all new.
+- **`OPAQUE`** says where nothing shows through; alpha isn't looked at there. The
+  server may use only the first 4 rectangles, so put the large ones first.
+- **Many windows:** what is drawn has limits that all programs share. With many
+  windows on the screen, a few dozen or less if other programs have many too, or with several
+  screens' worth of see-through ones, a program may find its lowest not drawn. Say
+  what is opaque.
 - **Pace:** ask with `FRAME`; draw when `FRAME_DRAW` comes. `FRAME_SHOWN` says
-  when it was shown, or that a newer one replaced it.
+  when it was shown, or that it never was: a newer one replaced it, or nothing of the
+  surface is on the screen. Requests are answered in the order they were made. Each has its
+  own `FRAME_SHOWN`, but one `FRAME_DRAW` can stand for earlier ones of the surface
+  that were still waiting to be sent: its token is the newest.
 - **Glass** is only named: the server draws the material and colours the text
   and icons given in the mask, so they stay readable.
 - **Sub-surfaces:** their place and order (`SUB_PLACE`) apply with the parent's

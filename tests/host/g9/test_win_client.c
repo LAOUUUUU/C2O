@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include "check.h"
 #include "fake.h"
+#include "pace.h"
 #include "win_client.h"
 
 static struct ws ws;
@@ -16,6 +17,7 @@ static void up(void) {
     sys_channel_create(way);
     life = fake_pipe();
     CHECK(ws_open(&ws, &fake_sys, way[0], life) == WS_OK);
+    ws.pace->every = 0;                /* every turn may show, so DONE comes after it */
     fake.turn = turn;
 }
 static void down(void) {

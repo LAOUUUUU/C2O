@@ -4,15 +4,18 @@
 ([window-protocol.md](window-protocol.md)); why it is built like this:
 [decision 035](../decisions/035-window-server.md); the steps:
 [the build plan](../../research/g9-window-server/RESEARCH.md).
-**Steps G9.1 and G9.2 are built:** programs show pictures in windows, and a
-program that breaks the rules, floods the server or never reads is contained: the
-others go on. What isn't contained yet is [listed](#what-keeps-it-safe). There is
-no input and no frame around a window yet.
+**Steps G9.1 to G9.3 are built:** programs show pictures in windows that lie over
+each other. Only what changed and can be seen is drawn, at most 60 times a second,
+and programs are told when. A program that breaks the rules, floods the server or
+never reads is contained: the others go on. What isn't contained yet is
+[listed](#what-keeps-it-safe). There is no input and no frame around a window yet.
 
 ## Using it
 ```
 desk winhello                  a rectangle with the C2O mark, until Ctrl-C
 desk PROGRAM "PROGRAM ARGS"    up to 16 programs, each with its arguments in quotes
+desk "wintest pace"            120 frames in one of three windows ("wintest full": as large as the
+                               screen); the server's line at the end has their times
 desk -i PROGRAM                the programs get desk's input as their descriptor 0 (tests only:
                                they can read what is typed; without -i they have no input at all)
 ```
@@ -57,15 +60,17 @@ sh ── desk ─┬─ winserver  uid 20, URGENT     0 lifeline  1, 2 log  3 w
 | `user/winserver/main.c` | The loop; connections. |
 | `user/winserver/session.c` | A program's protocol state: objects, states, settings. |
 | `user/winserver/outq.c` | Its outgoing events. |
-| `user/winserver/scene.c` | Windows in order, places, damage. |
-| `user/winserver/compose.c` | Scene to pixels. |
+| `user/winserver/scene.c` | Windows in order, places, what a commit changes, what is at a point. |
+| `user/winserver/damage.c` | What has to be drawn again: at most 16 boxes. |
+| `user/winserver/compose.c` | Scene to pixels, without what is hidden. |
+| `user/winserver/pace.c`, `pace.h` | When a frame is made, who is told, how long it took. |
 | `user/winserver/seat.c` | Who gets the pointer and the keyboard. Nobody until G9.4: calls that do nothing. |
 | `user/winserver/sys.c`, `sys.h` | `struct ws_sys` over the system calls; the descriptors. |
 | `user/winserver/server.c` | `main()`, and the line printed at the end. |
 | `user/lib/win/win_client.{c,h}` | The program's side: connect, send, receive, pictures in shared memory. |
 | `user/lib/heap.{c,h}` | The small heap paint and textdemo share (the server doesn't need it yet). |
 | `user/winhello.c`, `user/winhello_core.{c,h}` | The smallest program with a window; what it draws. |
-| `user/wintest.c` | What the boot cases run. |
+| `user/wintest.c`, `user/wintest_core.{c,h}` | What the boot cases run; the scene of `g9-three`, also run on the host. |
 | `user/winbad.c` | Programs that misbehave, and a good one beside them. Only in the test image (`build/g9test/c2o.img`). |
 | `mk/winserver.mk` | Rules; `make test-ws`, `g9-goldens`, `test-g9-boot`. |
 
@@ -76,11 +81,11 @@ ws_turn: wait            lifeline, way in, programs; until the next deadline
          take_packets       each program up to 8 packets or 256 KiB, 2 ms in all since the wait;
                             route() passes every change to the scene
          end_programs       those that left or broke a rule: their windows go
-         show               compose the damaged boxes, FLUSH
+         show               when it is time: compose the damaged boxes, FLUSH, answer FRAME
          send               what each program has to be told
 ```
-- **Nothing to do means asleep.** Deadlines exist only while something has to
-  be tried again: 10 ms after a busy screen, or after the kernel had no memory
+- **Nothing to do means asleep.** Deadlines exist only for the next frame, if
+  there is something for it, and while something has to be tried again: 10 ms after a busy screen, or after the kernel had no memory
   to send or read a message (`wait_many` can't tell when it has; a channel that
   couldn't be read isn't waited on meanwhile). A program found to be over late in
   a turn is ended at once in the next.
@@ -89,10 +94,104 @@ ws_turn: wait            lifeline, way in, programs; until the next deadline
   any: only from then on does time count. A packet is
   never interrupted: the longest found takes 1.8 ms on the M3 (below), so
   reading ends at most about 4 ms after the wait.
-- **Showing comes before sending,** so for now `DONE` after a commit means it
-  has been handed to the screen (unless the screen was busy).
+- **`DONE` only means handled.** That a commit is on the screen is what
+  `FRAME_SHOWN` says.
 - **A resized screen** (`C2O_ESTALE` from FLUSH) gives a new buffer, and
   everything is drawn again. While idle a resize isn't noticed yet (G9.8).
+
+## Many windows (G9.3)
+- **What a commit changes.** If the buffer is laid out as before (its size, format,
+  scale, `src`, `dst`), only the program's `DAMAGE` is drawn again, each rectangle
+  rounded outwards and a pixel larger. A new buffer without `DAMAGE` counts as all
+  new. Anything else that moves, grows, shows or hides a window draws the old and
+  the new place; a change of `OPAQUE` the whole window. `DAMAGE` is believed: a
+  wrong one is seen in the program's own window only.
+- **16 boxes** (`damage.c`). Two become one if that is no more to draw. When there
+  are too many, the two that grow least do.
+- **Hidden parts aren't drawn.** `compose.c` puts the windows into a list of layers: the
+  boxes in which a window hides what is below, and the rest of it. It draws in
+  bands: rows in which the same things lie side by side. For each it reads the list from
+  the top down, with one bit for each pixel of a row that nothing hides yet, then
+  draws the pieces from the bottom up. So a pixel is drawn by one opaque layer at
+  most, however many there are. A see-through piece may be drawn where something
+  above hides it; that one is drawn over it. A commit draws nothing if one opaque
+  box of the 16 windows above covers the whole window, or if the window is left out.
+- **What hides:** an XRGB picture, and the first 4 rectangles of an ARGB one's
+  `OPAQUE`, where its alpha isn't looked at. A window with a margin hides nothing
+  within 24 units of its edges (`WS_CORNER`), as the drawn frame may round its
+  corners there.
+- **See-through:** ARGB is premultiplied and put over what is below in 8 bits a
+  channel, as encoded.
+- **Another size than its picture** (scale, `src`, `dst`): each pixel shows the
+  buffer's pixel in which its middle falls. Smoothing is G9.7's.
+- **A program's pixels** are read once each: opaque rows straight into the screen's
+  buffer, others into a piece of 256 pixels of our own first.
+- **Not on the screen:** a window of which nothing could be seen even if nothing were over
+  it (beside the screen, no picture there, a mask, left out) is never `HANDED`, and
+  isn't there for the pointer.
+- **Order and place:** until G9.5 `scene.c` does `WINDOW_ORDER` for any window (no
+  levels yet) and the position of `WINDOW_PLACE` at once, with `PLACE_WAIT` too. No
+  `CONFIGURE` answers either.
+
+### What a frame may cost
+A program can have hundreds of windows, all over each other. Limits on what is drawn
+keep a frame short for everybody. A "program" here is a process, however many
+connections it has. `scene_choose` decides before each frame which windows are drawn.
+| Limit (`ws.h`) | In all | One program |
+|---|---|---|
+| Boxes to look at: each in which a window hides something, at most 4, and one for the rest of it, if there is any | 256 (`WS_LOOK`) | its topmost window and 128 more (`WS_LOOK_ONE`) |
+| See-through area: what isn't in a window's largest opaque box, hidden or not; twice for a picture shown in another size | 8 screens (`WS_THROUGH`) | the same |
+
+- **Who gets it:** first every program's topmost window, from the top down. What is left is
+  shared: each program gets the same, or all it wants if that is less. A window
+  for which its program's share isn't enough is left out as a whole.
+- **Topmost windows:** one always has its boxes. Its see-through area it has unless the
+  topmost windows above it have left less than it needs. So one process can't push
+  another's topmost window off, but a few together can, if that one is see-through:
+  4 processes with a full-screen picture of alpha 0 in another size use all 8 screens, and
+  nothing else is seen of them. One that is opaque (XRGB, or all of it `OPAQUE`) stays.
+  **To solve before G9.6:** with a drawn frame every window has a see-through part, so
+  then it would hit every window below. (Frames' own parts must not count, or have their own room.)
+- **Who may miss other windows:** all programs share the 256 boxes. One alone can have
+  128 besides its topmost. With 16 programs of 20 small windows each, every one misses 4; with 40
+  programs of 8, every one misses 2. The lowest go first. Windows that say what is opaque
+  cost one box and no area.
+- Windows left out (`scene_left_out`) aren't there for the pointer, and `FRAME_SHOWN`
+  says `DISCARDED`. They come back when there is room.
+- Damage of more than a screen's worth becomes the whole screen.
+
+**What is certain,** whatever the windows are: for each row of a box that is drawn, one look
+at every layer (at most 256) and at most two pieces for each, and one more; each pixel of a box once
+from an opaque layer or the desktop, at most 8 screens' worth from see-through
+ones (a picture in another size counts twice). At most 16 boxes, together no larger than the
+screen; where two overlap (they do when joining them would be more to draw), that part
+is drawn for each. In memory: 23 KiB of the stack.
+
+**What is only measured:** the time (`ws_bound.c`, on the host at -O2, 1280x800, all of the
+screen; choosing takes 0.2 ms with 2,048 windows and 1 ms with 4,096). The worst of 6,000 random
+scenes made to be slow takes 7.8 ms, the worst found by hand about 12 ms (an enlarged picture, 8 see-through
+layers over it, and over those 246 enlarged opaque strips a pixel wide). A frame has 16.7.
+| Windows, ms | Before the limits were real | Now: 1, 4, 40 programs |
+|---|---|---|
+| 2,048 opaque ones, as large as the screen | 0.1 | 0.1, 0.1, 0.1 |
+| 2,048 see-through ones, the same | 5.6 | 5.2, 4.8, 4.8 |
+| the same, enlarged | | 6.3, 6.3, 6.3 |
+| 512 see-through ones, 25x400, 3 pixels apart | 45 | 1.3, 3.0, 2.8 |
+| 651 narrow see-through ones anywhere | 23 to 60 | 2.5, 5.4, 4.6 |
+
+### The pace of frames
+- Frames have times: the multiples of 1/60 s on the monotonic clock. The screen has
+  none of its own to wait for. At most one frame for each time.
+- A frame is begun a little before its time: 7 ms at first, later what 95 of 100
+  frames took and 1 ms. So it has all that came until then. Woken too late, the
+  server shows it late instead of a time later.
+- **Answers,** right after the frame, in the order asked: `FRAME_SHOWN` with
+  `HANDED` and the time; or `DISCARDED`, when a newer commit was shown instead or
+  nothing of the surface is on the screen. Then `FRAME_DRAW`; of several for one
+  surface that wait in the queue only the last goes out. If nothing looks different,
+  no frame is drawn, but who asked is answered at the same time. A window behind
+  another one counts as shown.
+- The server's thread is urgent, so a busy program on every CPU doesn't hold it up.
 
 ## Building on it (the contract)
 `ws.h` is frozen for G9.2 to G9.7 (2026-12-24): every request, field and call
@@ -119,11 +218,17 @@ yet.
 - **A part's own data:** server-wide a struct in its own header, with the
   pointer in `struct ws`; per surface or program from the program's room
   (`heap_alloc(n, &c->room)`), with the pointers `*_own`. No room left:
-  `session_fail(WIN_E_MEMORY)`. Per surface it is given back at
+  `session_fail(WIN_E_MEMORY)`; `session_room` does all that, and counts it for the limit
+  on all programs together. Per surface it is given back at
   `WS_GONE_SURFACE`.
 - **Drawing on top:** `scene.frame` is called around each window's content
   (before and after it), `scene.cursor` last of all. `margin` tells the scene how
-  far a frame reaches.
+  far a frame reaches. One window is drawn in pieces, each with both calls for the
+  same box; parts that are hidden are never asked for. A frame may put back what is
+  below only within `WS_CORNER` units of the content's edges.
+- **Raising a window:** `scene_order(s, f, under)` puts f right under another one, or on
+  top (NULL), and has it drawn again. The scene knows no levels, owners or groups: that
+  is for the window rules (G9.5), which then also handle `WINDOW_ORDER`.
 - **What is at a point:** `scene_at` gives the surface and its part (`WS_ON_*`:
   content, bar, close, minimise, fill, an edge or corner). Whoever draws the
   frame says so for all of a window through `scene.frame.hit`, also on top of the
@@ -159,7 +264,7 @@ spare).
 | Step | Its files | Fields it writes | Its lines in `main.c` |
 |---|---|---|---|
 | G9.2 | `session.c`, `outq.c`, `sys.c` (closing on a second thread), `winbad.c` | `ws_out`, `silent`, all marked session.c's | connections of one process, a new one without a `HELLO` waiting, time per turn, caps over all programs |
-| G9.3 | `scene.c`, `damage.c`, `compose.c`, `pace.{c,h}`, `server.c` (urgent class, numbers). Also hidden parts skipped, and **the cap on see-through layers** in `scene.c`: it counts nothing before G9.7 draws any | `above`, `below`, `at`, `whole`, `pace_own`, `ws.pace` | `show()`, the frame's deadline |
+| G9.3 | `scene.c`, `damage.c`, `compose.c`, `pace.{c,h}`, `server.c` (urgent class, numbers). Also hidden parts skipped, and what a frame may cost (`scene_choose`) | `above`, `below`, `at`, `whole`, `pace_own`, `ws.pace` | `show()`, the frame's deadline |
 | G9.4 | `seat.{c,h}`, `keymap.c`, `cursor.c`, `desk.c`, `sys.c` (`inputs`, `input`) | `seat_own`, `ws.seat`, `scene.cursor`, `scene.pointed`, `*state` | input before packets, its deadline, devices in `wait()`, in `route()` before the scene; in `ws_pressed` the focus follows the press, until G9.5. **It also brings a temporary way out by keyboard** |
 | G9.5 | `wm.{c,h}` | `want`, `px`, `py`, `placed`, `hidden`, `wm_own`, `ws.wm` | the first `CONFIGURE` moves to it; `ws_pressed` |
 | G9.6 | `frame.{c,h}`, `shadow.c`, `user/lib/ui_tokens.h`, `font.c` (the file; not pure) | `margin`, `frame_own`, `ws.frame`, `scene.frame` (`draw`, `hit`) | frame sizes in `settings`; in `route()` after `wm.c` and before the scene; after `send()` a look at each program's `silent` |
@@ -168,7 +273,7 @@ spare).
 ### Can each step be built like that? (checked 2026-12-24)
 - **G9.2: built** (2026-12-24). Nothing in `ws.h` changed but `ws_out`, which is 78 KiB
   larger, and one more limit (`WS_PROCESS_CLIENTS`). `silent` is there for G9.6.
-- **G9.3: yes.** Damage, opaque areas and tokens with their commit's number are
+- **G9.3: built** (2026-12-24). Damage, opaque areas and tokens with their commit's number are
   kept; `session_answered` takes a token out. It shares no file with G9.2: that
   is why `outq.c` and `server.c` are files of their own. Both add lines to
   `main.c`, in different functions. `scene.c` gets the order functions here, and
@@ -191,7 +296,9 @@ spare).
   is hit on them are `frame.c`'s (G9.6). Its host tests set `scene.frame.hit`
   themselves; until there are bars, boot cases move windows by `WINDOW_DRAG` from
   the content. After a change of `want.states` it calls `scene_damage` for
-  `whole`, as the frame looks different.
+  `whole`, as the frame looks different. It raises windows with `scene_order`: a press,
+  an activation, `WINDOW_ORDER` inside its level; owned windows move with their owner,
+  one call for each.
 - **G9.6: yes.** It owns all frames from the start: first plain bars with their
   sizes and `hit` (so G9.5 has them, as this step runs beside G9.4), then the
   full look in the same file. It reads `title`, `set`, `areas`, `want.states`, `silent` and
@@ -210,7 +317,7 @@ spare).
   with its descriptors, which close by themselves.
 
 ## What it does with a program's requests
-| Request | G9.1 |
+| Request | So far |
 |---|---|
 | `HELLO` | `WELCOME` (version 1, the limits, the state page: all zeros so far), `SETTINGS`, `OUTPUT` |
 | `SYNC` | `DONE` |
@@ -221,7 +328,10 @@ spare).
 | `SURFACE_CREATE` | a window gets a `CONFIGURE` without a size; other kinds are kept but not shown |
 | `SURFACE_DESTROY` | it goes after every popup and sub on it; windows it owns stay |
 | `ATTACH`, `COMMIT` | the content. A buffer is released once no surface shows it or has it pending any more; nothing reads it then |
-| `DAMAGE`, `OPAQUE`, `INPUT_AREA`, `GLASS`, `SUB_PLACE`, `FRAME` | kept, and current at `COMMIT`; not used yet: the whole window is drawn, and no `FRAME` is answered (a fifth one ends the connection) |
+| `DAMAGE`, `OPAQUE`, `INPUT_AREA` | current at `COMMIT`: what is drawn again, what hides, where `scene_at` finds the window |
+| `FRAME` | answered with the next frame after its `COMMIT`; a fifth one waiting ends the connection |
+| `WINDOW_ORDER`, `WINDOW_PLACE` | done at once: any order among the windows, the position only |
+| `GLASS`, `SUB_PLACE` | kept, and current at `COMMIT`; not used yet |
 | `WINDOW_SET`, `_TITLE`, `_AREAS`, `_OWNER`, `POPUP_PLACE`, `CURSOR`, `CURSOR_IMAGE` | kept; nobody uses them yet |
 | all others | checked, their objects too, then passed on; nobody acts on them yet, and their descriptors close |
 
@@ -284,11 +394,8 @@ the 16 MiB.
   on something that can't be waited on.
 
 **Not contained:**
-- **The cost of drawing.** Every window in the damaged part is drawn, also those nobody
-  sees: 512 full-screen windows take 45 ms a frame on the host, 2,048 take 186 ms, and everybody
-  waits for that. G9.3 skips what is hidden behind opaque windows. See-through layers
-  (from G9.7 on) can't be skipped: those have the cap of the build plan's section 5, 8 screens'
-  worth for a program and 1,024 layers in all.
+- **The cost of drawing** is limited ([what a frame may cost](#what-a-frame-may-cost)), but a
+  program at its limits can still make every frame take 5 to 10 ms.
 - Four processes together can take all of the kernel's room for channel messages
   (K11b's limit). Then nothing gets through until they give it back; the server
   tries again every 10 ms and goes on (boot case: `hoard`).
@@ -298,43 +405,67 @@ the 16 MiB.
 - One user can take all 40 places with 10 processes.
 
 ## Memory and time
-The server prints one line when it ends: frames, the mean and the longest time
-of composing and of FLUSH, and its own pages. Measured 2026-12-24 with one
-640x400 window on 1280x800:
-| | Hypervisor on the M3 | Emulated |
-|---|---|---|
-| Longest compose (the whole black screen) | 0.35 ms | 3.8 ms |
-| Longest FLUSH (the whole screen) | 3.1 ms | 65 ms |
-| The server's own memory, one program | 140 KiB | 140 KiB |
+The server prints one line when it ends: frames; for composing, FLUSH and both, what
+half of the frames and 95 of 100 took at most (rounded up by at most 1/16), and the
+longest; and its own pages. Measured 2026-12-24 with `wintest pace` (300x200 of new
+pixels in the lowest of three windows, partly hidden) and `wintest full` (a window
+as large as the screen, all of it new), 120 frames each, 4 CPUs, under the
+hypervisor on the M3; us, p50 and p95:
 
-- One run each, no limit checked. FLUSH copies byte by byte in the kernel (K3
-  in the build plan) and is far slower than composing.
-- On the host at -O2 a full screen window takes 0.23 ms to compose at 1280x800
-  and 0.47 ms at 1920x1080.
+| Screen | Scene | Compose | FLUSH | Both |
+|---|---|---|---|---|
+| 1280x800 | three windows | 13, 39 | 39, 99 | 53, 151 |
+| | whole screen | 79, 87 | 191, 271 | 271, 351 |
+| 1920x1080 | three windows (budget, p95: 500, 1000, 2000) | 12, 16 | 39, 59 | 51, 91 |
+| | whole screen (budget: 2000, none, 5000) | 159, 167 | 431, 463 | 607, 639 |
+| 2560x1600 | three windows | 12, 33 | 37, 83 | 51, 115 |
+| | whole screen | 1215, 1343 | 799, 991 | 1983, 2303 |
+
+- Checked by hand, not by a test. In each of these a frame came each 16.7 ms on
+  average, and no two were more than 26 ms apart.
+- **On a Mac with nothing else to do** the same work takes up to 8 times as long, as its
+  clock goes down: 3.8 ms (p95) for the whole screen at 1920x1080, 4.6 at 2560x1600. The
+  table is with one other busy program on the Mac.
+- **See-through content** costs more: a layer as large as the screen 1.4 ms at
+  1920x1080 on the host at -O2 (an opaque one 0.17 ms; experiment E3).
+- **With a busy thread on every CPU** (`wintest pace 4`) frames keep their pace
+  (16.7 to 16.9 ms on average, once 33 between two). FLUSH took 0.3 ms (p95) in most runs and
+  2 to 5 ms in one, as the Mac's own threads that do the device's part have to wait too.
+- **FLUSH alone,** a changed whole screen (experiment E1), before and after the kernel copied
+  whole words (K3): 1.21 and 0.15 ms at 1280x800, 2.43 and 0.31 at 1920x1080, 4.87
+  and 0.74 at 2560x1600. So one thread is enough, and time gives no reason for K4
+  (FLUSH without a copy). Memory still may: the second screen buffer stays.
+- **Why frames may come late:** the Mac wakes an idle virtual machine 2 ms late on
+  average, up to 5.
+- The server's own memory is 144 KiB with one program and three windows (budget
+  for this step: 1.5 MiB).
 - The screen's buffer (4 MiB at 1280x800) and the programs' pictures are shared
   memory, not counted above.
-- **In `/bin`:** the four programs of G9.1 are 145 KB.
+- **In `/bin`:** the four programs are 153 KB. All but `compose.c` is built for size
+  (`-Os`), so the image is only 4 KB larger than after G9.1. The smallest machine that
+  boots has 10,048 KiB (after G9.1 too; 9,984 was too little then): 192 KiB are left of
+  the `small-ram` case's 10 MiB.
 
-**Beside programs that misbehave** (2026-12-24, hypervisor on the M3, one run each; from
-the commit of a 640x400 window to the `DONE` after it was shown):
+**Beside programs that misbehave** (2026-12-24, hypervisor on the M3, 4 CPUs, one run each;
+from the commit of a 640x400 window to its `FRAME_SHOWN`, picture after picture). As
+frames come 60 times a second, about 16.6 ms is the best there is:
 | Next to it | Mean | Longest |
 |---|---|---|
-| nothing | 0.45 ms | 0.7 ms |
-| garbage, wrong sizes, never reading, changing pixels, wrong descriptors, killed programs, held channels | 0.46-0.50 ms | 0.6 ms |
-| a flood of 14 million requests a second on 4 connections | 3.0 ms | 5.1 ms |
-| all of the kernel's messages taken for 0.3 s | | 308 ms: until they are back |
-| the flood, all on one CPU | 34 ms | 90 ms |
+| nothing | 16.6 ms | 21 ms |
+| garbage, wrong sizes, never reading, changing pixels, wrong descriptors, held channels | 16.6-16.7 ms | 20-22 ms |
+| 20 programs killed | 16.8 ms | 81 ms: one FLUSH took 61 |
+| a flood of 14 million requests a second on 4 connections | 16.7 ms | 21 ms |
+| all of the kernel's messages taken for 0.3 s | 17.6 ms | 308 ms: until they are back |
+| the flood, all on one CPU | 17.1 ms | 48 ms |
 
-- On one CPU the flooding program and the server are equals, until the server's
-  thread is urgent (G9.3).
+- On one CPU the flood once delayed a picture by 34 ms on average and 90 at most, when the
+  server's thread wasn't urgent yet (measured to `DONE`, without the wait for a frame).
 - The longest packets on the host at -O2 (M3): 1,024 `COMMIT`s of a surface with 511
-  subs 1.8 ms, 999 `BUFFER_DESTROY`s 0.3 ms, 512 new windows 0.2 ms, all others tried
+  subs 1.8 ms, 999 `BUFFER_DESTROY`s 0.3 ms, 1,024 `WINDOW_ORDER`s 0.1 ms however many windows there are, 512 new windows 0.2 ms, all others tried
   about 0.1 ms or less; the end of a program with 512 windows 0.02 ms.
 - Refusing a connection because all places are taken costs a look at every channel,
   8 us for 40 of them on the M3: 0.5 ms a turn at most, inside the 1 ms new connections have.
-- **In `/bin`** G9.2 made the server's file 4 KB larger. The smallest machine that boots
-  has 10,000 KiB, before G9.2 and after it (steps of 8 KiB), so 240 KiB are left on
-  10 MiB. `winbad` (50 KB) is not in the normal image.
+- `winbad` (50 KB) is not in the normal image.
 
 ## Tests
 - **Host** (`make test-ws`, [tests/host/g9](../../tests/host/g9/README.md)): the
@@ -343,8 +474,16 @@ the commit of a 640x400 window to the `DONE` after it was shown):
   symbols and the disassembly, tried on a probe that has each).
 - **Goldens:** `ws_replay` runs the server's own code with winhello's picture;
   `tests/boot/g9/goldens` holds the frame's SHA-256.
+  The scene of `g9-three` is one file for both sides (`wintest_core.c`).
+- **Random scenes** (`test_ws_scene`): after each of 100,000 steps, drawing what is
+  damaged gives what drawing everything gives, and touches nothing else. Every eighth is
+  compared with a slow look at each pixel, which works out places, order and the windows
+  left out by itself.
 - **Boot** (`tests/boot/cases.d/g9.sh`, `make test-g9-boot`): `g9-first` and
   `g9-first-ramfb` (one window equals the golden, then the console is back),
+  `g9-three` (three programs' windows, one see-through, one enlarged; raised, moved,
+  changed in part, closed: a golden after each), `g9-pace` and `g9-hog` (120 frames,
+  each request answered once and in order; the second with a busy thread on every CPU),
   `g9-after` (winhello and Ctrl-C; the program, the server and desk killed and
   desk asked to end, three times each: the screen free, nobody left, all pages
   back; after Ctrl-C the server's own line; desk asked to end once more with a
@@ -359,13 +498,16 @@ the commit of a 640x400 window to the `DONE` after it was shown):
   (garbage, sizes that would wrap), `-flood` (flood, never reading, pixels that change
   while they are read), `-fds` (pipes, files, channels as pools and as connections, on
   one CPU), `-kill` (killed at any moment, a dead program's channel held by another,
-  all of the kernel's messages taken). Beside each `winbad good` goes on showing its
-  window, fails if one takes 10 s, and its frame has to be the golden one.
-- **Mutants** (`tests/host/g9/mutate.py`): 426 over the session, events, scene,
-  composing, loop, library and heap; 423 caught, 11 of them by the session's
-  random test alone (`r-...` and two more). The three others change nothing
-  one could see: `u-over` and `m-turn` (a program that is over isn't told
-  anything more either way), `p-empty` (the loops skip an empty box too).
+  all of the kernel's messages taken). Beside each `winbad good` goes on showing two
+  pictures in turn, fails if one isn't on the screen within 10 s, and its last frame has to be
+  the golden one. For that it waits for two more frames when the attacks are over: a window of
+  theirs may still be on the screen when they say so.
+- **Mutants** (`tests/host/g9/mutate.py`): G9.2 426, 423 caught (11 by the session's
+  random test alone, `r-...` and two more). The parts of G9.3 and all of `main.c` again
+  after the review: 274, 270 caught. Those left change nothing one could see: `u-over` and
+  `m-turn` (a program that is over isn't told anything more either way),
+  `p-stretch-start` and `p-list-hide` (an empty stretch or box has no pixel),
+  `f-made-next` (the wait before the next frame forgets it too).
   By hand with the boot cases: seven of `sys.c`'s closing thread and `alive`, six
   caught. The seventh, no limit on what waits to be closed, only takes the 32 spare
   descriptors away: a full table holds messages back as well.

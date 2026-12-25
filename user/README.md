@@ -57,7 +57,7 @@ started by path. They may use FP/SIMD. The position-independent programs (`pie`,
 | [winserver/](winserver/README.md) | G9: `/bin/winserver`, the window server. Started by `desk`. |
 | [winhello.c](winhello.c), [winhello_core.c](winhello_core.c), [winhello_core.h](winhello_core.h) | G9: `desk winhello`: the smallest program with a window, a rectangle with the C2O mark. The picture is pure code, also drawn on the host for the golden. |
 | [winbad.c](winbad.c) | G9.2: programs that misbehave towards the window server, and a good one beside them. Not in the normal image: `make build/g9test/c2o.img` has it. |
-| [wintest.c](wintest.c) | G9: what the window server's boot cases run: `first`, `nopriv`, `hold` (from `desk`), and `ends` from the shell (every way the desktop can end). |
+| [wintest.c](wintest.c), [wintest_core.c](wintest_core.c), [wintest_core.h](wintest_core.h) | G9: what the window server's boot cases run: `first`, `three` (windows over each other; the scene also runs on the host for the goldens), `pace [BUSY-THREADS]` and `full` (120 frames), `nopriv`, `hold` (from `desk`), and `ends` from the shell (every way the desktop can end). |
 | [lib/heap.c](lib/heap.c), [lib/heap.h](lib/heap.h) | G9: a small heap over one block of memory, for programs that draw (paint, textdemo). |
 | [k9stress.c](k9stress.c) | K9: children with 9 racing threads each (mmap/munmap, futex ping-pong, pipes, signals, thread churn, reads into memory another thread unmaps), killed at random moments. |
 | [lib/gfx/](lib/gfx/README.md) | G6: c2o-gfx, the freestanding CPU drawing library (paths, fills, strokes, clips, images, gradients, 16-bit linear light). Its tests run from `mk/gfx.mk`; G5's `/bin/paint` is the first program built with it. |

@@ -12,7 +12,9 @@
 | [session.c](session.c) | One program's protocol state: packets in, changes out. |
 | [outq.c](outq.c) | Its events on their way out. |
 | [scene.c](scene.c) | The windows on the desktop, and what has to be drawn again. |
-| [compose.c](compose.c) | Scene to pixels. |
+| [damage.c](damage.c) | That, as at most 16 boxes. |
+| [compose.c](compose.c) | Scene to pixels, without what is hidden. |
+| [pace.c](pace.c), [pace.h](pace.h) | When a frame is made, who is told of it, how long it took. |
 | [seat.c](seat.c) | Who gets the pointer and the keyboard (G9.4); stubs until then. |
 | [sys.c](sys.c), [sys.h](sys.h) | The system behind `struct ws_sys`; which descriptor is what. |
 | [server.c](server.c) | `main()`, and the line it prints at the end. |

@@ -6,7 +6,9 @@
  *   session.c  one program's protocol state: packets in, changes out
  *   outq.c     one program's events: how they get out
  *   scene.c    the windows on the desktop, what has to be drawn again, what is at a point
+ *   damage.c   the few boxes that is kept in
  *   compose.c  scene -> pixels
+ *   pace.c     when a frame is made, and who is told of it (pace.h)
  *   seat.c     the pointer and the keyboard: who gets them (G9.4; until then nobody)
  *   sys.c      the system: channels, memory, the screen, the clock
  *   server.c   main(), and what is printed
@@ -131,7 +133,7 @@ struct ws_sys {
     int (*input)(void *u, int32_t fd, struct ws_input *ev, int max);
 };
 
-/* ---- damage: what has to be drawn again (scene.c; damage.c from G9.3) ---- */
+/* ---- damage: what has to be drawn again (damage.c) ---- */
 #define WS_DAMAGE_MAX 16
 struct ws_damage { int n; struct ws_box box[WS_DAMAGE_MAX]; };   /* not empty, inside the screen */
 void damage_add(struct ws_damage *d, struct ws_box b);   /* b: inside the screen, or empty */
@@ -470,6 +472,9 @@ void session_fail(struct ws *w, struct ws_client *c, uint32_t code, uint32_t op,
 /* For the parts that send input or sizes: */
 uint32_t session_serial(struct ws_client *c);            /* the next serial for input, never 0 */
 void session_configure(struct ws *w, struct ws_surface *s);   /* a CONFIGURE that says s->want */
+/* n bytes of c's room for a part's own data, not cleared, back with heap_free. NULL:
+ * it had too much, or all programs together, and is over. */
+void *session_room(struct ws *w, struct ws_client *c, size_t n, uint32_t op, uint32_t id);
 void session_answered(struct ws_surface *s, uint32_t i);      /* frame[i], i < nframes, has its answers: forget it */
 struct ws_surface *session_surface(struct ws_client *c, uint32_t id);   /* NULL: none now */
 int32_t session_take_fd(struct ws *w, const struct win_record *rec);    /* a WS_ASK's descriptor: the caller's now */
@@ -493,13 +498,46 @@ void scene_update(struct ws_scene *s, struct ws_surface *f);
 void scene_damage(struct ws_scene *s, struct ws_box b);  /* draw this again; it may reach past the screen */
 /* The content's size in pixels at this scale, 0 x 0 for none. */
 void scene_size(const struct ws_content *c, uint32_t scale, int32_t *w, int32_t *h);
+/* The pixels of the screen its buffer has something for: a part of `at`, or all
+ * of it. Empty: nothing. */
+struct ws_box scene_picture(const struct ws_surface *f);
+/* Where nothing is seen of what is below its content: how many boxes (inside
+ * scene_picture; they may overlap). All of an XRGB picture; of an ARGB one the
+ * first WS_OPAQUE_MAX rectangles of its OPAQUE list, where its alpha isn't looked
+ * at. Around a window with a margin a drawn frame may change what is near the
+ * edges (rounded corners, G9.6): WS_CORNER units there don't count. */
+#define WS_OPAQUE_MAX 4
+#define WS_CORNER     24
+int scene_opaque(const struct ws_scene *s, const struct ws_surface *f, struct ws_box b[WS_OPAQUE_MAX]);
+/* Before a frame: which windows are drawn at all, so that programs can't make a
+ * frame slow with many of them. Two things have a limit. Boxes to look at: one for
+ * each in which a window hides something, and one for the rest of it, if there is
+ * any. And see-through area, in screens: what isn't in a window's largest opaque
+ * box, twice if its picture has another size. A program is a process, however many
+ * connections it has. First each one's topmost window has what it needs, from the
+ * top down; what is then left is shared: each program gets the same, or all it
+ * wants if that is less. A window for which there is nothing left isn't drawn, nor
+ * are those of its program below it that need the same. More damage than one
+ * screen's worth becomes the whole screen. */
+#define WS_LOOK     256
+#define WS_LOOK_ONE 128                        /* and for one program */
+#define WS_THROUGH  8
+_Static_assert(WS_MAX_CLIENTS * (WS_OPAQUE_MAX + 1) < WS_LOOK, "every program's topmost window has its boxes");
+void scene_choose(struct ws_scene *s);
+int scene_left_out(const struct ws_surface *f);
+/* Whether anything of it is on the screen, if nothing were over it. */
+int scene_shown(const struct ws_scene *s, const struct ws_surface *f);
+/* f goes right under this window, NULL: on top of all. All of f is drawn again. */
+void scene_order(struct ws_scene *s, struct ws_surface *f, struct ws_surface *under);
 /* What is at this pixel of the screen, the topmost that isn't WS_ON_NOTHING
- * there; NULL: the desktop. Windows so far; input areas (G9.3), popups and subs
- * (G9.7) are asked here too, so callers stay as they are. */
+ * there; NULL: the desktop. Content that is not in its window's input area, or of
+ * which nothing is shown, counts as nothing. Windows so far; popups and subs (G9.7) are asked here too, so
+ * callers stay as they are. */
 struct ws_surface *scene_at(const struct ws_scene *s, int32_t x, int32_t y, uint32_t *part);
 
 /* ---- compose.c ---- */
-/* Every pixel of b (inside the screen), and nothing else. */
+/* Every pixel of b (inside the screen), and nothing else. What is at a pixel
+ * doesn't depend on b. */
 void compose_box(const struct ws_scene *s, const struct ws_screen *to, struct ws_box b);
 
 /* ---- seat.c (G9.4) ---- */

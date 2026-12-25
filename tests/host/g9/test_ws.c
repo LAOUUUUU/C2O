@@ -211,12 +211,12 @@ static void test_sizes(void) {
     shown_as((struct win_attach){ .surface = 0, .buffer = 1, .scale = 256, .src = { 2560, 5120, 50 * 256, 30 * 256 } });
     SHOWS({ 1, 135, 85, 50, 30, 10, 20 });
     hide(1);
-    /* Twice the pixels a unit: half as large. Drawn one to one until G9.7. */
+    /* Twice the pixels a unit: half as large. Then a size of its own. */
     shown_as((struct win_attach){ .surface = 1, .buffer = 1, .scale = 512 });
-    SHOWS({ 1, 135, 85, 50, 30 });
+    SHOWS({ 1, 135, 85, 50, 30, 0, 0, 100, 60 });
     hide(2);
     shown_as((struct win_attach){ .surface = 2, .buffer = 1, .scale = 256, .dst_w = 30 * 256, .dst_h = 200 * 256 });
-    SHOWS({ 1, 145, 0, 30, 60 });
+    SHOWS({ 1, 145, 0, 30, 200, 0, 0, 100, 60 });
     hide(3);
     /* A part that reaches past the picture, one all outside, the farthest. */
     shown_as((struct win_attach){ .surface = 3, .buffer = 1, .scale = 256, .src = { 90 * 256, 0, 100 * 256, 60 * 256 } });
@@ -238,7 +238,7 @@ static void test_sizes(void) {
     SHOWS({ 1, 110, 70, 100, 60 });
     hide(7);
     shown_as((struct win_attach){ .surface = 7, .buffer = 1, .scale = 256, .dst_w = WIN_FX_MAX, .dst_h = WIN_FX_MAX });
-    SHOWS({ 1, 0, 0, 100, 60 });
+    SHOWS({ 1, 0, 0, 32768, 32768, 0, 0, 100, 60 });
     hide(8);
     /* Larger than the screen: from its corner. */
     picture(&A, 2, 500, 30);
@@ -609,6 +609,7 @@ static void test_screen(void) {
     fake.w = 240;
     fake.h = 100;
     fake.generation = 2;
+    PUT(&A, WIN_DAMAGE, rects, .surface = 1, .all = 1);
     commit(&A, 1);
     go(&A);
     turn();
@@ -618,12 +619,14 @@ static void test_screen(void) {
     /* The time it took is kept. */
     CHECK(ws.stats.frames == 3 && ws.stats.compose_ns == 0);
     fake.clock_step = 10;
+    PUT(&A, WIN_DAMAGE, rects, .surface = 1, .all = 1);
     commit(&A, 1);
     go(&A);
     turn();
     CHECK(ws.stats.frames == 4 && ws.stats.compose_ns == 10 && ws.stats.flush_ns == 10 && ws.stats.compose_max == 10 &&
           ws.stats.flush_max == 10);
     /* No way to show anything any more. */
+    PUT(&A, WIN_DAMAGE, rects, .surface = 1, .all = 1);
     commit(&A, 1);
     go(&A);
     fake.flush_result = WS_BAD;
@@ -690,18 +693,6 @@ static void test_end(void) {
     turn();
     CHECK(ws.nclients == 0);
     down();
-}
-
-static void test_damage(void) {
-    struct ws_damage d = { .n = 0 };
-    damage_add(&d, (struct ws_box){ 5, 5, 5, 9 });
-    damage_add(&d, (struct ws_box){ 5, 9, 8, 9 });
-    CHECK(d.n == 0);
-    damage_add(&d, (struct ws_box){ 10, 20, 30, 40 });
-    damage_add(&d, (struct ws_box){ 25, 5, 28, 22 });
-    CHECK(d.n == 1 && d.box[0].x0 == 10 && d.box[0].y0 == 5 && d.box[0].x1 == 30 && d.box[0].y1 == 40);
-    damage_add(&d, (struct ws_box){ 1, 30, 50, 60 });
-    CHECK(d.n == 1 && d.box[0].x0 == 1 && d.box[0].y0 == 5 && d.box[0].x1 == 50 && d.box[0].y1 == 60);
 }
 
 /* ---- anything at all ---- */
@@ -819,7 +810,6 @@ int main(void) {
     test_no_memory();
     test_screen();
     test_end();
-    test_damage();
     test_random();
     CHECK_DONE("test_ws");
 }
