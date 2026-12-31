@@ -306,7 +306,7 @@ exchange partition (D8) comes later.
 | `kernel/fs/c2fs_vfs.c`, `ramfs.c`, `devfs.c` | D6: c2fs and ramfs unmount; devfs says its kind. |
 | `kernel/blk/blkdev.c` | D6: `blk_claim` (one file system per device, no writers under it), `blk_of_vnode`. |
 | `kernel/module/pack.c` | D6: `pack_boot`, the store and the serials on `/data`. |
-| `user/mount.c`, `umount.c`, `df.c`, `sync.c`, `mounts.h` | D6: the commands. |
+| `user/c2o/disk.c` | D6: the commands `c2o disk`, `mount`, `umount`, `df`, `sync` ([commands.md](commands.md)). |
 
 ## How a request goes
 1. `blk_read(d, sector, buf, n)` checks the range and alignment, then

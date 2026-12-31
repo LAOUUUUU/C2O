@@ -3,7 +3,8 @@ network shows it to the guest at 10.0.2.2. Our own code.
 
   tcphost.py serve [LIMIT]         prints its port. A connection says what it
                                    wants in its first line: "echo", "close",
-                                   "reset", "hello" (a line back), "sink N" (reads N bytes and their
+                                   "reset", "hello" (a line back), "escapes" (what
+                                   a terminal must not obey), "sink N" (reads N bytes and their
                                    end, answers "ok" if the SHA-256 is that of
                                    the text the guest was to send) or "source
                                    N" (sends that text).
@@ -11,7 +12,10 @@ network shows it to the guest at 10.0.2.2. Our own code.
                                    40 clients at once and 10 after them to
                                    PORT, which QEMU passes on to the guest: each
                                    sends text, closes its side, and wants the
-                                   text back. Then "bye"."""
+                                   text back. Then "bye".
+  tcphost.py visit PORT [LIMIT]    one client, again and again until the guest
+                                   is there: sends HOSTILE, prints what it is
+                                   sent. For "c2o net listen"."""
 import hashlib
 import socket
 import struct
@@ -32,6 +36,8 @@ def make_block():
 
 
 TEXT = make_block()
+# Clears the screen, renames the window, turns the writing round, and isn't UTF-8.
+HOSTILE = b"from outside: \x1b[2J\x1b]0;owned\x07 \xe2\x80\xae \xff end \xc3\xa9\r\nsecond line\n"
 
 
 def text(start, n):
@@ -85,6 +91,8 @@ def handle(c):
                 at += k
         elif word == "hello":
             c.sendall(b"good day from the host\n")
+        elif word == "escapes":
+            c.sendall(HOSTILE)
         elif word == "reset":
             reset(c)
     except OSError as e:
@@ -136,6 +144,25 @@ def talk(port, data, end):
         time.sleep(0.2)
 
 
+def visit(port, limit):
+    end = time.monotonic() + limit
+    print("ready", flush=True)
+    while time.monotonic() < end:
+        got = b""
+        try:
+            with socket.create_connection(("127.0.0.1", port), 5) as c:
+                c.settimeout(20)
+                c.sendall(HOSTILE + b"the visitor's line\n")
+                while b := c.recv(65536):
+                    got += b
+        except OSError:                                     # QEMU answers for a guest that isn't there yet
+            pass
+        if got:
+            print("got:", got, flush=True)
+            return
+        time.sleep(0.2)
+
+
 def clients(port, report, limit):
     end = time.monotonic() + limit
     print("ready", flush=True)
@@ -170,6 +197,8 @@ def clients(port, report, limit):
 def main():
     if sys.argv[1] == "serve":
         serve(float(sys.argv[2]) if len(sys.argv) > 2 else 120)
+    elif sys.argv[1] == "visit":
+        visit(int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 60)
     else:
         clients(int(sys.argv[2]), sys.argv[3], float(sys.argv[4]) if len(sys.argv) > 4 else 60)
 

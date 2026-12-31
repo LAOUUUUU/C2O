@@ -38,3 +38,4 @@ One page per kernel module: how the code works, the files and tests that belong 
 | [auth.md](auth.md) | U0. c2o-auth: password hashing, the user database, login delays, the audit log; what the login service must do. |
 | [net.md](net.md) | N0, N1, N2. The network: `c2o.net=`, the virtio-net driver, the socket calls for TCP, UDP and ping (78-88), memory and limits, measurements; the pure core, its behaviour and API. |
 | [window-server.md](window-server.md) | G9. The window server: `desk`, who starts whom, the loop and its parts, building on it, what each request does so far, tests. |
+| [commands.md](commands.md) | The one command `c2o` (decision 038): what there is, its short names, errors, exit codes, JSON, cleaned text; the library c2o-cmd and how to add a command; links in the startup archive. |

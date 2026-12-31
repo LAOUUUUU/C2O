@@ -83,8 +83,11 @@ installed packs live there and come back after a reboot, and
 and show the mounts. The first
 packets (N1): with `-netdev user,id=n0 -device virtio-net-device,netdev=n0`
 and `c2o.net=10.0.2.15/24,10.0.2.2` on the kernel's command line C2O is on a
-network: TCP, UDP and ping sockets as file descriptors (calls 78-88), `ping`,
-`nc` and `netinfo` ([docs/modules/net.md](docs/modules/net.md)). No DHCP yet.
+network: TCP, UDP and ping sockets as file descriptors (calls 78-88)
+([docs/modules/net.md](docs/modules/net.md)). No DHCP yet.
+Everything typed to look at the system or change it is one command, `c2o`
+([docs/modules/commands.md](docs/modules/commands.md)); `ping`, `nc`, `netinfo`,
+`df`, `mount`, `umount`, `sync` and `hub` are its short names.
 The kernel is
 hardened with PAN (it can't touch user memory except through its checked
 copy routines) and pointer authentication of its return addresses, where
@@ -218,7 +221,7 @@ The public repository is checked on GitHub (workflows in `.github/`) and locally
 | `research/` | research briefs with their sources |
 | `brand/` | logo and brand files |
 | `kernel/` | the kernel: `arch/arm64`, `core` (C), `drivers` (C++), `fs`, `lib`, `include`, `mm` |
-| `user/` | the shell and the test programs that run at EL0 (they become `/bin`) |
+| `user/` | the shell, the `c2o` command and the test programs that run at EL0 (they become `/bin`) |
 | `rootfs/` | other files for the initial file system (`/etc/motd`) |
 | `tests/` | `host/` unit tests, `boot/` QEMU boot tests |
 | `tools/` | build-box, run and image-check scripts, `mkpack.py` (make and sign support packs), `win/` (the ARM64 Windows test kit) |
@@ -231,11 +234,27 @@ Boot with no options and you get `c2o:/$`, the C2O shell, running as the
 first process. It has `cd`, `pwd`, `ls`, `cat`, `echo` (with `>` and `>>`),
 `mkdir`, `rm`, `exec`, `exit` and `help`, and runs anything in `/bin`: our
 own test programs (hello, system calls, faults, FP/SIMD, files, exec).
-Files you make live in RAM and are gone at power-off. The native system
+Files you make live in RAM and are gone at power-off.
+
+**Using it: `c2o`.** One command looks at the machine and changes it. `c2o` alone lists what there is, and every
+command explains itself (`c2o help net ping`, or `--help` behind it):
+```
+c2o net                      interfaces, addresses and routes
+c2o net ping 10.0.2.2        asks a host to answer, and times it
+c2o net connect 10.0.2.2 80  a TCP connection; c2o net listen 7000 takes one
+c2o disk                     what is mounted and what is free; mount, unmount, sync
+c2o packs                    support packs; packs install FILE, packs remove NAME
+c2o version
+```
+`--json` gives `net`, `disk`, `packs` and `version` to programs. A mistyped word gets a suggestion, never a guess;
+what can't be undone asks first, or wants `--yes`. The short names `ping`, `nc`, `netinfo`, `df`, `mount`, `umount`,
+`sync` and `hub` do what they always did. More: [docs/modules/commands.md](docs/modules/commands.md).
+
+The native system
 calls are listed in [docs/modules/processes.md](docs/modules/processes.md)
 and [docs/modules/files.md](docs/modules/files.md). On the K7 branch,
-`hub list`, `hub install /share/packs/pktest-2.c2pack` and
-`hub remove pktest` install and remove a signed test pack whose kernel
+`c2o packs`, `c2o packs install /share/packs/pktest-2.c2pack` and
+`c2o packs remove pktest` list, install and remove a signed test pack whose kernel
 module adds a personality (`/packs/pktest/bin/pktest` runs through it);
 see [docs/modules/modules-packs.md](docs/modules/modules-packs.md). The K8
 exec and personality services are in [docs/modules/exec.md](docs/modules/exec.md)
@@ -281,7 +300,7 @@ passwords, the user list and the audit log
 - [mk/](mk/README.md): make fragments (K7 tests, the Windows test kit, panic QR tests, the Mac track, display and input tests).
 - [SECURITY.md](SECURITY.md): how to report a vulnerability privately.
 - [.github/](.github/README.md): CI workflows, the toolchain action, Dependabot.
-- [user/](user/README.md): the shell, EL0 test programs and their small library.
+- [user/](user/README.md): the shell, the `c2o` command, EL0 test programs and their libraries.
 
 ## Rules
 Everything is our own code, written from public specs. See

@@ -65,7 +65,7 @@ See [decision 005](../decisions/005-vfs-ramfs-initfs-tty.md) for the why.
 | `kernel/fs/devfs.c` | devfs (`/dev/console`) and `vfs_init` (ramfs at `/`, initfs, devfs at `/dev`). |
 | `kernel/fs/initfs.c`, `include/initfs.h` | The archive parser. |
 | `kernel/core/initfs_blob.S` | `build/initfs.img`, embedded on pages of its own; given back once unpacked (`pmm_give`). |
-| `tools/mkinitfs.py` | Builds the archive (`dir:NAME`, `file:NAME=SOURCE`). |
+| `tools/mkinitfs.py` | Builds the archive (`dir:NAME`, `file:NAME=SOURCE`, `link:NAME=TARGET`; links since version 2, [commands.md](commands.md)). |
 | `rootfs/` | Files that go into the initfs besides the programs (`/etc/motd`). |
 | `kernel/core/ldisc.c`, `include/ldisc.h` | The line discipline: pure state, host-tested. |
 | `kernel/core/tty.c`, `include/tty.h` | `console_input` (from the UART interrupt), `tty_read` (blocking), `tty_write`. Lock rank `LOCK_RANK_CONSOLE_IN`. |

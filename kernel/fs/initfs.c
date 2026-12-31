@@ -31,7 +31,7 @@ int initfs_open(struct initfs_iter *it, const void *base, size_t len) {
     it->len = len;
     it->pos = 0;
     it->left = 0;
-    if (!base || len < HDR || memcmp(base, "C2OINIT1", 8) || le32(it->base + 8) != 1) return -1;
+    if (!base || len < HDR || memcmp(base, "C2OINIT1", 8) || le32(it->base + 8) != 2) return -1;
     it->left = le32(it->base + 12);
     it->pos = HDR;
     return 0;
@@ -54,6 +54,13 @@ static int good_name(const char *s, size_t n) {
     return 1;
 }
 
+static int good_target(const uint8_t *p, uint64_t n) {
+    if (!n || n >= C2O_PATH_MAX) return 0;
+    for (uint64_t i = 0; i < n; i++)
+        if (!p[i]) return 0;
+    return 1;
+}
+
 static int zeros(const uint8_t *p, uint64_t n) {
     for (uint64_t i = 0; i < n; i++)
         if (p[i]) return 0;
@@ -69,7 +76,7 @@ int initfs_next(struct initfs_iter *it, struct initfs_entry *e) {
     uint32_t type = le32(h), nlen = le32(h + 4);
     uint64_t size = le64(h + 8);
     pos += ENT;
-    if (type != INITFS_FILE && type != INITFS_DIR) return -1;
+    if (type != INITFS_FILE && type != INITFS_DIR && type != INITFS_LINK) return -1;
     if (type == INITFS_DIR && size) return -1;
     if (!fits(it, pos, (uint64_t)nlen + pad8(nlen))) return -1;
     const char *name = (const char *)(it->base + pos);
@@ -78,6 +85,7 @@ int initfs_next(struct initfs_iter *it, struct initfs_entry *e) {
     if (size > it->len || !fits(it, pos, size + pad8(size))) return -1;
     const uint8_t *data = it->base + pos;
     if (!zeros(data + size, pad8(size))) return -1;
+    if (type == INITFS_LINK && !good_target(data, size)) return -1;
     pos += size + pad8(size);
     e->type = (int)type;
     e->name = name;

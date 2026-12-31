@@ -1,0 +1,2 @@
+#define C2O_BUILD_ID "0123456789ab"
+#define C2O_DEV_KEYS 1

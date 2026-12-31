@@ -593,13 +593,20 @@ int main(void) {
         CHECK(passed_from == img + n);          /* all of it was given up, and the files are whole */
         struct initfs_iter it;
         struct initfs_entry e;
+        int links = 0;
         CHECK(initfs_open(&it, whole, n) == 0);
         while (initfs_next(&it, &e) == 1) {
             static char name[300];
             static uint8_t got[C2O_IO_MAX];
             struct file *f;
-            if (e.type != INITFS_FILE) continue;
             int l = snprintf(name, sizeof name, "/%.*s", (int)e.name_len, e.name);
+            if (e.type == INITFS_LINK) {        /* kept as a link, and it leads to a file */
+                long k = vfs_readlink("/", name, (size_t)l, (char *)got, sizeof got);
+                CHECK(k == (long)e.size && !memcmp(got, e.data, e.size));
+                CHECK(vfs_stat("/", name, (size_t)l, &st) == 0 && st.type == C2O_T_FILE);
+                links++;
+            }
+            if (e.type != INITFS_FILE) continue;
             struct iobuf io = IOBUF_KERNEL(got);
             CHECK(vfs_open("/", name, (size_t)l, C2O_O_READ, &f) == 0);
             uint64_t at = 0;
@@ -608,12 +615,47 @@ int main(void) {
             CHECK(at == e.size);
             vfs_close(f);
         }
+        CHECK(links >= 8);                      /* the short names of /bin/c2o */
         CHECK(vfs_stat("/", S("/bin/sh"), &st) == 0 && st.type == C2O_T_FILE && st.size > 1000);
         CHECK(vfs_stat("/", S("/etc/motd"), &st) == 0);
         CHECK(vfs_stat("/", S("/tmp"), &st) == 0 && st.type == C2O_T_DIR);
         printf("vfs: unpacked %d entries, %llu bytes\n", entries, (unsigned long long)bytes);
         CHECK(initfs_unpack(whole, n - 1, "/", &bytes, 0) < 0);
         CHECK(initfs_unpack(whole, n, "/nope", &bytes, 0) == C2O_ENOENT);
+        /* A second entry of a link's name doesn't write through the link, and a
+         * link doesn't take the place of what is there. */
+        static const char twice[2][72] = {
+            "C2OINIT1\2\0\0\0\2\0\0\0" "\3\0\0\0\2\0\0\0\7\0\0\0\0\0\0\0zl\0\0\0\0\0\0/bin/sh\0"
+            "\1\0\0\0\2\0\0\0\0\0\0\0\0\0\0\0zl\0\0\0\0\0",
+            "C2OINIT1\2\0\0\0\1\0\0\0" "\3\0\0\0\3\0\0\0\2\0\0\0\0\0\0\0bin\0\0\0\0\0sh\0\0\0\0\0",
+        };
+        CHECK(initfs_unpack(twice[0], 72, "/", &bytes, 0) == C2O_ELOOP);
+        CHECK(vfs_stat("/", S("/bin/sh"), &st) == 0 && st.size > 1000);
+        CHECK(initfs_unpack(twice[1], 48, "/", &bytes, 0) == C2O_EEXIST);
+        CHECK(vfs_unlink("/", S("/zl")) == 0);
+        /* Nor does an entry inside a link to a directory, a level down either:
+         * zd -> /bin, then zd/sh, zd/d, zd/s/x. */
+        for (int i = 0; i < 4; i++) {
+            static const char *const inside[] = { "zd/sh", "zd/d", "zd/l", "zd/s/x" };
+            static const unsigned kind[] = { INITFS_FILE, INITFS_DIR, INITFS_LINK, INITFS_FILE };
+            char a[96] = "C2OINIT1\2\0\0\0\2\0\0\0" "\3\0\0\0\2\0\0\0\4\0\0\0\0\0\0\0zd\0\0\0\0\0\0/bin";
+            a[48] = (char)kind[i];
+            a[52] = (char)strlen(inside[i]);
+            memcpy(a + 64, inside[i], strlen(inside[i]));
+            a[56] = kind[i] != INITFS_DIR;
+            a[72] = kind[i] != INITFS_DIR ? 'x' : 0;
+            CHECK(initfs_unpack(a, kind[i] == INITFS_DIR ? 72 : 80, "/", &bytes, 0) == C2O_ELOOP);
+            CHECK(vfs_stat("/", S("/bin/sh"), &st) == 0 && st.size > 1000);
+            CHECK(vfs_stat("/", S("/bin/d"), &st) == C2O_ENOENT && vfs_stat("/", S("/bin/l"), &st) == C2O_ENOENT);
+            CHECK(vfs_unlink("/", S("/zd")) == 0);
+        }
+        /* The place itself may be reached by a link: that is the caller's. */
+        CHECK(vfs_mkdir("/", S("/real")) == 0 && vfs_symlink("/", S("/real"), S("/way")) == 0);
+        static const char one[] = "C2OINIT1\2\0\0\0\2\0\0\0" "\2\0\0\0\1\0\0\0\0\0\0\0\0\0\0\0d\0\0\0\0\0\0\0"
+                                  "\1\0\0\0\3\0\0\0\0\0\0\0\0\0\0\0d/f\0\0\0\0";
+        CHECK(initfs_unpack(one, sizeof one, "/way", &bytes, 0) == 2 && vfs_stat("/", S("/real/d/f"), &st) == 0);
+        rm_rf("/real");
+        CHECK(vfs_unlink("/", S("/way")) == 0);
         rm_rf("/bin"); rm_rf("/etc"); rm_rf("/tmp"); rm_rf("/share");   /* /share: K7's test packs */
         CHECK(count_dir("/") == 1);
     }

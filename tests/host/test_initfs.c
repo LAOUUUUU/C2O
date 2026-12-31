@@ -15,7 +15,7 @@ static size_t blen;
 static void put32(uint32_t v) { for (int i = 0; i < 4; i++) buf[blen++] = (uint8_t)(v >> (8 * i)); }
 static void put64(uint64_t v) { put32((uint32_t)v); put32((uint32_t)(v >> 32)); }
 static void pad(void) { while (blen % 8) buf[blen++] = 0; }
-static void header(uint32_t n) { memcpy(buf, "C2OINIT1", 8); blen = 8; put32(1); put32(n); }
+static void header(uint32_t n) { memcpy(buf, "C2OINIT1", 8); blen = 8; put32(2); put32(n); }
 static void entry(uint32_t t, const char *name, const char *data, uint64_t size) {
     put32(t);
     put32((uint32_t)strlen(name));
@@ -59,7 +59,7 @@ static int name_ok(const char *s, size_t n) {
 
 static uint64_t rng = 0x2545f4914f6cdd1dull;
 static uint64_t next(void) { rng ^= rng << 13; rng ^= rng >> 7; rng ^= rng << 17; return rng; }
-static int accepted, rejected;
+static int accepted, rejected, links;
 
 static void fuzz_one(const uint8_t *src, size_t len) {
     size_t n = len;
@@ -81,11 +81,15 @@ static void fuzz_one(const uint8_t *src, size_t len) {
     if (initfs_open(&it, b, n)) { rejected++; free(b); return; }
     int r;
     while ((r = initfs_next(&it, &e)) == 1) {
-        CHECK(e.type == INITFS_FILE || e.type == INITFS_DIR);
+        CHECK(e.type == INITFS_FILE || e.type == INITFS_DIR || e.type == INITFS_LINK);
         CHECK(name_ok(e.name, e.name_len));
         CHECK((const uint8_t *)e.name >= b && (const uint8_t *)e.name + e.name_len <= b + n);
         CHECK(e.data >= b && e.size <= n && e.data + e.size <= b + n);
-        CHECK(e.type == INITFS_FILE || e.size == 0);
+        CHECK(e.type != INITFS_DIR || e.size == 0);
+        if (e.type == INITFS_LINK) {
+            links++;
+            CHECK(e.size > 0 && e.size < C2O_PATH_MAX && !memchr(e.data, 0, e.size));
+        }
     }
     if (r == 0) accepted++;
     else rejected++;
@@ -111,6 +115,32 @@ int main(void) {
         CHECK(initfs_next(&it, &e) == 0);
         CHECK(initfs_next(&it, &e) == 0);
     }
+    /* A link: its data is the path it leads to. */
+    header(2);
+    entry(INITFS_FILE, "c2o", "x", 1);
+    entry(INITFS_LINK, "ping", "c2o", 3);
+    CHECK(walk(buf, blen) == 2);
+    {
+        struct initfs_iter it;
+        struct initfs_entry e;
+        CHECK(initfs_open(&it, buf, blen) == 0 && initfs_next(&it, &e) == 1 && initfs_next(&it, &e) == 1);
+        CHECK(e.type == INITFS_LINK && e.name_len == 4 && !memcmp(e.name, "ping", 4));
+        CHECK(e.size == 3 && !memcmp(e.data, "c2o", 3));
+    }
+    static char target[C2O_PATH_MAX + 1];
+    memset(target, 't', sizeof target);
+    header(1); entry(INITFS_LINK, "l", "", 0); CHECK(walk(buf, blen) == -1);          /* leads nowhere */
+    header(1); entry(INITFS_LINK, "l", "a\0b", 3); CHECK(walk(buf, blen) == -1);      /* NUL inside */
+    header(1); entry(INITFS_LINK, "l", "ab", 3); CHECK(walk(buf, blen) == -1);        /* and at the end */
+    header(1); entry(INITFS_LINK, "l", target, C2O_PATH_MAX - 1); CHECK(walk(buf, blen) == 1);
+    header(1); entry(INITFS_LINK, "l", target, C2O_PATH_MAX); CHECK(walk(buf, blen) == -1);
+    header(1); entry(INITFS_LINK, "../l", "c2o", 3); CHECK(walk(buf, blen) == -1);
+    header(1); entry(INITFS_LINK, "l", "c2o", 3); buf[blen - 1] = 1; CHECK(walk(buf, blen) == -1);  /* padding */
+
+    header(3);
+    entry(INITFS_DIR, "bin", "", 0);
+    entry(INITFS_FILE, "bin/sh", "hello", 5);
+    entry(INITFS_FILE, "empty", "", 0);
     size_t good = blen;
 
     /* --- damaged --- */
@@ -119,11 +149,12 @@ int main(void) {
     CHECK(walk(buf, 15) == -1);
     CHECK(walk(0, 100) == -1);
     buf[0] = 'X'; CHECK(walk(buf, good) == -1); buf[0] = 'C';
-    buf[8] = 2; CHECK(walk(buf, good) == -1); buf[8] = 1;
+    buf[8] = 1; CHECK(walk(buf, good) == -1);      /* the versions before and after ours */
+    buf[8] = 3; CHECK(walk(buf, good) == -1); buf[8] = 2;
     buf[12] = 4; CHECK(walk(buf, good) == -1); buf[12] = 3;   /* count too high */
     buf[12] = 2; CHECK(walk(buf, good) == -1); buf[12] = 3;   /* too low: bytes left */
     CHECK(walk(buf, good) == 3);
-    header(1); entry(3, "x", "", 0); CHECK(walk(buf, blen) == -1);              /* type */
+    header(1); entry(4, "x", "a", 1); CHECK(walk(buf, blen) == -1);              /* type */
     header(1); entry(INITFS_DIR, "x", "ab", 2); CHECK(walk(buf, blen) == -1);   /* dir with data */
     header(1); entry(INITFS_FILE, "x", "ab", 2); buf[blen - 1] = 1; CHECK(walk(buf, blen) == -1);  /* padding */
     header(1); put32(1); put32(1); put64(~0ull); CHECK(walk(buf, blen) == -1);   /* size wraps */
@@ -166,9 +197,10 @@ int main(void) {
     printf("initfs: %s has %d entries, %zu bytes\n", INITFS_IMG, files, rlen);
 
     /* --- fuzz --- */
-    header(3);
+    header(4);
     entry(INITFS_DIR, "bin", "", 0);
     entry(INITFS_FILE, "bin/sh", "hello", 5);
+    entry(INITFS_LINK, "bin/ls", "sh", 2);
     entry(INITFS_FILE, "etc", "0123456789abcdef", 16);
     memcpy(nm, buf, blen);
     size_t sl = blen;
@@ -177,6 +209,6 @@ int main(void) {
     header(0);
     for (int i = 0; i < 100000 && rlen; i++) fuzz_one(real, i % 10 == 0 ? rlen : cut);
     printf("initfs fuzz: 300000 inputs, %d accepted, %d refused\n", accepted, rejected);
-    CHECK(accepted > 1000 && rejected > 1000);
+    CHECK(accepted > 1000 && rejected > 1000 && links > 1000);
     CHECK_DONE("initfs");
 }

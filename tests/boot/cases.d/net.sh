@@ -321,6 +321,16 @@ net_tcp_two() {  # name, frames lost in 1000, KiB each connection echoes
 net_tcp_two net-tcp-two 0 2048
 net_tcp_two net-tcp-loss 20 512
 
+# nc and "c2o net connect|listen" between pipes: 1 MiB each way, not a byte changed.
+LIMIT=60
+for n in 1 4; do
+  APPEND="c2o.test=net c2o.nettest=tcp-nc"
+  run_case net-tcp-raw-${n}cpu "virt,gic-version=3" $n \
+    "c2o: user: tcptest: nc between pipes ok" \
+    "c2o: test: net: all pages back"
+done
+LIMIT=20 APPEND=""
+
 # nc, as a person would use it.
 if net_wanted net-tcp-nc; then
   mkdir -p "$OUT"

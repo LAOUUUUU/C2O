@@ -31,7 +31,7 @@ is off and has no address, until `netd` (later) or an administrator's
 | `kernel/net/sock.c` | sockets as files, calls 78-84 and 86-88 |
 | `kernel/net/stream.c`, `kernel/net/sock_int.h` | what is TCP's own in them |
 | `kernel/include/netabi.h`, `kernel/net/netabi.c` | pure: errors, addresses, names, the boot option |
-| `user/ping.c`, `user/netinfo.c`, `user/nc.c`, `user/nettest.c`, `user/tcptest.c`, `user/nets.h` | programs |
+| `user/c2o/net.c` (`c2o net`, `ping`, `netinfo`, `nc`: [commands.md](commands.md)), `user/nettest.c`, `user/tcptest.c`, `user/nets.h` | programs |
 
 ## The path of a frame
 - **In:** the device fills one of 128 slots (fewer for a large MTU: 512 KiB

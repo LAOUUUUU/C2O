@@ -51,7 +51,8 @@
 - [decisions/034](decisions/034-first-packets.md): the first packets: driver, memory budgets, lock, socket calls
 - [decisions/036](decisions/036-tcp-core.md): TCP in the core: memory, floods, what departs from the plan and the RFCs
 - [decisions/037](decisions/037-stream-sockets.md): TCP for programs: calls 86-88, deadlines, locks, limits by user, memory on small machines
-- [decisions/038](decisions/038-one-command.md): one command, `c2o`, for everything typed; short names are links to it (not built yet)
+- [decisions/038](decisions/038-one-command.md): one command, `c2o`, for everything typed; short names are links to it
+- [modules/commands.md](modules/commands.md): `c2o` and its library: commands, short names, errors, JSON, adding a command
 - [modules/glass.md](modules/glass.md): Twinlight's glass material for the window server: pipeline, guarantees, tests (G10 host part)
 - [decisions/021](decisions/021-glass-material.md): the glass material: aligned pyramid, per-texel contrast floor, server-coloured foreground
 - [modules/display.md](modules/display.md): display API, ramfb, virtio core, virtio-gpu 2D, virtio-input, boot frame (G1-G3)

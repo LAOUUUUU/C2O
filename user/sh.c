@@ -180,7 +180,7 @@ static void pad_num(unsigned long v, int width) {
 }
 
 static void ls_line(uint32_t type, uint64_t size, const char *name) {
-    print(type == C2O_T_DIR ? "d " : type == C2O_T_DEV ? "c " : "- ");
+    print(type == C2O_T_DIR ? "d " : type == C2O_T_DEV ? "c " : type == C2O_T_LINK ? "l " : "- ");
     pad_num(size, 8);
     print(" ");
     print(name);
@@ -242,6 +242,7 @@ static void help(void) {
     print("builtins: cd [dir], pwd, ls [path...], cat file..., echo words... [> file | >> file],\n");
     print("          mkdir dir..., rm path..., exec program [args...], exit [code], help\n");
     print("programs: anything in /bin (ls /bin), or a path with a '/'\n");
+    print("c2o:      looks at this machine and changes it: the network, disks, packs\n");
 }
 
 int main(void) {

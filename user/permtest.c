@@ -108,6 +108,17 @@ static int bob(void) {
     pid = spawnv("/bin/hello", hello);
     int st;
     T(pid > 0 && sys_wait(pid, &st, 0) == pid && !st, "run a program", pid);
+    /* /bin/c2o is one file for looking and for changing: it has my rights only */
+    static const struct { const char *argv[6]; int ends; } c2o[] = {
+        { { "c2o", "disk", "/tmp" }, 0 }, { { "c2o", "net", "--json" }, 0 }, { { "c2o", "packs" }, 0 },
+        { { "c2o", "packs", "remove", "--yes", "pktest" }, 3 }, { { "c2o", "packs", "install", "/share/none.c2pack" }, 3 },
+        { { "c2o", "disk", "mount", "/dev/vd0", "/tmp" }, 3 }, { { "c2o", "disk", "unmount", "--", "/dev" }, 3 },
+        { { "umount", "/dev" }, 1 },
+    };
+    for (size_t i = 0; i < sizeof c2o / sizeof c2o[0]; i++) {
+        pid = spawnv(i == 7 ? "/bin/umount" : "/bin/c2o", c2o[i].argv);
+        T(pid > 0 && sys_wait(pid, &st, 0) == pid && st == c2o[i].ends, c2o[i].argv[1], pid > 0 ? st : pid);
+    }
     return 0;
 }
 

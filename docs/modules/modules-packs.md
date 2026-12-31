@@ -23,7 +23,7 @@ calls and the `hub` command.
 | `kernel/core/registry.c`, `kernel/include/registry.h` | The registries' lock, owners and use counts. |
 | `kernel/mm/vm.c` (`vm_module_*`) | The module window. |
 | `kernel/core/syscall.c` | Calls 20-22. |
-| `user/hub.c` | `/bin/hub`. |
+| `user/c2o/packs.c` | `c2o packs` and its short name `hub` ([commands.md](commands.md)). |
 | `kernel/core/ktest_pack.c`, `tests/boot/packs/`, `user/pktest.c` | Boot tests, the test module and pack sources, the `svc #0x7D` program. |
 | `tools/mkpack.py` | Make keys and packs, show and check a pack, sign an index. |
 | `mk/k7.mk` | Host tests, the ld.lld oracle and the aarch64 compile check. |

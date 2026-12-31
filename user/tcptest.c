@@ -13,6 +13,8 @@
  *   tcptest tcp-peer           tests/boot/net/tcppeer.py, which breaks the rules
  *   tcptest tcp-serve          another C2O's server, until it says bye
  *   tcptest tcp-talk ADDR KB   ... and its client
+ *   tcptest tcp-nc             nc and "c2o net connect|listen" between pipes:
+ *                              every byte as it came
  * Our own code. */
 #include "nets.h"
 
@@ -828,6 +830,77 @@ static int talk(const char *addr, unsigned long kib) {
     return 0;
 }
 
+/* ---- nc and its long names between pipes (decision 038) ----
+ * On a screen they clean what arrives; here not a byte may change. */
+#define NC_BYTES (1u << 20)
+static uint8_t nc_byte(uint32_t i) {               /* every value, what a terminal obeys, and line ends of both kinds */
+    static const uint8_t odd[] = { 0, 0x1b, '[', '2', 'J', '\r', '\n', '\n', '\r', 0x9b, 0xff, 0xe2, 0x80, 0xae, 0x7f, 8 };
+    return i % 512 < 256 ? (uint8_t)i : i % 512 < 272 ? odd[i % 512 - 256] : (uint8_t)(i * 31 + (i >> 9));
+}
+static int nc_send(void *arg) {
+    static uint8_t b[16384];
+    long fd = *(const long *)arg;
+    for (uint32_t at = 0; at < NC_BYTES; at += sizeof b) {
+        for (uint32_t i = 0; i < sizeof b; i++) b[i] = nc_byte(at + i);
+        if (net_write_all(fd, b, sizeof b)) return 1;
+    }
+    return 0;
+}
+/* All of it comes out of `to` in order, while a thread puts it into `from`. */
+static void nc_through(long from, long to, const char *what) {
+    static uint8_t b[7001], stack[STK] __attribute__((aligned(16)));
+    long t = thread_start(nc_send, &from, stack, sizeof stack, 0, 0, 0);
+    T(t > 0, "a sender", t);
+    sys_sleep_ms(200);                              /* so that every buffer on the way is full once */
+    for (uint32_t at = 0; at < NC_BYTES;) {
+        long r = sys_read((int)to, b, sizeof b);
+        T(r > 0, what, r);
+        for (long i = 0; i < r; i++) T(b[i] == nc_byte(at + (uint32_t)i), what, at + (uint32_t)i);
+        at += (uint32_t)r;
+    }
+    uint32_t v = 1;
+    T(sys_thread_join(t, &v, 0) == t && !v, what, v);
+}
+static int nc_raw(void) {
+    static const struct { const char *path, *argv[6]; int serves; } how[] = {
+        { "/bin/nc", { "nc", "127.0.0.1", "7100" }, 0 }, { "/bin/c2o", { "c2o", "net", "connect", "127.0.0.1", "7100" }, 0 },
+        { "/bin/nc", { "nc", "-l", "7101" }, 1 }, { "/bin/c2o", { "c2o", "net", "listen", "7101" }, 1 },
+    };
+    for (size_t k = 0; k < sizeof how / sizeof how[0]; k++) {
+        int32_t in[2], out[2];
+        T(!sys_pipe(in) && !sys_pipe(out), "pipes", k);
+        long l = how[k].serves ? -1 : serve_on(7100, 1), s = -1;
+        char args[C2O_ARGS_MAX];
+        long n = pack_args(how[k].argv, args, sizeof args);
+        int32_t map[3] = { in[0], out[1], 2 };
+        struct c2o_spawnx_fds q = { .x = { .path = U64(how[k].path), .path_len = strlen(how[k].path), .args = U64(args),
+                                           .args_len = (uint64_t)n, .flags = C2O_SPAWNX_FDMAP }, .map = U64(map), .map_len = 3 };
+        long pid = sys_spawnx(&q.x);
+        T(pid > 0, "start it", pid);
+        sys_close(in[0]);
+        sys_close(out[1]);
+        if (l >= 0) {
+            s = sys_accept(l, 0, 0, 0, 0);
+            sys_close(l);
+        }
+        struct c2o_sockaddr a = lo(7101);
+        for (int i = 0; how[k].serves && i < 100 && (s = net_dial(&a, now() + 5000 * MS)) == C2O_ECONNREFUSED; i++) sys_sleep_ms(50);
+        T(s >= 0, "a connection with it", s);
+        nc_through(in[1], s, "pipe to connection");
+        nc_through(s, out[0], "connection to pipe");
+        sys_close(in[1]);                           /* the end goes through as well, each way */
+        char c;
+        T(!sys_read((int)s, &c, 1), "its end", k);
+        sys_close(s);
+        T(!sys_read(out[0], &c, 1), "the pipe's end", k);
+        int st = -1;
+        T(sys_wait(pid, &st, 0) == pid && !st, "how it ended", st);
+        sys_close(out[0]);
+    }
+    OK("nc between pipes ok");
+    return 0;
+}
+
 int main(int argc, char **argv) {
     const char *w = argc > 1 ? argv[1] : "tcp-local", *s = argc > 2 ? argv[2] : "0", *s2 = argc > 3 ? argv[3] : "0";
     unsigned long n = 0, m = 0;
@@ -848,6 +921,7 @@ int main(int argc, char **argv) {
     if (is(w, "tcp-clients")) return clients();
     if (is(w, "tcp-peer")) return peer();
     if (is(w, "tcp-serve")) return serve();
+    if (is(w, "tcp-nc")) return nc_raw();
     print("tcptest: see user/tcptest.c for its words\n");
     return 2;
 }

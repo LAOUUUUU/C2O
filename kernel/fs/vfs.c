@@ -1455,6 +1455,20 @@ int fd_copy(struct fdtable *dst, struct fdtable *src, const int32_t *map, long n
 
 /* ---- the initial archive ---- */
 
+/* Every directory on the way to abs[0, len), from base on (where the archive
+ * goes), has to be one: an entry must not end up elsewhere through a link of
+ * the archive's own. */
+static int unpack_parents(const char *abs, int len, size_t base) {
+    for (size_t i = base + 1; i < (size_t)len; i++) {
+        struct c2o_statx st;
+        if (abs[i] != '/') continue;
+        int r = vfs_statx("/", abs, i, C2O_AT_NOFOLLOW, &st);
+        if (r) return r;
+        if (st.type != C2O_T_DIR) return st.type == C2O_T_LINK ? C2O_ELOOP : C2O_ENOTDIR;
+    }
+    return 0;
+}
+
 int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *bytes, void (*passed)(const void *upto)) {
     struct initfs_iter it;
     struct initfs_entry e;
@@ -1465,9 +1479,10 @@ int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *by
     if (!abs) return C2O_ENOMEM;
     while ((r = initfs_next(&it, &e)) == 1) {
         int l = path_resolve(dir, e.name, e.name_len, abs);
-        if (l < 0) {
+        if (l >= 0) r = unpack_parents(abs, l, (size_t)l - e.name_len - 1);
+        if (l < 0 || r) {
             path_put(abs);
-            return l;
+            return l < 0 ? l : r;
         }
         if (e.type == INITFS_DIR) {
             r = vfs_mkdir("/", abs, (size_t)l);
@@ -1479,9 +1494,15 @@ int initfs_unpack(const void *archive, size_t len, const char *dir, uint64_t *by
                 path_put(abs);
                 return r;
             }
+        } else if (e.type == INITFS_LINK) {
+            r = vfs_symlink("/", (const char *)e.data, (size_t)e.size, abs, (size_t)l);
+            if (r) {
+                path_put(abs);
+                return r;
+            }
         } else {
             struct file *f;
-            r = vfs_open_mode("/", abs, (size_t)l, C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC,
+            r = vfs_open_mode("/", abs, (size_t)l, C2O_O_WRITE | C2O_O_CREATE | C2O_O_TRUNC | C2O_O_NOFOLLOW,
                               vfs_archive_mode(e.data, e.size), &f);
             if (r) {
                 path_put(abs);
