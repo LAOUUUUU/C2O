@@ -1,5 +1,5 @@
 // The roadmap schematic: its data, both layouts and the SVG built from them.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,10 +35,10 @@ describe("the data", () => {
 	});
 
 	it("links only to docs pages that have a source", () => {
-		for (const n of NODES.filter((n) => n.href)) {
-			const source = n.href === "/roadmap" || n.href === "/hub" ? null : join(docs, `${n.href.replace("/docs/", "")}.md`);
-			if (source) expect(existsSync(source), n.href).toBe(true);
-		}
+		// A page's address is its file's name in small letters (CLEANROOM.md). Compared
+		// as text: a Mac's disk finds cleanroom.md too, GitHub's Linux doesn't.
+		const pages = readdirSync(docs, { recursive: true }).filter((f) => f.endsWith(".md")).map((f) => `/docs/${f.slice(0, -3).toLowerCase()}`);
+		for (const n of NODES.filter((n) => n.href && n.href !== "/roadmap" && n.href !== "/hub")) expect(pages, n.href).toContain(n.href);
 	});
 });
 
