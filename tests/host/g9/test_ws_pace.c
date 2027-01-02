@@ -279,6 +279,26 @@ static void test_others_draw(void) {
     down();
 }
 
+/* What was damaged since the windows were last looked at may be more than a screen's worth, in boxes that are less to
+ * draw each on its own than any two in one: then it is the whole screen, once. */
+static void test_too_much(void) {
+    start();
+    turn();
+    fake.now = 11 * EVERY - 5;
+    turn();
+    unsigned n = fake.flushes, boxes = fake.flushed_boxes;
+    for (int i = 0; i < 16; i++) {
+        int32_t x = i % 4 * 71 + i / 4 % 2 * 36, y = i / 4 * 40;
+        scene_damage(&ws.scene, (struct ws_box){ x, y, x + 70, y + 78 });
+    }
+    CHECK(ws.scene.damage.n == 16 && 16 * 70 * 78 > W * H && !ws.scene.changed);
+    fake.now = 12 * EVERY - 5;
+    turn();
+    CHECK(fake.flushes == n + 1 && fake.flushed_boxes == boxes + 1);
+    CHECK(fake.last_box.x1 == W && fake.last_box.y1 == H && !fake.last_box.x0 && !fake.last_box.y0);
+    down();
+}
+
 /* Who waits may go in any order; the others are still told. */
 static void test_gone(void) {
     for (uint32_t gone = 1; gone <= 3; gone++) {
@@ -639,6 +659,7 @@ int main(void) {
     test_times();
     test_answers();
     test_others_draw();
+    test_too_much();
     test_gone();
     test_window();
     test_running();

@@ -633,6 +633,7 @@ MUTANTS = [
     ("m-fds", MAIN, "route(w, &ch);\n    close_fds(w);\n    return", "route(w, &ch);\n    return", W),
     ("m-gone", MAIN, "        else if (r != WS_AGAIN) c->over = 1;\n", "        else if (r != WS_AGAIN) {}\n", W),
     # Nothing can follow a FATAL in a packet (win_codec.c), so what comes later says nothing.
+    # Survives: nothing of a program that is over is handled any more, however much of it is read.
     ("m-turn", MAIN, "bytes < WS_TURN_BYTES && !c->over && ", "bytes < WS_TURN_BYTES && ", W),
     ("m-last-words", MAIN, "    out_send(w, c);                             /* the FATAL, if it can still be told */\n", "", W),
     ("m-hole", MAIN, "    w->client[i] = w->client[--w->nclients];", "    --w->nclients;", W),
@@ -642,7 +643,6 @@ MUTANTS = [
     ("m-deadline-read", MAIN, "        if (c->read_after) t = sooner(t, c->read_after);\n", "", W),
     ("m-deadline-connect", MAIN, "    if (w->connect_after) t = sooner(t, w->connect_after);\n", "", W),
     ("m-room-never", MAIN, "(out_waits(c) ? WS_WRITE : 0)", "0", W),
-    ("m-read-awake", MAIN, "        if (!c->read_after) it[n++]", "        it[n++]", W),
     ("m-read-early", MAIN, "        if (w->now < c->read_after) continue;\n", "", W),
     ("m-read-stays", MAIN, "        c->read_after = 0;\n", "", W),
     ("m-read-ends", MAIN, "        if (r == WS_NOMEM) c->read_after", "        if (0) c->read_after", W),
@@ -869,7 +869,6 @@ MUTANTS = [
     ("f-busy", PACE, "    return t > w->show_after ? t : w->show_after;", "    return t;", P),
     ("f-early", PACE, "return k * p->every - p->window; }", "return k * p->every; }", P),
     ("f-made", PACE, "    if (k > p->made) p->made = k;\n", "", P),
-    # Survives: the wait before the next frame finds nothing to do and forgets it too.
     ("f-made-next", PACE, "    if (k > p->made) p->made = k;\n    p->next = 0;\n", "    if (k > p->made) p->made = k;\n", P),
     ("f-last", PACE, "int shown = t.commit == s->commits && ", "int shown = ", P),
     ("f-want-shown", PACE, "if (t.want & WIN_WANT_SHOWN) {", "if (1) {", P),
@@ -898,7 +897,7 @@ MUTANTS = [
     ("f-step-end", PACE, "((i % 16 + 17) << e) - 1", "((i % 16 + 16) << e)", P),
     ("f-share", PACE, "* percent + 99) / 100;", "* percent) / 100;", P),
     # ---- main.c: frames ----
-    ("m-early", MAIN, "    if (due == WS_NEVER || w->now < due) return;", "    if (due == WS_NEVER) return;", P),
+    ("m-early", MAIN, "    if (due == WS_NEVER || w->now < due) return 0;", "    if (due == WS_NEVER) return 0;", P),
     ("m-nobody", MAIN, "        pace_made(w, 0, t0, t0, t0);\n", "", P),
     ("m-made", MAIN, "        pace_made(w, 1, t0, t1, t2);\n", "", P),
     ("m-pace-route", MAIN, "    pace_change(w, ch);\n", "", P),

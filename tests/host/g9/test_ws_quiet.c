@@ -132,6 +132,11 @@ static void type_one(void) {
 /* The pointer goes somewhere else, does something there, and comes back before anything else happens. Not if that is B's
  * business: where the pointer is B's, was B's to begin with, or B could count it among its own clicks. */
 static int is_b(const struct ws_surface *f) { return f && f->client->pid == 2; }
+/* B asked for something that is read later: that may put a window of its under the pointer, wherever it is then. */
+static int b_asks(void) {
+    for (int j = 0; j < ws.nclients; j++) if (ws.client[j]->pid == 2 && ws.client[j]->read_after) return 1;
+    return 0;
+}
 static void tablet(int32_t x, int32_t y) {
     ev(TABLET, 3, 0, (int32_t)((int64_t)x * 65536 / SW));
     ev(TABLET, 3, 1, (int32_t)((int64_t)y * 65536 / SH));
@@ -144,8 +149,7 @@ static void go_elsewhere(int i) {
     uint64_t back = aside(typed[i].at + 1 * MS + any_of(&k, 9000000));
     if (trip.on || !t->seen || t->buttons || is_b(t->on) || is_b(t->capture) || is_b(scene_at(&ws.scene, x, y, &part))) return;
     if (nstep < STEPS && step[nstep].at <= back + 4 * cost) return;
-    /* B asked for something that is read later: that may put a window of its under the pointer. */
-    for (int j = 0; j < ws.nclients; j++) if (ws.client[j]->pid == 2 && ws.client[j]->read_after) return;
+    if (b_asks()) return;
     trip.on = 1, trip.x = t->x, trip.y = t->y, trip.back = back;
     tablet(x, y);
     int click = !b_types();
@@ -164,7 +168,7 @@ static void leave_b(int32_t x, int32_t y, uint32_t k) {
     uint32_t part;
     uint64_t back = aside(when + 1 * MS);
     int32_t x1 = (int32_t)(k % SW), y1 = (int32_t)(k / SW % SH);
-    if (!(elsewhere & POINTER) || trip.on || !is_b(t->on) || t->buttons || t->capture) return;
+    if (!(elsewhere & POINTER) || trip.on || b_asks() || !is_b(t->on) || t->buttons || t->capture) return;
     if (is_b(scene_at(&ws.scene, x, y, &part)) || is_b(scene_at(&ws.scene, x1, y1, &part))) return;
     if (nstep < STEPS && step[nstep].at <= back + 4 * cost) return;
     trip.on = 1, trip.x = x, trip.y = y, trip.back = back;
