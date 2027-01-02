@@ -86,6 +86,11 @@ struct ws_input {      /* as /dev/input has them (struct c2o_input_event) */
     int32_t value;
 };
 
+#define WS_DEV_KEYS    1u
+#define WS_DEV_POINTER 2u
+#define WS_DEV_CAPS    4u                      /* that light is on */
+#define WS_DEV_NUM     8u
+
 struct ws_box { int32_t x0, y0, x1, y1; };   /* pixels, x1 and y1 outside; empty unless x0 < x1 and y0 < y1 */
 
 struct ws_screen {     /* our buffer for it; nothing is seen before flush */
@@ -126,11 +131,16 @@ struct ws_sys {
     int (*alive)(void *u, int32_t pid);        /* 0: there is no such process any more */
     /* G9.4 fills these two in (NULL until then). inputs: the input devices we
      * were started with, up to max descriptors, how many there are. Asked once,
-     * when the seat is made; they stay open to the end. */
+     * when the seat is made; they stay open to the end. WS_BAD: they can't be used safely, so the server
+     * must not start. */
     int (*inputs)(void *u, int32_t *fds, int max);
     /* Up to max events of the input device behind fd: how many there were, or
      * WS_GONE. */
     int (*input)(void *u, int32_t fd, struct ws_input *ev, int max);
+    /* What the input device behind fd is, and which lock keys are on: WS_DEV_*. The lights
+     * are one state for all keyboards, as of now: with presses that are still to be
+     * read. 0: it can't say. May be NULL (G9.4). */
+    uint32_t (*device)(void *u, int32_t fd);
 };
 
 /* ---- damage: what has to be drawn again (damage.c) ---- */
@@ -281,6 +291,7 @@ struct ws_out {
     uint64_t pinged, ping;                     /* when the last PING was asked for, and its token; 0: none yet */
     int waiting;                               /* for the answer to it */
     int input;                                 /* it got input since */
+    int news;                                  /* there was something to tell it in this turn */
     uint32_t from, n, gone;
     uint32_t nfds;
     int32_t fds[WIN_PACKET_FDS];               /* those of the events, in order */
@@ -381,6 +392,8 @@ struct ws_scene {
     int32_t w, h;                              /* the screen */
     uint32_t scale;                            /* pixels per unit, 1/256 */
     struct ws_damage damage;
+    int changed;                               /* a window is another one, elsewhere or in another place in the order:
+                                                * scene_choose has to be asked again, in the same turn (main.c) */
     struct ws_paint frame;                     /* around window f: before its content (over 0) and after it (1) (G9.6) */
     struct ws_paint cursor;                    /* last of all; f is NULL (G9.4) */
     /* What the pointer is on, for whoever draws it differently then: seat.c's
@@ -509,7 +522,7 @@ struct ws_box scene_picture(const struct ws_surface *f);
 #define WS_OPAQUE_MAX 4
 #define WS_CORNER     24
 int scene_opaque(const struct ws_scene *s, const struct ws_surface *f, struct ws_box b[WS_OPAQUE_MAX]);
-/* Before a frame: which windows are drawn at all, so that programs can't make a
+/* When windows have changed: which are drawn at all, so that programs can't make a
  * frame slow with many of them. Two things have a limit. Boxes to look at: one for
  * each in which a window hides something, and one for the rest of it, if there is
  * any. And see-through area, in screens: what isn't in a window's largest opaque
@@ -524,9 +537,13 @@ int scene_opaque(const struct ws_scene *s, const struct ws_surface *f, struct ws
 #define WS_THROUGH  8
 _Static_assert(WS_MAX_CLIENTS * (WS_OPAQUE_MAX + 1) < WS_LOOK, "every program's topmost window has its boxes");
 void scene_choose(struct ws_scene *s);
+void scene_limit(struct ws_scene *s);          /* that last part alone: right before a frame is drawn */
 int scene_left_out(const struct ws_surface *f);
 /* Whether anything of it is on the screen, if nothing were over it. */
 int scene_shown(const struct ws_scene *s, const struct ws_surface *f);
+/* The same without what a frame may cost (scene_choose): that depends on other programs too,
+ * so nothing of f's may be lost by it. */
+int scene_there(const struct ws_scene *s, const struct ws_surface *f);
 /* f goes right under this window, NULL: on top of all. All of f is drawn again. */
 void scene_order(struct ws_scene *s, struct ws_surface *f, struct ws_surface *under);
 /* What is at this pixel of the screen, the topmost that isn't WS_ON_NOTHING

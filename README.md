@@ -116,11 +116,14 @@ JetBrains Mono 2.304) are not in the repository: build with
 `make FONT_DIR=<dir>`, where `<dir>` holds `inter/InterVariable.ttf` and
 `jetbrains/JetBrainsMono[wght].ttf`. An image with them needs 12 MiB of RAM.
 With G9 begins the desktop: `desk winhello` starts the window server and a
-program with a window, both without the system's rights; Ctrl-C ends them
-([docs/modules/window-server.md](docs/modules/window-server.md)). Windows
+program with a window, both without the system's rights; hold Ctrl+Alt+Backspace
+for a second to end them (temporary; Ctrl-C does it over the serial line)
+([docs/modules/window-server.md](docs/modules/window-server.md)). The pointer and the
+keyboard (US layout) work in windows: `desk "wintest try"` has two, which print on the
+serial line what they are told (click one before typing). Windows
 lie over each other and move at 60 frames a second (`desk "wintest pace"`); a
 program that breaks the rules or never reads is ended, and the others go on.
-Input, title bars and the rest come step by step.
+Title bars, moving windows by hand and the rest come step by step.
 The plan is in
 [docs/roadmap.md](docs/roadmap.md); the research behind it is in
 [research/](research/).

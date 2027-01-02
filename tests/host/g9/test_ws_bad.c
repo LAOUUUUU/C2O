@@ -2,6 +2,7 @@
  * of everything, floods, tricks with channels and descriptors, and whole
  * sessions of anything at all next to one that behaves. Our own code. */
 #include "ws_prog.h"
+#include "seat.h"
 
 #define S 1000000000ull
 #define MS 1000000ull
@@ -597,12 +598,24 @@ static void drain(struct bad *b) {
         m.nfds = WIN_PACKET_FDS;
     }
 }
+/* The devices have things to say all along, sensible or not. */
+static void devices_do(void) {
+    int d = (int)any(3);
+    struct ws_input e = { .time = any(9) ? fake.now : any(1u << 31), .type = (uint16_t)(any(20) ? any(4) : any(65536)), .dropped = !any(50) };
+    static const uint16_t codes[] = { 0, 1, 6, 8, 11, 12, 0x110, 0x111, 0x113, 30, 42, 58, 29 };
+    e.code = any(10) ? codes[any(13)] : (uint16_t)any(65536);
+    e.value = any(10) ? e.type == 3 ? (int32_t)any(65536) : e.type == 1 ? (int32_t)any(2) : (int32_t)any(60) - 30 : (int32_t)word();
+    if (e.type) e.dropped = 0;
+    fake_event(d, e);
+    if (any(3)) fake_event(d, (struct ws_input){ .time = fake.now });
+}
 static void test_sessions(void) {
     static struct bad b[7];
     unsigned sent = 0, sessions = 0, refused = 0, shown = 0, slowest = 0, busy = 0;
-    up();
+    up_with(3, W, H);
     in(&A, 100);
     window(&A, 1);
+    PUT(&A, WIN_CURSOR, cursor, .surface = 1, .shape = WIN_CUR_NONE);
     picture(&A, 1, 100, 60);
     picture(&A, 2, 100, 60);
     go(&A);
@@ -640,6 +653,7 @@ static void test_sessions(void) {
             if (any(1000) == 0) fake.dead = 200 + (int32_t)any(9);
             fake.clock_step = any(3) ? 0 : (int)any(200000);
             fake.now += any(50) ? any(2000000) : any(3) * S;
+            for (uint32_t k = any(6); k; k--) devices_do();
             CHECK(turn());
             fake.dead = 0;
         }
@@ -662,8 +676,15 @@ static void test_sessions(void) {
             for (int k = 0; k < 7; k++)
                 if (b[k].on) leave(&b[k]);
             fake.clock_step = fake.no_recv = fake.no_send = fake.flush_result = 0;
+            for (int k = 0; k < 3; k++) fake_event(k, (struct ws_input){ .time = fake.now, .dropped = 1 });
+            fake_event(2, (struct ws_input){ .time = fake.now, .type = 3, .value = 32768 });       /* on A's: no picture there */
+            fake_event(2, (struct ws_input){ .time = fake.now, .type = 3, .code = 1, .value = 32768 });
+            fake_event(2, (struct ws_input){ .time = fake.now });
+            for (int k = 1; k >= 0; k--) fake_event(2, (struct ws_input){ .time = fake.now, .type = 1, .code = 0x110, .value = k });      /* and pressed */
             for (int k = 0; k < 8; k++) pass(20 * MS);
             CHECK(ws.nclients == 1);
+            CHECK(ws.seat->on && ws.seat->on->client->pid == 100 && ws.seat->focus == ws.seat->on);
+            for (uint32_t k = 0; k < KEY_CODES / 8; k++) CHECK(!ws.seat->dev[0].held[k] && !ws.seat->told[k]);
             SHOWS({ shown % 2 ? 1 : 2, 110, 70, 100, 60 });
             fake.no_map = fake.no_state = fake.no_pages = 0;
         }

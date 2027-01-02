@@ -12,6 +12,7 @@ void scene_resize(struct ws_scene *s, int32_t w, int32_t h, uint32_t scale) {
     s->w = w;
     s->h = h;
     s->scale = scale;
+    s->changed = 1;
     s->damage.n = 0;                            /* boxes of the old size */
     scene_damage(s, (struct ws_box){ 0, 0, w, h });
 }
@@ -57,6 +58,10 @@ static struct ws_box picture(const struct ws_surface *f) {
 struct ws_box scene_picture(const struct ws_surface *f) { return scene_left_out(f) ? (struct ws_box){ 0 } : picture(f); }
 int scene_shown(const struct ws_scene *s, const struct ws_surface *f) {
     return !box_empty(box_and(scene_picture(f), (struct ws_box){ 0, 0, s->w, s->h }));
+}
+
+int scene_there(const struct ws_scene *s, const struct ws_surface *f) {
+    return !box_empty(box_and(picture(f), (struct ws_box){ 0, 0, s->w, s->h }));
 }
 
 /* A rectangle of f's in units, as pixels of the screen: only those that are
@@ -131,6 +136,7 @@ static void put_in(struct ws_scene *s, struct ws_surface *f, struct ws_surface *
 }
 
 static void take_out(struct ws_scene *s, struct ws_surface *f) {
+    s->changed = 1;
     if (f->above) f->above->below = f->below;
     else s->top = f->below;
     if (f->below) f->below->above = f->above;
@@ -149,6 +155,7 @@ void scene_order(struct ws_scene *s, struct ws_surface *f, struct ws_surface *un
 
 void scene_update(struct ws_scene *s, struct ws_surface *f) {
     int32_t w, h;
+    s->changed = 1;
     scene_damage(s, f->whole);                  /* where it was */
     scene_size(&f->cur, s->scale, &w, &h);
     if (!f->placed && w && h) {                 /* until the window rules say where (G9.5) */
@@ -189,7 +196,7 @@ static void committed(struct ws_scene *s, struct ws_surface *f) {
                o->src.x == now.src.x && o->src.y == now.src.y && o->src.w == now.src.w && o->src.h == now.src.h;
     if (!same) {
         if (o) {
-            now.next = o->next, now.prev = o->prev, now.waits = o->waits, now.left_out = o->left_out;
+            now.next = o->next, now.prev = o->prev, now.waits = o->waits, now.due = o->due, now.told = o->told, now.left_out = o->left_out;
             *o = now;
         }
         scene_update(s, f);
@@ -262,9 +269,15 @@ static int64_t share(const struct share *p, int n, int through, int64_t most, in
     return one;
 }
 
+void scene_limit(struct ws_scene *s) {
+    int64_t sum = 0;
+    for (int i = 0; i < s->damage.n; i++) sum += area(s->damage.box[i]);
+    if (sum > (int64_t)s->w * s->h) scene_damage(s, (struct ws_box){ 0, 0, s->w, s->h });
+}
+
 void scene_choose(struct ws_scene *s) {
     struct share p[WS_MAX_CLIENTS];
-    int64_t screen = (int64_t)s->w * s->h, sum = 0;
+    int64_t screen = (int64_t)s->w * s->h;
     struct cost room = { WS_LOOK, WS_THROUGH * screen };
     int n = 0;
     for (struct ws_surface *f = s->top; f; f = f->below) {
@@ -298,8 +311,8 @@ void scene_choose(struct ws_scene *s) {
         f->pace_own->left_out = out;
         scene_damage(s, f->whole);
     }
-    for (int i = 0; i < s->damage.n; i++) sum += area(s->damage.box[i]);
-    if (sum > screen) scene_damage(s, (struct ws_box){ 0, 0, s->w, s->h });
+    s->changed = 0;
+    scene_limit(s);
 }
 
 /* What is the window rules' from G9.5 on: they do more than this. */

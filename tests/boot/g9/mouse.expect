@@ -1,0 +1,15 @@
+c2o: input: ev b enter 81 150
+c2o: input: ev b wheel 0 120
+c2o: input: ev b wheel 0 -120
+c2o: input: ev b focus
+c2o: input: ev b press 1 x 1 at 81 150
+c2o: input: ev b release 1 x 1 at 81 150
+c2o: input: ev b move -319 -50
+c2o: input: ev a enter 141 120
+c2o: input: ev a focus
+c2o: input: ev a press 1 x 1 at 141 120
+c2o: input: ev a release 1 x 1 at 141 120
+c2o: input: ev b lost
+c2o: input: ev b leave -319 -50
+c2o: input: ev b no focus
+c2o: input: ev a leave 141 120

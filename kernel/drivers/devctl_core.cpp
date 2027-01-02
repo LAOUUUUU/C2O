@@ -13,6 +13,8 @@ static_assert(sizeof(c2o_input_event) == 24, "24-byte events");
 static_assert(INPUT_KIND_KEYBOARD == C2O_INPUT_KEYBOARD && INPUT_KIND_MOUSE == C2O_INPUT_MOUSE &&
                   INPUT_KIND_TABLET == C2O_INPUT_TABLET,
               "kinds keep their bits");
+static_assert(INPUT_LED_NUM == C2O_INPUT_LED_NUM && INPUT_LED_CAPS == C2O_INPUT_LED_CAPS &&
+                  INPUT_LED_SCROLL == C2O_INPUT_LED_SCROLL, "the same lights");
 static_assert(INPUT_ABS_MAX == C2O_INPUT_ABS_MAX && INPUT_F_DROPPED == C2O_INPUT_F_DROPPED, "the same scale");
 static_assert(sizeof(c2o_display_info) == 40 && sizeof(c2o_display_map) == 32 && sizeof(c2o_display_flush) == 8 &&
                   sizeof(c2o_rect) == 16 && sizeof(c2o_display_wait) == 24 && sizeof(c2o_input_info) == 84,
@@ -222,6 +224,7 @@ extern "C" long devinput_call(struct devinput *d, const struct input_device_info
         o.product = info->product;
         o.version = info->version;
         o.flags = d->flags;
+        o.leds = d->leds;
         copy(arg, &o, sizeof o);
         *out_len = sizeof o;
         return 0;

@@ -7,8 +7,10 @@
  * Also whether it still answers. After input it gets a PING, at most one a
  * second; if no PONG has come after 5 s it is `silent`, until it does. And
  * whether its process is still there: another one may hold its end of the
- * channel open. That is looked up once a second, but only when the loop runs
- * anyway, or a program was sent input. Our own code. */
+ * channel open. That is looked up once a second, but only when there is something
+ * new to tell it. Not whenever the loop runs, nor as long as something waits for a
+ * full channel: who holds the channel would see when the loop ran, and that may be
+ * for a key that somebody types elsewhere. Our own code. */
 #include "ws.h"
 
 #define SECOND 1000000000ull
@@ -174,6 +176,7 @@ void out_put(struct ws *w, struct ws_client *c, uint16_t op, const void *fixed, 
     struct ws_out *o = &c->out;
     struct win_piece p = { tail, n };
     if (!c->over) {
+        o->news = 1;
         if (is_input(op)) o->input = 1;
         if (add(o, op, fixed, &p, fd)) return;
         deliver(w, c);
@@ -187,7 +190,7 @@ void out_put(struct ws *w, struct ws_client *c, uint16_t op, const void *fixed, 
 /* ---- is it still there? ---- */
 static void look_after(struct ws *w, struct ws_client *c) {
     struct ws_out *o = &c->out;
-    if (w->now - o->looked >= SECOND) {
+    if (o->news && w->now - o->looked >= SECOND) {
         o->looked = w->now;
         if (!w->sys->alive(w->sys->u, c->pid)) c->over = 1;
     }
@@ -205,6 +208,7 @@ static void look_after(struct ws *w, struct ws_client *c) {
 
 void out_send(struct ws *w, struct ws_client *c) {
     look_after(w, c);
+    c->out.news = 0;                            /* looked or not: a later turn isn't this program's */
     deliver(w, c);
 }
 

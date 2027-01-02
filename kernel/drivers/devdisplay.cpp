@@ -258,6 +258,7 @@ long in_devctl(vnode *v, uint32_t op, const iobuf *io, uint64_t len) {
     if (input_device_get(d->st.device, &info) != 0) return C2O_EINVAL;
     size_t out = 0;
     kmutex_lock(&ilock);
+    d->st.leds = input_leds();
     long r = devinput_call(&d->st, &info, op, arg, len, &out);
     kmutex_unlock(&ilock);
     if (out && io_out(io, 0, arg, out)) return C2O_EFAULT;
@@ -285,7 +286,7 @@ extern "C" void devices_init(const struct fdt *f) {
     int n = input_device_count();
     for (int i = 0; i < n; i++) {
         indevs[i].v = { &input_ops, 1, C2O_T_DEV, C2O_PRIV_DEVICES };
-        indevs[i].st = { i, 0 };
+        indevs[i].st = { i, 0, 0 };
         char name[4] = { static_cast<char>('0' + i / 10), static_cast<char>('0' + i % 10), 0, 0 };
         if (i < 10) name[0] = static_cast<char>('0' + i), name[1] = 0;
         if (devfs_add("input", name, &indevs[i].v) != 0) kprintf("c2o: devices: no room for input/%s\n", name);

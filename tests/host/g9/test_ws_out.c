@@ -512,8 +512,8 @@ static void test_ping(void) {
 }
 
 /* The process that connected is gone, but another one holds its end of the
- * channel open: found out when the server is awake anyway, and at the latest
- * with the first input for it. */
+ * channel open: found out with the next thing there is to tell it, and not before: who
+ * holds the channel would see when the server woke up for something else. */
 static void test_held(void) {
     start();
     window(&A, 1);
@@ -526,12 +526,45 @@ static void test_held(void) {
     fake.dead = 100;
     CHECK(turn() && fake.deadline == WS_NEVER);         /* nobody is woken up to look */
     CHECK(ws.nclients == 1);
-    pass(S - 1);
-    CHECK(ws.nclients == 1);                            /* once a second is often enough */
-    pass(1);
+    for (int i = 0; i < 5; i++) pass(S);
+    CHECK(ws.nclients == 1);
+    fake.dead = 0;
+    EV(WIN_KEY, key, .surface = 1, .serial = 3);
     pass(0);
-    CHECK(ws.nclients == 0);
+    unsigned alives = fake.alives;
+    fake.dead = 100;
+    fake.now += S - 1;
+    EV(WIN_KEY, key, .surface = 1, .serial = 4);
+    CHECK(turn() && fake.alives == alives && ws.nclients == 1);    /* once a second is often enough */
+    fake.now++;
+    EV(WIN_KEY, key, .surface = 1, .serial = 5);
+    pass(0);
+    pass(0);
+    CHECK(fake.alives == alives + 1 && ws.nclients == 0);
     BLACK();
+    end(&A);
+    /* The same while its queue waits for a channel that is full: that it still waits is nothing new. */
+    fake.dead = 0;
+    in(&A, 100);
+    C = ws.client[0];
+    for (int i = 0; i < 1000 && !out_waits(C); i++) {
+        EV(WIN_DONE, token, .token = 1);
+        pass(S);
+    }
+    CHECK(out_waits(C));
+    alives = fake.alives;
+    fake.dead = 100;
+    for (int i = 0; i < 5; i++) pass(S);
+    CHECK(fake.alives == alives && ws.nclients == 1);
+    EV(WIN_DONE, token, .token = 2);
+    fake.now = C->out.looked + S - 1;
+    CHECK(turn() && fake.alives == alives);             /* too early; and then that is not new any more either */
+    for (int i = 0; i < 3; i++) pass(S);
+    CHECK(fake.alives == alives && ws.nclients == 1);
+    EV(WIN_DONE, token, .token = 3);
+    pass(0);
+    pass(0);
+    CHECK(fake.alives == alives + 1 && ws.nclients == 0);
     end(&A);
     /* The other end of the way: it is there, just not talking. */
     fake.dead = 0;
@@ -542,7 +575,50 @@ static void test_held(void) {
     stop();
 }
 
+/* There was no memory to read its next packet, so that is tried again later. That its channel has room for its
+ * events is told at once all the same: else they would come whenever the server wakes up, for a key say. */
+static void test_slow(void) {
+    start();
+    for (int i = 0; i < 1000 && !out_waits(C); i++) {
+        PUT(&A, WIN_SYNC, token, .token = 1);
+        go(&A);
+        CHECK(turn());
+    }
+    PUT(&A, WIN_SYNC, token, .token = 2);
+    go(&A);
+    fake.no_recv = 1;
+    CHECK(turn());
+    CHECK(C->read_after && out_waits(C));
+    CHECK(turn());
+    CHECK(fake.waited_write == 1 && fake.deadline == C->read_after);
+    uint32_t left = C->out.n - C->out.from;
+    take(&A);
+    fake.now += 1000;                           /* long before read_after */
+    CHECK(turn());
+    CHECK(C->read_after && C->out.n - C->out.from < left);
+    /* Nothing for it to wait for: it isn't in the list, or a packet that is there would keep us awake. */
+    CHECK(turn() && !out_waits(C));
+    CHECK(fake.waited == 2);
+    fake.now = C->read_after;
+    CHECK(turn() && !C->read_after);
+    CHECK(turn() && fake.waited == 3);
+    /* It goes meanwhile. */
+    for (int i = 0; i < 1000 && !out_waits(C); i++) {
+        EV(WIN_DONE, token, .token = 1);
+        CHECK(turn());
+    }
+    PUT(&A, WIN_SYNC, token, .token = 3);
+    go(&A);
+    fake.no_recv = 1;
+    CHECK(turn() && C->read_after);
+    end(&A);
+    CHECK(turn() && turn());
+    CHECK(ws.nclients == 0);
+    down();
+}
+
 int main(void) {
+    test_slow();
     test_joins();
     test_full();
     test_half();

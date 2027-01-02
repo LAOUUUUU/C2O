@@ -72,12 +72,15 @@ void win_close(struct win_client *c) {
 
 /* ---- requests ---- */
 int win_send(struct win_client *c) {
-    if (!c->out.len) return 0;
-    long r = put(c->ch, c->out.buf, c->out.len, c->out.fds, c->out.nfds);
-    c->no_memory = r == C2O_ENOMEM;
-    if (r == C2O_EAGAIN || r == C2O_ENOMEM) return 1;
-    if (r) return WIN_LOST;
-    win_writer_reset(&c->out);
+    while (c->out.len || c->pong) {
+        struct win_token t = { .token = c->pong };
+        if (c->pong && win_put(&c->out, WIN_PONG, &t, 0, 0, 0, 0) == WIN_C_OK) c->pong = 0;     /* full: in one of its own */
+        long r = put(c->ch, c->out.buf, c->out.len, c->out.fds, c->out.nfds);
+        c->no_memory = r == C2O_ENOMEM;
+        if (r == C2O_EAGAIN || r == C2O_ENOMEM) return 1;
+        if (r) return WIN_LOST;
+        win_writer_reset(&c->out);
+    }
     return 0;
 }
 
@@ -103,6 +106,7 @@ static int room_for(struct win_client *c, uint32_t bytes, uint32_t records) {
 /* What the library itself needs from an event. 0, or WIN_LOST. */
 static int take(struct win_client *c, const struct win_record *ev) {
     if (ev->op == WIN_FATAL) c->fatal = ev->f.fatal;
+    if (ev->op == WIN_PING) c->pong = ev->f.token.token;
     if (ev->op != WIN_WELCOME) return 0;
     long a = c->state ? C2O_EINVAL                 /* a second one */
                       : sys_mmap(0, sizeof *c->state, C2O_PROT_READ, C2O_MAP_SHARED, ev->fds[0], 0);

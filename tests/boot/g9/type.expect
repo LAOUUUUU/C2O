@@ -1,0 +1,67 @@
+c2o: input: ev a enter 100 70
+c2o: input: ev a focus
+c2o: input: ev a press 1 x 1 at 100 70
+c2o: input: ev a release 1 x 1 at 100 70
+c2o: input: ev a down 42
+c2o: input: ev a mods 1
+c2o: input: ev a down 35 'H'
+c2o: input: ev a up 35
+c2o: input: ev a up 42
+c2o: input: ev a mods 0
+c2o: input: ev a down 18 'e'
+c2o: input: ev a up 18
+c2o: input: ev a down 38 'l'
+c2o: input: ev a up 38
+c2o: input: ev a down 38 'l'
+c2o: input: ev a up 38
+c2o: input: ev a down 24 'o'
+c2o: input: ev a up 24
+c2o: input: ev a down 51 ','
+c2o: input: ev a up 51
+c2o: input: ev a down 57 ' '
+c2o: input: ev a up 57
+c2o: input: ev a down 42
+c2o: input: ev a mods 1
+c2o: input: ev a down 46 'C'
+c2o: input: ev a up 46
+c2o: input: ev a up 42
+c2o: input: ev a mods 0
+c2o: input: ev a down 3 '2'
+c2o: input: ev a up 3
+c2o: input: ev a down 42
+c2o: input: ev a mods 1
+c2o: input: ev a down 24 'O'
+c2o: input: ev a up 24
+c2o: input: ev a up 42
+c2o: input: ev a mods 0
+c2o: input: ev a down 42
+c2o: input: ev a mods 1
+c2o: input: ev a down 2 '!'
+c2o: input: ev a up 2
+c2o: input: ev a up 42
+c2o: input: ev a mods 0
+c2o: input: ev a leave 100 70
+c2o: input: ev a no focus
+c2o: input: ev b enter 340 250
+c2o: input: ev b focus
+c2o: input: ev b press 1 x 1 at 340 250
+c2o: input: ev b release 1 x 1 at 340 250
+c2o: input: ev b down 18 'e'
+c2o: input: ev b up 18
+c2o: input: ev b down 45 'x'
+c2o: input: ev b up 45
+c2o: input: ev b down 23 'i'
+c2o: input: ev b up 23
+c2o: input: ev b down 20 't'
+c2o: input: ev b up 20
+c2o: input: ev b down 28
+c2o: input: ev b up 28
+c2o: input: ev b down 45 'x'
+c2o: input: ev b again 45 'x'
+c2o: input: ev b up 45
+c2o: input: ev b down 29
+c2o: input: ev b mods 2
+c2o: input: ev b down 46
+c2o: input: ev b up 46
+c2o: input: ev b up 29
+c2o: input: ev b mods 0

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Mutation checks for the window server's pure parts, the program library and
-the heap (G9.1), many windows and the pace of frames (G9.3).
+the heap (G9.1), many windows and the pace of frames (G9.3), the pointer and the
+keyboard (G9.4).
 
   mutate.py SCRATCH_COPY [NAME-REGEX]
 
 SCRATCH_COPY is a copy of the tree without .git (never the live checkout). Each
 mutant changes one place in one file; the host test that should catch it is
 built with ASan and UBSan and run. One that doesn't build proves nothing and is
-reported as such. Three at a time; run it with `nice -n 15`.
+reported as such. Two at a time; run it with `nice -n 15`.
 Our own code; standard library only.
 """
 import os
@@ -24,6 +25,8 @@ SCN = "user/winserver/scene.c"
 CMP = "user/winserver/compose.c"
 MAIN = "user/winserver/main.c"
 SEAT = "user/winserver/seat.c"
+KEYS = "user/winserver/keymap.c"
+CUR = "user/winserver/cursor.c"
 DMG = "user/winserver/damage.c"
 PACE = "user/winserver/pace.c"
 HDR = "user/winserver/ws.h"
@@ -34,12 +37,273 @@ P = ("test_ws_pace",)
 W, C, H = ("test_ws",), ("test_win_client",), ("test_heap",)
 S = ("test_ws_session", "test_ws")             # the second only if the first misses it
 O = ("test_ws_out", "test_ws")
+T = ("test_ws_seat 60000", "test_ws_pace")
+Q = ("test_ws_quiet 600", "test_ws_seat 60000", "test_ws_pace")     # keys typed elsewhere can't be seen
 B = ("test_ws_bad", "test_ws_out")
 R = ("test_ws_session random",)                # its random test alone has to catch it
-SRC = ["tests/host/g9/fake.c", MAIN, SES, OUT, SCN, DMG, CMP, PACE, SEAT, "user/lib/win/win_codec.c", CLI, HEAP, "user/winhello_core.c"]    # a new part: here too
+SRC = ["tests/host/g9/fake.c", MAIN, SES, OUT, SCN, DMG, CMP, PACE, SEAT, KEYS, CUR, "user/lib/win/win_codec.c", CLI, HEAP, "user/winhello_core.c"]    # a new part: here too
 
 # name, file, old, new, test. Three can't be caught and say why.
 MUTANTS = [
+    # ---- G9.4: seat.c, keymap.c, cursor.c and their lines elsewhere ----
+    ("i-bit-dev", SEAT, "if (bit(t->dev[i].held, code)) return 1;", "if (bit(t->dev[0].held, code)) return 1;", T),
+    ("i-units-floor", SEAT, "n >= 0 ? n / k : -((k - 1 - n) / k)", "n / k", T),
+    ("i-remember-not", SEAT, "    o->did[o->next % SEAT_RECENT].serial = serial;\n", "", T),
+    ("i-ptr-buttons", SEAT, ".buttons = w->seat->buttons, .x = x", ".x = x", T),
+    ("i-btn-clicks", SEAT, "t->click.n && t->click.button == button ? t->click.n : 1", "1", T),
+    ("i-btn-held", SEAT, "        t->press[button].serial = e.serial;\n", "", T),
+    ("i-btn-recent", SEAT, "        remember(w, s->client, e.serial);\n", "", T),
+    ("i-key-text-up", SEAT, "state != WIN_KEY_UP && k.types", "k.types != 0", T),
+    ("i-key-recent", SEAT, "    if (state == WIN_KEY_DOWN) remember(w, c, e.serial);\n", "", T),
+    ("i-on-owner", SEAT, "        if (s->role == WIN_ROLE_WINDOW) return 0;       /* its parent is its owner */\n", "", T),
+    ("i-whose-part", SEAT, "    if (part != WS_ON_CONTENT) f = 0;\n    if (t->grabbed)", "    if (t->grabbed)", T),
+    ("i-whose-grab", SEAT, "return t->grab.to && is_on(f, t->grab.to) ? f : 0;", "return t->grab.to ? f : 0;", T),
+    ("i-whose-hold", SEAT, "    if (t->pressed) return t->hold;\n", "", T),
+    ("i-whose-capture", SEAT, "return t->capture ? t->capture : f;", "return f;", T),
+    ("i-point-down", SEAT, "down = f && t->left.f == f && t->left.part == part;", "down = f && t->left.f == f;", T),
+    ("i-point-held", SEAT, "        if (!down) f = 0;\n", "", T),
+    ("i-point-grab", SEAT, "    } else if (t->grabbed || t->capture) f = 0;\n", "    }\n", T),
+    ("i-point-draw-old", SEAT, "    if (old && is_control(was)) scene_damage(&w->scene, old->whole);\n", "", T),
+    ("i-point-draw-new", SEAT, "    if (f && is_control(part)) scene_damage(&w->scene, f->whole);\n", "", T),
+    ("i-edge-diagonal", SEAT, "== !(e & WIN_EDGE_TOP) ? WIN_CUR_SIZE_DOWN", "!= !(e & WIN_EDGE_TOP) ? WIN_CUR_SIZE_DOWN", T),
+    ("i-look-unseen", SEAT, "    if (!t->seen) return 0;\n    struct ws_surface *f = scene_at", "    struct ws_surface *f = scene_at", T),
+    ("i-look-leave", SEAT, "    if (t->on && t->on != s) put_pointer(w, t->on, WIN_PTR_LEAVE, t->on_x, t->on_y, time);\n", "", T),
+    ("i-look-move", SEAT, "else if (x != t->on_x || y != t->on_y) put", "else if (x != t->on_x) put", T),
+    ("i-look-always", SEAT, "else if (x != t->on_x || y != t->on_y) put", "else put", T),
+    ("i-take-press", SEAT, "    t->stale = 1;\n    for (uint32_t b = 0; b < WIN_BTN_COUNT; b++) t->press[b].c = 0;\n", "    t->stale = 1;\n", T),
+    ("i-take-hold-lost", SEAT, "    if (s) lost(w, s);\n", "", T),
+    ("i-take-twice", SEAT, "if (c && c != s) lost(w, c);", "if (c) lost(w, c);", T),
+    ("i-take-capture", SEAT, "    if (c && c != s) lost(w, c);\n", "", T),
+    ("i-grab-end", SEAT, "    if (had && old.end) old.end(w, old.u, 1);", "    if (0) old.end(w, old.u, 1), (void)had;", T),
+    ("i-grab-first", SEAT, "    t->grab_x = -1; ", "    ", T),
+    ("i-follow-again", SEAT, "(t->grab_x == t->x && t->grab_y == t->y)", "0", T),
+    ("i-follow-y", SEAT, "(t->grab_x == t->x && t->grab_y == t->y)", "t->grab_x == t->x", T),
+    ("i-release-any", SEAT, "w->seat->grabbed && w->seat->grab.u == u", "w->seat->grabbed", T),
+    ("i-held-serial", SEAT, "&& w->seat->press[b].serial == serial) return 1;", ") return 1;", T),
+    ("i-held-client", SEAT, "if (serial && w->seat->press[b].c == c && ", "if (serial && w->seat->press[b].c && ", T),
+    ("i-recent-serial", SEAT, "(!serial || o->did[i].serial == serial) && ", "", T),
+    ("i-recent-zero", SEAT, "(!serial || o->did[i].serial == serial)", "(o->did[i].serial == serial)", T),
+    ("i-recent-time", SEAT, " && w->now - o->did[i].time < SEAT_RECENT_NS) return 1;", ") return 1;", T),
+    ("i-recent-edge", SEAT, "w->now - o->did[i].time < SEAT_RECENT_NS", "w->now - o->did[i].time <= SEAT_RECENT_NS", T),
+    ("i-recent-n", SEAT, "i < SEAT_RECENT && i < o->next; i++)", "i < 1; i++)", T),
+    ("i-focus-told", SEAT, "    __builtin_memset(t->told, 0, sizeof t->told);\n    t->repeat = 0;\n    t->focus = s;", "    t->repeat = 0;\n    t->focus = s;", T),
+    ("i-focus-repeat", SEAT, "    t->repeat = 0;\n    t->focus = s;", "    t->focus = s;", T),
+    ("i-focus-same", SEAT, "    if (s == old) return;\n", "", T),
+    ("i-focus-mods", SEAT, ".mods = in ? t->mods : 0 };", ".mods = t->mods };", T),
+    ("i-click-window", SEAT, "t->click.s == s && ", "", T),
+    ("i-click-button", SEAT, "t->click.s == s && t->click.button == button && ", "t->click.s == s && ", T),
+    ("i-click-late", SEAT, "time - t->click.time <= w", "time - t->click.time < w", T),
+    ("i-click-time", SEAT, "    t->click.time = time;\n", "", T),
+    ("i-click-far", SEAT, "dx <= near && dx >= -near && dy <= near && dy >= -near;", "dx < near && dx >= -near && dy <= near && dy >= -near;", T),
+    ("i-click-far-y", SEAT, "dx <= near && dx >= -near && dy <= near && dy >= -near;", "dx <= near && dx >= -near;", T),
+    ("i-press-capture-part", SEAT, "(f && *part == WS_ON_CONTENT && f->client == t->capture->client)", "(f && f->client == t->capture->client)", T),
+    ("i-press-capture-held", SEAT, "    if (t->pressed || !t->capture ||", "    if (!t->capture ||", T),
+    ("i-press-ours", SEAT, "    if (grab_is_ours(t)) return;\n    struct ws_press p", "    struct ws_press p", T),
+    ("i-press-second", SEAT, "if (t->pressed && !t->grabbed) {", "if (0) {", T),
+    ("i-press-second-told", SEAT, "        if (t->hold) put_button(w, t->hold, button, 1, time);\n        return;", "        return;", T),
+    ("i-press-left", SEAT, "if (button == WIN_BTN_LEFT && f && part", "if (f && part", T),
+    ("i-press-hold", SEAT, "    t->hold = t->on;\n    if (t->hold)", "    if (t->hold)", T),
+    ("i-mods-stale", SEAT, "static void tell_mods(struct ws *w) {\n    struct seat *t = w->seat;\n    t->stale = 1;\n", "static void tell_mods(struct ws *w) {\n    struct seat *t = w->seat;\n", T),
+    ("i-up-follow", SEAT, "    follow(w);\n    look(w, &part, time);", "    look(w, &part, time);", T),
+    ("i-up-who", SEAT, "t->grabbed && t->on ? t->on : t->press[button].c ? t->hold : 0", "t->hold", T),
+    ("i-up-popup", SEAT, "t->grabbed && t->on ? t->on : t->press[button].c ? t->hold : 0", "t->press[button].c ? t->hold : 0", T),
+    ("i-up-left", SEAT, "    if (button == WIN_BTN_LEFT) t->left.f = 0;\n", "", T),
+    ("i-up-all", SEAT, "    if (t->buttons) return;\n    t->pressed = 0;", "    t->pressed = 0;", T),
+    ("i-up-end", SEAT, "    if (g.end) g.end(w, g.u, 0);\n", "", T),
+    ("i-wheel-sign", SEAT, ".steps_y = -steps[1] };", ".steps_y = steps[1] };", T),
+    ("i-wheel-far", SEAT, "limited(d->fine[i] ?", "(int32_t)(d->fine[i] ?", T),
+    ("i-wheel-both", SEAT, "d->fine[i] ? d->fine[i] : (int64_t)d->wheel[i] * 120", "d->fine[i] + (int64_t)d->wheel[i] * 120", T),
+    ("i-move-round", SEAT, "x = ((int64_t)d->ax * w->scene.w + 32768) >> 16;", "x = ((int64_t)d->ax * w->scene.w) >> 16;", T),
+    ("i-move-inside", SEAT, "v >= size ? size - 1", "v > size ? size", T),
+    ("i-move-first", SEAT, "if (t->seen && x == t->x", "if (x == t->x", T),
+    ("i-move-oldest", SEAT, "    if (!t->moved) t->moved = time;", "    t->moved = time;", T),
+    ("i-sync-forget", SEAT, "    forget_moves(d);\n    if (steps[0]", "    if (steps[0]", T),
+    ("i-locks-kept", SEAT, "uint32_t m = t->mods & (WIN_MOD_CAPS | WIN_MOD_NUM);", "uint32_t m = 0;", T),
+    ("i-lock-repeat", SEAT, " && !is_lock(code) && ", " && ", T),
+    ("i-leave-ctrl", SEAT, "(t->mods & WIN_MOD_CTRL) && (t->mods & WIN_MOD_ALT) &&", "(t->mods & WIN_MOD_ALT) &&", T),
+    ("i-leave-alt", SEAT, "(t->mods & WIN_MOD_CTRL) && (t->mods & WIN_MOD_ALT) &&", "(t->mods & WIN_MOD_CTRL) &&", T),
+    ("i-leave-told", SEAT, "        t->repeat = 0;\n        return;\n    }", "        t->repeat = 0;\n    }", T),
+    ("i-leave-stays", SEAT, "    if (!leaving(t)) t->leave_at = 0;\n", "", T),
+    ("i-leave-early", SEAT, "t->leave_at = w->now + SEAT_LEAVE_NS;", "t->leave_at = w->now + SEAT_LEAVE_NS / 2;", T),
+    ("i-leave-never", SEAT, "    if (t->leave_at && w->now >= t->leave_at) w->stop = SEAT_LEFT;\n", "", T),
+    ("i-leave-deadline", SEAT, "uint64_t a = t->leave_at ? t->leave_at : WS_NEVER", "uint64_t a = WS_NEVER", T),
+    ("i-key-caps", SEAT, "t->mods ^= code == KEY_CAPS ? WIN_MOD_CAPS : WIN_MOD_NUM;", "t->mods ^= WIN_MOD_NUM;", T),
+    ("i-key-num", SEAT, "t->mods ^= code == KEY_CAPS ? WIN_MOD_CAPS : WIN_MOD_NUM;", "t->mods ^= code == KEY_CAPS ? WIN_MOD_CAPS : 0;", T),
+    ("i-key-repeat-end", SEAT, "    if (!down && t->repeat == code) t->repeat = 0;\n", "", T),
+    ("i-key-repeat-any", SEAT, "if (!down && t->repeat == code)", "if (!down)", T),
+    ("i-key-up-untold", SEAT, "(down || bit(t->told, code))", "1", T),
+    ("i-key-told", SEAT, "        set_bit(t->told, code, down);\n", "", T),
+    ("i-key-repeat-mod", SEAT, "if (down && !keymap_mod(code) && ", "if (down && ", T),
+    ("i-key-mods-same", SEAT, "if (!t->focus || t->mods == t->told_mods) return;", "if (!t->focus) return;", T),
+    ("i-two-keyboards", SEAT, "    if (is_down(t, code) == was) return; ", "    if (0) return; (void)was; ", T),
+    ("i-press-place", SEAT, "    move(w, d, time);                           /* so far", "    /* so far", T),
+    ("i-letgo-moves", SEAT, "    forget_moves(d);\n    for (uint32_t code", "    for (uint32_t code", T),
+    ("i-letgo-keys", SEAT, "        if (bit(d->held, code)) changed(w, d, code, 0, time);", ";", T),
+    ("i-drop-plain", SEAT, "        if (e->dropped) {", "        if (0) {", T),
+    ("i-drop-lights", SEAT, "            t->ask = 1;                         /* a lock", "            /* a lock", T),
+    ("i-key-value", SEAT, "        if (e->value != 0 && e->value != 1) break;\n", "", T),
+    ("i-key-codes", SEAT, "(e->code >= KEY_NOT_TO && e->code < KEY_CODES)", "e->code >= KEY_NOT_TO", T),
+    ("i-key-not", SEAT, "(uint32_t)(e->code - BTN_FIRST) < BTN_CODES", "e->code >= BTN_FIRST", T),
+    ("i-abs-range", SEAT, "        if (e->value < 0 || e->value > 65535) break;\n", "", T),
+    ("i-rel-sum", SEAT, "return limited((int64_t)a + b, 1 << 24);", "return a + b;", T),
+    ("i-open-lights", SEAT, "    s->ask = 1;\n", "", T),
+    ("i-wait-gone", SEAT, "        if (w->seat->dev[i].fd >= 0) it[n++]", "        it[n++]", T),
+    ("i-gone-again", SEAT, "    d->fd = -1;\n    let_go", "    let_go", T),
+    ("i-gone-held", SEAT, "    d->fd = -1;\n    let_go(w, d, w->now);", "    d->fd = -1;", T),
+    ("i-repeat-behind", SEAT, "        if (!behind) put_key", "        put_key", T),
+    ("i-repeat-early", SEAT, "if (t->repeat && w->now >= t->repeat_at) {", "if (t->repeat) {", T),
+    ("i-repeat-once", SEAT, "        t->repeat_at = w->now + w->settings.repeat_ms * 1000000ull;\n", "", T),
+    ("i-repeat-deadline", SEAT, "b = t->repeat ? t->repeat_at : WS_NEVER;", "b = WS_NEVER;", T),
+    ("i-cap-off", SEAT, "        if (t->capture == s) t->capture = 0;\n    } else if", "        t->capture = 0;\n    } else if", T),
+    ("i-cap-grabbed", SEAT, "} else if (!t->grabbed && t->on", "} else if (t->on", T),
+    ("i-cap-other", SEAT, "t->on && t->on->client == s->client && ", "t->on && ", T),
+    ("i-cap-shown", SEAT, "scene_there(&w->scene, s) && may_capture", "may_capture", T),
+    ("i-cap-serial", SEAT, "may_capture(w, s->client, q->serial)) {", "1) {", T),
+    ("i-cap-held", SEAT, "return seat_held(w, c, serial) || (serial", "return (serial", T),
+    ("i-gone-focus", SEAT, "    if (t->focus == s) {", "    if (0) {", T),
+    ("i-gone-on", SEAT, "    if (t->on == s) t->on = 0;\n", "", T),
+    ("i-gone-capture", SEAT, "    if (t->on == s) t->on = 0;\n    if (t->capture == s) t->capture = 0;\n", "    if (t->on == s) t->on = 0;\n", T),
+    ("i-gone-hold", SEAT, "    if (t->hold == s) {   ", "    if (0) {   ", T),
+    ("i-gone-click", SEAT, "    if (t->click.s == s) t->click.n = 0;\n", "", T),
+    ("i-gone-grab", SEAT, "    if (t->grabbed && t->grab.to == s) ungrab(t);\n", "", T),
+    ("i-gone-pointed", SEAT, "    if (w->scene.pointed.f == s) w->scene.pointed.f = 0,", "    if (0) w->scene.pointed.f = 0,", T),
+    # Survives: what comes next in the same turn puts the pointer's picture anew, and looks at the old one's address alone.
+    ("i-gone-cursor", SEAT, "    if (t->cursor.s == s) cursor_hide(w, &t->cursor);\n}", "}", T),
+    ("i-gone-left", SEAT, "    if (t->left.f == s) t->left.f = 0;\n", "", T),
+    ("i-cur-frame", SEAT, "f && !t->pressed && !t->grabbed ? edge_cursor(part) : WIN_CUR_ARROW", "WIN_CUR_ARROW", T),
+    ("i-cur-grab", SEAT, "    if (t->grabbed && t->grab.cursor) s = 0, shape = t->grab.cursor;\n", "", T),
+    ("i-cur-default", SEAT, "shape ? shape : WIN_CUR_ARROW, s", "shape, s", T),
+    ("i-cur-anew", SEAT, "&& t->cursor.s == s) cursor_hide", "&& 0) cursor_hide", T),
+    ("i-change-stale", SEAT, "    struct ws_surface *s = ch->s;\n    t->stale = 1;\n", "    struct ws_surface *s = ch->s;\n", T),
+    ("i-page-pointer", SEAT, "int has = t->on && t->on->client == c", "int has = t->on != 0", T),
+    ("i-page-focus", SEAT, "types = t->focus && t->focus->client == c;", "types = t->focus != 0;", T),
+    ("i-page-mods", SEAT, "        v.mods = t->mods;\n", "", T),
+    ("i-page-same", SEAT, "    if (!news) return;\n", "", T),
+    ("i-page-odd", SEAT, "__atomic_store_n(&p->seq, v.seq + 2,", "__atomic_store_n(&p->seq, v.seq + 1,", T),
+    ("i-settle-shown", SEAT, "    if (t->capture && !scene_there(&w->scene, t->capture)) take_away(w);\n", "", T),
+    ("i-settle-follow", SEAT, "    follow(w);                                  /* it may", "    /* it may", T),
+    ("i-settle-moved", SEAT, "    if (!w->scene.damage.n) t->moved = 0; ", "    ", T),
+    ("i-settle-hurry", SEAT, "    if (t->moved) pace_hurry(w);\n", "", T),
+    ("i-resize-place", SEAT, "    t->x = inside(t->x, w->scene.w);\n    t->y = inside(t->y, w->scene.h);\n    t->cursor", "    t->cursor", T),
+    ("i-shown-moved", SEAT, "pace_moved(w->pace, time > t->moved ? time - t->moved : 0);\n    t->moved = 0;\n", "pace_moved(w->pace, time > t->moved ? time - t->moved : 0);\n", T),
+    ("i-map-caps", KEYS, "if (k.sym >= 'a' && (mods & WIN_MOD_CAPS))", "if (mods & WIN_MOD_CAPS)", T),
+    ("i-map-num", KEYS, " && (mods & WIN_MOD_NUM)) k.sym", ") k.sym", T),
+    ("i-map-shortcut", KEYS, "if (mods & (WIN_MOD_CTRL | WIN_MOD_ALT | WIN_MOD_SUPER)) return k;", "if (mods & (WIN_MOD_CTRL | WIN_MOD_ALT)) return k;", T),
+    ("i-map-right", KEYS, "case 42: case 54: return", "case 42: return", T),
+    ("i-c-turned", CUR, "if (how == TURNED) x = p[1], y = p[0];", "", T),
+    ("i-c-mirrored", CUR, "if (how == MIRRORED) x = 2 * 22 - x;", "", T),
+    ("i-c-along", CUR, "    if (along > len) along = len;\n", "", T),
+    ("i-c-before", CUR, "    if (along > 0) {", "    if (len) {", T),
+    ("i-c-inside", CUR, ": in ? -d : d;", ": d;", T),
+    ("i-c-closed", CUR, "if (!q[0]) a = point(q + 2 * n, s->how);", "if (0) a = point(q + 2 * n, s->how);", T),
+    ("i-c-width", CUR, "d = q[0] ? d - q[0] * 32", "d = q[0] ? d - 32", T),
+    ("i-c-rim", CUR, "covered(d - RIM_WIDTH, scale)", "covered(d, scale)", T),
+    ("i-c-kept", CUR, "if (c->have == shape && c->scale == scale) return;", "if (c->have == shape || c->scale == scale) return;", T),
+    ("i-c-a8", CUR, "s->cursor.buffer->format == WIN_A8 || ", "", T),
+    ("i-c-large", CUR, "u > CURSOR_MAX * WIN_FX", "u > 4 * CURSOR_MAX * WIN_FX", T),
+    ("i-c-large-edge", CUR, "u > CURSOR_MAX * WIN_FX", "u >= CURSOR_MAX * WIN_FX", T),
+    ("i-c-hot", CUR, "return v < 0 ? 0 : v > most ? most : v;", "return v;", T),
+    ("i-c-hot-shape", CUR, "y - (shapes[shape].hot_y + SHIFT) * (int32_t)scale / (2 * WIN_FX)", "y", T),
+    ("i-c-scale-max", CUR, "        if (scale > CURSOR_PX * WIN_FX / CURSOR_GRID) scale = CURSOR_PX * WIN_FX / CURSOR_GRID;\n", "", T),
+    ("i-c-same", CUR, "(s || shape == c->shape) && ", "", T),
+    ("i-c-old", CUR, "    scene_damage(&w->scene, c->at);\n    scene_damage(&w->scene, at);", "    scene_damage(&w->scene, at);", T),
+    ("i-c-new", CUR, "    scene_damage(&w->scene, c->at);\n    scene_damage(&w->scene, at);", "    scene_damage(&w->scene, c->at);", T),
+    ("i-c-hide", CUR, "    scene_damage(&w->scene, c->at);\n    c->s = 0;", "    c->s = 0;", T),
+    ("i-c-box", CUR, "    b = box_and(b, c->at);\n", "    if (box_empty(box_and(b, c->at))) return;\n    b = c->at;\n", T),
+    ("i-c-xrgb", CUR, "p->format == WIN_XRGB8888 ? v & 0xffffff : over(row[x], v)", "over(row[x], v)", T),
+    ("i-c-over", CUR, "(c > 255 ? 255 : c) << k", "c << k", T),
+    ("i-c-middle", CUR, "(2 * (uint64_t)i + 1) * p->w / (2 * (uint64_t)w)", "(uint64_t)i * p->w / (uint64_t)w", T),
+    ("i-m-types-nofocus", MAIN, "!(f->set.flags & WIN_F_NO_FOCUS) && ", "", T),
+    ("i-m-types-shown", MAIN, "!(f->set.flags & WIN_F_NO_FOCUS) && scene_there(&w->scene, f)", "!(f->set.flags & WIN_F_NO_FOCUS)", T),
+    ("i-m-types-devices", MAIN, "if (!seat_present(w) || ", "if (", T),
+    ("i-m-types-kept", MAIN, "|| (f && may_type(w, f))) return;", ") return;", T),
+    ("i-m-pressed", MAIN, "    if (f && may_type(w, f)) seat_focus(w, f);\n    return 0;", "    return 0;", T),
+    ("i-m-pressed-nofocus", MAIN, "    if (f && may_type(w, f)) seat_focus(w, f);\n    return 0;", "    if (f) seat_focus(w, f);\n    return 0;", T),
+    ("i-m-deadline", MAIN, "sooner(pace_due(w), seat_deadline(w));", "pace_due(w);", T),
+    ("i-m-wait", MAIN, "    n += seat_wait(w, it + n);\n", "", T),
+    ("i-m-input-after", MAIN, "    seat_input(w);\n    take_connections(w);\n    take_packets(w);\n", "    take_connections(w);\n    take_packets(w);\n    seat_input(w);\n", T),
+    ("i-m-settle", MAIN, "    who_types(w);\n    seat_settle(w);\n", "    who_types(w);\n    show(w);\n    seat_settle(w);\n", T),
+    ("i-m-resize", MAIN, "    seat_resize(w);\n", "", T),
+    ("i-m-shown", MAIN, "        seat_shown(w, t2);\n", "", T),
+    ("i-p-hurry-rate", PACE, "    if (k > p->made) p->next = k;", "    p->next = k;", T),
+    ("i-p-hurry-not", PACE, "    if (k > p->made) p->next = k;", "    (void)k;", T),
+    ("i-p-took-all", PACE, "for (uint32_t i = 0; i < PACE_STEPS; i++) n += p->took[kind][i];", "n = p->n;", T),
+    ("i-recent-act", SEAT, "return o && o->act == w->seat->acts && is_new", "return o && is_new", T),
+    ("i-recent-act-press", SEAT, "    t->acts++;\n", "", T),
+    ("i-recent-act-key", SEAT, "    t->acts += (uint32_t)down;\n", "", T),
+    ("i-press-capture", SEAT, "    if (t->pressed || !t->capture || (f &&", "    if (1 || (f &&", T),
+    ("i-wheel-capture", SEAT, "    look_here(w, &part, time);\n    if (!t->on) return;", "    look(w, &part, time);\n    if (!t->on) return;", T),
+    ("i-lock-kind", SEAT, "    if (!(d->kind & WS_DEV_KEYS) || (code", "    if ((code", T),
+    ("i-lock-sure", SEAT, "    t->ask = 1;                                 /* to be sure */\n", "", T),
+    ("i-lock-up", SEAT, "        if (e->value) lock_key(t, d, e->code);", "        lock_key(t, d, e->code);", T),
+    ("i-lock-told", SEAT, "            changed(w, d, e->code, e->value, e->time);\n        tell_mods(w);", "            changed(w, d, e->code, e->value, e->time);", T),
+    ("i-key-mods-in", SEAT, "    t->told_mods = t->mods;\n    t->stale = 1;\n    for", "    t->stale = 1;\n    for", T),
+    ("i-ask-again", SEAT, "    if (is_left(t)) return;\n    t->ask = 0;", "    t->ask = 0;", T),
+    ("i-gone-last", SEAT, "    if ((d->kind & WS_DEV_KEYS) && !is_there(t, WS_DEV_KEYS)) w->stop = WS_BAD;\n", "", T),
+    ("i-gone-last-any", SEAT, "    if ((d->kind & WS_DEV_KEYS) && !is_there(t, WS_DEV_KEYS)) w->stop", "    if (d->kind & WS_DEV_KEYS) w->stop", T),
+    ("i-gone-last-mouse", SEAT, "    if ((d->kind & WS_DEV_KEYS) && !is_there(t, WS_DEV_KEYS)) w->stop", "    if (!is_there(t, WS_DEV_KEYS)) w->stop", T),
+    ("i-there-gone", SEAT, "if (t->dev[i].fd >= 0 && (t->dev[i].kind & kind)) return 1;", "if (t->dev[i].kind & kind) return 1;", T),
+    ("i-order-time", SEAT, "(!best || d->ev[d->at].time < best->ev[best->at].time)", "!best", T),
+    ("i-order-tie", SEAT, "d->ev[d->at].time < best->ev[best->at].time", "d->ev[d->at].time <= best->ev[best->at].time", T),
+    ("i-order-now", SEAT, "(d->at < d->sure || d->ev[d->at].time <= w->now) && ", "", T),
+    ("i-order-sure", SEAT, "(d->at < d->sure || d->ev[d->at].time <= w->now) && ", "d->ev[d->at].time <= w->now && ", T),
+    ("i-order-left", SEAT, "    if (is_left(t)) return 0;\n", "", T),
+    ("i-refill-never", SEAT, "d->dry = n <= 0 || ++d->rounds >= SEAT_ROUNDS;", "d->dry = n <= 0;", T),
+    ("i-cap-left-out", SEAT, "scene_there(&w->scene, s) && may_capture", "scene_shown(&w->scene, s) && may_capture", T),
+    ("i-settle-left-out", SEAT, "!scene_there(&w->scene, t->capture)", "!scene_shown(&w->scene, t->capture)", T),
+    ("i-page-spy", SEAT, "    v.seq = p->seq;                             /*", "    if (has) v.mods = t->mods;\n    v.seq = p->seq;                             /*", T),
+    ("i-mods-for", SEAT, "return t->focus && t->focus->client == c ? t->mods : 0;", "return t->mods;", T),
+    ("i-mods-press", SEAT, ".mods = down ? t->mods : mods_for(t, s->client),", ".mods = mods_for(t, s->client),", T),
+    ("i-mods-release", SEAT, ".mods = down ? t->mods : mods_for(t, s->client),", ".mods = t->mods,", T),
+    ("i-m-types-left-out", MAIN, "&& scene_there(&w->scene, f);", "&& scene_shown(&w->scene, f);", T),
+    ("i-m-types-topmost", MAIN, "f = seat_pointer(w) ? 0 : w->scene.top;", "f = w->scene.top;", T),
+    ("i-m-types-nobody", MAIN, "f = seat_pointer(w) ? 0 : w->scene.top;", "f = 0;", T),
+    ("i-pong", CLI, "    if (ev->op == WIN_PING) c->pong = ev->f.token.token;\n", "", C),
+    ("i-pong-again", CLI, "== WIN_C_OK) c->pong = 0;", "== WIN_C_OK) c->no_memory = 0;", C),
+    ("i-pong-later", CLI, "    while (c->out.len || c->pong) {", "    for (int k = 0; k < 1 && (c->out.len || c->pong); k++) {", C),
+    ("i-take-stale", SEAT, "    t->hold = t->capture = 0;\n    t->stale = 1;\n", "    t->hold = t->capture = 0;\n", Q),
+    ("i-move-at", SEAT, "    t->at = time;\n", "", T),
+    ("i-look-at", SEAT, "    t->at = 0;\n    if (!t->seen)", "    if (!t->seen)", Q),
+    ("i-gone-time", SEAT, "    let_go(w, d, w->now);", "    let_go(w, d, t->click.time);", T),
+    ("i-cap-press", SEAT, "o->press == w->seat->presses && is_new", "is_new", T),
+    ("i-cap-keys", SEAT, "o->press == w->seat->presses && is_new", "o->act == w->seat->acts && is_new", Q),
+    ("i-cap-press-count", SEAT, "    t->presses++;\n", "", T),
+    ("i-cap-press-own", SEAT, "    o->press = w->seat->presses;\n", "", T),
+    ("i-settle-time", SEAT, "t->at ? t->at : w->now", "w->now", T),
+    ("i-settle-stale", SEAT, "    t->stale = 0;\n", "", T),
+    ("i-p-due-made", PACE, "if (o->due <= o->told) o->due = o->told + 1;", "if (o->due <= w->pace->made) o->due = w->pace->made + 1;", Q),
+    ("i-p-due-own", PACE, "            if (o->due <= o->told) o->due = o->told + 1;\n", "", T),
+    ("i-p-due-first", PACE, "(w->now + w->pace->window) / w->pace->every + 1", "w->now / w->pace->every + 1", T),
+    ("i-p-due-sooner", PACE, "if (!w->pace->waiting || o->due < w->pace->told) w->pace->told = o->due;", "if (!w->pace->waiting) w->pace->told = o->due;", T),
+    ("i-p-told-all", PACE, "if (f->pace_own->due <= k || !p->every) answer", "if (1) answer", Q),
+    ("i-p-told-next", PACE, "        else if (!p->told || f->pace_own->due < p->told) p->told = f->pace_own->due;\n", "", T),
+    ("i-p-told-k", PACE, "    if (p->waiting && p->told > k && begin(p, p->told) <= w->now) k = p->told;\n", "", T),
+    ("i-p-told-when", PACE, "    if (p->every && p->waiting && begin(p, p->told) < t) t = begin(p, p->told);\n", "", T),
+    ("i-p-kept", SCN, "now.due = o->due, now.told = o->told, ", "", T),
+    ("i-m-choose-late", MAIN, "    if (w->scene.changed) scene_choose(&w->scene);\n    who_types(w);\n    seat_settle(w);\n", "    who_types(w);\n    seat_settle(w);\n    if (w->scene.changed) scene_choose(&w->scene);\n", Q),
+    ("i-s-changed-resize", SCN, "    s->scale = scale;\n    s->changed = 1;\n", "    s->scale = scale;\n", Q),
+    ("i-s-changed-out", SCN, "static void take_out(struct ws_scene *s, struct ws_surface *f) {\n    s->changed = 1;\n", "static void take_out(struct ws_scene *s, struct ws_surface *f) {\n", Q),
+    ("i-s-changed-update", SCN, "    int32_t w, h;\n    s->changed = 1;\n", "    int32_t w, h;\n", Q),
+    ("i-s-changed-stays", SCN, "    s->changed = 0;\n", "", T),
+    ("i-o-look-awake", OUT, "    if (o->news && w->now", "    if (w->now", Q),
+    # ---- the third review's ----
+    ("i-3-once", SEAT, "    d->dry = n <= 0 || ++d->rounds >= SEAT_ROUNDS;", "    d->dry = 1;", ("test_ws_seat 1000",)),
+    ("i-3-rounds", "user/winserver/seat.h", "#define SEAT_ROUNDS  17", "#define SEAT_ROUNDS  9", ("test_ws_seat 1000",)),
+    ("i-3-place", SEAT, "put_pointer(w, t->on, WIN_PTR_LEAVE, t->on_x, t->on_y, time);", "put_pointer(w, t->on, WIN_PTR_LEAVE, on_window_x(w, t->on), on_window_y(w, t->on), time);", ("test_ws_quiet 300",)),
+    ("i-3-time", PACE, "p->every ? f->pace_own->due * p->every : t2", "t2", ("test_ws_quiet 300",)),
+    ("i-3-time-slot", PACE, "p->every ? f->pace_own->due * p->every : t2", "p->every ? p->made * p->every : t2", ("test_ws_pace",)),
+    ("i-3-late", MAIN, "    send(w);\n    if (show(w)) send(w);", "    if (show(w)) send(w);\n    send(w);", ("test_ws_pace",)),
+    ("i-3-unsent", MAIN, "    if (show(w)) send(w);", "    show(w);", ("test_ws_pace",)),
+    ("i-3-room", MAIN, "(c->read_after ? 0 : WS_READ) | (out_waits(c) ? WS_WRITE : 0);", "c->read_after ? 0 : WS_READ | (out_waits(c) ? WS_WRITE : 0);", ("test_ws_quiet 300",)),
+    ("i-3-read", MAIN, "(c->read_after ? 0 : WS_READ) | ", "WS_READ | ", ("test_ws_out",)),
+    ("i-3-all", MAIN, "        if (want) it[n++]", "        it[n++]", ("test_ws_out",)),
+    ("i-3-watch", SEAT, "    if (n < 0) return WS_BAD;\n", "    if (n < 0) n = 0;\n", ("test_ws_seat 1000",)),
+    ("i-3-watch-open", MAIN, "    return seat_open(w, &seat) != WS_OK ? WS_BAD : r;", "    seat_open(w, &seat);\n    return r;", ("test_ws_seat 1000",)),
+    ("i-o-look-waits", OUT, "    if (o->news && w->now", "    if (o->from < o->n && w->now", ("test_ws_out", "test_ws_quiet 300")),
+    ("i-o-look-waits-q", OUT, "    if (o->news && w->now", "    if (o->from < o->n && w->now", ("test_ws_quiet 300",)),
+    ("i-o-news-stays", OUT, "    c->out.news = 0;   ", "    ", ("test_ws_out",)),
+    ("i-o-news-stays-q", OUT, "    c->out.news = 0;   ", "    ", ("test_ws_quiet 300",)),
+    ("m-limit", MAIN, "    scene_limit(&w->scene);\n", "", ("test_ws_pace", "test_ws", "test_ws_bad")),
     # ---- outq.c ----
     ("o-dropfds", OUT, "for (uint32_t i = 0; i < o->nfds; i++) w->sys->close(w->sys->u, o->fds[i]);", "", W),
     ("o-pack-dead", OUT, "        if (!o->key[i]) continue;\n", "", O),
@@ -95,10 +359,10 @@ MUTANTS = [
     ("o-full-first", OUT, "        deliver(w, c);\n        pack(o);\n", "", O),
     ("o-full-stays", OUT, "        c->over = 1;                            /* a full queue", "                                                /* a full queue", O),
     ("o-fd-leak", OUT, "    if (fd >= 0) w->sys->close(w->sys->u, fd);\n", "", O),
-    ("o-over-told", OUT, "    if (!c->over) {\n        if (is_input", "    if (1) {\n        if (is_input", O),
-    ("o-look-always", OUT, "    if (w->now - o->looked >= SECOND) {", "    if (1) {", O),
-    ("o-look-never", OUT, "    if (w->now - o->looked >= SECOND) {", "    if (0) {", O),
-    ("o-look-late", OUT, "    if (w->now - o->looked >= SECOND) {", "    if (w->now - o->looked > SECOND) {", O),
+    ("o-over-told", OUT, "    if (!c->over) {\n        o->news", "    if (1) {\n        o->news", O),
+    ("o-look-always", OUT, "    if (o->news && w->now - o->looked >= SECOND) {", "    if (o->news) {", O),
+    ("o-look-never", OUT, "    if (o->news && w->now - o->looked >= SECOND) {", "    if (0) {", O),
+    ("o-look-late", OUT, "    if (o->news && w->now - o->looked >= SECOND) {", "    if (o->news && w->now - o->looked > SECOND) {", O),
     ("o-look-stays", OUT, "        o->looked = w->now;\n", "", O),
     ("o-pong-any", OUT, "        if (c->pong == o->ping) o->waiting", "        if (c->pong) o->waiting", O),
     ("o-pong-silent", OUT, "o->waiting = c->silent = 0;", "o->waiting = 0;", O),
@@ -385,7 +649,7 @@ MUTANTS = [
     ("m-connect-awake", MAIN, "    if (!w->connect_after) it[n++]", "    it[n++]", W),
     ("m-connect-early", MAIN, "    if (w->now < w->connect_after) return;\n", "", W),
     ("m-connect-stays", MAIN, "    w->connect_after = 0;\n", "", W),
-    ("m-pressed", MAIN, "    (void)w, (void)p;\n    return 0;", "    (void)w, (void)p;\n    return 1;", S),
+    ("m-pressed", MAIN, "seat_focus(w, f);\n    return 0;", "seat_focus(w, f);\n    return 1;", T),
     ("m-configure", MAIN, "if (ch->kind == WS_NEW && ch->s->role == WIN_ROLE_WINDOW) {", "if (ch->kind == WS_NEW) {", W),
     ("m-output-size", MAIN, "(int32_t)((int64_t)d->h * WIN_FX * WIN_FX / scale) };", "(int32_t)((int64_t)d->w * WIN_FX * WIN_FX / scale) };", W),
     ("m-life", MAIN, "    if (it[0].got) w->stop = 1;\n", "", W),
@@ -405,7 +669,7 @@ MUTANTS = [
     ("l-close-twice", CLI, "    if (c->room) sys_munmap(addr(c->room), ROOM);\n    *c = (struct win_client){ .ch = -1 };", "    if (c->room) sys_munmap(addr(c->room), ROOM);", C),
     ("l-send-nomem", CLI, "    c->no_memory = r == C2O_ENOMEM;\n", "", C),
     ("l-send-full", CLI, "if (r == C2O_EAGAIN || r == C2O_ENOMEM) return 1;", "if (r == C2O_ENOMEM) return 1;", C),
-    ("l-send-again", CLI, "    if (r) return WIN_LOST;\n    win_writer_reset(&c->out);\n", "    if (r) return WIN_LOST;\n", C),
+    ("l-send-again", CLI, "        if (r) return WIN_LOST;\n        win_writer_reset(&c->out);\n", "        if (r) return WIN_LOST;\n        break;\n", C),
     ("l-add-full", CLI, "    if (r != WIN_C_FULL) return r;\n    int s", "    if (1) return r;\n    int s", C),
     ("l-add-lost", CLI, "return s < 0 ? s : s ? WIN_C_FULL :", "return s ? WIN_C_FULL :", C),
     ("l-fatal", CLI, "    if (ev->op == WIN_FATAL) c->fatal = ev->f.fatal;\n", "", C),
@@ -515,14 +779,14 @@ MUTANTS = [
     # ---- compose.c: bands, layers ----
     ("p-edge-top", CMP, "        if (k->b.y0 > y && k->b.y0 < end) end = k->b.y0;\n", "", G),
     ("p-edge-end", CMP, "        if (k->b.y1 > y && k->b.y1 < end) end = k->b.y1;\n", "", G),
-    ("p-list-out", CMP, "        if (scene_left_out(f)) continue;\n", "", G),
+    ("p-list-out", CMP, "f->whole)) || scene_left_out(f)) continue;", "f->whole))) continue;", G),
     # ---- scene.c: which windows are drawn ----
     ("w-out-at", SCN, "        if (box_empty(box_and(f->whole, p)) || scene_left_out(f)) continue;\n", "        if (box_empty(box_and(f->whole, p))) continue;\n", G),
     ("a-outside", SCN, "        if (box_empty(box_and(f->whole, p)) || scene_left_out(f)) continue;\n", "        if (scene_left_out(f)) continue;\n", S),
     ("w-pid", SCN, "while (i < *n && p[i].pid != pid) i++;", "", G),
     ("w-cost-seen", SCN, "    if (box_empty(in)) return (struct cost){ 0, 0 };\n", "", G),
     ("w-flip", SCN, "        f->pace_own->left_out = out;\n        scene_damage(s, f->whole);\n", "        f->pace_own->left_out = out;\n", G),
-    ("m-choose", MAIN, "    scene_choose(&w->scene);\n", "", P),
+    ("m-choose", MAIN, "    if (w->scene.changed) scene_choose(&w->scene);\n", "", P),
     # ---- compose.c: layers, the open pixels of a row, pieces ----
     ("p-direct-x", CMP, "(const void *)row + (b.x0 + l->dx)", "(const void *)row + b.x0", G),
     ("p-direct-y", CMP, "(uint32_t)(y + l->dy) * p->stride;", "(uint32_t)y * p->stride;", G),
@@ -564,8 +828,8 @@ MUTANTS = [
     ("w-order-self", SCN, "    if (under == f || under == f->above) return; ", "    if (under == f->above) return; ", G),
     ("w-order-there", SCN, "    if (under == f || under == f->above) return; ", "    if (under == f) return; ", G),
     ("w-order-damage", SCN, "    scene_damage(s, f->whole);\n    take_out(s, f);\n    put_in", "    take_out(s, f);\n    put_in", G),
-    ("e-input", SCN, "(!takes_input(s, f, x, y) || box_empty(scene_picture(f)))", "(box_empty(scene_picture(f)))", G),
-    ("e-input-shown", SCN, "(!takes_input(s, f, x, y) || box_empty(scene_picture(f)))", "(!takes_input(s, f, x, y))", P),
+    ("e-input", SCN, "(!takes_input(s, f, x, y) || box_empty(box_and(scene_picture(f), p)))", "box_empty(box_and(scene_picture(f), p))", G),
+    ("e-input-shown", SCN, "(!takes_input(s, f, x, y) || box_empty(box_and(scene_picture(f), p)))", "!takes_input(s, f, x, y)", P),
     ("w-out-picture", SCN, "{ return scene_left_out(f) ? (struct ws_box){ 0 } : picture(f); }", "{ return picture(f); }", P),
     ("w-out-opaque", SCN, "    return scene_left_out(f) ? 0 : opaque(s, f, b);", "    return opaque(s, f, b);", G),
     ("w-out-kept", SCN, ", now.left_out = o->left_out;", ";", G),
@@ -587,7 +851,7 @@ MUTANTS = [
     ("w-top", SCN, "if (!o->windows++) out = !o->first;\n            else {", "{", G),
     ("w-opaque-area", SCN, "(c.through && o->used.through > one.through)", "(o->used.through > one.through)", G),
     ("w-no-area", SCN, " || (c.through && o->used.through > one.through)", "", G),
-    ("w-damage", SCN, "    if (sum > screen) scene_damage", "    if (0) scene_damage", G),
+    ("w-damage", SCN, "    if (sum > (int64_t)s->w * s->h) scene_damage", "    if (0) scene_damage", G),
     # ---- pace.c, session.c ----
     ("f-shown", PACE, "t.commit == s->commits && scene_shown(&w->scene, s);", "t.commit == s->commits;", P),
     ("f-prev", PACE, "        o->prev = w->pace->last;\n", "        o->prev = 0;\n", P),
@@ -600,14 +864,13 @@ MUTANTS = [
     ("f-window", PACE, "    p->window = PACE_WINDOW_NS;\n", "", P),
     ("f-next-now", PACE, "uint64_t k = now / p->every + 1;", "uint64_t k = now / p->every;", P),
     ("f-next-twice", PACE, "    return k > p->made ? k : p->made + 1;", "    return k;", P),
-    ("f-chosen", PACE, "if (p->every && !p->next) p->next", "if (p->every) p->next", P),
-    ("f-forgotten", PACE, "        p->next = 0;\n        return WS_NEVER;", "        return WS_NEVER;", P),
-    ("f-never", PACE, "    if (!w->scene.damage.n && !p->waiting) {", "    if (!w->scene.damage.n) {", P),
+    ("f-chosen", PACE, "if (w->scene.damage.n && !p->next && p->every) p->next", "if (w->scene.damage.n && p->every) p->next", P),
+    ("f-never", PACE, "    if (!w->scene.damage.n && !p->waiting) return WS_NEVER;", "    if (!w->scene.damage.n) return WS_NEVER;", P),
     ("f-busy", PACE, "    return t > w->show_after ? t : w->show_after;", "    return t;", P),
-    ("f-early", PACE, "p->next * p->every - p->window : 0;", "p->next * p->every : 0;", P),
-    ("f-made", PACE, "    if (p->next) p->made = p->next;\n", "", P),
+    ("f-early", PACE, "return k * p->every - p->window; }", "return k * p->every; }", P),
+    ("f-made", PACE, "    if (k > p->made) p->made = k;\n", "", P),
     # Survives: the wait before the next frame finds nothing to do and forgets it too.
-    ("f-made-next", PACE, "    if (p->next) p->made = p->next;\n    p->next = 0;\n", "    if (p->next) p->made = p->next;\n", P),
+    ("f-made-next", PACE, "    if (k > p->made) p->made = k;\n    p->next = 0;\n", "    if (k > p->made) p->made = k;\n", P),
     ("f-last", PACE, "int shown = t.commit == s->commits && ", "int shown = ", P),
     ("f-want-shown", PACE, "if (t.want & WIN_WANT_SHOWN) {", "if (1) {", P),
     ("f-want-draw", PACE, "if (t.want & WIN_WANT_DRAW) {", "if (1) {", P),
@@ -639,7 +902,7 @@ MUTANTS = [
     ("m-nobody", MAIN, "        pace_made(w, 0, t0, t0, t0);\n", "", P),
     ("m-made", MAIN, "        pace_made(w, 1, t0, t1, t2);\n", "", P),
     ("m-pace-route", MAIN, "    pace_change(w, ch);\n", "", P),
-    ("m-deadline-show", MAIN, "    uint64_t t = pace_due(w); ", "    uint64_t t = WS_NEVER; ", P),
+    ("m-deadline-show", MAIN, "sooner(pace_due(w), seat_deadline(w)); ", "seat_deadline(w); ", P),
     # ---- what the random test alone has to catch ----
     ("r-no-release", SES, "    out_put(w, c, WIN_BUFFER_RELEASE, &e, 0, 0, -1);\n", "    (void)e;\n", R),
     ("r-release-twice", SES, "    b->owed = 0;\n", "", R),
@@ -682,9 +945,14 @@ def main():
     limits = dict(os.environ, ASAN_OPTIONS="hard_rss_limit_mb=2000")
     # What a mutant doesn't change is built once.
     built = {}
-    for f in SRC + ["tests/host/g9/%s.c" % t for t in sorted(set(S + C + H + G[1:] + P + O + B))]:
+    for f in SRC + ["tests/host/g9/%s.c" % t for t in sorted(set(S + C + H + G[1:] + P + O + B + T[1:]) | {"test_ws_seat", "test_ws_quiet"})]:
         built[f] = os.path.join(work, os.path.basename(f) + ".o")
         subprocess.run(cc(work) + ["-c", f, "-o", built[f]], cwd=root, check=True)
+
+    # The console's keymap, which test_ws_seat compares ours with.
+    console = os.path.join(work, "input_core.o")
+    subprocess.run([os.environ.get("HOSTCC", "clang"), "-std=c++20", "-O1", "-g", "-fno-exceptions", "-fsanitize=address,undefined",
+                    "-Ikernel/include", "-c", "kernel/drivers/input_core.cpp", "-o", console], cwd=root, check=True)
 
     def one(m):
         name, path, old, new, test = m
@@ -711,6 +979,8 @@ def main():
             files = [os.path.join(d, os.path.basename(f)) for f in files]
         else:
             files = [changed if f == path else built[f] for f in files]
+        if test == "test_ws_seat":
+            files.append(console)
         exe = os.path.join(d, test)
         b = subprocess.run(cc(d) + files + ["-o", exe], cwd=root, capture_output=True, text=True)
         if b.returncode:
@@ -726,7 +996,7 @@ def main():
 
     todo = [m for m in MUTANTS if not only or only.search(m[0])]
     count = {}
-    with ThreadPoolExecutor(3) as pool:
+    with ThreadPoolExecutor(2) as pool:
         for name, what in pool.map(one, todo):
             count[what.split()[0]] = count.get(what.split()[0], 0) + 1
             if not what.startswith("caught") or only:

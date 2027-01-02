@@ -18,9 +18,11 @@ struct object {
     int ready;                         /* PIPE */
 };
 struct handle { struct object *o; int read_only; };
+#define SERVER_PID 7
 struct message {
     struct message *next;
     int32_t pid;
+    uint64_t at;                       /* when it was written */
     uint32_t len, nfds;
     struct handle h[C2O_CHAN_FDS];
     uint8_t data[];
@@ -163,7 +165,8 @@ long sys_channel_create(int32_t fds[2]) {
 }
 
 static int has_room(const struct object *to) {
-    return to->queued < C2O_CHAN_QUEUE_MSGS && to->queued_bytes + C2O_CHAN_BYTES <= C2O_CHAN_QUEUE_BYTES;   /* chanq_room */
+    int most = fake.queue ? fake.queue : C2O_CHAN_QUEUE_MSGS;
+    return to->queued < most && to->queued_bytes + C2O_CHAN_BYTES <= C2O_CHAN_QUEUE_BYTES;   /* chanq_room */
 }
 
 static long channel_write(long fd, const void *buf, uint64_t len, const int32_t *fds, uint64_t nfds, int32_t pid) {
@@ -177,9 +180,10 @@ static long channel_write(long fd, const void *buf, uint64_t len, const int32_t 
     }
     struct object *to = o->peer;
     if (!to) return C2O_EPIPE;
-    if (to->queued >= C2O_CHAN_QUEUE_MSGS || to->queued_bytes + len > C2O_CHAN_QUEUE_BYTES) return C2O_EAGAIN;
+    if (to->queued >= (fake.queue && pid == SERVER_PID ? fake.queue : C2O_CHAN_QUEUE_MSGS) || to->queued_bytes + len > C2O_CHAN_QUEUE_BYTES) return C2O_EAGAIN;
     struct message *m = calloc(1, sizeof *m + len);
     m->pid = pid;
+    m->at = fake.now;
     m->len = (uint32_t)len;
     m->nfds = (uint32_t)nfds;
     if (len) memcpy(m->data, buf, len);
@@ -227,6 +231,7 @@ long sys_channel_read(long fd, struct c2o_msg *m, long flags) {
     if (flags) return C2O_EINVAL;
     long r = channel_read(fd, (void *)(uintptr_t)m->buf, m->len, (int32_t *)(uintptr_t)m->fds, m->nfds, &info);
     if (r) return r;
+    fake.read_at = info.at;
     m->len = info.len;
     m->nfds = info.nfds;
     if (m->sender) {
@@ -273,7 +278,6 @@ long sys_wait_many(const struct c2o_wait *w, long n, uint64_t deadline, long fla
 }
 
 /* ---- the server's side ---- */
-#define SERVER_PID 7
 static uint64_t f_now(void *u) { (void)u; return (uint64_t)sys_clock_ns(0); }
 static int f_wait(void *u, struct ws_wait *it, int n, uint64_t deadline) {
     (void)u;
@@ -283,12 +287,23 @@ static int f_wait(void *u, struct ws_wait *it, int n, uint64_t deadline) {
     fake.waited_write = 0;
     int any = 0;
     if (n > WS_WAIT_MAX) broken("too many things to wait for");
+again:
     for (int i = 0; i < n; i++) {
         int got = state_of(it[i].fd);
         if (got < 0) return WS_BAD;            /* one bad item fails the whole wait */
         it[i].got = (uint32_t)got & (it[i].want | WS_HUP);
         fake.waited_write += (it[i].want & WS_WRITE) != 0;
         any |= it[i].got != 0;
+    }
+    if (fake.next && !any && deadline > fake.now) {
+        uint64_t t = fake.next();
+        if (t < deadline) {
+            if (t > fake.now) fake.now = t;
+            fake.happen();
+            fake.waited_write = 0;
+            goto again;
+        }
+        if (deadline != WS_NEVER) fake.now = deadline;
     }
     if (fake.sleeps && !any && deadline != WS_NEVER && deadline > fake.now) fake.now = deadline;
     return WS_OK;
@@ -298,10 +313,11 @@ static void *f_pages(void *u, size_t n) {
     return less(&fake.no_pages) ? NULL : keep(calloc(1, n), n, NULL);
 }
 static void f_pages_free(void *u, void *p, size_t n) { (void)u; unmap(p, n); }
+static int is_poor(int32_t ch) { return !fake.poor || (of(ch) && of(ch)->peer && of(ch)->peer == of(fake.poor)); }
 static int f_recv(void *u, int32_t ch, struct ws_msg *m) {
     (void)u;
     struct message info;
-    if (of(ch) && of(ch)->head && !less(&fake.skip_recv) && less(&fake.no_recv)) return WS_NOMEM;
+    if (of(ch) && of(ch)->head && is_poor(ch) && !less(&fake.skip_recv) && less(&fake.no_recv)) return WS_NOMEM;
     long r = channel_read(ch, m->buf, WIN_PACKET_BYTES, m->fds, WIN_PACKET_FDS, &info);
     if (r) return r == C2O_EAGAIN ? WS_AGAIN : WS_GONE;
     m->len = info.len;
@@ -311,7 +327,7 @@ static int f_recv(void *u, int32_t ch, struct ws_msg *m) {
 }
 static int f_send(void *u, int32_t ch, const void *buf, uint32_t len, const int32_t *fds, uint32_t nfds) {
     (void)u;
-    if (!less(&fake.skip_send) && less(&fake.no_send)) return WS_NOMEM;
+    if (is_poor(ch) && !less(&fake.skip_send) && less(&fake.no_send)) return WS_NOMEM;
     if (less(&fake.send_gone)) return WS_GONE;
     long r = channel_write(ch, buf, len, fds, nfds, SERVER_PID);
     return !r ? WS_OK : r == C2O_EAGAIN ? WS_AGAIN : WS_GONE;
@@ -344,6 +360,61 @@ static int f_alive(void *u, int32_t pid) {
     (void)u;
     fake.alives++;
     return pid != fake.dead;
+}
+
+/* ---- keyboards and pointers ----
+ * Each is a pipe that is ready while it has events. */
+#define EVENTS 4096
+static struct { int32_t fd; uint32_t from, n; int gone; struct ws_input ev[EVENTS]; } device[WS_MAX_INPUTS];
+static uint32_t kind_of(int i) { return !fake.no_keyboard && (fake.no_pointer || i == 0 || i > 2) ? WS_DEV_KEYS : WS_DEV_POINTER; }
+static int f_inputs(void *u, int32_t *fds, int max) {
+    (void)u;
+    if (fake.ninputs > max) broken("more devices than there is room for");
+    if (fake.no_watch) return WS_BAD;
+    for (int i = 0; i < fake.ninputs; i++) {
+        device[i].from = device[i].n = 0;
+        device[i].gone = 0;
+        fds[i] = device[i].fd = fake_pipe();
+    }
+    return fake.ninputs;
+}
+void fake_event(int n, struct ws_input e) {
+    if (device[n].n - device[n].from == EVENTS) broken("too many events");
+    /* As the kernel: each press of a lock key on a keyboard changes its light, at once. */
+    if (e.type == 1 && e.value == 1 && (kind_of(n) & WS_DEV_KEYS))
+        fake.locks ^= e.code == 58 ? WIN_MOD_CAPS : e.code == 69 ? WIN_MOD_NUM : 0;
+    device[n].ev[device[n].n++ % EVENTS] = e;
+    of(device[n].fd)->ready = 1;
+}
+void fake_unplug(int n) {
+    device[n].gone = 1;
+    of(device[n].fd)->ready = 1;
+}
+static int f_input(void *u, int32_t fd, struct ws_input *ev, int max) {
+    int i = 0, n = 0;
+    (void)u;
+    while (i < fake.ninputs && device[i].fd != fd) i++;
+    if (i == fake.ninputs) broken("no such input device");
+    if (max > FAKE_INPUT_READ) max = FAKE_INPUT_READ;
+    for (; n < max && device[i].from != device[i].n; device[i].from++) ev[n++] = device[i].ev[device[i].from % EVENTS];
+    of(fd)->ready = device[i].gone || device[i].from != device[i].n;
+    if (device[i].gone > 1) broken("read of a device that is gone");
+    if (device[i].gone && !n) device[i].gone = 2;
+    return device[i].gone > 1 ? WS_GONE : n;
+}
+static uint32_t f_device(void *u, int32_t fd) {
+    int i = 0;
+    void (*asked)(void) = fake.asked;
+    (void)u;
+    fake.asked = NULL;
+    if (asked) asked();
+    while (i < fake.ninputs && device[i].fd != fd) i++;
+    if (i == fake.ninputs) broken("no such input device");
+    return kind_of(i) | (fake.locks & WIN_MOD_CAPS ? WS_DEV_CAPS : 0) | (fake.locks & WIN_MOD_NUM ? WS_DEV_NUM : 0);
+}
+static void inputs_close(void) {
+    for (int i = 0; i < fake.ninputs; i++) sys_close(device[i].fd);
+    fake.ninputs = 0;
 }
 
 static uint32_t *buffer;
@@ -379,6 +450,7 @@ static int f_flush(void *u, const struct ws_screen *s, const struct ws_box *b, i
             memcpy(fake.shown + (size_t)y * (size_t)s->w + b[i].x0, s->px + (size_t)y * (size_t)s->stride + b[i].x0,
                    (size_t)(b[i].x1 - b[i].x0) * 4);
     }
+    fake.now += fake.flush_ns;
     return WS_OK;
 }
 
@@ -386,7 +458,7 @@ const struct ws_sys fake_sys = {
     .now = f_now, .wait = f_wait, .pages = f_pages, .pages_free = f_pages_free, .recv = f_recv, .send = f_send,
     .close = f_close, .pool_map = f_pool_map, .pool_unmap = f_pool_unmap, .state_new = f_state_new,
     .state_free = f_state_free, .screen = f_screen, .flush = f_flush,
-    .alive = f_alive,
+    .alive = f_alive, .inputs = f_inputs, .input = f_input, .device = f_device,
 };
 
 int fake_padding_ok(const struct ws_screen *s) {
@@ -404,6 +476,7 @@ void fake_reset(int32_t w, int32_t h) {
 }
 int fake_left(void) {
     int n = 0;
+    inputs_close();                    /* they stay open to the server's end */
     for (int i = 0; i < FDS; i++) n += table[i].o != NULL;
     for (int i = 0; i < MAPS; i++) n += map[i].at != NULL;
     return n;

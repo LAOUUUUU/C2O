@@ -389,12 +389,14 @@ struct win_frame {             /* FRAME, for the next commit */
 #define WIN_WANT_DRAW  1u
 #define WIN_WANT_SHOWN 2u
 #define WIN_SHOWN_DISCARDED 1u /* never shown: a newer commit replaced it */
-#define WIN_SHOWN_HANDED    2u /* `time` is when a virtual machine's host got it */
+#define WIN_SHOWN_HANDED    2u /* a virtual machine's host got it */
 #define WIN_SHOWN_FLAGS     3u
 struct win_frame_event {       /* FRAME_DRAW, FRAME_SHOWN */
     struct win_head h;
     uint32_t surface, flags;
-    uint64_t token, time;
+    uint64_t token;
+    uint64_t time;             /* the time that frame is for (monotonic): it may still be a few ms ahead. Not when it was
+                                * done, which would say how much was drawn for others. DISCARDED: 0 */
     uint64_t next;             /* when the one after could be shown, or 0 */
 };
 
@@ -553,7 +555,8 @@ struct win_button {
     uint32_t surface, serial;
     uint64_t time;
     uint32_t button, down;     /* 1 .. WIN_BTN_COUNT - 1; 1 or 0 */
-    uint32_t clicks, mods;     /* 1, 2, 3...: how many quick presses in a row; never 0 */
+    uint32_t clicks, mods;     /* 1, 2, 3...: how many quick presses in a row; never 0. mods: with the press;
+                                * with its end only while the program has the keyboard, else 0 */
     int32_t x, y;
 };
 /* HOLD: fingers down (stop gliding), END: up. */
@@ -562,7 +565,7 @@ struct win_scroll {
     struct win_head h;
     uint32_t surface, serial;
     uint64_t time;
-    uint32_t phase, mods;
+    uint32_t phase, mods;      /* mods: 0 unless the program has the keyboard */
     int32_t dx, dy;            /* units; right and down are positive */
     int32_t steps_x, steps_y;  /* of a wheel, in 1/120 of a notch */
     uint32_t inverted, pad;    /* 1: the user's setting turned the direction round */
@@ -684,7 +687,7 @@ struct win_state {
     uint32_t seq, flags;       /* a field that isn't the program's business is 0 */
     int32_t x, y;              /* the pointer on the desktop */
     uint32_t pointer_surface, focus_surface;
-    uint32_t buttons, mods;
+    uint32_t buttons, mods;    /* mods: only while focused, as they say when somebody types elsewhere */
     uint8_t keys[96];          /* the keys held, bit n for code n: only while focused */
 };
 #endif

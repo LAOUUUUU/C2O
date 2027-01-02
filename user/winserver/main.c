@@ -2,17 +2,20 @@
  * this order. Also who is connected. main() is in server.c. Our own code.
  *
  *   take_connections   new programs from the way in
- *   (input: G9.4)
+ *   seat_input         what the keyboard and pointer did
  *   take_packets       each program's turn; every change goes through route()
  *   end_programs       those that left or broke a rule
- *   show               when it is time for a frame: compose what changed, and show it
+ *   seat_settle        the pointer is on what is there now
  *   send               what each program has to be told
+ *   show               when it is time for a frame: compose what changed, show it, and answer who asked for it
  *
  * Frames have their own times (pace.c): what a program committed is on the
  * screen when FRAME_SHOWN says so. DONE only says that it was handled. */
 #include "pace.h"
+#include "seat.h"
 
 static struct pace pace;
+static struct seat seat;
 
 /* ---- the screen ---- */
 /* A buffer for the screen as it is now. All of it has to be drawn. */
@@ -26,20 +29,22 @@ static int take_screen(struct ws *w) {
     w->output = (struct win_output){ .id = WS_OUTPUT_ID, .flags = WIN_OUT_PRIMARY, .place = all, .work = all, .scale = scale,
                                      .refresh_mhz = 60000, .px_w = (uint32_t)d->w, .px_h = (uint32_t)d->h };
     scene_resize(&w->scene, d->w, d->h, scale);
+    seat_resize(w);
     return WS_OK;
 }
 
-static void show(struct ws *w) {
+/* 1: who asked for a frame has its answer. */
+static int show(struct ws *w) {
     struct ws_damage *d = &w->scene.damage;
     const struct ws_sys *s = w->sys;
     uint64_t due = pace_due(w);
-    if (due == WS_NEVER || w->now < due) return;
+    if (due == WS_NEVER || w->now < due) return 0;
     uint64_t t0 = s->now(s->u);
     if (!d->n) {                                /* nothing looks different, but somebody asked */
         pace_made(w, 0, t0, t0, t0);
-        return;
+        return 1;
     }
-    scene_choose(&w->scene);
+    scene_limit(&w->scene);
     for (int i = 0; i < d->n; i++) compose_box(&w->scene, &w->screen, d->box[i]);
     uint64_t t1 = s->now(s->u);
     int r = s->flush(s->u, &w->screen, d->box, d->n);
@@ -53,13 +58,15 @@ static void show(struct ws *w) {
         if (t1 - t0 > w->stats.compose_max) w->stats.compose_max = t1 - t0;
         if (t2 - t1 > w->stats.flush_max) w->stats.flush_max = t2 - t1;
         pace_made(w, 1, t0, t1, t2);
-        break;
+        seat_shown(w, t2);
+        return 1;
     case WS_AGAIN: w->show_after = w->now + WS_RETRY_NS; break;
     case WS_STALE:                              /* another size: the next turn draws it anew */
         if (take_screen(w) != WS_OK) w->stop = WS_BAD;
         break;
     default: w->stop = WS_BAD;
     }
+    return 0;
 }
 
 /* ---- programs ---- */
@@ -71,13 +78,30 @@ static void route(struct ws *w, const struct ws_change *ch) {
         session_configure(w, ch->s);
     }
     pace_change(w, ch);
+    seat_change(w, ch);
     scene_change(&w->scene, ch);
+}
+
+/* Until the window rules say who has the keyboard (G9.5): the window that was pressed last, as
+ * long as it is there. Then nobody, until the next press: what is typed on must not go to a window the
+ * user never chose. Only without a pointer it is the topmost that may have it. What others put on the
+ * screen doesn't count: they could take the keyboard away with it (scene_there). */
+static int may_type(const struct ws *w, const struct ws_surface *f) {
+    return !(f->set.flags & WIN_F_NO_FOCUS) && scene_there(&w->scene, f);
+}
+static void who_types(struct ws *w) {
+    struct ws_surface *f = seat_focused(w);
+    if (!seat_present(w) || !w->seat->stale || (f && may_type(w, f))) return;
+    for (f = seat_pointer(w) ? 0 : w->scene.top; f && !may_type(w, f);) f = f->below;
+    seat_focus(w, f);
 }
 
 /* And every part that wants to know of a button going down has one here:
  *   popup.c (G9.7), wm.c (G9.5) */
 int ws_pressed(struct ws *w, const struct ws_press *p) {
-    (void)w, (void)p;
+    struct ws_surface *f = p->s;
+    while (f && f->role != WIN_ROLE_WINDOW) f = f->parent;
+    if (f && may_type(w, f)) seat_focus(w, f);
     return 0;
 }
 
@@ -218,7 +242,7 @@ static uint64_t sooner(uint64_t a, uint64_t b) { return a < b ? a : b; }
 
 /* When something has to be done even if nothing comes in. */
 static uint64_t next_deadline(struct ws *w) {
-    uint64_t t = pace_due(w);                   /* the next frame's; in the past: at once */
+    uint64_t t = sooner(pace_due(w), seat_deadline(w));   /* the next frame's; in the past: at once */
     if (w->connect_after) t = sooner(t, w->connect_after);
     for (int i = 0; i < w->nclients; i++) {
         const struct ws_client *c = w->client[i];
@@ -238,8 +262,11 @@ static void wait(struct ws *w) {
     if (!w->connect_after) it[n++] = (struct ws_wait){ w->connect, WS_READ, 0 };
     for (int i = 0; i < w->nclients; i++) {
         const struct ws_client *c = w->client[i];
-        if (!c->read_after) it[n++] = (struct ws_wait){ c->ch, WS_READ | (out_waits(c) ? WS_WRITE : 0), 0 };
+        uint32_t want = (c->read_after ? 0 : WS_READ) | (out_waits(c) ? WS_WRITE : 0);
+        /* Room for its events is waited for in any case: else they'd go out when something else wakes us up. */
+        if (want) it[n++] = (struct ws_wait){ c->ch, want, 0 };
     }
+    n += seat_wait(w, it + n);
     if (w->sys->wait(w->sys->u, it, n, next_deadline(w)) != WS_OK) w->stop = WS_BAD;
     if (it[0].got) w->stop = 1;
     w->now = w->sys->now(w->sys->u);
@@ -255,17 +282,25 @@ int ws_open(struct ws *w, const struct ws_sys *sys, int32_t connect, int32_t lif
     /* Frames are drawn from G9.6 on: until then they take no room. */
     w->settings = (struct win_settings){ .flags = WIN_PREF_DARK, .text_scale = WIN_FX, .repeat_delay_ms = 400,
                                          .repeat_ms = 33, .double_ms = 400, .pointer_scale = WIN_FX };
-    return take_screen(w);
+    int r = take_screen(w);
+    return seat_open(w, &seat) != WS_OK ? WS_BAD : r;
 }
 
 int ws_turn(struct ws *w) {
     wait(w);
     if (w->stop) return 0;
+    seat_input(w);
     take_connections(w);
     take_packets(w);
     end_programs(w);
-    show(w);
+    /* Now, not when a frame is drawn: a window that is left out hears that the pointer has gone, and would
+     * learn when there was a frame, and so when something else was drawn. */
+    if (w->scene.changed) scene_choose(&w->scene);
+    who_types(w);
+    seat_settle(w);
+    /* Before the frame: how long that takes says how much is drawn, also for others. */
     send(w);
+    if (show(w)) send(w);
     return !w->stop;
 }
 

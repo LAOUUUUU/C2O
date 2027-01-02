@@ -30,6 +30,15 @@ void pace_change(struct ws *w, const struct ws_change *ch) {
         }
         if (!s->nframes || o->waits) return;
         o->waits = 1;
+        /* Told with the first frame that hasn't begun, whether there was one for the time before it or
+         * not: that there was says that something else was drawn, perhaps a letter that was typed. Only
+         * what it was told itself counts. */
+        o->due = 0;
+        if (w->pace->every) {
+            o->due = (w->now + w->pace->window) / w->pace->every + 1;
+            if (o->due <= o->told) o->due = o->told + 1;
+        }
+        if (!w->pace->waiting || o->due < w->pace->told) w->pace->told = o->due;
         o->next = 0;
         o->prev = w->pace->last;
         if (o->prev) o->prev->pace_own->next = s;
@@ -61,27 +70,39 @@ static void answer(struct ws *w, struct ws_surface *s, uint64_t time) {
             out_put(w, s->client, WIN_FRAME_DRAW, &e, 0, 0, -1);
         }
     }
+    s->pace_own->told = s->pace_own->due;
     done_waiting(w->pace, s->pace_own);
 }
 
 /* ---- when ---- */
-/* The time the next frame is for: the first that is still to come and has none. */
+/* The time the next frame is for if something has changed: the first that is still to come and has none. */
 static uint64_t next_time(const struct pace *p, uint64_t now) {
     uint64_t k = now / p->every + 1;
     return k > p->made ? k : p->made + 1;
 }
+static uint64_t begin(const struct pace *p, uint64_t k) { return k * p->every - p->window; }
 
 uint64_t pace_due(struct ws *w) {
     struct pace *p = w->pace;
-    if (!w->scene.damage.n && !p->waiting) {
-        p->next = 0;
-        return WS_NEVER;
-    }
+    uint64_t t = WS_NEVER;
     /* Chosen once: who wakes up too late for it shows it late, and doesn't wait
      * for the next time, to be late for that too. */
-    if (p->every && !p->next) p->next = next_time(p, w->now);
-    uint64_t t = p->every ? p->next * p->every - p->window : 0;
+    if (w->scene.damage.n && !p->next && p->every) p->next = next_time(p, w->now);
+    if (!w->scene.damage.n && !p->waiting) return WS_NEVER;
+    if (!p->every) t = 0;
+    if (p->next) t = begin(p, p->next);
+    if (p->every && p->waiting && begin(p, p->told) < t) t = begin(p, p->told);
     return t > w->show_after ? t : w->show_after;
+}
+
+/* A frame waits for its time, so that programs that draw together are shown together. After a
+ * rest nobody else draws, and a hand feels every ms: so one for the time that is running,
+ * if that had none. Still at most one for each time. Who waits to be told of a frame is told no
+ * earlier: it would learn when the pointer moves, also over other windows. */
+void pace_hurry(struct ws *w) {
+    struct pace *p = w->pace;
+    uint64_t k = p->every ? w->now / p->every : 0;
+    if (k > p->made) p->next = k;
 }
 
 /* ---- how long it took ---- */
@@ -98,13 +119,17 @@ static uint32_t step_end(uint32_t i) {          /* the longest that falls in it 
 }
 
 uint32_t pace_took(const struct pace *p, int kind, uint32_t percent) {
-    uint64_t rest = ((uint64_t)p->n * percent + 99) / 100;
+    uint64_t n = 0;
+    for (uint32_t i = 0; i < PACE_STEPS; i++) n += p->took[kind][i];
+    uint64_t rest = (n * percent + 99) / 100;
     for (uint32_t i = 0; i < PACE_STEPS; i++) {
         if (p->took[kind][i] >= rest) return rest ? step_end(i) : 0;
         rest -= p->took[kind][i];
     }
     return 0;
 }
+
+void pace_moved(struct pace *p, uint64_t ns) { p->took[PACE_POINTER][step_of(ns / 1000)]++; }
 
 /* The next frames are begun as early as 95 of the last 100 needed. (Of 64: the
  * fourth longest.) Never before most of the last frame's time is over: what
@@ -126,13 +151,22 @@ static void set_window(struct pace *p) {
 
 void pace_made(struct ws *w, int drawn, uint64_t t0, uint64_t t1, uint64_t t2) {
     struct pace *p = w->pace;
-    if (p->next) p->made = p->next;
+    uint64_t k = p->next && begin(p, p->next) <= w->now ? p->next : 0;
+    if (p->waiting && p->told > k && begin(p, p->told) <= w->now) k = p->told;
+    if (k > p->made) p->made = k;
     p->next = 0;
     if (drawn) {
-        uint64_t t[PACE_KINDS] = { t1 - t0, t2 - t1, t2 - t0 };
-        for (int i = 0; i < PACE_KINDS; i++) p->took[i][step_of(t[i] / 1000)]++;
+        uint64_t t[] = { t1 - t0, t2 - t1, t2 - t0 };
+        for (int i = PACE_COMPOSE; i <= PACE_WORK; i++) p->took[i][step_of(t[i] / 1000)]++;
         p->recent[p->n++ % PACE_RECENT] = t2 - t0;
         if (p->n >= PACE_RECENT) set_window(p);
     }
-    while (p->waiting) answer(w, p->waiting, t2);
+    /* Those whose time has come. */
+    p->told = 0;
+    for (struct ws_surface *f = p->waiting, *n; f; f = n) {
+        n = f->pace_own->next;
+        /* Its own time: when the frame was done, or that none was drawn, says what others did. */
+        if (f->pace_own->due <= k || !p->every) answer(w, f, p->every ? f->pace_own->due * p->every : t2);
+        else if (!p->told || f->pace_own->due < p->told) p->told = f->pace_own->due;
+    }
 }

@@ -50,9 +50,18 @@ G9T := $(B)/g9test
 G9T_PROGS := sh $(G9_PROGS) winbad
 $(B)/user/winbad.elf: $(G9_UB)/winbad.o $(G9_UB)/winhello_core.o $(G9_CLIENT) $(G5_ULIB) user/user.ld
 	$(ULD) --gc-sections -o $@ $(filter %.o,$^)
-$(G9T)/initfs.img: tools/mkinitfs.py $(G9T_PROGS:%=$(B)/user/%.elf) $(ROOTFS) mk/winserver.mk
+# Its server is the same but for one key that makes it hang: that the keyboard comes back
+# then too has to be tried with something.
+$(G9_UB)/winserver/sys_hang.o: user/winserver/sys.c $(WS_HDR) user/lib/c2o.h kernel/include/c2o_abi.h mk/winserver.mk
 	@mkdir -p $(dir $@)
-	python3 tools/mkinitfs.py $@ dir:bin $(foreach p,$(G9T_PROGS),file:bin/$(p)=$(B)/user/$(p).elf) \
+	$(CC) $(G9_UFLAGS) -DWS_TEST_HANG -c $< -o $@
+$(G9T)/winserver.elf: $(G9_PURE) $(G9_UB)/winserver/sys_hang.o $(G9_UB)/winserver/server.o $(G5_ULIB) user/user.ld
+	@mkdir -p $(dir $@)
+	$(ULD) --gc-sections -o $@ $(filter %.o,$^)
+$(G9T)/initfs.img: tools/mkinitfs.py $(G9T_PROGS:%=$(B)/user/%.elf) $(G9T)/winserver.elf $(ROOTFS) mk/winserver.mk
+	@mkdir -p $(dir $@)
+	python3 tools/mkinitfs.py $@ dir:bin $(foreach p,$(filter-out winserver,$(G9T_PROGS)),file:bin/$(p)=$(B)/user/$(p).elf) \
+	  file:bin/winserver=$(G9T)/winserver.elf \
 	  dir:dev dir:etc $(foreach f,$(ROOTFS),file:etc/$(notdir $(f))=$(f)) dir:tmp
 $(G9T)/initfs_blob.S: kernel/core/initfs_blob.S mk/winserver.mk
 	@mkdir -p $(dir $@)
@@ -94,9 +103,11 @@ HOST_TESTS += $(G9_TESTS)
 $(B)/host/test_heap: tests/host/g9/test_heap.c user/lib/heap.c user/lib/heap.h tests/host/check.h mk/winserver.mk
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -fno-sanitize-recover=all -Iuser/lib $(filter %.c,$^) -o $@
+# The seat's test compares its keymap with the console's.
+$(B)/host/test_ws_seat: $(DISP_HB)/input_core.o
 $(G9_WTESTS): $(B)/host/%: tests/host/g9/%.c $(G9_HDEP)
 	@mkdir -p $(dir $@)
-	$(HOSTCC) $(HOSTFLAGS) -fno-sanitize-recover=all $(G9_HFLAGS) $(filter %.c,$^) -o $@
+	$(HOSTCC) $(HOSTFLAGS) -fno-sanitize-recover=all $(G9_HFLAGS) $(filter %.c %.o,$^) -o $@
 $(G9_HB)/ws_replay: tests/host/g9/ws_replay.c $(G9_HDEP)
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(HOSTFLAGS) -fno-sanitize-recover=all $(G9_HFLAGS) $(filter %.c,$^) -o $@
@@ -104,9 +115,10 @@ $(G9_HB)/ws_replay: tests/host/g9/ws_replay.c $(G9_HDEP)
 .PHONY: test-ws g9-goldens test-g9-boot
 test-ws: $(G9_TESTS) $(G9_UB)/pure.ok g9-goldens
 	@for t in $(G9_TESTS); do $$t || exit 1; done
-g9-goldens: $(G9_HB)/ws_replay
+g9-goldens: $(G9_HB)/ws_replay tests/boot/g9/input.script
 	@mkdir -p $(G9_HB)/frames
-	$(G9_HB)/ws_replay 1280 800 $(G9_HB)/frames
+	$(G9_HB)/ws_replay 1280 800 $(G9_HB)/frames tests/boot/g9/input.script
+	for t in input mouse type; do cmp $(G9_HB)/frames/$$t.log tests/boot/g9/$$t.expect || exit 1; done
 	python3 tests/boot/g9/goldens.py check $(G9_HB)/frames
 test-host: g9-goldens $(G9_UB)/pure.ok
 test-g9-boot: $(B)/c2o.img $(G9T)/c2o.img g9-goldens $(B)/host/console_replay

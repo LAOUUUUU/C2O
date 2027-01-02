@@ -9,7 +9,8 @@
 #define PACE_SLACK_NS  1000000ull              /* later: what 95 of 100 frames took, and this */
 #define PACE_RECENT    64                      /* the frames that says it for */
 
-enum { PACE_COMPOSE, PACE_FLUSH, PACE_WORK, PACE_KINDS };   /* WORK: both */
+enum { PACE_COMPOSE, PACE_FLUSH, PACE_WORK,     /* WORK: both */
+       PACE_POINTER, PACE_KINDS };              /* from the device's event until the pointer is there on the screen */
 /* Times in us: every one up to 15, then 16 steps for each doubling. */
 #define PACE_STEPS 272
 struct pace {
@@ -20,6 +21,7 @@ struct pace {
     uint64_t window;
     uint64_t made, next;                       /* the last time a frame was made for, as a multiple, and the one
                                                 * there is something to show for; 0: none */
+    uint64_t told;                             /* the first for which somebody in `waiting` has to be told; it may be too early */
     struct ws_surface *waiting, *last;         /* surfaces with FRAME requests to answer, in the order they came */
     uint64_t recent[PACE_RECENT];              /* the last frames' work, ns */
     uint32_t n;                                /* frames in the tables */
@@ -31,6 +33,7 @@ struct pace {
 struct pace_surface {
     struct ws_surface *next, *prev;            /* pace.c: in `waiting` */
     int waits;
+    uint64_t due, told;                        /* the time it is told with, and the last one it was */
     /* scene.c: how its content was laid out when it was last drawn. If that
      * hasn't changed, a program's DAMAGE is all there is to draw. */
     struct win_rect src;
@@ -44,8 +47,10 @@ void pace_change(struct ws *w, const struct ws_change *ch);   /* before the scen
 /* When the next frame is to be begun: WS_NEVER if there is nothing to show and
  * nobody to answer. */
 uint64_t pace_due(struct ws *w);
+void pace_hurry(struct ws *w);                 /* the pointer moved: if there was no frame for the running time, now */
 /* A frame was made (or there was only somebody to answer): begun at t0, composed
  * by t1, with the screen at t2. Everyone who asked is told. */
 void pace_made(struct ws *w, int drawn, uint64_t t0, uint64_t t1, uint64_t t2);
-uint32_t pace_took(const struct pace *p, int kind, uint32_t percent);   /* us: this many of 100 frames took no longer */
+void pace_moved(struct pace *p, uint64_t ns);  /* the pointer's move is on the screen, so long after it was made (seat.c) */
+uint32_t pace_took(const struct pace *p, int kind, uint32_t percent);   /* us: this many of 100 took no longer */
 #endif

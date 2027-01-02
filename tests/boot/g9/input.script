@@ -1,0 +1,86 @@
+# G9.4: the pointer and the keyboard on the desktop, for wintest input, mouse and type
+# (tests/boot/cases.d/g9.sh). One block for each step of wintest_core.c. ws_replay reads
+# the same lines and says what has to come of them. Absolute places: 0..32767.
+
+[on]
+[{"type":"abs","data":{"axis":"x","value":5120}},{"type":"abs","data":{"axis":"y","value":6144}}]
+[over]
+[{"type":"abs","data":{"axis":"x","value":17920}},{"type":"abs","data":{"axis":"y","value":16384}}]
+[click]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[double]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[drag]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"abs","data":{"axis":"x","value":7680}},{"type":"abs","data":{"axis":"y","value":8192}}]
+[drop]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[others]
+[{"type":"btn","data":{"down":true,"button":"right"}}]
+[{"type":"btn","data":{"down":true,"button":"middle"}}]
+[{"type":"btn","data":{"down":false,"button":"right"}}]
+[{"type":"btn","data":{"down":false,"button":"middle"}}]
+[desktop]
+[{"type":"abs","data":{"axis":"x","value":30720}},{"type":"abs","data":{"axis":"y","value":28672}}]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[first]
+[{"type":"rel","data":{"axis":"x","value":1}},{"type":"rel","data":{"axis":"y","value":0}}]
+[wheel]
+[{"type":"btn","data":{"down":true,"button":"wheel-down"}}]
+[{"type":"btn","data":{"down":false,"button":"wheel-down"}}]
+[{"type":"btn","data":{"down":true,"button":"wheel-up"}}]
+[{"type":"btn","data":{"down":false,"button":"wheel-up"}}]
+[capture]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[beside]
+[{"type":"rel","data":{"axis":"x","value":-400}},{"type":"rel","data":{"axis":"y","value":-200}}]
+[elsewhere]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[corner]
+[{"type":"rel","data":{"axis":"x","value":5000}},{"type":"rel","data":{"axis":"y","value":5000}}]
+[take]
+[{"type":"abs","data":{"axis":"x","value":5120}},{"type":"abs","data":{"axis":"y","value":6144}}]
+sleep 0.1
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[hello]
+type Hello, C2O!
+[change]
+[{"type":"abs","data":{"axis":"x","value":23040}},{"type":"abs","data":{"axis":"y","value":20480}}]
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[exit]
+type exit\r
+[hold]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"x"}}}]
+sleep 1
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"x"}}}]
+[ctrlc]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"ctrl"}}},{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"c"}}}]
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"c"}}},{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"ctrl"}}}]
+[leave]
+[{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"ctrl"}}},{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"alt"}}},{"type":"key","data":{"down":true,"key":{"type":"qcode","data":"backspace"}}}]
+sleep 2
+[{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"backspace"}}},{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"alt"}}},{"type":"key","data":{"down":false,"key":{"type":"qcode","data":"ctrl"}}}]
+[shell]
+type exit\r
+[hang]
+send-key f12
+send-key x
+[spin]
+send-key f11
+send-key x
+[choose]
+[{"type":"abs","data":{"axis":"x","value":16384}},{"type":"abs","data":{"axis":"y","value":16384}}]
+sleep 0.1
+[{"type":"btn","data":{"down":true,"button":"left"}}]
+[{"type":"btn","data":{"down":false,"button":"left"}}]
+[busy]
+type Aa1 Bb2

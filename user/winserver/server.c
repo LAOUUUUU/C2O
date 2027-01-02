@@ -3,6 +3,7 @@
  * urgent thread. Our own code. */
 #include "c2o.h"
 #include "pace.h"
+#include "seat.h"
 #include "sys.h"
 
 #define NAME "winserver"
@@ -41,17 +42,19 @@ int main(void) {
     /* A busy program on every CPU doesn't keep frames waiting. Without the
      * privilege they come when they can. */
     sys_thread_class(0, C2O_CLASS_URGENT);
-    if (ws_open(&ws, &ws_system, CONNECT_FD, LIFE_FD) != WS_OK) fail(NAME, "no buffer for the screen", 0);
+    if (ws_open(&ws, &ws_system, CONNECT_FD, LIFE_FD) != WS_OK) fail(NAME, "no buffer for the screen, or no second thread", 0);
     while (ws_turn(&ws)) {}
     struct c2o_vmstats vm = { 0 };
     sys_vm_stats(0, &vm);
     ws_close(&ws);
+    sys_give_back();                            /* before anything is printed: a full log would stop us */
     const struct ws_stats *t = &ws.stats;
     number("c2o: user: winserver: ", t->frames);
     times(" frames, compose ", PACE_COMPOSE, t->compose_max);
     times(", flush ", PACE_FLUSH, t->flush_max);
     times(", both ", PACE_WORK, 0);
+    if (pace_took(ws.pace, PACE_POINTER, 100)) times(", pointer ", PACE_POINTER, 0);
     number(" us, ", vm.private_pages * 4);
-    print(ws.stop == 1 ? " KiB of its own\n" : " KiB of its own; the screen or the wait failed\n");
-    return ws.stop == 1 ? 0 : 1;
+    print(ws.stop > 0 ? " KiB of its own\n" : " KiB of its own; the screen, the wait or the last keyboard failed\n");
+    return ws.stop == 1 ? 0 : ws.stop == SEAT_LEFT ? BY_KEYBOARD : 1;
 }

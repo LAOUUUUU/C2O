@@ -11,6 +11,7 @@
  * an urgent thread, the programs as an ordinary user with no privilege.
  *
  *   server     0 the lifeline   1, 2 the output   3 the way in   4 the screen
+ *              5 and up: every keyboard and pointer in /dev/input
  *   programs   1, 2 the output   3 the way to the server, and C2O_WIN=3
  *
  * The output is desk's, but only to write: the console desk got is open for
@@ -22,9 +23,11 @@
  * closed and ends, the programs lose their connection, and the console has the
  * screen again.
  *
- * The keyboard and pointer stay with the console until the server reads them
- * (G9.4), which also keeps Ctrl-C working there: it ends all of it. The server
- * ignores that signal and ends in order, by the lifeline.
+ * The keyboard and pointer are the server's alone too: the console gets nothing of
+ * what is typed on the desktop, and has them again as soon as the server is gone.
+ * So Ctrl-C there doesn't end all this; Ctrl+Alt+Backspace held for a second
+ * does (seat.c): the server ends, and we with it. Over the serial line Ctrl-C goes
+ * on working. The server ignores that signal and ends in order, by the lifeline.
  * init with a service list takes this job over later (B1). Our own code. */
 #include "c2o.h"
 #include "win_client.h"
@@ -95,6 +98,8 @@ static int32_t output(int32_t fd) {
 
 static long server, program[MAX_PROGRAMS];     /* pids; 0 once ended */
 static int running, bad;                       /* programs still there; one that ended badly */
+static int left;                               /* the user ended all of it, by the keyboard */
+#define BY_KEYBOARD 4                          /* the server's status then (sys.h) */
 
 /* The next child that ends, or none until the deadline: 1 or 0. `line` (or -1):
  * the lifeline's reading end. The wait ends too once a signal has closed the
@@ -107,7 +112,8 @@ static int one_ends(uint64_t deadline, int32_t line) {
     long pid = sys_wait(-1, &st, C2O_WNOHANG);  /* 0 after a signal */
     if (pid > 0 && pid == server) {
         server = 0;
-        if (st) bad = 1;
+        if (st == BY_KEYBOARD) left = 1;
+        else if (st) bad = 1;
     }
     for (int i = 0; pid > 0 && i < MAX_PROGRAMS; i++)
         if (program[i] == pid) {
@@ -124,6 +130,25 @@ static void end_all(int sig) {
         if (program[i]) sys_kill(program[i], sig);
 }
 
+/* The keyboards and pointers, all or none: one left to the console would type into the
+ * shell behind the desktop. How many, or an error. */
+#define MAX_INPUTS 16                          /* WS_MAX_INPUTS */
+static long open_inputs(int32_t *fds) {
+    char path[] = "/dev/input/00";
+    long n = 0;
+    for (long i = 0; i < 100; i++) {
+        size_t k = sizeof "/dev/input/" - 1;
+        if (i > 9) path[k++] = (char)('0' + i / 10);
+        path[k++] = (char)('0' + i % 10);
+        path[k] = 0;
+        long fd = sys_open(path, k, C2O_O_READ | C2O_O_WRITE);
+        if (fd == C2O_ENOENT) return n;        /* they are numbered without a gap */
+        if (fd < 0 || n == MAX_INPUTS) return fd < 0 ? fd : C2O_E2BIG;
+        fds[n++] = (int32_t)fd;
+    }
+    return n;
+}
+
 int main(int argc, char **argv) {
     int first = 1, input = 0;
     if (argc > 1 && !strcmp(argv[1], "-i")) input = 1, first = 2;
@@ -137,8 +162,12 @@ int main(int argc, char **argv) {
                                                                                        : "desk: no /dev/display0\n");
         return 1;
     }
-    int32_t way[2], line[2];
-    long r;
+    int32_t way[2], line[2], for_server[5 + MAX_INPUTS];
+    long r, inputs = open_inputs(for_server + 5);
+    if (inputs < 0) {
+        print(inputs == C2O_EBUSY ? "desk: a keyboard or pointer is in use\n" : "desk: can't take the keyboard and pointer\n");
+        return 1;
+    }
     if ((r = sys_channel_create(way)) || (r = sys_pipe(line))) fail(NAME, "a channel and a pipe", r);
     life = line[1];
     set_handler(C2O_SIGINT, on_signal, 0, 0);
@@ -146,10 +175,14 @@ int main(int argc, char **argv) {
     set_handler(C2O_SIGHUP, on_signal, 0, 0);
 
     int32_t out = output(1), err = output(2);
-    int32_t for_server[] = { line[0], out, err, way[0], (int32_t)screen };
-    server = start("winserver", SERVER_UID, C2O_PRIV_URGENT, for_server, 5, 0);
+    for_server[0] = line[0];
+    for_server[1] = out;
+    for_server[2] = err;
+    for_server[3] = way[0];
+    for_server[4] = (int32_t)screen;
+    server = start("winserver", SERVER_UID, C2O_PRIV_URGENT, for_server, 5 + (unsigned)inputs, 0);
     if (server < 0) fail(NAME, "start of /bin/winserver", server);
-    sys_close(screen);                          /* the server's alone from now on */
+    for (long i = -1; i < inputs; i++) sys_close(for_server[5 + i]);    /* the server's alone from now on, the screen too */
     int32_t for_programs[] = { input ? 0 : -1, out, err, way[1] };
     for (int i = first; i < argc; i++) {
         long pid = start(argv[i], PERSON_UID, 0, for_programs, 4, WIN_ENV "3");
@@ -168,7 +201,7 @@ int main(int argc, char **argv) {
     /* Asked to end, it doesn't wait for the others to agree: the server may be
      * stuck, and a program may ignore everything. */
     while (server && running && !asked) one_ends(~0ull, line[0]);
-    int lost = !server && !asked, killed = 0;
+    int lost = !server && !asked && !left, killed = 0;
     /* Without a server the programs lose their connection, and without the
      * lifeline the server ends. Who doesn't take the hint is killed. Nothing is
      * printed before that is done: a full log would stop us here. */
@@ -182,6 +215,7 @@ int main(int argc, char **argv) {
     }
     if (lost) print("c2o: user: desk: the window server ended\n");
     if (killed) print("c2o: user: desk: killed what was left\n");
-    print(asked ? "c2o: user: desk: ended by a signal\n" : "c2o: user: desk: ended\n");
-    return bad || lost;
+    print(asked ? "c2o: user: desk: ended by a signal\n" : left ? "c2o: user: desk: ended from the keyboard\n"
+                                                                : "c2o: user: desk: ended\n");
+    return !left && (bad || lost);              /* what programs say when all of it ends is no fault of theirs */
 }

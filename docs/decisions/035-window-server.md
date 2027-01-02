@@ -1,6 +1,6 @@
 # 035: the window server: one process, one thread, pure parts
 
-**Date:** 2026-12-24 · **Status:** accepted (G9; steps G9.1 to G9.3 built)
+**Date:** 2026-12-24 · **Status:** accepted (G9; steps G9.1 to G9.4 built)
 
 ## Decision
 - **One user-space server, one thread, one loop,** as the build plan says
@@ -56,7 +56,7 @@
   a program's. It is the one exception to the single thread, and shares nothing
   with it but a ring of numbers.
 - **Whether a program answers is only asked after input** (G9.2), so an idle desktop
-  sleeps. Whether its process still exists is looked up when the loop runs anyway.
+  sleeps. Whether its process still exists is looked up when there is something to tell it.
 - **What misbehaves is tested in an image of its own,** so that the test program
   costs the normal image nothing.
 
@@ -66,9 +66,9 @@
 | Every turn shows, then sends, so `DONE` after a commit means "shown" | G9.3 (done): frames at 60 Hz, `FRAME_SHOWN` says it |
 | A commit redraws the whole window, one damage box | G9.3 (done): `DAMAGE`, up to 16 boxes |
 | The first content puts a window in the middle; new ones are on top | G9.5 |
-| `desk` doesn't open the input devices: nothing would read them, and Ctrl-C on the keyboard is the way out | G9.4 |
+| `desk` doesn't open the input devices: nothing would read them, and Ctrl-C on the keyboard is the way out | G9.4 (done): it takes all of them; the way out is Ctrl+Alt+Backspace held for a second, until G9.9 settles it |
 | The server ending ends everything | G9.9: `desk` starts it again |
-| `seat.c` has the calls between input, window rules, popups and frames, and does nothing | G9.4 |
+| `seat.c` has the calls between input, window rules, popups and frames, and does nothing | G9.4 (done) |
 | Requests outside the first set are checked, then do nothing | their steps |
 
 ## Choices in G9.3
@@ -98,6 +98,44 @@
   looked at when there is a pointer to follow (G9.4).
 - **What a program's `DAMAGE` says is believed.** Checking it would mean keeping a
   copy of every window.
+
+## Choices in G9.4
+- **All keyboards and pointers or none.** `desk` doesn't start if it can't have one: a keyboard
+  left to the console would type into the shell behind the desktop.
+- **The console gets its keyboard back by the server's end,** whatever that is, and by nothing
+  else: no message, no order of steps that a crash could skip. For the one case where the
+  server doesn't end, a hang, its second thread ends it when somebody types and nobody
+  reads for 4 s. `desk` can't see a hang without asking all the time.
+- **The way out is the server's own,** looked at with the keys and before programs. `desk`
+  knows it by the server's status, so nothing else has to be told.
+- **What is down is kept for each device** and cleared when it is gone or lost events. The kernel can't
+  say yet which keys are really held (K5), so one that was held all along counts as up until it is pressed again.
+- **The lock keys' lights come from the kernel** (`INPUT_INFO` now has them), as they may be
+  on before the desktop starts. The smallest part of K5; `ws_sys.device` says it, and whether a device is a keyboard or a pointer.
+- **A press elsewhere ends a capture.** Otherwise one program could keep the user from all others.
+- **After the review** (2026-12-25): nobody has the keyboard when its window goes, until a press (the first version gave
+  it to the topmost, which could be a window nobody saw). Modifiers only for who has the keyboard: whoever has the
+  pointer would else see when a password has capitals. The events of all devices are merged by time. What other
+  programs' windows cost never takes the keyboard or a capture away.
+- **After the second review** (2026-12-31): not only what a program is told must not depend on what is typed elsewhere, but
+  also when. So `FRAME` is answered by the program's own requests alone (a commit after a frame's beginning waits for the next,
+  even if that one is still free), and what changes is told in the same turn. Tested by running each scene with
+  and without keys. A fixed rule for each message would have missed what that found: a frame's answer, windows left out, and a
+  dead child's connection.
+- **After the third review** (2027-01-02): a frame's time is the time it was for, and what there is to say goes out before the frame is
+  drawn. When a frame was done said whether others drew. `LEAVE` has the last place that was told. The test now also varies the pointer,
+  lets frames take time, and has a slow reader: with that it would have found all three. Devices are read until nothing comes: the
+  kernel gives 32 events at a time, and the test's devices gave all at once, so a click could come after the key that followed it.
+- **Moves are looked at once a turn.** Programs get the last place; the cost of a turn doesn't grow
+  with a mouse that reports 8,000 times a second.
+- **Shapes are drawn from distances,** not kept as pictures: 19 shapes for any scale in 1 KB of
+  data, without the drawing library.
+- **The pointer's first move after a rest is shown at once** (left open in G9.3): measured, half of
+  such moves were on the screen within 0.2 ms, 95 of 100 within 0.5. Waiting for the frame's time it was
+  2 to 3.5 and 12 ms, on top of what the hand, the host and the display take: enough to feel heavy.
+  Programs' frames wait for their time as before, so that those that draw together are shown together.
+- **The program library answers `PING`** when the program asks for events. Nobody else would
+  think of it, and a program that hangs still doesn't answer.
 
 ## Not chosen
 - **Signals to end the server:** a killed `desk` can't send any.

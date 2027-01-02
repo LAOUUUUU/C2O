@@ -15,13 +15,18 @@
  *   wintest pace [N]  120 frames, a part of 300x200 in one of three windows; N
  *                     threads that never rest beside it. Each FRAME has to be
  *                     answered once and in order
+ *   wintest input|mouse|type
+ *                     two windows, and what each is told of the pointer and the
+ *                     keyboard, step by step (tests/boot/g9/input.script)
+ *   wintest try       those two windows and what they are told, until the desktop ends
  *   wintest full      the same with a window as large as the screen, all of it new
  *                     each time (for the times the server prints)
  * From the shell, as the system:
  *   wintest ends      desk with a holding program, ended in every way there is:
  *                     the program, the server or desk killed, desk asked to end,
  *                     that also with a program and a server that don't listen.
- *                     Each time the screen must be free again and nobody left */
+ *                     Each time the screen must be free again, the console must have
+ *                     its keyboard, and nobody may be left */
 #include "c2o.h"
 #include "win_client.h"
 #include "winhello_core.h"
@@ -83,6 +88,41 @@ static int first(char **envp) {
 
 static int three(char **envp) {
     int r = wintest_three(win_env_fd(envp), frame_done);
+    T(!r, "the step that went wrong", r);
+    print("c2o: user: wintest: done\n");
+    return 0;
+}
+
+/* The harness does this step of its script with QEMU's keyboard and pointer, then
+ * answers over the serial line with an empty line. That has to be all the console has: what is typed on
+ * the desktop is none of its business. */
+static void step(const char *name) {
+    char buf[64];
+    print("c2o: input: ready ");
+    print(name);
+    print("\n");
+    print_flush();
+    long n = sys_read(0, buf, sizeof buf);
+    T(n > 0, "no answer on stdin", n);
+    T(n == 1, "the console got what was typed on the desktop", n);
+}
+/* The desktop is gone: what is typed is the console's again. */
+static void typed_here(void) {
+    char buf[64];
+    print("c2o: input: ready shell\n");
+    print_flush();
+    long n = sys_read(0, buf, sizeof buf);
+    T(n == 5 && !memcmp(buf, "exit\n", 5), "the console's keyboard afterwards", n);
+    T(sys_read(0, buf, sizeof buf) == 1, "the harness's answer", 0);
+}
+static void say(const char *line) {
+    print(line);
+    print("\n");
+    print_flush();
+}
+static int input(char **envp, const char *which) {
+    static const struct wintest_io io = { step, say, frame_done };
+    int r = wintest_input(win_env_fd(envp), which, &io);
     T(!r, "the step that went wrong", r);
     print("c2o: user: wintest: done\n");
     return 0;
@@ -153,7 +193,7 @@ static int pace(char **envp, const char *threads, int full) {
     for (uint32_t n = 1; n <= FRAMES; n++) {
         moving_draw(&m[0], n, full ? 0 : 300, 200);
         uint64_t t = told(WIN_FRAME_SHOWN, n, WIN_SHOWN_HANDED);
-        T(t > was && t <= (uint64_t)sys_clock_ns(C2O_CLOCK_MONOTONIC), "the time of frame", n);
+        T(t > was && t <= (uint64_t)sys_clock_ns(C2O_CLOCK_MONOTONIC) + 1000000000 / 60, "the time of frame", n);
         told(WIN_FRAME_DRAW, n, 0);
         if (n == 1) from = t;
         else if (t - was > longest) longest = t - was;
@@ -304,6 +344,7 @@ static void nobody_listens(void) {
     int st = 0;
     T(sys_wait(desk, &st, 0) == desk && st == 1, "how desk ended", st);
     screen_free();
+    typed_here();
     sys_close(LOG);
     print("c2o: user: wintest: desk asked to end, nobody listens: all gone ok\n");
 }
@@ -313,6 +354,7 @@ static int ends(void) {
     for (int i = 0; i < 12; i++) {
         long holder, server, desk = start_desk(&holder, &server, 0);
         int k = i % 4, st = 0, sig = k == 3 ? C2O_SIGTERM : C2O_SIGKILL;
+        if (i < 4) step("exit");
         T(!sys_kill(k == 0 ? holder : k == 1 ? server : desk, sig), way[k], 0);
         T(sys_wait(desk, &st, 0) == desk, "wait for desk", desk);
         T(st == (k == 2 ? C2O_STATUS_SIGNAL(C2O_SIGKILL) : k == 3 ? 0 : 1), "how desk ended", st);
@@ -321,6 +363,7 @@ static int ends(void) {
         screen_free();
         sys_close(LOG);
         if (i < 4) {
+            typed_here();
             print("c2o: user: wintest: ");
             print(way[k]);
             print(": all gone ok\n");
@@ -334,12 +377,13 @@ int main(int argc, char **argv, char **envp) {
     const char *mode = argc > 1 ? argv[1] : "";
     if (!strcmp(mode, "first")) return first(envp);
     if (!strcmp(mode, "three")) return three(envp);
+    if (!strcmp(mode, "input") || !strcmp(mode, "mouse") || !strcmp(mode, "type") || !strcmp(mode, "try")) return input(envp, mode);
     if (!strcmp(mode, "pace")) return pace(envp, argc > 2 ? argv[2] : "", 0);
     if (!strcmp(mode, "full")) return pace(envp, "", 1);
     if (!strcmp(mode, "nopriv")) return nopriv(envp);
     if (!strcmp(mode, "hold")) return hold(envp, 0);
     if (!strcmp(mode, "stay")) return hold(envp, 1);
     if (!strcmp(mode, "ends")) return ends();
-    print("wintest first|three|pace|full|nopriv|hold|stay (from desk), wintest ends\n");
+    print("wintest first|three|input|mouse|type|try|pace|full|nopriv|hold|stay (from desk), wintest ends\n");
     return 2;
 }

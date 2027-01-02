@@ -255,6 +255,22 @@ static void test_full(void) {
     CHECK(fake_left() == 0);
 }
 
+/* The PONGs in all that waits at the server's end; the last one's number in pong. */
+static uint64_t pong;
+static int pongs(void) {
+    static uint8_t buf[WIN_PACKET_BYTES];
+    int32_t fds[WIN_PACKET_FDS];
+    for (int n = 0;;) {
+        struct c2o_msg m = { (uint64_t)(uintptr_t)buf, sizeof buf, (uint64_t)(uintptr_t)fds, WIN_PACKET_FDS, 0, 0 };
+        if (sys_channel_read(there, &m, 0)) return n;
+        struct win_reader r;
+        struct win_record q;
+        win_reader_init(&r, WIN_DIR_REQUEST, buf, m.len, fds, m.nfds);
+        while (win_next(&r, &q) == WIN_C_OK)
+            if (q.op == WIN_PONG) n++, pong = q.f.token.token;
+    }
+}
+
 static void test_strange_server(void) {
     /* What showing a picture says. */
     meet();
@@ -317,6 +333,23 @@ static void test_strange_server(void) {
     win_close(&c);                                      /* the pipe nobody was given goes too */
     sys_close(there);
     CHECK(fake_left() == 0);
+    /* A PING is answered, once, with its own number, as soon as the program asks for more; also
+     * if there was no room at first. The program hears of it too. */
+    meet();
+    hear();
+    for (uint64_t i = 0; i < 2; i++) {
+        struct win_token ping = { .token = 77 + i };
+        CHECK(!win_put(&w, WIN_PING, &ping, 0, 0, 0, 0));
+        tell();
+        CHECK(next(0) == 1 && ev.op == WIN_PING && ev.f.token.token == 77 + i);
+        for (int k = 0; i && k < WIN_PACKET_RECORDS; k++) CHECK(!win_add(&c, WIN_SYNC, &(struct win_token){ .token = 1 }, 0, 0, 0, 0));
+        if (i) fake.no_write = 1;
+        CHECK(next(fake.now + 1) == 0);
+        if (i) CHECK(next(0) == 0);             /* now there is room: both packets */
+        CHECK(pongs() == 1 && pong == 77 + i);
+    }
+    win_close(&c);
+    sys_close(there);
     /* Not our protocol at all. */
     meet();
     int32_t p = fake_pipe();

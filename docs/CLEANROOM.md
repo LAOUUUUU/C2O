@@ -202,3 +202,10 @@ Research briefs under `research/` record the sources read.
   another implementation. `tcpdump` reads a capture as an independent checker.
   No TCP implementation's source was read. N2b (decision 037) used nothing more;
   the Mac pack's new error numbers are from the public `sys/errno.h`.
+- **Keys and the pointer's shapes (G9.4, decision 035, 2026-12-24):** what is
+  printed on each key is from the USB HID Usage Tables 1.5 (usb.org), section 10,
+  Keyboard/Keypad page (0x07), usages 0x1E to 0x64. Which code names which position is
+  the numbering virtio-input carries (virtio 1.3, 5.8), as the console already uses it; the
+  two agree on every key, which a test checks. The table's form is ours. The pointer's
+  shapes (`user/winserver/cursor.c`) are our own drawings, made as numbers in that file; no
+  other system's pointers or cursor themes were opened, traced or converted.

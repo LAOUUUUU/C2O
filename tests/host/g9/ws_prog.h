@@ -18,9 +18,12 @@ static struct ws ws;
 static int32_t way, life;              /* the programs' end of the way in; the lifeline */
 static int turn(void) { return ws_turn(&ws); }
 
-static void up(void) {
+static int only_keys;                  /* up_with: no pointer among the devices */
+static void up_with(int inputs, int32_t w, int32_t h) {
     int32_t e[2];
-    fake_reset(W, H);
+    fake_reset(w, h);
+    fake.ninputs = inputs;
+    fake.no_pointer = only_keys;
     sys_channel_create(e);
     life = fake_pipe();
     CHECK(ws_open(&ws, &fake_sys, e[0], life) == WS_OK);
@@ -29,6 +32,7 @@ static void up(void) {
     fake.turn = turn;
     CHECK(turn());                     /* the empty desktop */
 }
+static void up(void) { up_with(0, W, H); }
 /* Everything the server had goes back, whatever a test left behind. */
 static void down(void) {
     ws_close(&ws);
@@ -39,6 +43,19 @@ static void down(void) {
     sys_close(life);
     CHECK(fake_left() == 0);
     fake_reset(0, 0);
+}
+
+/* The server knows which windows are left out: choosing anew says the same. */
+static int chosen(void) {
+    static int out[4096];
+    struct ws_damage d = ws.scene.damage;
+    int n = 0, same = !ws.scene.changed;
+    for (struct ws_surface *f = ws.scene.top; f && n < 4096; f = f->below) out[n++] = scene_left_out(f);
+    scene_choose(&ws.scene);
+    n = 0;
+    for (struct ws_surface *f = ws.scene.top; f && n < 4096; f = f->below) same &= out[n++] == scene_left_out(f);
+    ws.scene.damage = d;
+    return same;
 }
 
 /* ---- a program ---- */

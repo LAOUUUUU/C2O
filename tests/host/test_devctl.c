@@ -479,19 +479,20 @@ static void test_input(void) {
     info.vendor = 0x627;
     info.product = 1;
     info.version = 2;
-    struct devinput d = { 2, 0 };
+    struct devinput d = { 2, 0, INPUT_LED_CAPS };
     struct c2o_input_info o;
     size_t ol;
     void *a = malloc(sizeof o);
     CHECK(devinput_call(&d, &info, C2O_DEVCTL_INPUT_INFO, a, sizeof o, &ol) == 0 && ol == sizeof o);
     memcpy(&o, a, sizeof o);
     CHECK(!strcmp(o.name, "QEMU Virtio Tablet") && o.kinds == (C2O_INPUT_TABLET | C2O_INPUT_KEYBOARD));
-    CHECK(o.bus == 6 && o.vendor == 0x627 && o.product == 1 && o.version == 2 && o.flags == 0 && o.reserved == 0);
+    CHECK(o.bus == 6 && o.vendor == 0x627 && o.product == 1 && o.version == 2 && o.flags == 0 && o.leds == C2O_INPUT_LED_CAPS);
+    d.leds = 0;
     /* A name with no NUL in it still ends with one. */
     memset(info.name, 'n', sizeof info.name);
     CHECK(devinput_call(&d, &info, C2O_DEVCTL_INPUT_INFO, a, sizeof o, &ol) == 0);
     memcpy(&o, a, sizeof o);
-    CHECK(o.name[63] == 0 && o.name[62] == 'n');
+    CHECK(o.name[63] == 0 && o.name[62] == 'n' && o.leds == 0);
     CHECK(devinput_call(&d, &info, C2O_DEVCTL_INPUT_INFO, a, sizeof o - 1, &ol) == C2O_EINVAL && ol == 0);
     free(a);
     uint32_t *fl = malloc(4);

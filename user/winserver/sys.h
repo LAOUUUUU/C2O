@@ -12,5 +12,7 @@
 #define INPUT_FD   5           /* from here on, without a gap: the input devices (from G9.4; ws_sys.inputs in sys.c
                                 * finds them, nobody else has to know) */
 
+#define BY_KEYBOARD 4          /* our status when the user ended the desktop by the keyboard: desk knows it */
 extern const struct ws_sys ws_system;
+void sys_give_back(void);      /* the screen and the inputs, to the console: nothing uses them any more */
 #endif

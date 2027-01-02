@@ -34,6 +34,7 @@ struct win_client {
     const struct win_state *state;             /* the state page, from WELCOME on */
     struct win_fatal fatal;                    /* code not 0: why the server ended it */
     struct win_writer out;
+    uint64_t pong;                             /* a PING to answer; 0: none */
     int no_memory;                             /* the kernel had none for the packet: waiting for room is no use */
     struct win_reader in;
     int reading;
@@ -53,7 +54,8 @@ int win_add(struct win_client *c, uint16_t op, const void *fixed, const struct w
             const int32_t *fds, unsigned nfds);
 int win_send(struct win_client *c);            /* 0: on its way; 1: no room yet, win_event sends it; WIN_LOST */
 
-/* The next event: 1, 0 at the deadline (monotonic ns; 0: only look, ~0: none),
+/* PINGs are answered here, with the next packet that goes out: who asks for events is alive.
+ * The next event: 1, 0 at the deadline (monotonic ns; 0: only look, ~0: none),
  * WIN_LOST, or C2O_EINTR. `ev` holds until the next call. Descriptors in it are
  * the caller's to close, except WELCOME's, which is used here. */
 int win_event(struct win_client *c, struct win_record *ev, uint64_t deadline);

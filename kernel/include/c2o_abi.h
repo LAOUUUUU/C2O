@@ -929,6 +929,9 @@ struct c2o_input_event {
 #define C2O_INPUT_MOUSE    2u      /* relative pointer */
 #define C2O_INPUT_TABLET   4u      /* absolute pointer */
 #define C2O_INPUT_NONBLOCK 1u      /* SET_FLAGS */
+#define C2O_INPUT_LED_NUM    1u    /* leds */
+#define C2O_INPUT_LED_CAPS   2u
+#define C2O_INPUT_LED_SCROLL 4u
 #ifndef __ASSEMBLER__
 struct c2o_blk_info {
     uint64_t bytes;               /* the device's size */
@@ -951,7 +954,7 @@ struct c2o_input_info {
     uint32_t kinds;               /* C2O_INPUT_KEYBOARD | _MOUSE | _TABLET */
     uint16_t bus, vendor, product, version;
     uint32_t flags;               /* the SET_FLAGS bits in force */
-    uint32_t reserved;
+    uint32_t leds;                /* the lock keys' lights now, C2O_INPUT_LED_*: one state for all keyboards */
 };
 #endif
 

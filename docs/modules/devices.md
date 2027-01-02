@@ -22,7 +22,7 @@ buf = mmap(0, map.bytes, R | W, C2O_MAP_SHARED, map.fd, 0)
 devctl(fd, DISPLAY_FLUSH, &{gen, n, rects...}, 8 + 16 n)
 devctl(fd, DISPLAY_WAIT, &w, sizeof w)         pace to a 60 Hz clock
 in = open("/dev/input/0", READ | WRITE)        C2O_EBUSY if anyone holds it
-devctl(in, INPUT_INFO, &ii, sizeof ii)         name, kinds (keyboard/mouse/tablet)
+devctl(in, INPUT_INFO, &ii, sizeof ii)         name, kinds (keyboard/mouse/tablet), lock lights
 devctl(in, INPUT_SET_FLAGS, &NONBLOCK, 4)
 read(in, events, 24 * k)                       whole struct c2o_input_event only
 ```
@@ -66,7 +66,8 @@ read(in, events, 24 * k)                       whole struct c2o_input_event only
   console meanwhile. Codes are the virtio-input (evdev) numbers, absolute
   axes 0..65535 whatever the device's range. A read below 24 bytes is
   `C2O_EINVAL`; reads block for the first event unless non-blocking (then
-  0 when none is queued) and are interruptible.
+  0 when none is queued) and are interruptible. INFO's `leds` says which lock keys
+  are on: one state for all keyboards, kept also while a program has them (G9.4).
 - **`DISPLAY_TEST_PANIC`** exists only when the kernel was booted with
   `c2o.g5=panic`: the boot case that shows the panic screen taking over
   from a program.

@@ -69,12 +69,13 @@ g9_case g9-hog $G9GPU --smp 2 \
   --expect "c2o: user: desk: ended" --expect "all pages back"
 # Every way to end: winhello until Ctrl-C; then the program, the server and
 # desk killed and desk asked to end, three times each. Each time the screen is
-# free, nobody is left, and at the end every page is back. Once more desk is
+# free, what is typed goes to the console again and not before, nobody is left, and at the end every page is back. Once more desk is
 # asked with a program that ignores it and a server that is stuck. The server isn't
 # ended by Ctrl-C itself but by desk, in order: so it prints its line.
 g9_case g9-after $G9GPU --smp 4 \
   --at "C2O shell.|1|type|desk winhello\r" --at "winhello: on the screen|1|frame|g9-first" \
   --at "winhello: on the screen|1|type|$G9CTRLC" --at "$G9PR|2|dump|g9-hello-after" \
+ --script "$G9DIR/input.script" --timeout 90 \
   --at "$G9PR|2|type|wintest ends\r" --at "$G9PR|3|dump|g9-after" --at "$G9PR|3|type|exit\r" \
   --expect " frames, compose " --expect "c2o: user: desk: ended by a signal" \
   --expect "c2o: user: wintest: the program killed: all gone ok" \
@@ -95,6 +96,25 @@ g9_case g9-nopriv $G9GPU --smp 2 \
   --expect "winhello: there is no window server" --expect "winserver: start it with desk" \
   --expect "desk: can't start nothing (-5)" --expect "all pages back"
 
+# The pointer and the keyboard (G9.4). What each of two programs is told, step by step
+# (input.script), has to be what the host says, and the frames too, the pointer in them.
+# wintest also looks that the console gets nothing of what is typed. With a tablet, then a
+# mouse, then the keyboard.
+g9_input() {  # wintest's word, the pointer
+  g9which="$1"; g9ptr="$2"
+  g9_case "g9-$g9which" $G9GPU --device "$g9ptr" --smp 2 --script "$G9DIR/input.script" --events "$G9DIR/$g9which.expect" \
+    --at "C2O shell.|1|type|desk -i \"wintest $g9which\"\r" --at "$G9PR|2|dump|g9-$g9which-after" --at "$G9PR|2|type|exit\r" \
+    --expect "c2o: user: wintest: done" --expect ", pointer " --expect "c2o: user: desk: ended" --expect "all pages back"
+}
+g9_input input virtio-tablet-device
+g9_input mouse virtio-mouse-device
+g9_input type virtio-tablet-device
+# The way out by keyboard, and the next thing typed there is the shell's.
+g9_case g9-leave $G9GPU --smp 2 --script "$G9DIR/input.script" \
+  --at "C2O shell.|1|type|desk winhello\r" --at "winhello: on the screen|1|keys|leave" \
+  --at "$G9PR|2|dump|g9-leave-after" --at "$G9PR|2|keys|shell" \
+  --expect "c2o: user: desk: ended from the keyboard" --expect "all pages back"
+
 # Programs that misbehave (G9.2), next to one that goes on showing its window:
 # that has to come back in time all along, and its frame has to be the golden
 # one. They have an image of their own with /bin/winbad in it (mk/winserver.mk).
@@ -111,6 +131,30 @@ g9_bad g9-bad-garbage 2 garbage huge
 g9_bad g9-bad-flood 2 flood hang pixels
 g9_bad g9-bad-fds 1 fds
 g9_bad g9-bad-kill 4 kill forkhold hoard
+# One that wants the pointer and the keyboard, while they are the good one's: the harness clicks on that
+# and types into it. The bad one hears nothing, the good one all 7 characters (and two Shifts), the
+# console nothing (the line that ends it is empty, and the prompt that follows too).
+g9_case g9-bad-grab $G9GPU --device virtio-tablet-device --img "$G9BADIMG" --smp 2 --timeout 150 --script "$G9DIR/input.script" \
+  --at "C2O shell.|1|type|desk -i \"winbad good\" \"winbad bad grab\"\r" --at "winbad: grab: ready|1|keys|choose" \
+  --at "winbad: grab: ready|1|keys|busy" --at "winbad: bad: done|1|type|\r" \
+  --at "$G9PR|2|dump|g9-bad-grab-after" --at "$G9PR|2|type|exit\r" \
+  --expect "c2o: user: winbad: grab ok" --expect "winbad: good: keys heard: 9" --expect "c2o: user: winbad: good: done" \
+  --expect "c2o:/\$ exit" --expect "c2o: user: desk: ended" --expect "all pages back"
+# One that takes the pointer, floods the server and answers nothing: the way out works.
+g9_case g9-bad-leave $G9GPU --device virtio-tablet-device --img "$G9BADIMG" --smp 1 --script "$G9DIR/input.script" \
+  --at "C2O shell.|1|type|desk \"winbad snatch\" \"winbad snatch\"\r" --at "winbad: snatch: ready|2|keys|on" --at "winbad: snatch: ready|2|keys|click" \
+  --at "winbad: snatch: has the pointer|1|keys|leave" --at "$G9PR|2|dump|g9-bad-leave-after" --at "$G9PR|2|keys|shell" \
+  --expect "c2o: user: desk: ended from the keyboard" --expect "all pages back"
+# A server that hangs (this image's does so on F12, asleep; on F11 it is busy for ever, with one CPU and an urgent thread): it is
+# ended once somebody types.
+g9_hang() {  # name CPUs keys
+  g9_case "$1" $G9GPU --img "$G9BADIMG" --smp "$2" --script "$G9DIR/input.script" \
+    --at "C2O shell.|1|type|desk winhello\r" --at "winhello: on the screen|1|keys|$3" \
+    --at "$G9PR|2|dump|$1-after" --at "$G9PR|2|keys|shell" \
+    --expect "c2o: user: desk: the window server ended" --expect "all pages back"
+}
+g9_hang g9-bad-hang 2 hang
+g9_hang g9-bad-spin 1 spin
 
 if [ $g9standalone = 1 ]; then
   echo "g9 boot tests: $cases cases, $fails failed"

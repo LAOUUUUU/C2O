@@ -9,6 +9,10 @@
  *                     golden one
  *   winbad bad [N..]  every attack below, or those named, one after the other.
  *                     Each checks what became of it and says so
+ *   winbad snatch     wants the pointer and the keyboard for itself: a window over the
+ *                     whole screen that hides the pointer and captures it at each
+ *                     press, asks as fast as it can and never answers. Nothing but
+ *                     the way out by keyboard ends it
  *   winbad victim|holder|hoarder FD...   what the attacks start themselves
  *
  * Our own code. */
@@ -42,11 +46,14 @@ static void say(const char *what, long n, const char *unit) {
 
 /* ---- a connection ---- */
 /* Events until one of this kind: 1, or 0: the connection ended before. */
+static long keys;                              /* that this program was told of */
 static int wait_for(struct win_client *c, uint16_t op, struct win_record *ev) {
     long r;
     uint64_t until = in_ms(20000);
-    while ((r = win_event(c, ev, until)) == 1)
+    while ((r = win_event(c, ev, until)) == 1) {
+        keys += ev->op == WIN_KEY && ev->f.key.state == WIN_KEY_DOWN;
         if (ev->op == op) return 1;
+    }
     T(r, "no answer in 20 s", op);
     return 0;
 }
@@ -94,6 +101,8 @@ static int good(void) {
     join(&c);
     uint32_t window = win_window(&c);
     T(wait_for(&c, WIN_CONFIGURE, &ev), "CONFIGURE", c.fatal.code);
+    /* The pointer may be on it, and isn't in the golden frame. */
+    T(!ADD(&c, WIN_CURSOR, cursor, .surface = window, .shape = WIN_CUR_NONE), "no pointer", 0);
     for (int i = 0; i < 2; i++) T(!win_picture_new(&c, &pic[i], WINHELLO_W, WINHELLO_H, WIN_XRGB8888), "a picture", i);
     winhello_draw(pic[0].px, pic[0].w, pic[0].h);
     for (uint32_t i = 0; i < WINHELLO_W * WINHELLO_H; i++) pic[1].px[i] = pic[0].px[i] ^ 0xffffff;
@@ -115,6 +124,7 @@ static int good(void) {
     print(" us, the slowest after ");
     print_num((long)(slowest / 1000));
     print(" us\n");
+    if (keys) print("c2o: user: winbad: good: keys heard: "), print_num(keys), print("\n");
     char line[16];
     T(sys_read(0, line, sizeof line) > 0, "the line", 0);
     /* The attackers' connections were closed before that line came, but their windows
@@ -439,19 +449,79 @@ static void hoard(void) {
     say("hoard", full, " programs with all of the kernel's messages");
 }
 
+/* ---- the pointer and the keyboard ---- */
+/* Wants what is another program's. While the user has the pointer on that one's window and types
+ * into it (the harness does, once this says so), it asks for the pointer without having had a press, with any
+ * number, and for pictures of the pointer that would cover the screen, for 6 s. Its own window is as large as
+ * the screen, but below. It must hear of nothing, and its state page must not move: neither for a key, nor for
+ * a Shift, nor for the pointer. */
+static void grab(void) {
+    struct win_picture p;
+    struct win_record ev;
+    long n = 0;
+    join(&b[0]);
+    uint32_t w = win_window(&b[0]);
+    T(!ADD(&b[0], WIN_WINDOW_ORDER, window_order, .surface = w, .below = 1), "WINDOW_ORDER", 0);
+    T(!ADD(&b[0], WIN_WINDOW_PLACE, window_place, .surface = w, .what = WIN_PLACE_POS), "WINDOW_PLACE", 0);
+    T(!win_picture_new(&b[0], &p, 1280, 800, WIN_ARGB8888), "a picture", 0);
+    T(!win_show(&b[0], w, &p, 0) && !ADD(&b[0], WIN_CURSOR, cursor, .surface = w, .shape = WIN_CUR_NONE), "a window", 0);
+    T(!ADD(&b[0], WIN_SYNC, token, .token = 1) && wait_for(&b[0], WIN_DONE, &ev), "DONE", b[0].fatal.code);
+    print("winbad: grab: ready\n");
+    print_flush();
+    for (uint64_t until = in_ms(6000); now() < until; n++) {
+        T(!ADD(&b[0], WIN_CURSOR_IMAGE, cursor_image, .surface = w, .buffer = n % 2 ? p.id : 0, .scale = n % 2 ? 256 : 0,
+               .hot_x = n % 2 ? (int32_t)any(1u << 23) : 0), "CURSOR_IMAGE", n);
+        T(!ADD(&b[0], WIN_POINTER_CAPTURE, serial_req, .id = w, .serial = n % 3 ? (uint32_t)n + 1 : 1 + any(1000000), .on = 1), "CAPTURE", n);
+        if (n % 100) continue;
+        ADD(&b[0], WIN_SYNC, token, .token = 1);
+        do {
+            T(win_event(&b[0], &ev, in_ms(20000)) == 1, "an event", b[0].fatal.code);
+            T(ev.op < WIN_FOCUS, "it was told of input", ev.op);
+        } while (ev.op != WIN_DONE);
+        T(!b[0].state->seq, "the state page moved", b[0].state->seq);
+    }
+    win_picture_free(&p);
+    win_close(&b[0]);
+    say("grab", n, " times asked for the pointer");
+}
+
+static int snatch(void) {
+    struct win_picture p;
+    struct win_record ev;
+    struct c2o_sigaction ignore = { .handler = C2O_SIG_IGN };
+    sys_sigaction(C2O_SIGINT, &ignore, 0);
+    sys_sigaction(C2O_SIGTERM, &ignore, 0);
+    join(&c);
+    uint32_t w = win_window(&c);
+    T(!win_picture_new(&c, &p, 1280, 800, WIN_XRGB8888) && !win_show(&c, w, &p, 0), "a window", 0);
+    T(!ADD(&c, WIN_CURSOR, cursor, .surface = w, .shape = WIN_CUR_NONE) && !win_send(&c), "no pointer", 0);
+    print("winbad: snatch: ready\n");
+    print_flush();
+    for (int told = 0;;) {
+        for (int i = 0; i < 500; i++) ADD(&c, WIN_SYNC, token, .token = 1);
+        while (win_event(&c, &ev, 0) == 1) {
+            c.pong = 0;                         /* no answer */
+            if (ev.op != WIN_BUTTON) continue;
+            ADD(&c, WIN_POINTER_CAPTURE, serial_req, .id = w, .serial = ev.f.button.serial, .on = 1);
+            if (!told++) print("winbad: snatch: has the pointer\n"), print_flush();
+        }
+    }
+}
+
 static const struct { const char *name; void (*fn)(void); } attack[] = {
     { "garbage", garbage }, { "huge", huge }, { "flood", flood }, { "hang", hang }, { "pixels", pixels },
-    { "fds", fds }, { "kill", killed }, { "forkhold", forkhold }, { "hoard", hoard },
+    { "grab", grab }, { "fds", fds }, { "kill", killed }, { "forkhold", forkhold }, { "hoard", hoard },
 };
 
 int main(int argc, char **argv) {
     const char *mode = argc > 1 ? argv[1] : "";
     if (!strcmp(mode, "good")) return good();
+    if (!strcmp(mode, "snatch")) return snatch();
     if (!strcmp(mode, "victim")) return victim();
     if (!strcmp(mode, "holder")) return holder();
     if (!strcmp(mode, "hoarder")) return hoarder();
     if (strcmp(mode, "bad")) {
-        print("winbad good, winbad bad [ATTACK...] (from desk)\n");
+        print("winbad good, winbad bad [ATTACK...], winbad snatch (from desk)\n");
         return 2;
     }
     int n = 0;

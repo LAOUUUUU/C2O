@@ -169,9 +169,96 @@ static int s_alive(void *u, int32_t pid) {
     return sys_kill(pid, 0) != C2O_ESRCH;       /* not allowed to: it is there */
 }
 
+/* ---- the keyboard and pointer ---- */
+_Static_assert(sizeof(struct ws_input) == sizeof(struct c2o_input_event) && offsetof(struct ws_input, type) == offsetof(struct c2o_input_event, type) &&
+               offsetof(struct ws_input, dropped) == offsetof(struct c2o_input_event, flags) &&
+               offsetof(struct ws_input, value) == offsetof(struct c2o_input_event, value), "one form");
+static int ninput;
+static uint32_t reads;                         /* how often the loop looked */
+static uint32_t failed;                        /* bit i: device i can't be read any more */
+static uint32_t over;                          /* the loop has ended, and looks at none */
+static uint32_t news;                          /* counts changes of those two */
+
+/* The loop is stuck, whatever the reason: then nobody reads the keyboard, and
+ * the user can't even get back to the console. So a second thread ends us if there was
+ * something to read, and 4 s later still is, and the loop hasn't looked meanwhile: the kernel
+ * gives the console its keyboard and screen back. It sleeps as long as nobody touches them. */
+#define STUCK_MS 4000
+static int watch(void *arg) {
+    struct c2o_wait w[WS_MAX_INPUTS + 1];
+    (void)arg;
+    for (;;) {
+        /* While it waits it holds the devices, also once they are closed: `news` wakes it. */
+        int n = 1;
+        w[0] = (struct c2o_wait){ C2O_WAIT_FUTEX, C2O_WAIT_READ, (uint64_t)&news, __atomic_load_n(&news, __ATOMIC_ACQUIRE), 4, 0 };
+        if (__atomic_load_n(&over, __ATOMIC_ACQUIRE)) return 0;
+        for (int i = 0; i < ninput; i++)
+            if (!(__atomic_load_n(&failed, __ATOMIC_ACQUIRE) >> i & 1))
+                w[n++] = (struct c2o_wait){ C2O_WAIT_FD, C2O_WAIT_READ, (uint64_t)(INPUT_FD + i), 0, 0, 0 };
+        long r = sys_wait_many(w, n, ~0ull, 0);
+        if (r < 0 && r != C2O_ENOMEM && r != C2O_EINTR) return 0;
+        /* The count first: if there is something to read after it, only a loop that hasn't looked leaves it so. */
+        uint32_t looked = __atomic_load_n(&reads, __ATOMIC_ACQUIRE);
+        if (w[0].got || sys_wait_many(w + 1, n - 1, 0, 0) <= 0) {
+            if (r == C2O_ENOMEM) sys_sleep_ms(STUCK_MS);
+            continue;
+        }
+        sys_sleep_ms(STUCK_MS);
+        if (__atomic_load_n(&news, __ATOMIC_ACQUIRE) != (uint32_t)w[0].value) continue;     /* the list is an old one */
+        if (looked == __atomic_load_n(&reads, __ATOMIC_ACQUIRE) && sys_wait_many(w + 1, n - 1, 0, 0) > 0) sys_exit(3);
+    }
+}
+static void tell_watch(uint32_t *what, uint32_t bits) {
+    __atomic_fetch_or(what, bits, __ATOMIC_RELEASE);
+    __atomic_fetch_add(&news, 1, __ATOMIC_RELEASE);
+    sys_futex_wake(&news, 1);
+}
+
+static int s_inputs(void *u, int32_t *fds, int max) {
+    static uint8_t stack[4096] __attribute__((aligned(16)));
+    uint32_t now = C2O_INPUT_NONBLOCK;
+    (void)u;
+    while (ninput < max && !sys_devctl(INPUT_FD + ninput, C2O_DEVCTL_INPUT_SET_FLAGS, &now, sizeof now)) {
+        fds[ninput] = INPUT_FD + ninput;
+        ninput++;
+    }
+    /* Without it a loop that hangs would keep the keyboard for ever. */
+    if (ninput && thread_start(watch, 0, stack, sizeof stack, 0, 0, C2O_THREAD_DETACHED) <= 0) return WS_BAD;
+    return ninput;
+}
+
+static int s_input(void *u, int32_t fd, struct ws_input *ev, int max) {
+    (void)u;
+    long n = sys_read(fd, ev, (size_t)max * sizeof *ev);
+    __atomic_store_n(&reads, reads + 1, __ATOMIC_RELEASE);     /* now: a read that never returns isn't a look */
+#ifdef WS_TEST_HANG                            /* the test image's: F12 stops the loop for good, F11 keeps it busy for good */
+    for (long i = 0; i < n / (long)sizeof *ev; i++) {
+        while (ev[i].type == 1 && ev[i].code == 88) sys_sleep_ms(1000);
+        while (ev[i].type == 1 && ev[i].code == 87) __asm__ volatile("" ::: "memory");
+    }
+#endif
+    if (n >= 0 || n == C2O_EINTR) return n < 0 ? 0 : (int)(n / (long)sizeof *ev);
+    tell_watch(&failed, 1u << (fd - INPUT_FD));    /* it may look ready for ever now */
+    return WS_GONE;
+}
+
+static uint32_t s_device(void *u, int32_t fd) {
+    struct c2o_input_info i;
+    (void)u;
+    if (sys_devctl(fd, C2O_DEVCTL_INPUT_INFO, &i, sizeof i)) return 0;
+    return (i.kinds & C2O_INPUT_KEYBOARD ? WS_DEV_KEYS : 0) | (i.kinds & (C2O_INPUT_MOUSE | C2O_INPUT_TABLET) ? WS_DEV_POINTER : 0) |
+           (i.leds & C2O_INPUT_LED_CAPS ? WS_DEV_CAPS : 0) | (i.leds & C2O_INPUT_LED_NUM ? WS_DEV_NUM : 0);
+}
+
+void sys_give_back(void) {
+    tell_watch(&over, 1);
+    for (int i = 0; i < ninput; i++) sys_close(INPUT_FD + i);
+    sys_close(SCREEN_FD);
+}
+
 const struct ws_sys ws_system = {
     .now = s_now, .wait = s_wait, .pages = s_pages, .pages_free = s_pages_free, .recv = s_recv, .send = s_send,
     .close = s_close, .pool_map = s_pool_map, .pool_unmap = s_pool_unmap, .state_new = s_state_new,
     .state_free = s_state_free, .screen = s_screen, .flush = s_flush,
-    .alive = s_alive,
+    .alive = s_alive, .inputs = s_inputs, .input = s_input, .device = s_device,
 };

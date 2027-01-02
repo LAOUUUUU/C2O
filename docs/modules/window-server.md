@@ -4,29 +4,39 @@
 ([window-protocol.md](window-protocol.md)); why it is built like this:
 [decision 035](../decisions/035-window-server.md); the steps:
 [the build plan](../../research/g9-window-server/RESEARCH.md).
-**Steps G9.1 to G9.3 are built:** programs show pictures in windows that lie over
+**Steps G9.1 to G9.4 are built:** programs show pictures in windows that lie over
 each other. Only what changed and can be seen is drawn, at most 60 times a second,
-and programs are told when. A program that breaks the rules, floods the server or
+and programs are told when. The pointer and the keyboard work in them. A program that breaks the rules, floods the server or
 never reads is contained: the others go on. What isn't contained yet is
-[listed](#what-keeps-it-safe). There is no input and no frame around a window yet.
+[listed](#what-keeps-it-safe). There is no frame around a window yet, and none can be
+moved by hand.
 
 ## Using it
 ```
-desk winhello                  a rectangle with the C2O mark, until Ctrl-C
+desk winhello                  a rectangle with the C2O mark, until Ctrl+Alt+Backspace
 desk PROGRAM "PROGRAM ARGS"    up to 16 programs, each with its arguments in quotes
 desk "wintest pace"            120 frames in one of three windows ("wintest full": as large as the
                                screen); the server's line at the end has their times
+desk "wintest try"             two windows over each other that print each thing they are told of the
+                               pointer and the keyboard (read it on the serial line)
 desk -i PROGRAM                the programs get desk's input as their descriptor 0 (tests only:
                                they can read what is typed; without -i they have no input at all)
 ```
 `desk` needs the `DEVICES`, `SETCRED` and `URGENT` privileges; the system's
 shell has them. It ends when its last program has ended, when the server is
-gone, or on Ctrl-C, and then the console has the screen again. Its status is 0
-if every program ended with 0.
+gone, or on a signal, and then the console has the screen and the keyboard again. Its
+status is 0 if every program ended with 0, or if the user ended it by the keyboard.
+
+**The way out: hold Ctrl+Alt+Backspace for one second.** The desktop has the keyboard,
+so Ctrl-C typed there is a key for the window in front. (Over the serial line it goes
+on ending all of it.) The server looks for the three keys itself, before programs get
+anything, and no program hears of that Backspace. **This is temporary:** which keys it
+will be is still to be decided (question 2 of the plan, G9.9).
 
 ## Who starts whom
 ```
 sh ── desk ─┬─ winserver  uid 20, URGENT     0 lifeline  1, 2 log  3 way in (server's end)  4 screen
+            │                                5 and up: every keyboard and pointer
             └─ programs   uid 1000, nothing  1, 2 log  3 way in (programs' end), C2O_WIN=3
 ```
 - **The log can't be read.** `desk`'s own output is passed on if it is only for
@@ -43,8 +53,18 @@ sh ── desk ─┬─ winserver  uid 20, URGENT     0 lifeline  1, 2 log  3 w
   at once, and a connection without one is closed.
 - **The lifeline** is a pipe only `desk` can write to. When `desk` is gone, for
   whatever reason, the server sees it closed and ends: programs disconnected,
-  memory given back, its line of numbers printed. Ctrl-C ends programs and `desk`
-  at once; the server ignores it and waits for the lifeline.
+  memory given back, its line of numbers printed. Ctrl-C (over the serial line) ends
+  programs and `desk` at once; the server ignores it and waits for the lifeline.
+- **The keyboards and pointers** are taken by `desk`, all of `/dev/input` or none, and
+  it lets go of them once the server has them. If one is in use by another program,
+  the desktop doesn't start. While the server has them the console gets nothing of what
+  is typed, and nothing is kept for it.
+- **The console has them back** as soon as the server is gone, as the kernel gives a device
+  back when its last descriptor closes. So it doesn't matter how that came: the server
+  or `desk` killed, a crash, the way out. Before it prints its last line the server
+  closes them itself, so a full log can't hold them. A server that hangs is ended
+  by a second thread of its own (`sys.c`): when there was something to read, 4 s later
+  still is, and the loop hasn't looked meanwhile. So then: type something, and wait.
 - **What is left:** once the server or the last program has ended, `desk` waits
   one second for the others, then kills them. Asked to end (Ctrl-C, `TERM`), it
   starts that second at once and prints nothing before all are gone: a server
@@ -64,7 +84,9 @@ sh ── desk ─┬─ winserver  uid 20, URGENT     0 lifeline  1, 2 log  3 w
 | `user/winserver/damage.c` | What has to be drawn again: at most 16 boxes. |
 | `user/winserver/compose.c` | Scene to pixels, without what is hidden. |
 | `user/winserver/pace.c`, `pace.h` | When a frame is made, who is told, how long it took. |
-| `user/winserver/seat.c` | Who gets the pointer and the keyboard. Nobody until G9.4: calls that do nothing. |
+| `user/winserver/seat.c`, `seat.h` | What the devices say, and which program gets it; the state pages. |
+| `user/winserver/keymap.c` | What a key types: the US layout. |
+| `user/winserver/cursor.c` | The pointer's picture: our shapes, or a program's. |
 | `user/winserver/sys.c`, `sys.h` | `struct ws_sys` over the system calls; the descriptors. |
 | `user/winserver/server.c` | `main()`, and the line printed at the end. |
 | `user/lib/win/win_client.{c,h}` | The program's side: connect, send, receive, pictures in shared memory. |
@@ -76,16 +98,18 @@ sh ── desk ─┬─ winserver  uid 20, URGENT     0 lifeline  1, 2 log  3 w
 
 ## One turn
 ```
-ws_turn: wait            lifeline, way in, programs; until the next deadline
+ws_turn: wait            lifeline, way in, programs, keyboards and pointers; until the next deadline
+         seat_input         all they have; who has them now is told
          take_connections   up to 64, for at most 1 ms; the first packet of each is read here
          take_packets       each program up to 8 packets or 256 KiB, 2 ms in all since the wait;
                             route() passes every change to the scene
          end_programs       those that left or broke a rule: their windows go
-         show               when it is time: compose the damaged boxes, FLUSH, answer FRAME
+         who_types, seat_settle   the keyboard and the pointer after what changed; the state pages
          send               what each program has to be told
+         show               when it is time: compose the damaged boxes, FLUSH, answer FRAME; that is sent at once
 ```
 - **Nothing to do means asleep.** Deadlines exist only for the next frame, if
-  there is something for it, and while something has to be tried again: 10 ms after a busy screen, or after the kernel had no memory
+  there is something for it, for a key that repeats or the three of the way out, and while something has to be tried again: 10 ms after a busy screen, or after the kernel had no memory
   to send or read a message (`wait_many` can't tell when it has; a channel that
   couldn't be read isn't waited on meanwhile). A program found to be over late in
   a turn is ended at once in the next.
@@ -136,7 +160,7 @@ ws_turn: wait            lifeline, way in, programs; until the next deadline
 ### What a frame may cost
 A program can have hundreds of windows, all over each other. Limits on what is drawn
 keep a frame short for everybody. A "program" here is a process, however many
-connections it has. `scene_choose` decides before each frame which windows are drawn.
+connections it has. `scene_choose` decides which windows are drawn, in every turn in which one has changed.
 | Limit (`ws.h`) | In all | One program |
 |---|---|---|
 | Boxes to look at: each in which a window hides something, at most 4, and one for the rest of it, if there is any | 256 (`WS_LOOK`) | its topmost window and 128 more (`WS_LOOK_ONE`) |
@@ -186,12 +210,155 @@ layers over it, and over those 246 enlarged opaque strips a pixel wide). A frame
   frames took and 1 ms. So it has all that came until then. Woken too late, the
   server shows it late instead of a time later.
 - **Answers,** right after the frame, in the order asked: `FRAME_SHOWN` with
-  `HANDED` and the time; or `DISCARDED`, when a newer commit was shown instead or
+  `HANDED` and the time the frame is for (a multiple of 1/60 s, mostly still a few ms ahead; not when it was done); or `DISCARDED`, when a newer commit was shown instead or
   nothing of the surface is on the screen. Then `FRAME_DRAW`; of several for one
   surface that wait in the queue only the last goes out. If nothing looks different,
   no frame is drawn, but who asked is answered at the same time. A window behind
-  another one counts as shown.
+  another one counts as shown. A request is answered with the first time whose frame hasn't begun when it is
+  committed ([why](#what-another-program-can-see-of-typing)): a program that needs longer than 1/60 s less that
+  beginning is told every second time.
 - The server's thread is urgent, so a busy program on every CPU doesn't hold it up.
+
+## The pointer and the keyboard (G9.4)
+### Who hears what
+- **The pointer** belongs to the window it is on, as `scene_at` says: `ENTER`, `MOVE`,
+  `LEAVE`, `BUTTON`, `SCROLL`. While a button is held it stays with the window it was
+  pressed on, wherever it goes; places are counted from that window's corner. A press on the
+  desktop, or one that the server keeps for itself, is nobody's until every button is up.
+- **The keyboard** belongs to one window. Until the window rules come (G9.5), `main.c`
+  gives it to the window that was pressed last, as long as that is on the screen. Then
+  nobody has it until the next press: what is typed on doesn't go to a window the user
+  never chose. Only on a machine without a pointer the topmost gets it, or it couldn't be used.
+  `NO_FOCUS` windows never do. A press doesn't raise a window yet.
+- **What others put on the screen takes nothing away.** A window that is left out of a frame
+  ([its cost](#what-a-frame-may-cost)) keeps the keyboard and a capture: `scene_there` asks
+  only for what is its own, a picture, its place, not hidden.
+- **Modifiers say when somebody types,** so they are only for the program with the
+  keyboard: in the state page, with the wheel and with the end of a press. A press itself has them for whoever
+  gets it, as the user means that program. So the wheel over a window without the keyboard can't zoom with Ctrl.
+- **In the order in which it happened:** the events of all devices are put in order by
+  the kernel's time, each device's own order kept. A click and the key after it are never the wrong way round.
+  What came after the turn began waits for the next one, which follows at once.
+- **Nobody else** hears anything: not that there was a key, [nor when](#what-another-program-can-see-of-typing),
+  nor where the pointer is.
+- **At most once a turn:** moves are put together, and the windows are looked at once,
+  or before something that happens at a place (a button, the wheel). So a window the
+  pointer crossed within one turn isn't told.
+- **Things change under a pointer that rests:** a window moves, comes, goes, or gets
+  another input area. The pointer is then looked up anew.
+- `FOCUS` out means every key is up; no `KEY` says so. A key still held then belongs to
+  nobody: the next window gets neither its repeats nor its end.
+
+### What another program can see of typing
+When keys come says a lot about what is typed. So all a program without the keyboard is told has to be
+the same whether somebody types elsewhere or not, **also when it is told:** if something is left for later, it
+goes out with the server's next wake-up, and that may be a key. So whatever a turn changes is told in that turn, or has
+a deadline of its own. Each thing it can see (gone through on 2026-12-31):
+| What | Why a key elsewhere doesn't change it |
+|---|---|
+| The time in `POINTER`, `BUTTON`, `SCROLL` | the pointer's own event, or "now" when something else moved (a window). Never the last event of any device |
+| The place in `LEAVE` | the last one it was told: not where the pointer went |
+| The time in `FRAME_SHOWN` and `FRAME_DRAW` | the time the frame was for, by its own request. When the frame was done would say whether others drew |
+| `mods` | [only with the keyboard](#who-hears-what), and with a press on its own window |
+| Serials, the number of clicks | count its own events, and presses |
+| The state page and its `seq` | written only if its own part changed |
+| `ENTER`, `LEAVE`, `CAPTURE_LOST`, `FOCUS` | sent in the turn that made it so; `seat.stale` is 0 at the end of every turn |
+| Whether a capture is given | its own recent press or key, and no press elsewhere since. A key elsewhere would refuse `seat_recent`, which is for coming to the front (G9.5: never let a program see at once that it was refused) |
+| Windows left out of a frame | decided in the turn in which a window changed, not when a frame is drawn |
+| When `FRAME` is answered | with the first time that hasn't begun, counted from its own requests: neither a frame drawn for others nor one for the pointer makes it earlier or later. Who commits after a frame's beginning waits for the next one |
+| `PING`, a connection that closes | they have deadlines, or come with something to tell that program. A dead process's connection isn't looked for just because the server is awake, nor while old events wait for a full channel |
+| When a full channel gets its next events | as soon as it has room, also while there was no memory to read from it |
+| `BUFFER_RELEASE`, `DONE`, `CONFIGURE` | answer its own requests |
+
+`test_ws_quiet` runs each random scene twice: without, and with keys typed into another program, or the pointer moved, clicked and
+turned on other windows, or both. It compares every byte that a program gets, its packets, its state page, and the time at
+which each came. In half of the scenes a frame takes 150 us to show: then what it is told has to be the same, and only
+when it comes may differ by the time such work takes. In some the program reads slowly and the kernel has no memory now and then.
+
+**What is left:**
+- A press on its own window says which modifiers and lock keys are on just then. A press elsewhere, not a key, ends its double click and
+  refuses it a capture.
+- **Work takes time, and arrival shows it.** What a program is told is written into its channel before a frame is drawn, but a
+  turn that also handles a key does so some microseconds later, and the answer to a `FRAME` comes after FLUSH: about 0.1 to 0.3 ms later if
+  others drew something for the same time, than if nothing was drawn. So a program that asks for every frame and looks at the clock
+  itself can guess in which 60ths of a second something else on the screen changed, a typed letter for instance. Sending all
+  answers at the frame's own time would hide that, for up to 7 ms less to draw the next one; not done so far. How early frames are begun
+  follows how long the last 64 took. A program that keeps a processor busy can notice when the server or another program runs.
+- **The kernel's limit on what waits in all channels** (`kernel/core/chan.c`: an eighth of memory, and a quarter of that for one process) is one
+  number for everybody. Four processes that fill it up to the last message see by `C2O_ENOMEM` when a message for somebody else
+  is waiting, and when it was read: a `KEY`, for instance. Nothing the server does can hide that. It takes a
+  share for each user or process that others can't see (asked of the kernel).
+
+### Details
+| Thing | How it is |
+|---|---|
+| Clicks | the same button on the same window, at most `double_ms` (400) after the last press and 4 units from it: one more. The end of a press has its number |
+| Wheel | a notch is 120 steps and 48 units; down and right are positive. A device that counts in both ways (`REL_WHEEL_HI_RES`) counts once |
+| Keys | the position, whether down, up or repeated, `mods` after it, and with a text what it types. `MODIFIERS` follows if they changed |
+| Text | one printable ASCII character, or none: with Ctrl, Alt or Super held, and for Enter, Tab, Backspace, Esc and the like. Programs know those by their code. `sym` and `sym_shift` are the characters printed on the key |
+| Repeat | after 400 ms, then each 33 ms: the last key pressed, no modifier or lock. The devices' own repeats are dropped. A program that hasn't read what it got gets none |
+| Layout | US only. Caps Lock is for letters, Num Lock for the keypad |
+| Mouse | one count is one pixel; there is no speed curve yet. A tablet's 0..65535 is the whole screen |
+| At first | no pointer is drawn before one is used. A mouse starts in the middle |
+
+- **Serials:** every event has the next one of its program. `seat_recent` knows a
+  program's last 16 presses and keys, for 2 s, and only until the user presses or types anything
+  elsewhere; `seat_held` those still held.
+- **`POINTER_CAPTURE`** keeps the pointer for a window without a button. It needs the
+  serial of a recent press or key, and the pointer has to be the program's at that moment. It ends
+  when the program says so (nothing comes back), when its window isn't on the screen any more, or
+  when the user presses or turns the wheel on anything that isn't the program's: `CAPTURE_LOST`, and
+  that goes to what it is on. So a program can't keep the user from the others.
+- **The state page** has the pointer's place and buttons only while the pointer is the
+  program's, the keys and modifiers only while it has the keyboard, else zeros. It is written once a turn, and only if
+  something in it changed.
+- `POINTER_LOCK`, `POINTER_WARP` and `TEXT_STATE` do nothing yet (G9.7 answers them).
+
+### The pointer's picture
+- **Our shapes** (19, `cursor.c`) are filled outlines and lines on a grid of 26 units, light with a dark
+  rim. One description serves every scale up to 2.5; the last one drawn is kept.
+- **Whose:** while a window has the pointer, its own (`CURSOR`, `CURSOR_IMAGE`), an arrow if
+  it never said. On a frame's edge the shape for resizing (from G9.6 on). A grab
+  can have its own.
+- **A program's picture** may be 128 units wide and high, as it lies over everything.
+  A larger one, or a mask (A8), counts as none. The hot spot is always on the picture.
+- It is part of the frame, drawn last. A move draws where it was and where it is again.
+- **After a rest at once:** a frame normally waits for its time. If the pointer moves and the
+  time that is running had no frame yet, it is made at once (`pace_hurry`). Who waits for
+  the answer to a `FRAME` isn't told of that one, or it would know when the pointer moves, wherever it is. [Measured](#latency).
+
+### Devices that go wrong
+- What is down is kept for each device. If one is gone or its events were lost (the
+  kernel says so with the next `SYNC`), everything it held counts as let go, programs
+  are told, and what it had begun to move is forgotten.
+- One that can't be read any more is left out, the others go on. After the last keyboard the desktop ends, as
+  there would be no way out.
+- **Lock keys:** each press on a keyboard counts, as it does for the kernel. After one, after lost events and
+  at the start the kernel's lights are looked up, once everything is read: they count presses that are still
+  in a queue. So after lost events a few letters may have the wrong case, until all is read.
+- The same key on two keyboards is one key: up when both are.
+- Numbers that make no sense (keys no keyboard has, places outside 0..65535) are dropped, moves
+  and wheels are limited. One turn reads at most 544 events of a device (the kernel keeps 512, and gives 32 at a time: it is
+  read until nothing comes, as what was left would come after later events of another device).
+- Without the thread that watches the loop the server doesn't start: nobody would notice a hang.
+- **Not noticed:** a keyboard that is plugged in while the desktop runs. The kernel finds
+  devices only at boot today.
+
+### Latency
+Measured 2026-12-24 under the hypervisor on the M3, 1280x800, 4 CPUs; from the kernel's time of the
+event, ms, half of them and 95 of 100 (two runs). The server's last line says the pointer's.
+| | Half | 95 of 100 |
+|---|---|---|
+| a key, until the program has it (60 keys; budget 1 ms, p95) | 0.10 | 0.15 to 0.23 |
+| the pointer moves after a rest, until FLUSH has taken the frame (80 moves, 0.1 s apart) | 0.19 to 0.22 | 0.34 to 0.51 |
+| the same if that frame waited for its time | 2.4 to 3.5 | 12 to 13 |
+| the pointer moves all the time, about 100 events a second (400): the oldest move in a frame | 11 to 12 | 16.4 |
+
+- An event is with its program in the turn that read it: the devices are read first, the queues sent last.
+  If a frame is made in that turn, it comes before the sending (budget 5 ms).
+- A frame for the pointer alone: 0.02 ms to draw and 0.12 for FLUSH (half), 0.29 to 0.51 for both (95 of 100;
+  budget 1).
+- What the Mac adds before (its own event, QEMU) and after (showing the picture) isn't in this.
 
 ## Building on it (the contract)
 `ws.h` is frozen for G9.2 to G9.7 (2026-12-24): every request, field and call
@@ -280,7 +447,8 @@ spare).
   `scene_at` learns input areas, since G9.4 and G9.5 need them. Until G9.5,
   `scene.c` itself does `WINDOW_ORDER` and the position of `WINDOW_PLACE`, which
   come to it as `WS_ASK`: `g9-three` raises and moves windows.
-- **G9.4: yes.** Input areas, cursors with their buffers, serials, the state page,
+- **G9.4: built** (2026-12-24). `ws.h` got two more calls: `ws_sys.device`
+  (keyboard or pointer, and which lock keys are on) and `scene_there`. Before that it said: Input areas, cursors with their buffers, serials, the state page,
   capture, lock and warp requests are there; `seat.c` has the calls others make,
   as stubs. `struct ws_input`, `ws_sys.input` and `ws_sys.inputs` are declared;
   `sys.c` fills them in once G9.2 is done with that file. `inputs` looks which
@@ -309,7 +477,9 @@ spare).
   turn at once. `font.c` has to be left out of the pure parts in `mk/winserver.mk`, and
   the text and drawing libraries added there.
 - **G9.7: yes,** after G9.5, as it goes on in `scene.c`, `compose.c` and `wm.c`.
-  `scene_at` gives popups and subs too then. A popup with `GRAB` uses `seat_grab`
+  `scene_at` gives popups and subs too then. **`ws_pressed` in `main.c`** goes from what was
+  pressed to the window it is on and gives that the keyboard: so popup.c's line has to come first and say 1 for presses
+  on a popup, or the window takes the keyboard from it. A popup with `GRAB` uses `seat_grab`
   with `to`, `seat_focus` and its line in `ws_pressed`: a press outside ends it
   and is kept.
   The places of subs, popup requests, glass with its mask, owners without
@@ -319,7 +489,7 @@ spare).
 ## What it does with a program's requests
 | Request | So far |
 |---|---|
-| `HELLO` | `WELCOME` (version 1, the limits, the state page: all zeros so far), `SETTINGS`, `OUTPUT` |
+| `HELLO` | `WELCOME` (version 1, the limits, the state page), `SETTINGS`, `OUTPUT` |
 | `SYNC` | `DONE` |
 | `POOL_CREATE` | mapped read-only for the size claimed, which the kernel checks; at most 256 MiB per program |
 | `POOL_DESTROY` | unmapped once its last buffer is destroyed; until then it counts against the limits |
@@ -332,7 +502,9 @@ spare).
 | `FRAME` | answered with the next frame after its `COMMIT`; a fifth one waiting ends the connection |
 | `WINDOW_ORDER`, `WINDOW_PLACE` | done at once: any order among the windows, the position only |
 | `GLASS`, `SUB_PLACE` | kept, and current at `COMMIT`; not used yet |
-| `WINDOW_SET`, `_TITLE`, `_AREAS`, `_OWNER`, `POPUP_PLACE`, `CURSOR`, `CURSOR_IMAGE` | kept; nobody uses them yet |
+| `CURSOR`, `CURSOR_IMAGE` | the pointer's picture while the surface has it; the image goes before the shape |
+| `POINTER_CAPTURE` | [as above](#details), or ignored |
+| `WINDOW_SET`, `_TITLE`, `_AREAS`, `_OWNER`, `POPUP_PLACE` | kept; so far only the flag `NO_FOCUS` counts |
 | all others | checked, their objects too, then passed on; nobody acts on them yet, and their descriptors close |
 
 Errors that end a connection: anything before `HELLO` or a second one
@@ -365,13 +537,16 @@ the 16 MiB.
   else is kept, in order.
 - `SETTINGS` and `OUTPUT` are changed where they stand in the queue, as a later
   `CONFIGURE` may name the screen. The others go to the end.
+- **`PONG`:** the program library answers a `PING` by itself when the program asks for
+  events, so one that hangs doesn't answer.
 - **`PING`** goes out with input (every event from `CLOSE` up in `enum win_event`), at
   most once a second. Without a `PONG` for 5 s the program is `silent` until one
   comes; the frame shows it from G9.6 on. A program that gets no input is never
   asked, so an idle desktop stays asleep.
-- **A process that is gone** while another one holds its channel open: looked up
-  once a second, but only when the loop runs anyway, and when all places are
-  taken. So such a window goes with the first click on it.
+- **A process that is gone** while another one holds its channel open: looked up when there
+  is something new to tell it, at most once a second, and when all places are
+  taken. So such a window goes with the first click on it. Not whenever the loop runs, nor because events
+  still wait for a full channel: who holds the channel would see when the loop ran.
 
 ## What keeps it safe
 - A packet is read through before any of it is acted on; one descriptor too many
@@ -390,6 +565,10 @@ the 16 MiB.
   they are in the sum. The step that adds offers (after G9) sends pipes with
   `OFFER_SEND`, up to 16 in each queue: it needs a limit for all programs, or to count
   them in `s_recv`.
+- **What is typed** reaches the program with the keyboard and nobody else: programs have no
+  descriptor for a device or the console, and the console has nothing while the server has them.
+- **The way out by keyboard** is looked at before any program's packets are, once
+  each turn, and a turn has an end. It asks nobody.
 - Nothing is waited on before it was read once: the wait would fail for everybody
   on something that can't be waited on.
 
@@ -403,6 +582,14 @@ the 16 MiB.
   process that touches one when there is none is ended by the kernel, the server
   too. The kernel would have to reserve them.
 - One user can take all 40 places with 10 processes.
+- **A window that looks like another** can still ask for a password, and until G9.5 a program can put
+  a window over others at any time. It gets the keyboard only by a press on it, or without a pointer when nobody has it.
+- **A window can have the keyboard while nobody can see it:** when others lie over it, or it is left out of the
+  frames for what they cost. It keeps it, as they could else take it away. The user sees nothing of that until
+  frames show which window is active (G9.6).
+- **A window nobody can see catches clicks.** [win_proto.h](../../user/lib/win/win_proto.h) promises that one that does is at least faintly
+  visible. Nothing makes sure of it yet: a transparent window over others gets their presses, and with them the
+  keyboard. G9.7 brings that (opacity and click-through with their floor).
 
 ## Memory and time
 The server prints one line when it ends: frames; for composing, FLUSH and both, what
@@ -437,13 +624,13 @@ hypervisor on the M3; us, p50 and p95:
   (FLUSH without a copy). Memory still may: the second screen buffer stays.
 - **Why frames may come late:** the Mac wakes an idle virtual machine 2 ms late on
   average, up to 5.
-- The server's own memory is 144 KiB with one program and three windows (budget
-  for this step: 1.5 MiB).
+- The server's own memory is 176 to 212 KiB with one or two programs (144 before G9.4; budget
+  for this step: 2 MiB).
 - The screen's buffer (4 MiB at 1280x800) and the programs' pictures are shared
   memory, not counted above.
-- **In `/bin`:** the four programs are 153 KB. All but `compose.c` is built for size
-  (`-Os`), so the image is only 4 KB larger than after G9.1. The smallest machine that
-  boots has 10,048 KiB (after G9.1 too; 9,984 was too little then): 192 KiB are left of
+- **In `/bin`:** the four programs are 182 KB, 29 more than before G9.4, and the image as much larger. All but `compose.c` is built for size
+  (`-Os`), so G9.2 and G9.3 made the image only 4 KB larger. The smallest machine that
+  boots still has 10,048 KiB (9,984 are too little): 192 KiB are left of
   the `small-ram` case's 10 MiB.
 
 **Beside programs that misbehave** (2026-12-24, hypervisor on the M3, 4 CPUs, one run each;
@@ -475,6 +662,13 @@ frames come 60 times a second, about 16.6 ms is the best there is:
 - **Goldens:** `ws_replay` runs the server's own code with winhello's picture;
   `tests/boot/g9/goldens` holds the frame's SHA-256.
   The scene of `g9-three` is one file for both sides (`wintest_core.c`).
+- **The pointer and the keyboard** (`test_ws_seat`): each rule by itself, each shape, the
+  keymap against the console's (which was compared with QEMU's keys); then 200,000 random events of four devices
+  and changes of three programs' windows, grabs, captures, lost events and unplugged devices among them.
+  A model with its own list of windows, written from this page, says for each turn what every
+  program hears, word for word, and what its state page has.
+- **What is done elsewhere** (`test_ws_quiet`): 960 scenes twice, [as above](#what-another-program-can-see-of-typing);
+  60,000 were run once.
 - **Random scenes** (`test_ws_scene`): after each of 100,000 steps, drawing what is
   damaged gives what drawing everything gives, and touches nothing else. Every eighth is
   compared with a slow look at each pixel, which works out places, order and the windows
@@ -490,6 +684,16 @@ frames come 60 times a second, about 16.6 ms is the best there is:
   program that ignores everything and a server stuck on a full log), `g9-nopriv` (what the program may
   not do, reading what is typed or saying whom Ctrl-C ends among it, who the
   server is, starting things without desk).
+- **The pointer and the keyboard** (G9.4): `g9-input` (tablet), `g9-mouse` and `g9-type`: the harness
+  plays `tests/boot/g9/input.script` on QEMU's devices, two windows print what they are told,
+  and every line has to be the one that the host replay wrote for the same script (`*.expect`); the frames
+  with the pointer in them too. In each, the console has to have nothing of what was typed.
+  `g9-leave`: the way out, then `exit` typed on that keyboard is the shell's. `g9-after` types on it before and
+  after each way the desktop can end. In the test image: `g9-bad-grab` (a program that asks for the
+  pointer and for huge pictures for 6 s, while the harness clicks on another one's window and types into it: it
+  hears nothing, its state page doesn't move, the other has every key), `g9-bad-leave` (two programs that capture
+  the pointer, hide it, flood and never answer; the way out on one CPU), `g9-bad-hang` (that image's
+  server hangs on F12: it is ended, and the console has its keyboard).
 - **Misbehaving programs** (G9.2). Host: `test_ws_out` (what is joined, against a
   model with 300,000 events; limits, partly sent queues, pings), `test_ws_bad` (places,
   turns, everybody's limits, tricks with channels, then 300,000 packets in about 10,000
@@ -508,6 +712,9 @@ frames come 60 times a second, about 16.6 ms is the best there is:
   `m-turn` (a program that is over isn't told anything more either way),
   `p-stretch-start` and `p-list-hide` (an empty stretch or box has no pixel),
   `f-made-next` (the wait before the next frame forgets it too).
+  G9.4 (`i-...`, names of the list's part for it): 216, 214 caught. Of the 38 that
+  survived a first run 31 showed something no test looked at and have a test now, five were code that did nothing and
+  are gone. `gone-pointed` and `gone-cursor` stay: what they forget is looked up anew before anything reads it.
   By hand with the boot cases: seven of `sys.c`'s closing thread and `alive`, six
   caught. The seventh, no limit on what waits to be closed, only takes the 32 spare
   descriptors away: a full table holds messages back as well.
@@ -522,4 +729,7 @@ frames come 60 times a second, about 16.6 ms is the best there is:
 - The shell's quotes are double quotes: `desk "wintest hold"`.
 - `tests/host/g9` must come first among the include folders, or
   `win_client.c` finds the real `c2o.h` with its system calls.
+- `ws_pressed` is called in the middle of a press: `seat.c` looks at everything again
+  afterwards, as it may have grabbed, focused or raised something.
+- `test_ws_bad` has devices too: a check of the screen there needs the pointer on a window that hides it.
 - `WS_GONE` is a result of `ws_sys`; the change is `WS_GONE_SURFACE`.

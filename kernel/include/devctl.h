@@ -83,6 +83,7 @@ int devctl_op_writes(uint32_t op);
 struct devinput {
     int device;          /* the kernel's input device index */
     uint32_t flags;      /* C2O_INPUT_NONBLOCK */
+    uint32_t leds;       /* the lock keys' lights: set before each call */
 };
 /* INFO and SET_FLAGS, as devdisp_call. */
 long devinput_call(struct devinput *d, const struct input_device_info *info, uint32_t op, void *arg, size_t len,

@@ -2,6 +2,7 @@
  * and how, how early it is begun, and the times kept for the line the server
  * prints. Our own code. */
 #include "ws_prog.h"
+#include "seat.h"
 
 #define EVERY PACE_EVERY_NS
 /* The frames' times count here, and nothing happens by itself. */
@@ -110,17 +111,19 @@ static void test_times(void) {
     commit(&B, 1);
     go(&B);
     turn();
-    CHECK(ws.pace->next == 28);
+    CHECK(ws.pace->told == 28);
     end(&B);
     turn();
     turn();
     CHECK(!ws.pace->next && fake.deadline == WS_NEVER && fake.flushes == n + 3);
     /* The screen was busy when its time came: again after the pause, and it still counts for then. */
-    fake.now = 30 * EVERY - 1000;
+    fake.now = 29 * EVERY + 1000;
     all_new(&A, 1);
     frame(&A, 1, 5, WIN_WANT_SHOWN);
     commit(&A, 1);
     go(&A);
+    turn();
+    fake.now = 30 * EVERY - 1000;
     fake.flush_result = WS_AGAIN;
     turn();
     turn();
@@ -147,8 +150,8 @@ static void test_answers(void) {
     fake.now = 11 * EVERY - 5;
     turn();
     CHECK_STR(told(&A), "S11 D12");
-    CHECK(told_time == 11 * EVERY - 5);
-    fake.now = 12 * EVERY - 5;
+    CHECK(told_time == 11 * EVERY);
+    fake.now = 11 * EVERY + 5;
     turn();
     CHECK_STR(told(&A), "");
     /* Three commits for one frame: only the last is ever shown. In order. */
@@ -159,6 +162,9 @@ static void test_answers(void) {
     frame(&A, 1, 15, WIN_WANT_SHOWN);
     commit(&A, 1);
     go(&A);
+    turn();
+    CHECK_STR(told(&A), "");
+    fake.now = 12 * EVERY - 5;
     turn();
     CHECK_STR(told(&A), "X13 X14 D14 S15");
     /* Nothing looks different: no frame is drawn, but who asked is told. */
@@ -177,7 +183,7 @@ static void test_answers(void) {
     CHECK(fake.flushes == n && ws.stats.frames == frames && ws.pace->n == counted);
     /* A window without content, and a kind of surface that isn't shown yet:
      * never shown, but the asking goes on at the same pace. */
-    fake.now = 14 * EVERY - 5;
+    fake.now = 13 * EVERY + 5;
     attach(&A, 1, 0);
     frame(&A, 1, 17, WIN_WANT_SHOWN | WIN_WANT_DRAW);
     commit(&A, 1);
@@ -187,6 +193,8 @@ static void test_answers(void) {
     commit(&A, 2);
     go(&A);
     turn();
+    fake.now = 14 * EVERY - 5;
+    turn();
     CHECK_STR(told(&A), "X17 D17 X18 D18");
     CHECK(!ws.pace->waiting);
     /* Five times in a row, never more than four at once. The last FRAME_DRAW
@@ -195,11 +203,79 @@ static void test_answers(void) {
         for (uint32_t k = 0; k < WIN_MAX_FRAMES; k++) frame(&A, 1, 100 + k, WIN_WANT_DRAW);
         commit(&A, 1);
         go(&A);
+        turn();
         fake.now += EVERY;
         turn();
         CHECK_STR(told(&A), "D103");
     }
     end(&A);
+    down();
+}
+
+/* What an answer says doesn't depend on whether anything else was drawn in that frame: its time is the frame's own, and
+ * what there was to say before goes out before the work. */
+static uint64_t at_of[2];              /* when DONE was written, and FRAME_SHOWN */
+static void arrives(struct prog *p) {
+    int32_t fds[WIN_PACKET_FDS];
+    for (;;) {
+        struct c2o_msg m = { (uint64_t)(uintptr_t)p->in, sizeof p->in, (uint64_t)(uintptr_t)fds, WIN_PACKET_FDS, 0, 0 };
+        if (sys_channel_read(p->ch, &m, 0)) return;
+        struct win_reader rd;
+        struct win_record rec;
+        win_reader_init(&rd, WIN_DIR_EVENT, p->in, m.len, fds, m.nfds);
+        CHECK(win_check_packet(&rd) == WIN_C_OK);
+        while (win_next(&rd, &rec) == WIN_C_OK) {
+            if (rec.op == WIN_DONE) at_of[0] = fake.read_at;
+            if (rec.op == WIN_FRAME_SHOWN) at_of[1] = fake.read_at, told_time = rec.f.frame_event.time;
+        }
+    }
+}
+static void test_others_draw(void) {
+    start();
+    one_window(&A, 100);
+    commit(&A, 1);
+    go(&A);
+    one_window(&B, 101);
+    commit(&B, 1);
+    go(&B);
+    turn();
+    fake.now = 11 * EVERY - 5;
+    turn();
+    fake.flush_ns = 150000;
+    for (uint64_t k = 12; k < 15; k++) {
+        fake.now = k * EVERY - PACE_WINDOW_NS - 1000;
+        frame(&A, 1, k, WIN_WANT_SHOWN);
+        commit(&A, 1);
+        go(&A);
+        turn();
+        if (k == 13) all_new(&B, 1), commit(&B, 1), go(&B);
+        unsigned n = fake.flushes;
+        uint64_t from = fake.now = k * EVERY - PACE_WINDOW_NS;
+        PUT(&A, WIN_SYNC, token, .token = k);
+        go(&A);
+        turn();
+        arrives(&A);
+        CHECK(fake.flushes == n + (k == 13));
+        CHECK(told_time == k * EVERY && at_of[0] == from && at_of[1] == from + (k == 13 ? fake.flush_ns : 0));
+    }
+    /* Its frame comes late, together with the next one, which B draws: it is told its own all the same. */
+    fake.now = 20 * EVERY + 10;
+    frame(&A, 1, 20, WIN_WANT_SHOWN);
+    commit(&A, 1);
+    go(&A);
+    turn();
+    ws.show_after = 22 * EVERY - 10;            /* the screen is busy */
+    fake.now = 21 * EVERY + 10;
+    all_new(&B, 1);
+    commit(&B, 1);
+    go(&B);
+    turn();
+    fake.now = ws.show_after;
+    turn();
+    arrives(&A);
+    CHECK(told_time == 21 * EVERY && ws.pace->made == 22);
+    end(&A);
+    end(&B);
     down();
 }
 
@@ -418,9 +494,151 @@ static void test_running(void) {
     down();
 }
 
+/* The pointer's first move after a rest doesn't wait; what follows does, and a
+ * program's commit always. */
+static void hand(int32_t dx) {
+    fake_event(0, (struct ws_input){ .time = fake.now, .type = 2, .value = dx });
+    fake_event(0, (struct ws_input){ .time = fake.now });
+}
+static void test_pointer(void) {
+    up_with(1, W, H);
+    ws.pace->every = EVERY;
+    ws.pace->made = 0;
+    fake.now = 20 * EVERY + 10;
+    turn();
+    unsigned n = fake.flushes;
+    hand(1);
+    turn();
+    CHECK(fake.flushes == n + 1 && ws.pace->made == 20 && pace_took(ws.pace, PACE_POINTER, 100) == 0);
+    fake.now += 3000000;                        /* this time has its frame: the next one's */
+    hand(1);
+    turn();
+    turn();
+    CHECK(fake.flushes == n + 1 && fake.deadline == 21 * EVERY - PACE_WINDOW_NS);
+    uint64_t moved = fake.now;
+    fake.now += 2000000;
+    hand(1);
+    turn();
+    fake.now = fake.deadline;
+    turn();
+    CHECK(fake.flushes == n + 2 && ws.pace->made == 21);
+    uint32_t took = pace_took(ws.pace, PACE_POINTER, 100), us = (uint32_t)((fake.now - moved) / 1000);
+    CHECK(took >= us && took <= us + us / 16 + 1);      /* from the first of the two */
+    /* It takes a waiting commit with it. */
+    in(&A, 100);
+    window(&A, 1);
+    picture(&A, 1, 40, 30);
+    attach(&A, 1, 1);
+    go(&A);
+    fake.now = 30 * EVERY + 10;
+    turn();
+    commit(&A, 1);
+    go(&A);
+    turn();
+    n = fake.flushes;
+    turn();
+    CHECK(fake.flushes == n && fake.deadline == 31 * EVERY - PACE_WINDOW_NS);
+    hand(1);
+    turn();
+    CHECK(fake.flushes == n + 1 && ws.pace->made == 30 && fake.shown[100 * W + 150]);
+    /* But who waits for a frame isn't told earlier because of it: it would know when the pointer
+     * moves, wherever that is. */
+    fake.now = 35 * EVERY + 10;
+    turn();
+    n = fake.flushes;
+    frame(&A, 1, 7, WIN_WANT_DRAW);
+    commit(&A, 1);
+    go(&A);
+    turn();
+    hand(1);
+    turn();
+    turn();
+    CHECK(fake.flushes == n + 1 && fake.deadline == 36 * EVERY - PACE_WINDOW_NS);
+    CHECK_STR(told(&A), "");
+    fake.now = fake.deadline;
+    turn();
+    CHECK_STR(told(&A), "D7");
+    CHECK(fake.flushes == n + 1 && !ws.pace->waiting);
+    /* Nor does it tell whether there was a frame for a time that has begun: with one or without, it is the next. */
+    for (int i = 0; i < 2; i++) {
+        fake.now = (uint64_t)(38 + 2 * i) * EVERY - 1000;
+        if (i) hand(1);
+        turn();
+        frame(&A, 1, 8, WIN_WANT_DRAW);
+        commit(&A, 1);
+        go(&A);
+        turn();
+        turn();
+        CHECK_STR(told(&A), "");
+        CHECK(fake.deadline == (uint64_t)(39 + 2 * i) * EVERY - PACE_WINDOW_NS);
+        fake.now = fake.deadline;
+        turn();
+        CHECK_STR(told(&A), "D8");
+    }
+    /* What counts is what it was told itself, also when frames are begun later than before: the other
+     * program may have the time that A has had. */
+    in(&B, 101);
+    window(&B, 1);
+    go(&B);
+    turn();
+    ws.pace->window = PACE_SLACK_NS;
+    fake.now = 41 * EVERY - PACE_WINDOW_NS + 10;
+    frame(&A, 1, 9, WIN_WANT_DRAW);
+    commit(&A, 1);
+    go(&A);
+    turn();
+    CHECK(A.ch && ws.pace->told == 42);
+    all_new(&A, 1);
+    commit(&A, 1);
+    frame(&B, 1, 10, WIN_WANT_DRAW);
+    commit(&B, 1);
+    go(&A);
+    go(&B);
+    turn();
+    CHECK(ws.pace->made == 41 && ws.pace->told == 41);
+    fake.now = 41 * EVERY - PACE_SLACK_NS;
+    turn();
+    CHECK_STR(told(&B), "D10");
+    CHECK_STR(told(&A), "");
+    fake.now = 42 * EVERY - PACE_SLACK_NS;
+    turn();
+    CHECK_STR(told(&A), "D9");
+    end(&B);
+    turn();
+    ws.pace->window = PACE_WINDOW_NS;
+    /* Also with a content of another size, which is laid out anew. */
+    fake.now = 43 * EVERY + 10;
+    picture(&A, 2, 50, 20);
+    attach(&A, 1, 2);
+    frame(&A, 1, 11, WIN_WANT_DRAW);
+    commit(&A, 1);
+    go(&A);
+    hand(1);
+    turn();
+    turn();
+    CHECK_STR(told(&A), "");
+    fake.now = 44 * EVERY - PACE_WINDOW_NS;
+    turn();
+    CHECK_STR(told(&A), "D11");
+    /* A move that changes nothing on the screen isn't timed. */
+    PUT(&A, WIN_CURSOR, cursor, .surface = 1, .shape = WIN_CUR_NONE);
+    go(&A);
+    turn();
+    fake.now = 45 * EVERY;
+    turn();
+    n = fake.flushes;
+    hand(1);
+    turn();
+    CHECK(fake.flushes == n && !ws.seat->moved);
+    end(&A);
+    down();
+}
+
 int main(void) {
+    test_pointer();
     test_times();
     test_answers();
+    test_others_draw();
     test_gone();
     test_window();
     test_running();
