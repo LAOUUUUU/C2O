@@ -76,14 +76,15 @@ from the moment it takes its slot, while its pages are still coming.
   a shm fd (a private copy) is refused.
 - `mprotect` works within `maxprot`: R|W for a writable fd, R for a
   read-only one, never X.
-- `vm_stats(pid, struct c2o_vmstats *)` (46): pid 0 = the caller, any
-  other pid is allowed while there are no users (as `kill`; the users
-  milestone restricts both to the caller's own processes or `admin`); the
+- `vm_stats(pid, struct c2o_vmstats *)` (46): pid 0 = the caller; another
+  program's figures need the right to control it (as `kill`: the same user
+  and no privilege the caller lacks, or `C2O_PRIV_PROC_ANY`; else
+  `C2O_EPRIV`, [permissions.md](permissions.md)). It gives the
   process's own pages, shared pages present, shared bytes mapped, regions,
   the objects and bytes charged to it, and the machine's live objects and
   their pages. `C2O_ESRCH` for no such process.
 - Passing: spawnx's fd map (`C2O_SPAWNX_FDMAP`) copies the fd into the
-  child; K11b's channels will carry it too.
+  child; channels (K11b) carry it too.
 - Services (version 1, grown; check `size`): `shm_create`, `shm_restrict`,
   `vm_stats`; `vm_map` takes `C2O_MAP_SHARED`.
 - Kernel (G5's devctl): `shm_create`/`shm_create_phys`, then
@@ -149,14 +150,13 @@ refused by the range check).
 ## Limits
 - No copy-on-write mappings of an object, no resizing, no names (user
   space names objects over K11b).
-- One object = one fd per open; `C2O_FD_MAX` (32) bounds what one process
+- One object = one fd per open; `C2O_FD_MAX` (256) bounds what one process
   holds open, not what it maps.
 - The page array is one `kmalloc` (8 bytes a page): a 256 MiB object needs
   a 1 MiB contiguous block, which a fragmented machine may not have
   (`C2O_ENOMEM`); window buffers (16 MiB: 32 KiB) are far from that.
 - No shared futexes yet: K9's futex waits are private to a process, so
-  two processes can't wait on a word in shared memory (K11b's channels
-  or a later shared-futex step).
-- `vm_stats` is open to any pid until users exist.
+  two processes can't wait on a word in shared memory (they can signal
+  each other over a channel, K11b; shared futexes are a later step).
 - Driver objects must be Normal memory (no device or non-cacheable
   attributes yet).

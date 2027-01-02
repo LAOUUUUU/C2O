@@ -6,7 +6,7 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | File | What |
 |---|---|
 | [binfmt.h](binfmt.h) | `struct binfmt` (name, probe, load, K8 `fixup`), `struct exec_image` / `exec_seg` (`SEG_R/W/X`, `SEG_RESERVE`; up to 64 segments, `IMG_RELOC`, `maxflags`, stack sizes), `exec_image_check`, the registry functions. |
-| [c2o_abi.h](c2o_abi.h) | The native ABI, shared with `user/`: `C2O_SVC_IMM` (0xC2), `SYS_*` numbers (0-24; K8: `SYS_SPAWNX` 23, `SYS_EXECX` 24 with `struct c2o_spawnx` and its limits), `C2O_E*` errors (-1 to -18), open flags, seek whence, `C2O_WNOHANG`, `C2O_PATH_MAX`/`NAME_MAX`/`FD_MAX`/`IO_MAX`/`ARGS_MAX`/`ARGC_MAX`, `struct c2o_stat` and `struct c2o_dirent`, `C2O_STATUS_FAULT/GATE/BADSYS` (K8: -130, unknown call in a personality), the note type, the user address layout (`USER_MIN`, `USER_IMAGE_TOP`, `USER_STACK_TOP`, `USER_STACK_SIZE`, `USER_TOP`, `USER_IMAGE_MAX`). K8 part b: `SYS_MMAP` 25, `SYS_MUNMAP` 26, `SYS_MPROTECT` 27, `C2O_PROT_*`, `C2O_MAP_*` (FIXED, NOREPLACE, ANON, RESERVE, GUARD) and `struct c2o_vminfo`. |
+| [c2o_abi.h](c2o_abi.h) | The native ABI, shared with `user/`: `C2O_SVC_IMM` (0xC2), the `SYS_*` call numbers (`SYS_COUNT` bounds them; K8: `SYS_SPAWNX` 23, `SYS_EXECX` 24 with `struct c2o_spawnx` and its limits), the `C2O_E*` errors, open flags, seek whence, `C2O_WNOHANG`, `C2O_PATH_MAX`/`NAME_MAX`/`FD_MAX`/`IO_MAX`/`ARGS_MAX`/`ARGC_MAX`, `struct c2o_stat` and `struct c2o_dirent`, `C2O_STATUS_FAULT/GATE/BADSYS` (K8: -130, unknown call in a personality), the note type, the user address layout (`USER_MIN`, `USER_IMAGE_TOP`, `USER_STACK_TOP`, `USER_STACK_SIZE`, `USER_TOP`, `USER_IMAGE_MAX`). K8 part b: `SYS_MMAP` 25, `SYS_MUNMAP` 26, `SYS_MPROTECT` 27, `C2O_PROT_*`, `C2O_MAP_*` (FIXED, NOREPLACE, ANON, RESERVE, GUARD) and `struct c2o_vminfo`. |
 | [c2pack.h](c2pack.h) | K7: `.c2pack` format 1: `c2pack_open`, `c2pack_file`, `c2pack_dep`, `c2pack_check_file`, `c2pack_check_payload`, `C2PACK_E*`. |
 | [c2sig.h](c2sig.h) | K7: the 80-byte signature block, domains (pack, index), key ids, `c2sig_check` against a keyring. |
 | [driver.h](driver.h) | Driver registry: `drivers_probe`, `driver_count`, and the C++ `Driver` base class (name, compatible, start order, virtual `start`). |
@@ -83,3 +83,14 @@ Headers shared by the C code, the C++ drivers and the host tests (the Makefile a
 | [net_tcp.h](net_tcp.h) | N2: TCP in the network core. |
 | [netk.h](netk.h), [netabi.h](netabi.h) | N1: the core in the kernel (devices, thread, the socket calls); errors, addresses and `c2o.net=` (pure). |
 | [virtio_net.h](virtio_net.h) | N1: the virtio network driver's pure part, with the specification's numbers. |
+| [cred.h](cred.h) | U1: `struct cred` (user, groups, privileges, login session) and the permission rules (`cred_access`, `cred_remove`, `cred_setattr`, `cred_grant`, ...; decision 033). |
+| [blk.h](blk.h) | Disk lane D1: block devices and the virtio-blk protocol: the pure parts (`vblk_proto.c`, `blk_core.c`) and the kernel's block I/O. |
+| [bcache.h](bcache.h) | D3: the buffer cache (dirty and pinned blocks, write lists, sync); the device, the lock and the sleeping come from `bc_ops`. |
+| [crashdisk.h](crashdisk.h) | D3: the crash disk: a block device in memory that can show what a power cut would leave. |
+| [gpt.h](gpt.h) | D2: reading GPT partition tables. |
+| [c2fs.h](c2fs.h) | D4: the c2fs reader (pure; the format is in [c2fs-format.md](../../docs/modules/c2fs-format.md)). |
+| [c2fs_rw.h](c2fs_rw.h) | D5: the c2fs writer, its journal, the orphan list and the checker, over the buffer cache. |
+| [disk_boot.h](disk_boot.h) | D6: `/data` at boot (`c2o.data=`) and the mount call. |
+| [p9.h](p9.h) | D7: the 9P2000.L client for the shared folder; message building and checking (pure). |
+| [shm.h](shm.h) | K11a: shared-memory objects: a fixed number of zeroed pages, reference counted, mapped through file descriptors. |
+| [timercheck.h](timercheck.h) | The boot timer self-test's verdict, pure so the host tests can try it. |

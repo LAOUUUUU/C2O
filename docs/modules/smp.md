@@ -62,8 +62,8 @@
   load, release on unlock). `spin_lock_irqsave` masks IRQ and FIQ and
   returns DAIF for `spin_unlock_irqrestore`. Spinning more than 10 s panics
   with the holder's CPU.
-- **Lock ranks** (`spinlock.h`): IRQ table 10 < VM 30 < PMM 40 < sched 50 <
-  GIC 60 < console input 70 < console output 250. A CPU may only take a
+- **Lock ranks** (`spinlock.h` has the full list): IRQ table 10 < VM 30 <
+  PMM 40 < sched 50 < GIC 60 < console input 70 < console output 250. A CPU may only take a
   lock ranked above every lock it holds; anything else (including taking a
   held lock again) panics naming both locks. Each CPU records what it holds
   in its `struct cpu`.

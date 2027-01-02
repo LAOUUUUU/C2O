@@ -1,7 +1,8 @@
 # user/
 
-Programs that run at EL0 on C2O: the shell (`sh`, the first program) and
-the kernel's boot-test programs. They are freestanding static ELF64 files
+Programs that run at EL0 on C2O: the shell (`sh`, the first program), the
+`c2o` command, the window server, the first programs that draw (`paint`,
+`textdemo`), the libraries they use and the kernel's boot-test programs. They are freestanding static ELF64 files
 built from our own sources by the root `Makefile` (into `build/user/`),
 packed into `/bin` of the initial file system (`build/initfs.img`) and
 started by path. They may use FP/SIMD. The position-independent programs (`pie`, `k8main`, `k8interp`) are built from `build/user/pie/` with `ld -pie`.
@@ -12,7 +13,7 @@ started by path. They may use FP/SIMD. The position-independent programs (`pie`,
 | [user.ld](user.ld) | Linker script: programs at 0x400000, one page-aligned segment per permission (note R, text RX, rodata R, data+bss RW) plus a `PT_NOTE`. |
 | [lib/crt0.S](lib/crt0.S) | Native entry: `main(argc, argv)` (x0, x1 from the kernel), then flush output and `exit` with its result. |
 | [lib/note_c2o.S](lib/note_c2o.S) | The ELF note naming the native personality (`C2O`, type 1, `"c2o"`). Every native program links it. |
-| [lib/c2o.h](lib/c2o.h), [lib/lib.c](lib/lib.c) | (K8: `spawnx`/`execx` wrappers.) System call wrappers (`svc #0xC2`, or the gate in `C2O_USER_SVC`), `print`/`print_num` (whole lines, one write each), `fail`, `mem*`, `strcmp`, `arg_num` (argv[1] as a number), `pack_args`, `spawnv`, `execv`, `run_num`, and `P(literal)` for (pointer, length) paths. All 20 native calls have wrappers. |
+| [lib/c2o.h](lib/c2o.h), [lib/lib.c](lib/lib.c) | (K8: `spawnx`/`execx` wrappers.) System call wrappers (`svc #0xC2`, or the gate in `C2O_USER_SVC`), `print`/`print_num` (whole lines, one write each), `fail`, `mem*`, `strcmp`, `arg_num` (argv[1] as a number), `pack_args`, `spawnv`, `execv`, `run_num`, and `P(literal)` for (pointer, length) paths. Every native call has a wrapper. |
 | [lib/tcrt0.S](lib/tcrt0.S), [lib/note_test.S](lib/note_test.S) | Entry and note for the kernel's test personality. |
 | [sh.c](sh.c) | The shell and init: prompt, words and quotes, builtins `cd pwd ls cat echo (> >>) mkdir rm exec exit help`, programs from `/bin` or by path; waits for any child so orphans are reaped as they end. |
 | [hello.c](hello.c) | Prints its pid, exits with its argument. |
@@ -59,8 +60,12 @@ started by path. They may use FP/SIMD. The position-independent programs (`pie`,
 | [wintest.c](wintest.c), [wintest_core.c](wintest_core.c), [wintest_core.h](wintest_core.h) | G9: what the window server's boot cases run: `first`, `three` (windows over each other; the scene also runs on the host for the goldens), `input`, `mouse`, `type`, `try` (what two windows are told of the pointer and the keyboard), `pace [BUSY-THREADS]` and `full` (120 frames), `nopriv`, `hold` (from `desk`), and `ends` from the shell (every way the desktop can end). |
 | [lib/heap.c](lib/heap.c), [lib/heap.h](lib/heap.h) | G9: a small heap over one block of memory, for programs that draw (paint, textdemo). |
 | [k9stress.c](k9stress.c) | K9: children with 9 racing threads each (mmap/munmap, futex ping-pong, pipes, signals, thread churn, reads into memory another thread unmaps), killed at random moments. |
+| [k9pers.c](k9pers.c), [k9pers_asm.S](k9pers_asm.S), [lib/note_k9.S](lib/note_k9.S) | K9: a program of the test module's `k9test` personality, which takes its exceptions and signals (`brk`, `access`, `signal`, `capture`, `threads`, `guard`, `illegal`, `badpc`). Built by `mk/k9.mk` in dev-key builds. |
+| [k10test.c](k10test.c) | K10 from user space: long names and paths, many descriptors, links, rename, metadata, a case-insensitive mount and an overlay (`fs`), clocks (`time`), `getentropy` (`random`), random placement (`place`). |
 | [lib/gfx/](lib/gfx/README.md) | G6: c2o-gfx, the freestanding CPU drawing library (paths, fills, strokes, clips, images, gradients, 16-bit linear light). Its tests run from `mk/gfx.mk`; G5's `/bin/paint` is the first program built with it. |
 | [lib/auth/](lib/auth/README.md) | U0: c2o-auth, the freestanding library for passwords, the user database and the audit log. Its tests run from `mk/auth.mk`; no program uses it yet. |
+| [lib/text/](lib/text/README.md) | G7: c2o-text, the freestanding text library: TrueType and variable fonts, shaping, line breaking, right-to-left text, paragraph layout, drawing. Its tests run from `mk/text.mk` and `mk/ucd.mk`. |
+| [lib/win/](lib/win/README.md) | G8: c2o-win, the window protocol: its encoder and decoder and the program's side of a connection. Its tests run from `mk/win_proto.mk`. |
 | [disktest.c](disktest.c) | Disk lane D1: `/dev/vd0` from a program: info, size, seek, round trips, whole blocks only, the end of the device, flush, a read-only disk (`disktest ro`). |
 | [hosttest.c](hosttest.c) | Disk lane D7: the host's folder at `/host` from a program: reading what the Mac put there, writing, renaming, links, removes, modes, sizes, appends; `hosttest ro` for a read-only share. |
 | [c2fstest.c](c2fstest.c) | Disk lane D4: a c2fs volume mounted read-only at `/data`: every file, the listing, a link, statx and statfs, every change `EROFS`; `c2fstest fold` for a folding volume. |

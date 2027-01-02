@@ -3,8 +3,8 @@
 The first piece of the desktop
 ([research/desktop/RESEARCH.md](../../research/desktop/RESEARCH.md),
 milestone G6). See [decision 016](../decisions/016-gfx-cpu-drawing-library.md)
-for the why. It draws into memory; nothing is on a screen yet (that is G1-G3
-and the window server, G9).
+for the why. It draws into memory; putting that on a screen is the caller's job
+(`/bin/paint` and `/bin/textdemo` use `/dev/display0`).
 
 ## What G6 adds
 - **`user/lib/gfx/`**: a freestanding C library (only `memset`/`memcpy`
@@ -16,7 +16,8 @@ and the window server, G9).
 - **`tests/host/gfx/`**: five test programs (1,047 checks, a 300,000-path
   rasteriser fuzz and a 20,000-target canvas fuzz under ASan/UBSan with
   float-cast checks, any sanitizer report fatal), three golden scenes, the
-  speed table, mutation checks.
+  speed table, mutation checks. The glass material added a sixth program,
+  `test_gfx_glass` ([glass.md](glass.md)).
 
 ## Files
 | File | What |
@@ -178,4 +179,4 @@ the non-src-over blend modes are scalar; one thread; `gfx_init` must run
 before a second thread draws. A path clip's mask is the size of the target
 (O(width × height) per `gfx_clip_path`); curves get at most 1,024 steps, so
 an enormous curve (radius around 10^6 pixels, partly on screen) is coarser
-than 0.05 px. Text arrives in G7 as A8 masks through `gfx_fill_mask`.
+than 0.05 px. Text (G7) arrives as A8 masks through `gfx_fill_mask`.

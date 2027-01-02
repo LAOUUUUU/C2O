@@ -181,9 +181,8 @@ log in version 29.
 
 `panic_screen_set(&screen)` lets a display driver show the code too:
 `draw(q, caption)` runs after the serial copy, on the panicking CPU, with
-no locks, allocation or interrupts. Nothing registers yet. QEMU's `ramfb`
-(a framebuffer set up through fw_cfg) is the smallest first user; virtio-gpu
-later.
+no locks, allocation or interrupts. The display code registers it at boot
+when there is a screen (ramfb or virtio-gpu, G4; [display.md](display.md)).
 
 ## Tests
 

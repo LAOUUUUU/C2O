@@ -1,10 +1,10 @@
 <!--
 title: Compatibility | C2O
-description: What C2O can run today and on which machines: its own shell, Windows and Mac command-line programs. No apps with windows yet.
+description: What C2O can run today and on which machines: its own shell, Windows and Mac command-line programs. No apps yet.
 -->
 <div class="wrap intro">
 <h1>Compatibility</h1>
-<p class="lead">C2O runs no applications with windows yet. It runs its own shell and commands, and command-line programs built for Windows and for Mac. Nothing below marked Planned works today.</p>
+<p class="lead">C2O runs no applications yet. It runs its own shell, commands and test windows, and command-line programs built for Windows and for Mac. Nothing below marked Planned works today.</p>
 </div>
 
 <section class="band">
@@ -13,7 +13,7 @@ description: What C2O can run today and on which machines: its own shell, Window
 <table class="stack">
 <thead><tr><th scope="col">Machine</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
 <tbody>
-<tr><th scope="row">QEMU virt, emulated</th><td data-label="Status"><span class="tag works">Boots</span></td><td data-label="Detail">194 boot test cases, all passing (checked on 2026-12-02), 1 to 8 cores, up to 4 GiB of RAM, entered at EL1 or EL2</td></tr>
+<tr><th scope="row">QEMU virt, emulated</th><td data-label="Status"><span class="tag works">Boots</span></td><td data-label="Detail">364 boot test cases in the last full run, none failed (2026-12-31). 1 to 8 cores, up to 4 GiB of RAM, entered at EL1 or EL2</td></tr>
 <tr><th scope="row">QEMU with Apple's hypervisor, M3 Mac</th><td data-label="Status"><span class="tag works">Boots</span></td><td data-label="Detail">Checked by hand along the way: 1 to 8 cores, 4 GiB, entered at EL1 and at EL2</td></tr>
 <tr><th scope="row">UTM on Apple Silicon</th><td data-label="Status"><span class="tag works">Boots</span></td><td data-label="Detail">Screen and disk, checked with UTM 5.0.9. Keyboard and pointer only after editing the VM's settings (<a href="/docs/modules/pci#in-utm-p5-2026-12-23">how</a>). No ready-made image yet</td></tr>
 <tr><th scope="row">Apple M1 and M2, bare metal</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Roadmap phase 9</td></tr>
@@ -30,7 +30,7 @@ description: What C2O can run today and on which machines: its own shell, Window
 <table class="stack">
 <thead><tr><th scope="col">Kind</th><th scope="col">Status</th><th scope="col">Detail</th></tr></thead>
 <tbody>
-<tr><th scope="row">Native C2O programs</th><td data-label="Status"><span class="tag works">Runs</span></td><td data-label="Detail">A shell and its commands, loaded from a RAM disk (K6); no apps yet</td></tr>
+<tr><th scope="row">Native C2O programs</th><td data-label="Status"><span class="tag works">Runs</span></td><td data-label="Detail">A shell, its commands, the <code>c2o</code> command and test programs that open windows; no apps yet</td></tr>
 <tr><th scope="row">Mac, ARM64 command line</th><td data-label="Status"><span class="tag works">Runs</span></td><td data-label="Detail">Mach-O programs, also ones that use the system libraries, through our own dyld and libSystem (M1, M2); only part of libSystem so far</td></tr>
 <tr><th scope="row">Mac <code>.app</code> with windows</th><td data-label="Status"><span class="tag">Planned</span></td><td data-label="Detail">Phase 3; the largest single job, covering a subset of Apple's frameworks</td></tr>
 <tr><th scope="row">Windows ARM64 command line <code>.exe</code></th><td data-label="Status"><span class="tag works">Runs</span></td><td data-label="Detail">Console programs run through our own ntdll, and DLLs load at start and at run time (W1, W2); the core Windows libraries come next</td></tr>

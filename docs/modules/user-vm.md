@@ -26,6 +26,7 @@ hooks are in [exec.md](exec.md).
 | `UVM_FILE` | on first touch, read from the file (`foff`), zeros from `fend` | private: writes stay in the process; holds a file reference per piece |
 | `UVM_RESERVED` | none | a later map may take it (commit) |
 | `UVM_GUARD` | none, ever | can't be unmapped, protected or mapped over |
+| `UVM_SHM` (K11a) | on first touch, the object's own | a `C2O_MAP_SHARED` map of a shm fd; never executable ([shm.md](shm.md)) |
 
 `UVM_F_GUARDPG` on a committed region: present pages are mapped
 `PT_UNONE`; the first user touch of a page clears its guard (the region is
@@ -57,7 +58,8 @@ invalidated before it is mapped. Kernel copies (`uvm_poke/peek`, exec's
   `C2O_EEXIST`. `RESERVE`: address space only; `FIXED|RESERVE` over memory
   gives its pages back (decommit). `GUARD`: the pages start as one-shot
   guards. Without `ANON`: a private copy of `fd` (open for reading, a
-  regular file) from `off` (page-aligned).
+  regular file) from `off` (page-aligned). With `C2O_MAP_SHARED`, `fd` is a
+  shared-memory object instead ([shm.md](shm.md)).
 - `munmap(addr, len)`: page-aligned `addr`; holes are fine; guard ranges
   are refused (`C2O_EINVAL`).
 - `mprotect(addr, len, prot)`: every page must be committed and allowed by
@@ -87,4 +89,5 @@ holding `va`: bounds, kind, prot, maxprot, guard).
 - K9: every thread of a process shares the space; `p->vm_lock` covers it
   (see [threads.md](threads.md)), and guard hits are reported to the
   personality's `fault` hook and to native programs that catch SEGV.
-- File mappings are private copies; no shared mappings, no page cache.
+- File mappings are private copies: no shared file mappings, no page cache
+  (only shared-memory objects map shared, [shm.md](shm.md)).

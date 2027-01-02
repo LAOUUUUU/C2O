@@ -34,7 +34,8 @@ modes, owners, all four times, inode numbers), modes/owners/times through
 size. Changes made on the Mac show at once (nothing is cached).
 
 **What doesn't:** C2O attribute flags (setting any is `C2O_EINVAL`) and a
-birth time (ignored); hard links (no `link` call yet, D5); opening
+birth time (ignored); hard links (`link`, call 76, gives `C2O_EROFS`
+here); opening
 anything on the Mac that isn't a regular file, a folder or a link (a FIFO
 or a device: `C2O_EINVAL`, it would hold a request slot forever). A file
 the Mac user can't read or write gives `C2O_EACCES`
@@ -122,5 +123,6 @@ the Mac user can't read or write gives `C2O_EACCES`
 - Every path component costs a `Twalk` and a `Tclunk`, and a stat a
   `Tgetattr` (nothing cached): fine for moving files, slow for big trees.
 - No `Tflush`: a request can't be cancelled; a signal waits for it.
-- `fsync` (call 72, D5) will send `Tfsync`.
-- In UTM's default VM: needs G-utm's virtio-pci (`virtio-9p-pci`).
+- `fsync` (call 72) returns 0 and sends the Mac nothing: no `Tfsync` yet.
+- UTM's folder sharing is not tried (the driver does run over
+  `virtio-9p-pci`, [pci.md](pci.md)).

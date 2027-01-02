@@ -249,16 +249,16 @@ lock (`pci_msi_take` writes the entry outside it).
   `/bin/sh`. The
   walk now runs in a heap scratch array, and only the functions found are
   kept (`kmalloc`).
-- Bus mastering (DMA from behind a bridge needs it on the bridges too) comes
-  with P3.
+- Bus mastering must be on at the function and at every bridge above it for
+  DMA from behind a bridge (`pci_set_master`, P3).
 - The ECAM `reg` base is the bridge's first bus (`bus-range` first), not
   bus 0. QEMU always starts at 0, so no boot case covers another first
   bus.
 - `ioremap` maps 4 KiB pages: mapping a 1 GiB BAR whole would cost about
   2 MiB of page tables. Drivers map what they use.
-- `pci_cfg_read/write` take no lock. A driver that changes the Command
-  register (bus mastering, P3) needs a read-modify-write helper under
-  `pci_lock` first.
+- `pci_cfg_read/write` take no lock. Change the Command register only through
+  the helpers that read-modify-write it under `pci_lock` (`pci_set_master`,
+  `pci_clear_master`, `pci_intx_register`).
 - I/O decoding is never turned on. A function whose memory BARs don't all
   fit, or one behind a bridge that stays off, is left with decoding off,
   even if firmware had turned it on.

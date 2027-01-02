@@ -78,7 +78,7 @@ Structures and rules are in `kernel/include/c2o_abi.h`.
   Closing the last descriptor ends it too (`EBADF`); one that is left
   anywhere, in another process or in a message on its way, keeps it, and so
   does a `wait_many` on the socket until that ends.
-- **Errors** -35 to -47 are new. The Mac pack maps them (`packs/mac/darwin_sys.c`).
+- **Errors** -35 to -47 came with N1, -48 to -51 with TCP (N2b). The Mac pack maps them (`packs/mac/darwin_sys.c`).
 - **Echo sockets:** the "port" is the identifier in `bind` and names, the
   sequence number in messages.
 - **Privileges** are checked when something is asked for: a socket bound to

@@ -15,11 +15,13 @@ the why.
 | `kernel/mm/uaccess.c`, `uaccess.h` | `uaccess_check`, `copy_from_user`, `copy_to_user`. |
 | `kernel/arch/arm64/fpsimd.S` | `fpsimd_save` / `fpsimd_load`. |
 | `kernel/arch/arm64/vectors.S` | `trap_return` and `user_return` (first entry to EL0). |
-| `kernel/core/user_blobs.S`, `user_programs.c` | The embedded programs and lookup by name. |
 | `kernel/core/ktest_user.c` | Boot tests (`c2o.test=user-...`). |
-| `user/` | The test programs, their tiny library and linker script. |
+| `user/` | The programs (files in `/bin` since K6, [files.md](files.md)), their tiny library and linker script. |
 
 ## Native system calls (`svc #0xC2`, number in x8)
+These are K5's calls. K6 changed `write`, `spawn` and `wait`
+([files.md](files.md)); `kernel/include/c2o_abi.h` has today's whole list.
+
 | # | Call | Result |
 |---|---|---|
 | 0 | `exit(code)` | never returns; the parent sees `code & 0xff` |
@@ -51,8 +53,9 @@ so. Pointer authentication: EL0 runs with its own APIA key, swapped in
    then the stack; then one `IC IALLUIS` for the whole program.
 4. `thread_create_proc` makes the thread with `t->proc` set, so its first
    switch-in loads TTBR0 (ASID), FP state and TPIDR_EL0. It runs
-   `user_start`, which writes the first EL0 frame (pc = entry, sp =
-   `USER_STACK_TOP`, x0 = arg, SPSR = EL0t) and jumps to `trap_return`.
+   `user_start`, which writes the first EL0 frame (pc = entry, sp
+   below the arguments under `USER_STACK_TOP`, x0 = argc and x1 = argv since
+   K6, SPSR = EL0t) and jumps to `trap_return`.
 
 ## Traps from EL0 (`trap.c`)
 IRQ → `irq_handle`; SVC → `syscall_entry`; anything else → `user_fault`

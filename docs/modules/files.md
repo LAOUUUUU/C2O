@@ -20,7 +20,8 @@ See [decision 005](../decisions/005-vfs-ramfs-initfs-tty.md) for the why.
   with offsets, per-process descriptor tables (32 each; K10: 256, the slots past 32 made on first need).
 - **ramfs** (the root file system, in RAM; all file data together may use
   at most half of RAM), **devfs** at `/dev`
-  (`console`), and the **initfs**: an archive built at compile time and
+  (`console`; later `display0`, `input/N`, `vdN` and `mounts`), and the
+  **initfs**: an archive built at compile time and
   unpacked into `/` at boot. The test programs moved out of the kernel
   image into `/bin`.
 - **The console terminal**: UART receive interrupt → line discipline
@@ -77,7 +78,7 @@ See [decision 005](../decisions/005-vfs-ramfs-initfs-tty.md) for the why.
 ## The file system layout at boot
 ```
 /bin    the programs (sh, hello, fstest, ...)
-/dev    devfs: console
+/dev    devfs: console, display0, input/, vd*, mounts
 /etc    motd
 /tmp    empty, for your files
 ```
@@ -172,7 +173,8 @@ prompt. Non-zero exits and kills are reported.
 
 ## RAM cost
 The heap's metadata is a 32-byte header per page. A ramfs node is about
-128 bytes plus its data pages; the boot initfs (17 programs and motd, 283
-KiB) takes 90 pages, unpacked once, with the archive itself staying in the
-kernel image. Per process: 32 descriptor slots (256 bytes) and a 256-byte
-working directory in its slot; each open file is a 32-byte heap object.
+128 bytes plus its data pages; the boot initfs (at K6: 17 programs and
+motd, 283 KiB, 90 pages) is unpacked once, and the archive's own pages are
+then given back ([memory.md](memory.md)). Per process: 32 descriptor slots
+in its slot (K10: more, up to 256, on first need); the working directory
+and each open file are small heap objects.

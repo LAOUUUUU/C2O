@@ -1,8 +1,11 @@
 # kernel/fs/
 
-File systems (K6): the VFS layer, the RAM file system that is the root,
-the device file system, path names and the initial archive. Design and
-tests: [../../docs/modules/files.md](../../docs/modules/files.md) and
+File systems: the VFS layer, the RAM file system that is the root, the
+device file system, path names and the initial archive; also pipes, c2fs
+(the disk file system) and the 9P client (the shared folder). Design and
+tests: [../../docs/modules/files.md](../../docs/modules/files.md),
+[disk.md](../../docs/modules/disk.md),
+[host-folder.md](../../docs/modules/host-folder.md) and
 [decision 005](../../docs/decisions/005-vfs-ramfs-initfs-tty.md).
 
 ## Files
@@ -13,8 +16,6 @@ tests: [../../docs/modules/files.md](../../docs/modules/files.md) and
 | [pipe.c](pipe.c) | K9: pipes. Two vnodes (`C2O_T_PIPE`, unlocked I/O) over one 64 KiB ring; an end's release tells the other side (end of data, `EPIPE` + SIGPIPE); writes up to 4 KiB atomic; blocking reads and writes are interruptible. Kernel only. |
 | [pipebuf.c](pipebuf.c) | K9: the pipe ring (counters for bytes put and taken, contiguous spans). Host-tested against a model. |
 | [devfs.c](devfs.c) | The device file system (`/dev/console`, reads and writes through the terminal; G5: nodes drivers add at boot with `devfs_add`, one level of subdirectory, e.g. `/dev/display0`, `/dev/input/N`) and `vfs_init`: ramfs at `/`, the initfs unpacked into it, devfs at `/dev`. Kernel only. |
-| [path.c](path.c) | `path_resolve` (working directory + path → canonical absolute path, length limits) and `path_split`. Host-tested and fuzzed. |
-| [devfs.c](devfs.c) | The device file system (`/dev/console`, reads and writes through the terminal) and `vfs_init`: ramfs at `/`, the initfs unpacked into it, devfs at `/dev`. Kernel only. |
 | [path.c](path.c) | `path_resolve` (working directory + path → canonical absolute path, length limits: K10 255-byte names, 4,095-byte paths), `path_split`, `path_get`/`path_put` (a page per path: never on the 16 KiB kernel stack). Host-tested and fuzzed. |
 | [p9_msg.c](p9_msg.c) | Disk lane D7: the 9P2000.L codec: T-messages built, R-messages checked field by field. Pure, host-tested (`test_p9`) and fuzzed. |
 | [p9fs.c](p9fs.c) | Disk lane D7: the host's folder through 9P2000.L (fids per vnode, lazily opened I/O fids, listings over Treaddir cookies, file I/O without the VFS lock). See docs/modules/host-folder.md. |

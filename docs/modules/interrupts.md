@@ -11,7 +11,7 @@
 - `kernel/core/trap.c`: IRQs from EL1 go to the IRQ layer. Anything else is
   a fault: it prints `C2O EXCEPTION: <kind> from <EL>`, ESR/ELR/FAR/SPSR, the
   decoded class (data abort with read/write and fault status) and all
-  registers, then panics. EL0 faults arrive with user space (K5). A failed
+  registers, then panics. EL0 faults go to `user_fault` (K5). A failed
   pointer authentication (EC 0x1C, or an instruction abort at a
   non-canonical address) and a kernel load from user memory under PAN get
   a one-line explanation.

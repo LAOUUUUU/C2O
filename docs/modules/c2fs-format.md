@@ -1,13 +1,12 @@
 # c2fs on-disk format, version 1
 
 The specification of C2O's own file system (disk lane, decision 027).
-Both the kernel's reader and writer (`kernel/fs/c2fs/`) and the host tool
+Both the kernel's reader and writer (`kernel/fs/c2fs_*.c`) and the host tool
 (`tools/c2fs.py`) are written from this page and nothing else, so each
 checks the other. It is our own design: an ext2-like shape (groups with
 bitmaps and inode tables) with extents, B+tree directories, per-directory
 case folding, a CRC-32C on every piece of metadata, and a journal area for
-crash safety (the journal's record format is added in D5; until then the
-area must be empty).
+crash safety (the journal's record format, added in D5, is in section 8).
 
 All integers are **little-endian**. "u16/u32/u64" are unsigned, "i64"
 signed. Offsets are in bytes from the start of the structure. Reserved

@@ -1,9 +1,10 @@
 # kernel/lib/crypto/
 
-Our own cryptography for checking signatures (K7). Verify only: nothing
-here holds a secret, so it is plain code, not constant-time. Written from
-the specs (FIPS 180-4, RFC 8032), no library code. Not linked into the
-kernel image until K7 part 2 (the root Makefile only takes `kernel/lib/*.c`).
+Our own cryptography: SHA-512 and the Ed25519 signature check (K7), and
+the ChaCha20 block function behind the random number generator (K10). The
+signature check is verify only: it holds no secret, so it is plain code, not
+constant-time. Written from the specs (FIPS 180-4, RFC 8032, RFC 8439), no
+library code. Linked into the kernel by the root Makefile.
 
 ## Files
 | File | What |

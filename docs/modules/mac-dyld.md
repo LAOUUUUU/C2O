@@ -114,10 +114,12 @@ headers or libraries: `-target arm64-apple-macos13.0 -ffreestanding
   refused with a message. No thread-local variables, no arm64e.
 - One thread (no locks in malloc or stdio; errno in one TSD block).
 - stdout is line-buffered even when it isn't a terminal (no `isatty` yet);
-  `getentropy` needs RNDR until K10's CSPRNG (EIO otherwise).
+  `getentropy` needs RNDR (EIO otherwise): the module does not use K10's
+  CSPRNG yet.
 - Fortify: `__strlcpy_chk`/`__strlcat_chk` stop when the size argument is
   bigger than the buffer, as macOS does; positional printf arguments up to
   64; `%.2147483647d` isn't refused (macOS gives EOVERFLOW); at most 64
   FILEs open at once.
 - No Darwin path overlay: dyld maps library files by their pack path, and
-  programs see C2O's real tree. M2 didn't need the overlay; K10 does it.
+  programs see C2O's real tree. M2 didn't need the overlay; K10 added it to
+  the kernel, and the pack does not use it yet.

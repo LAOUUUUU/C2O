@@ -1,6 +1,6 @@
 # kernel/mm/
 
-Memory management: the kernel heap, finding RAM from the device tree, the physical page allocator, page-table building and the kernel's final address space. Details and tests are in [../../docs/modules/memory.md](../../docs/modules/memory.md) and [decision 002](../../docs/decisions/002-kernel-address-space.md).
+Memory management: the kernel heap, finding RAM from the device tree, the physical page allocator, page-table building, the kernel's final address space, user address spaces and shared memory. Details and tests are in [../../docs/modules/memory.md](../../docs/modules/memory.md) and [decision 002](../../docs/decisions/002-kernel-address-space.md).
 
 ## Files
 | File | What |

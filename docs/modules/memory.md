@@ -40,8 +40,8 @@ A buddy allocator over 4 KiB pages. A block is 2^order pages (order 0-10,
   non-conforming tree without one (K8), its children are reserved with
   `fdt_reg_raw` (untranslated: reserving too much is safe) and a `no-map`
   child stops the boot, since mapping it by a guessed address could map
-  secure memory cacheable (`tests/boot/cases.d/k8-memory.sh`). Not yet:
-  the initrd from `/chosen` (K6).
+  secure memory cacheable (`tests/boot/cases.d/k8-memory.sh`). An initrd named
+  in `/chosen` is not read: the initfs is built into the kernel.
 - Prints `c2o: memory: N MiB RAM, N MiB free; kernel N KiB, page metadata
   N KiB`, then a self-test allocates one block of every order, writes both
   ends, checks them, frees them and requires the free count to come back

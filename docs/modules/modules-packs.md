@@ -17,7 +17,7 @@ calls and the `hub` command.
 | `kernel/module/c2pack.c`, `kernel/include/c2pack.h` | `.c2pack` format 1: `c2pack_open` (structure, then signature), `c2pack_file`, `c2pack_dep`, `c2pack_check_file`, `c2pack_check_payload`. |
 | `kernel/module/modload.c`, `kernel/include/module.h` | The `ET_REL` loader: `mod_layout`, `mod_link`, `mod_section_place`; `struct c2o_module`, `struct ksym`. |
 | `kernel/module/kmodule.c`, `kernel/include/kmodule.h` | Loaded modules: window pages, W^X, I-cache sync, `init`/`exit`, unload refused while in use. |
-| `kernel/module/exports.c` | The export table (module API 1, functions only). |
+| `kernel/module/exports.c` | The export table (module API 2 since K8, functions only). |
 | `kernel/module/pack.c`, `kernel/include/pack.h` | Installed packs: install, remove, list. |
 | `kernel/module/keyring.c` | Trusted keys: release keys plus the build's key (`build/gen/keyring.inc`). |
 | `kernel/core/registry.c`, `kernel/include/registry.h` | The registries' lock, owners and use counts. |
@@ -108,7 +108,7 @@ Error codes are in `module.h` (`MOD_E*`) and `c2pack.h` (`C2PACK_E*`).
 python3 tools/mkpack.py keygen keys/dev.key           # mode 600, never overwrites
 python3 tools/mkpack.py pubkey --c keys/dev.key       # a keyring line for the kernel
 python3 tools/mkpack.py build --key keys/dev.key --name windows-support \
-    --version 1.0.0 --serial 7 --module mod.o --api 1 \
+    --version 1.0.0 --serial 7 --module mod.o --api 2 \
     --lib build/libc2win.so:lib/libc2win.so --exec build/winver:bin/winver \
     --dep x86-translator:3 -o windows-support-1.0.0-arm64.c2pack
 python3 tools/mkpack.py show pack.c2pack --pub <public key hex>

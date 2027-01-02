@@ -6,7 +6,7 @@ description: How C2O support packs work: signed with Ed25519, chosen per device 
 <p><span class="tag now">Partly built</span></p>
 <h1>The Hub adds what your machine needs</h1>
 <p class="lead">The base system is meant to stay tiny. Support for other programs and hardware arrives as signed packs, installed by the Hub from getc2o.com.</p>
-<p class="measure">The kernel side is built (K7): it checks a pack's Ed25519 signature, loads its module and installs it with the <code>hub</code> command, tested with packs signed by a development key. The first parts of the Windows and Mac packs run as modules on it, but no released support pack, download, graphical Hub or installer exists yet.</p>
+<p class="measure">The kernel side is built (K7): it checks a pack's Ed25519 signature, loads its module and installs it with the <code>c2o packs</code> command (<code>hub</code> for short), tested with packs signed by a development key. Installed packs are kept on the <code>/data</code> disk and come back after a restart. The first parts of the Windows and Mac packs run as modules on it, but no released support pack, download, graphical Hub or installer exists yet.</p>
 </div>
 
 <section class="band">
@@ -46,6 +46,6 @@ description: How C2O support packs work: signed with Ed25519, chosen per device 
 <tr><th scope="row">File formats</th><td data-label="Adds">Decoders for documents, pictures, sound, video and archives</td><td data-label="Status">Planned</td></tr>
 </tbody>
 </table>
-<p>The <code>hub</code> command came first, with kernel milestone K7: <code>hub list</code>, <code>hub install FILE</code> and <code>hub remove NAME</code> (<a href="/docs/modules/modules-packs">how it works</a>). Downloads from getc2o.com and the graphical Hub follow; the Hub needs the window server first.</p>
+<p>The command came first, with kernel milestone K7, as <code>hub</code>. It is now <code>c2o packs</code> (the list), <code>c2o packs install FILE</code> and <code>c2o packs remove NAME</code>; <code>hub list</code>, <code>hub install</code> and <code>hub remove</code> still work (<a href="/docs/modules/modules-packs">how it works</a>). Downloads from getc2o.com and the graphical Hub come next.</p>
 </div>
 </section>

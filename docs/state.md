@@ -1,12 +1,34 @@
 # State
 
-**Updated:** 2026-12-24 (G9.4, the pointer and the keyboard in windows; before that: G9.3, many windows and the pace of frames; disk lane D0-D7 in dev 8510617, D8 exFAT parked by Lao; G-utm part 1 done: P0-P5, C2O runs in UTM)
+**Updated:** 2027-01-02.
+
+## Where it stands
+
+C2O boots on QEMU `virt`, under Apple's hypervisor on an M3 Mac and in UTM.
+On `dev` it has: the kernel (K1-K11b) with hardening and a panic QR code;
+users and permissions (no logins yet); a disk with its own journaled file
+system and a folder shared from the Mac; UDP, ping and TCP sockets (no DHCP,
+DNS or TLS yet); the `c2o` command; a window server in which the pointer and
+keyboard work (no title bars or moving by hand yet); Mac command-line
+programs (M1, M2) and Windows console programs with DLLs (W1, W2).
+
+The last full boot run had 364 cases, none failed (2026-12-31, at the `c2o`
+command). G9.4, merged after it, passed its host tests and 87 boot cases.
+
+## In progress
+
+Built on the side, **not merged**, so not part of C2O yet: init and a service
+manager (decision 039); DHCP, DNS and time for the network (040); kernel32 and
+a C runtime for Windows programs (041); more of the Mac's dyld and libSystem
+(042); a crypto library and a TLS 1.3 client (043); the system update formats
+(044); a terminal core and line editor (045); kernel requests from these lanes
+(046); window title bars and the rules for moving and resizing (035).
 
 ## Done
 - Plan and research (2026-11-30): roadmap, three research briefs, clean-room
   rules, lessons from the old MacxOS code.
 
-- **CI and leak checks** (2026-12-01, branch `claude/ci-security-8c678e`, not merged, not pushed, nothing switched on at GitHub): workflows for leaks (gitleaks + `tools/ci/check-private.sh`, full history), build (host, K7 and boot suites on ARM64 runners), website (no deploy), CodeQL, Scorecard; Dependabot; `SECURITY.md`; local pre-commit/commit-msg hooks; settings proposal in `research/ci-security/SETTINGS.md`. Checked locally: the checker over all published history (clean) and 67 planted-leak cases, gitleaks 8.30.1 and actionlint 1.7.12 clean, website typecheck and tests. Not run: the workflows themselves (first run may need fixes: see docs/modules/ci.md). See decision 013.
+- **CI and leak checks** (2026-12-01, since merged into dev and on GitHub, with secret scanning and the rulesets on since 2026-12-02): workflows for leaks (gitleaks + `tools/ci/check-private.sh`, full history), build (host, K7 and boot suites on ARM64 runners), website (no deploy), CodeQL, Scorecard; Dependabot; `SECURITY.md`; local pre-commit/commit-msg hooks; settings proposal in `research/ci-security/SETTINGS.md`. Checked locally: the checker over all published history (clean) and 67 planted-leak cases, gitleaks 8.30.1 and actionlint 1.7.12 clean, website typecheck and tests. The workflows have run on GitHub since 2026-12-02; the boot shards only report (docs/modules/ci.md). See decision 013.
 
 ## Parked
 - **G-utm part 2, the USB driver (xHCI + HID)** (parked by Lao 2026-12-23): UTM's keyboard and pointer work today as virtio devices (docs/modules/pci.md, "In UTM"), and the xHCI specification grants no patent licence (research/g-utm-usb/RESEARCH.md). Needed for real computers and VMs we don't set up; **settle the licence question before un-parking**.
@@ -122,7 +144,7 @@
   `fs-all` and `user-all` at EL1 and EL2, 1, 4 and 8 CPUs, 4 GiB, plus the
   shell over the serial line (23 boots, all passed). See
   docs/modules/files.md, decision 005.
-- **K7 part 1** (2026-12-01, branch `claude/kernel-k7-cf1986`, not merged):
+- **K7 part 1** (2026-12-01, branch `claude/kernel-k7-cf1986`, since merged into dev):
   brief approved by Lao; SHA-512 and strict Ed25519 verify (our own, RFC
   8032: S < L, canonical and not-small-order A/R, cofactored), C2O
   signature blocks (80 bytes, key ids, domain strings) shared by packs and
@@ -352,7 +374,7 @@
   empty `ranges` is reserved untranslated, and a `no-map` region there
   stops the boot (`tests/boot/cases.d/k8-memory.sh`, device trees made with
   dtc). See docs/modules/user-vm.md and decision 010.
-- **W1** (2026-12-01, branch `claude/win-w1`, not merged): ARM64 console
+- **W1** (2026-12-01, branch `claude/win-w1`, since merged into dev): ARM64 console
   `.exe` files run. The signed Windows Support pack
   (`windows-support.c2pack`, module API 2) = the `nt` kernel module (the
   `pe` binary format and the `nt` personality, gate `svc #0x4E`/x8, SVCs
@@ -385,7 +407,7 @@
   the dev initfs under `/share/win/w1`. See docs/modules/nt.md, decision
   014 (011 went to the panic QR code).
 
-- **W2** (2026-12-01, branch `claude/win-w2`, not merged): DLLs and our
+- **W2** (2026-12-01, branch `claude/win-w2`, since merged into dev): DLLs and our
   ntdll loader (decision 020, docs/modules/nt.md). Kernel (`nt` module,
   no kernel/ files touched): a private map-image call (first page parsed in
   kernel memory with `pe_parse_head`; reserve at the DLL's base or a
@@ -490,8 +512,7 @@
   buffer is 7.4 ms, over the plan's 2 ms compose budget, because of the
   scalar 8-bit decode/encode (next: NEON loads/stores, then threads).
   See docs/modules/gfx.md, decision 016.
-- **G10 host part** (2026-12-01, branch `claude/gui-material-g10`, not
-  merged): Twinlight's glass material in c2o-gfx (`gfx_glass.{h,c}`): a
+- **G10 host part** (2026-12-01, branch `claude/gui-material-g10`, since merged into dev): Twinlight's glass material in c2o-gfx (`gfx_glass.{h,c}`): a
   blur pyramid aligned to 32 device px, lift, a contrast floor per
   1/4-resolution texel (every used token at 4.5:1, body text on thin
   glass 7:1, against adversarial backdrops), the foreground chosen per
@@ -508,7 +529,7 @@
   reach is about 1.5 times the measured support. Speed (M3, one core,
   load 5.9): a 300x900 lensed sidebar 7.2 ms, five times the plan's
   budget. See docs/modules/glass.md, decision 021.
-- **G1-G3** (2026-12-01, branch `claude/gui-drivers`, not merged): the
+- **G1-G3** (2026-12-01, branch `claude/gui-drivers`, since merged into dev): the
   first pixels and keys of the desktop plan. G1: QEMU fw_cfg over MMIO with
   DMA, ramfb, a physically contiguous frame carved from runs of 4 MiB buddy
   blocks at boot, the kernel display API (`display.h`: mode, frame, flush of
@@ -538,7 +559,7 @@
   QEMU's virtio-input status queue reports bytes read as a read-only
   buffer's used length (accepted, reported as 0). See
   docs/modules/display.md and decision 015.
-- **G4** (2026-12-01, branch `claude/gui-console`, not merged): the text
+- **G4** (2026-12-01, branch `claude/gui-console`, since merged into dev): the text
   console on the display. Our own 8x16 font; a console core (grid, wrap,
   scrolling, cursor, escape sequences skipped) drawing straight into the
   frame; `console.c` feeds it the same bytes as the UART through a second
@@ -562,8 +583,7 @@
   Mutation checks: 18 G4 mutants, all caught. HVF: the G4 cases green on
   the M3. See docs/modules/display.md and decision 022.
 
-- **K9** (2026-12-01, on branch `claude/quirky-perlman-479fa3`, not
-  merged): threads in a process, futex waits, user exceptions, signals,
+- **K9** (2026-12-01, on branch `claude/quirky-perlman-479fa3`, since merged into dev): threads in a process, futex waits, user exceptions, signals,
   kill from outside, pipes. A user thread is a kernel thread plus a `struct
   uthread` (FP/SIMD, TPIDR_EL0, TPIDRRO_EL0, mask, pending signals,
   alternate stack, personality data); ids from the pid counter; 64 per
@@ -598,7 +618,7 @@
   exist. Mutation checks: 70 mutants, 65 caught, 5 timing-only survivors
   (listed in the module page).
 
-- **K11a** (2026-12-01, on branch `claude/kernel-k11a`, not merged):
+- **K11a** (2026-12-01, on branch `claude/kernel-k11a`, since merged into dev):
   shared-memory objects (decision 023, docs/modules/shm.md). An object is
   a fixed number of pages allocated and zeroed at create (`kernel/mm/shm.c`:
   atomic references, a 1,024-slot table, per-creator limits 256 objects /
@@ -632,7 +652,7 @@
   led to a `maxprot`-with-X host check and the `k11a-shm-1cpu` case.
   See docs/modules/threads.md, decision 018.
 
-- **G5** (2026-12-01, on branch `claude/gui-g5`, not merged): display and
+- **G5** (2026-12-01, on branch `claude/gui-g5`, since merged into dev): display and
   input for one program (decision 025, docs/modules/devices.md): the first
   program that draws on the screen itself. `/dev/display0` and
   `/dev/input/N` are claimed by being open (new optional vnode hooks
@@ -670,7 +690,7 @@
   mutants, 39 caught, 2 equivalent, 1 documented survivor (the console
   resumed during a resize while owned); the first run's survivors added
   three checks.
-- **K10** (2026-12-01, branch `claude/kernel-k10`, dev 66f3981 merged in, not merged into dev): the
+- **K10** (2026-12-01, branch `claude/kernel-k10`, dev 66f3981 merged in, since merged): the
   file-system basics, time and randomness both compatibility tracks and the
   desktop need (KP6, KP10's clock, K-e's VFS part, K-g, sysplan P1-P3).
   Limits: 255-byte names, 4 KiB paths (page-sized path buffers, never on
@@ -716,16 +736,16 @@
   twice; G5 made the same change). **Mutation checks** (`tests/boot/k10_mutate.py`, 84 mutants, on a scratch copy): 78 caught (77 by their tests, `rfs-rename-parent` by timeout in a parent loop; 11 of them only after the tests the first run asked for), 4 equivalent (`fold-bmp-only`: the table holds only BMP keys; `walk-notdir`: the next lookup returns ENOTDIR anyway; `clock-sat`: the long division already gives all ones when the quotient needs over 64 bits, checked at 1, 3, 7, 1000 Hz and 24 MHz; `sys-open-mode`: `vfs_open_mode` refuses mode bits above 07777 itself), 2 not observable (`random-chunks`: only the lock hold time changes; `early-carry`: the carried early credit needs a DTB `rng-seed` of 8-31 bytes, and QEMU always replaces it with its own 32 or 64).
   See docs/modules/vfs-time-random.md, decision 024.
 
-- **Disk lane D0 + D1** (2026-12-03, branch `claude/amazing-kepler-8b5120`, dev df14d7c merged in, not merged into dev): plan approved by Lao (research/persistent-disk, decision 027: journal, per-directory folding, G-utm PCI forward, exFAT exchange partition, 9P shared folder right after D1). D1: the virtio-blk driver (`kernel/drivers/virtio_blk.cpp`, 32 request slots, sleeping callers, a broken device reset and failed for good), `kernel/blk/` (pure protocol + rules, `blk_read/write/flush`), `/dev/vdN` (whole blocks, seek, `devctl` 0x0301 INFO / 0x0302 FLUSH), new error `C2O_EIO` -32, `VOPS_POSITIONED` in the VFS (unlocked device I/O with a reserved file offset), 28 KiB pieces for positioned devices in `vmcall.c`, `virtio_abandon` safe on a device in use (queues off under the device lock, memory back after the reset), `tools/run-mac.sh --disk`. Tests: host `test_vblk` (527,349 checks), 13 boot cases in `cases.d/disk.sh` (round trips at three alignments, 8 and 40 threads, an 8-entry queue, two threads on one open file, a device killed in use, injected I/O errors through QEMU's blkdebug, legacy/modern, 4 KiB blocks, data across two boots, read-only, two disks, none, 9 MiB). HVF on the M3 by hand: `disk-rw`, `disk-write` then `disk-read` across a reboot. Sonnet (high) review: fixed `virtio_abandon` racing the queue users and the interrupt, the shared-offset race, 128 KiB heap blocks per 64 KiB call, a non-full `virtio_add` failure waiting forever, name/index drift when registering fails; no request timeout yet (documented). **Mutation checks** (`tests/boot/disk_mutate.py`, 55 mutants on a scratch copy): 46 caught (5 only after new tests: a non-power-of-two block size, devctl FLUSH counted, injected IOERR, the offset wound back after a failed read, the error path of `run_io`); 9 survive: 5 equivalent (a second guard refuses the same thing: `write-ro`, `dead-not-checked`, `abandon-keeps-nq`, `abandon-not-broken`, `add-after-abandon`), 3 not reachable with QEMU or today's callers (`drv-unset`, `drv-bad-seg`, `register-no-abandon`), 1 timing (`bury-no-wake`: needs a request in flight at the kill). Final full suite on the Mac: `make test-host` green and 225 boot cases green; `g5-rules` failed once in an earlier full run (`g5test kill`: paint didn't take the screen in time) and passed 3 of 3 alone: a timing flake, not the disk. See docs/modules/disk.md, decision 027.
+- **Disk lane D0 + D1** (2026-12-03, branch `claude/amazing-kepler-8b5120`, dev df14d7c merged in, since merged): plan approved by Lao (research/persistent-disk, decision 027: journal, per-directory folding, G-utm PCI forward, exFAT exchange partition, 9P shared folder right after D1). D1: the virtio-blk driver (`kernel/drivers/virtio_blk.cpp`, 32 request slots, sleeping callers, a broken device reset and failed for good), `kernel/blk/` (pure protocol + rules, `blk_read/write/flush`), `/dev/vdN` (whole blocks, seek, `devctl` 0x0301 INFO / 0x0302 FLUSH), new error `C2O_EIO` -32, `VOPS_POSITIONED` in the VFS (unlocked device I/O with a reserved file offset), 28 KiB pieces for positioned devices in `vmcall.c`, `virtio_abandon` safe on a device in use (queues off under the device lock, memory back after the reset), `tools/run-mac.sh --disk`. Tests: host `test_vblk` (527,349 checks), 13 boot cases in `cases.d/disk.sh` (round trips at three alignments, 8 and 40 threads, an 8-entry queue, two threads on one open file, a device killed in use, injected I/O errors through QEMU's blkdebug, legacy/modern, 4 KiB blocks, data across two boots, read-only, two disks, none, 9 MiB). HVF on the M3 by hand: `disk-rw`, `disk-write` then `disk-read` across a reboot. Sonnet (high) review: fixed `virtio_abandon` racing the queue users and the interrupt, the shared-offset race, 128 KiB heap blocks per 64 KiB call, a non-full `virtio_add` failure waiting forever, name/index drift when registering fails; no request timeout yet (documented). **Mutation checks** (`tests/boot/disk_mutate.py`, 55 mutants on a scratch copy): 46 caught (5 only after new tests: a non-power-of-two block size, devctl FLUSH counted, injected IOERR, the offset wound back after a failed read, the error path of `run_io`); 9 survive: 5 equivalent (a second guard refuses the same thing: `write-ro`, `dead-not-checked`, `abandon-keeps-nq`, `abandon-not-broken`, `add-after-abandon`), 3 not reachable with QEMU or today's callers (`drv-unset`, `drv-bad-seg`, `register-no-abandon`), 1 timing (`bury-no-wake`: needs a request in flight at the kill). Final full suite on the Mac: `make test-host` green and 225 boot cases green; `g5-rules` failed once in an earlier full run (`g5test kill`: paint didn't take the screen in time) and passed 3 of 3 alone: a timing flake, not the disk. See docs/modules/disk.md, decision 027.
 
-- **Disk lane D7: the Mac's folder at /host** (2026-12-03, branch `claude/amazing-kepler-8b5120`, on top of D1 = dev 42ad879, not merged): a 9P2000.L client: `kernel/fs/p9_msg.c` (pure codec, every reply checked field by field), `kernel/fs/p9fs.c` (a fid per vnode, lazily opened I/O fids, listings over Treaddir cookies, file I/O without the VFS lock, a bounce buffer for user memory), `kernel/drivers/virtio_9p.cpp` (device 9, 4 slots of 64 KiB, the share tagged `host` at `/host`, others at `/host1`..., a 30 s timeout that gives a silent host up), `C2O_FSK_9P` 4, `tools/run-mac.sh --host DIR`. VFS: appends on unlocked files are whole (size + write under the lock, a new optional `size` op that can fail); positioned devices with `C2O_O_APPEND` now write at the end. Message type numbers, errno and open-flag values aren't in any allowed document: used as interface facts and confirmed against QEMU's 9P server by the boot cases (docs/CLEANROOM.md, Records). Tests: host `test_p9` (97 checks + 300,000 mutated replies through every checker); 6 boot cases (`disk-9p-rw` at 4/1 CPUs and on the modern transport: 1 MiB read, 300-entry listings, two listings at once, a 255-byte name, a FIFO refused, 512 KiB written, rename/links/removes/modes/sizes/appends, 4 readers + 2 writers + 2 appenders at once, then every file checked on the Mac; `disk-9p-ro`, `disk-9p-two`, `disk-9p-none`); HVF on the M3 by hand. Full suite on the Mac: `make test-host` green, 231 boot cases green. Sonnet (high) review: fixed racy appends and a size of 0 on a failed stat, user-memory copies while holding a request slot, no timeout, the used length ignored, a zero-byte write accepted, a listing that could loop, a failed mount leaking its device, a failed create leaving a file, FIFOs holding a slot, unchecked `--host` paths, walk replies longer than asked; documented: EPERM/EACCES map to EROFS, fids from a 32-bit counter, no caching. **Mutation checks** (38 D7 mutants on a scratch copy; the first run never rebuilt the kernel for the 9P boot mutants, found and fixed in `disk_mutate.py`): 32 caught (`fs-readdir-reset` only after the two-listings test checked each name once); 6 survive: 1 equivalent (`drv-rlen`: the codec checks the header too), 1 equivalent in cost only (`fs-read-eof`: one extra read at the end), 4 not observable with QEMU's honest server (`fs-partial-walk`, `fs-zero-write`, `fs-dir-progress`, `drv-used-len`). See docs/modules/host-folder.md.
+- **Disk lane D7: the Mac's folder at /host** (2026-12-03, branch `claude/amazing-kepler-8b5120`, on top of D1 = dev 42ad879, since merged into dev): a 9P2000.L client: `kernel/fs/p9_msg.c` (pure codec, every reply checked field by field), `kernel/fs/p9fs.c` (a fid per vnode, lazily opened I/O fids, listings over Treaddir cookies, file I/O without the VFS lock, a bounce buffer for user memory), `kernel/drivers/virtio_9p.cpp` (device 9, 4 slots of 64 KiB, the share tagged `host` at `/host`, others at `/host1`..., a 30 s timeout that gives a silent host up), `C2O_FSK_9P` 4, `tools/run-mac.sh --host DIR`. VFS: appends on unlocked files are whole (size + write under the lock, a new optional `size` op that can fail); positioned devices with `C2O_O_APPEND` now write at the end. Message type numbers, errno and open-flag values aren't in any allowed document: used as interface facts and confirmed against QEMU's 9P server by the boot cases (docs/CLEANROOM.md, Records). Tests: host `test_p9` (97 checks + 300,000 mutated replies through every checker); 6 boot cases (`disk-9p-rw` at 4/1 CPUs and on the modern transport: 1 MiB read, 300-entry listings, two listings at once, a 255-byte name, a FIFO refused, 512 KiB written, rename/links/removes/modes/sizes/appends, 4 readers + 2 writers + 2 appenders at once, then every file checked on the Mac; `disk-9p-ro`, `disk-9p-two`, `disk-9p-none`); HVF on the M3 by hand. Full suite on the Mac: `make test-host` green, 231 boot cases green. Sonnet (high) review: fixed racy appends and a size of 0 on a failed stat, user-memory copies while holding a request slot, no timeout, the used length ignored, a zero-byte write accepted, a listing that could loop, a failed mount leaking its device, a failed create leaving a file, FIFOs holding a slot, unchecked `--host` paths, walk replies longer than asked; documented: EPERM/EACCES map to EROFS, fids from a 32-bit counter, no caching. **Mutation checks** (38 D7 mutants on a scratch copy; the first run never rebuilt the kernel for the 9P boot mutants, found and fixed in `disk_mutate.py`): 32 caught (`fs-readdir-reset` only after the two-listings test checked each name once); 6 survive: 1 equivalent (`drv-rlen`: the codec checks the header too), 1 equivalent in cost only (`fs-read-eof`: one extra read at the end), 4 not observable with QEMU's honest server (`fs-partial-walk`, `fs-zero-write`, `fs-dir-progress`, `drv-used-len`). See docs/modules/host-folder.md.
 
-- **Disk lane D2: GPT partitions + `tools/mkdisk.py`** (2026-12-03, branch `claude/amazing-kepler-8b5120`, on top of D7 = dev 8820f5d, not merged): `kernel/blk/gpt.c` (pure reader: the primary, else the backup; every header field, the array's place and CRC, partitions inside the usable range, no overlaps; an unreadable copy counts as bad; names without control characters), `kernel/lib/crc32.c` (CRC-32 for GPT, CRC-32C for c2fs), partitions as `/dev/vdNpM` (windows on their disk, at most 16 per disk, read-only with a read-only disk), `c2o_blk_info` gains part/start/type, the 64 KiB bounce buffer now made on first use and freed at the last close (one page when memory is short), `tools/mkdisk.py` (C2O's layout, `--layout test`, `--part`, `--block 4096`, `--seed`, `--list`). uefi.org's bot check blocks every automated reader, so the layout is checked by observation both ways: `test_gpt` reads an image macOS's `diskutil image create` makes, and macOS's `diskutil list` reads a `mkdisk.py` image (by hand, 2026-12-03). Tests: host `test_gpt` (4.67 million checks: good and damaged tables, 512 and 4096-byte blocks, both copies valid but different, unreadable blocks, names, the two foreign images, 400,000 mutated tables), `test_vblk` (partition info); 7 boot cases (`disk-gpt-ok`, `-4k`, `-backup`, `-ro`, `-gap`, `-bad`); HVF by hand. Full suite on the Mac: `make test-host` green, 236 boot cases green (before the last test-only additions: `disk-gpt-gap` and three host cases). Sonnet (high) review: no critical; fixed a read error on one copy losing the other, `/dev` filling from one table, console injection through names, partitions' index, the bounce buffer's memory, fixtures off a Mac, mkdisk details (CHS fields, sizes, names, the reader). **Mutation checks** (40 D2 mutants on a scratch copy): all 40 caught, 9 of them only after new tests (a bad signature with a good CRC, header fields isolated by recomputing the array CRC, a 128 KiB array, a 192-byte stride that would read fine, 64-byte entries filling the buffer so the overrun shows under ASan, a primary with overlapping partitions forcing the backup re-read, a lone surrogate before a look-alike, a gap in the slots, 4 KiB blocks for the scan); `bounce-cap` dropped (only shows when memory is short).
+- **Disk lane D2: GPT partitions + `tools/mkdisk.py`** (2026-12-03, branch `claude/amazing-kepler-8b5120`, on top of D7 = dev 8820f5d, since merged into dev): `kernel/blk/gpt.c` (pure reader: the primary, else the backup; every header field, the array's place and CRC, partitions inside the usable range, no overlaps; an unreadable copy counts as bad; names without control characters), `kernel/lib/crc32.c` (CRC-32 for GPT, CRC-32C for c2fs), partitions as `/dev/vdNpM` (windows on their disk, at most 16 per disk, read-only with a read-only disk), `c2o_blk_info` gains part/start/type, the 64 KiB bounce buffer now made on first use and freed at the last close (one page when memory is short), `tools/mkdisk.py` (C2O's layout, `--layout test`, `--part`, `--block 4096`, `--seed`, `--list`). uefi.org's bot check blocks every automated reader, so the layout is checked by observation both ways: `test_gpt` reads an image macOS's `diskutil image create` makes, and macOS's `diskutil list` reads a `mkdisk.py` image (by hand, 2026-12-03). Tests: host `test_gpt` (4.67 million checks: good and damaged tables, 512 and 4096-byte blocks, both copies valid but different, unreadable blocks, names, the two foreign images, 400,000 mutated tables), `test_vblk` (partition info); 7 boot cases (`disk-gpt-ok`, `-4k`, `-backup`, `-ro`, `-gap`, `-bad`); HVF by hand. Full suite on the Mac: `make test-host` green, 236 boot cases green (before the last test-only additions: `disk-gpt-gap` and three host cases). Sonnet (high) review: no critical; fixed a read error on one copy losing the other, `/dev` filling from one table, console injection through names, partitions' index, the bounce buffer's memory, fixtures off a Mac, mkdisk details (CHS fields, sizes, names, the reader). **Mutation checks** (40 D2 mutants on a scratch copy): all 40 caught, 9 of them only after new tests (a bad signature with a good CRC, header fields isolated by recomputing the array CRC, a 128 KiB array, a 192-byte stride that would read fine, 64-byte entries filling the buffer so the overrun shows under ASan, a primary with overlapping partitions forcing the backup re-read, a lone surrogate before a look-alike, a gap in the slots, 4 KiB blocks for the scan); `bounce-cap` dropped (only shows when memory is short).
 
-- **Disk lane D3: the buffer cache, the crash disk, request timeouts** (2026-12-03, branch `claude/amazing-kepler-8b5120`, on top of D2 = dev e99fa5d, not merged): `kernel/blk/bcache.c` (pure: hash + LRU, dirty, pins, write lists, sync; held buffers are never written by sync or eviction; bc_get waits for a put when every buffer is held, `C2O_EAGAIN` only when every buffer is pinned; misuse reported), `kernel/blk/bcache_k.c` (the kernel's caches over block devices: 4 KiB pages, a rank-38 spinlock, a wait queue; 1/32 of RAM by default), `kernel/blk/crashdisk.c` (pure: what a power cut could leave, writes lost, kept, torn or reordered), `kernel/blk/crashdev.c` (the crash disk as a test block device), virtio-blk request timeouts (30 s without any answer, a last look at the used ring, a busy device moving the deadline). Tests: host `test_crashdisk` (20,079 checks) and `test_bcache` (1.37 million checks, with 8 real threads on shared blocks through 6 buffers and a deterministic put-wakes-a-waiter case); boot `disk-cache` (+ `-1cpu`), `disk-crash` (three power cuts, every sector at least as new as its writer's last sync), `disk-timeout`; HVF by hand. Full suite on the Mac: `make test-host` green, 241 boot cases green (then all 29 disk cases after test-only additions). Sonnet (high) review: fixed sync writing a buffer its holder was changing (and the flaky crash test it made), the crash model never reordering writes, a timeout racing a late answer and killing a busy device, double puts and unpins ignored, a failed eviction failing an unrelated get, closing a cache in use, block numbers wrapping when scaled; also EAGAIN when buffers were only held (found by the new thread test). **Mutation checks** (35 D3 mutants on a scratch copy): 33 caught (several only after the thread tests: `bc-hit-io`, `bc-put-wake`, `bc-victim-io`, and `bk-bounds` after a boot check of a huge block number); 2 survive, not observable in a test (`blk-progress`: needs a request waiting 30 s while others complete; `blk-last-look`: a race between the deadline and the interrupt).
-- **Disk lane D4: c2fs, read-only** (2026-12-03, branch `claude/amazing-kepler-8b5120`, on top of D3, not merged): the on-disk format `docs/modules/c2fs-format.md` (version 1; 75e584e, seq rule 3fde981, then the review's layout procedure: a volume fills its partition, the smallest G that fits, a short last group only if its metadata and one data block fit, binary search allowed), written twice from it: the kernel's pure reader `kernel/fs/c2fs_read.c` (every structure checked before use; a per-block mark in the buffer cache so a cached block is checksummed once) with read-only VFS glue `kernel/fs/c2fs_vfs.c` (`statfs` kind 3, RDONLY, FOLD), and `tools/c2fs.py` (mkfs from a folder, ls, get, info, fsck). Tests: host `test_c2fs` (2.02 million checks: a 2 GiB fixture manifest, damage sealed again with good checksums, 5,000 mutated volumes with per-block allocations under ASan, 454 layouts matched against the tool's), `test_c2fs_tool` (the tool's reader and fsck, 22 checks), `test_bcache` mark test; fsck on every fixture and boot image; boot `disk-c2fs-ro`, `-fold`, `-4k`, `-backup` (+ a directory seek back). Full suite on the Mac: `make test-host` green, 245 boot cases green. Sonnet (high) review, fixed: a valid primary with unknown features fell back to the backup (internal SB codes; ENOSYS at once), a hostile leaf chain could loop (keys must increase leaf to leaf; guard capped at the volume), fuzz never got past the checksums, layout oscillation and the short last group, the dead descend fallback (leftmost walk, child 0 is EIO), the tool's reader and fsck gaps (layout, L == partition, journal, free and dir counts, bitmap padding, backup superblock, separators, leaf chains, WTF-8 pairs), atomic marks; also: C rejected volumes needing more than 2^20 descriptor blocks (2^44 needs 8.4 million; found by the layout cross-check), statfs clamps, /data removed if a mount fails, the label sanitised on the console. **Mutation checks** (47 D4 mutants on a scratch copy): 44 caught; 3 equivalent (`c4-sb-nosys-backup`: SB_BAD and ENOSYS already differ; `c4-leftmost-child0`: block 0 is never a data block; `c4-lookup-chain-keys`: the guard capped at the volume ends the loop with the same EIO).
-- **Disk lane D5: c2fs read-write** (2026-12-09, branch `claude/amazing-kepler-8b5120`, brought up to dev 96daef2, not merged): the writer `kernel/fs/c2fs_write.c` and journal `c2fs_journal.c` (pure, `include/c2fs_rw.h`; whole metadata blocks logged, ordered data, commit block after a flush, checkpoint at half the log, freed blocks kept until the checkpoint, space reserved before any change), the orphan list and the `RECOVER` bit (format doc), a checker in C `c2fs_fsck.c` mirroring `tools/c2fs.py fsck` (which now replays a journal in memory), read-write VFS glue (one lock per volume, data through a 64 KiB buffer, a commit thread every 5 s, `c2fs_power_off` closes volumes cleanly before PSCI off), calls 72 `fsync`, 73 `sync`, 76 `link` (74, 75 kept for D6), `/bin/c2fsrw`. Tests: host `test_c2fs_rw` (2.33 million checks: three volumes against a model, 3,000 crash sequences with kept/lost/torn writes that must replay to a committed tree and check clean, recovered files grown and read as zeros, a hostile leaf, 3,000 damaged volumes changed by the writer, random allocation failures, a short write then grown), `test_c2fs_tool` runs the C fsck on planted problems (33 checks); boot `disk-c2fs-persist` (two boots), `-replay` (dirty power-off, then replay: fsync and sync survive), `-stress` (8 threads, 1,280 ops), `-full` (fill to ENOSPC and back), `-crash` (20 power cuts at boot, replayed and orphans finished, fsck each). Full suite on the Mac: `make test-host` green, 250 boot cases green. **Opus review**, fixed: overlapping leaf records overran the writer's table (format: records must not overlap; checked in C and the tool), half an operation could commit after an allocation failure (buffers made at mount; any failure after a change fails the volume), a truncate could commit its size without the orphan entry, fsync said yes after a failure (now EIO), a replay read error looked like the end of the log (now refuses the mount); nits (ENOMEM passed through rename, `link` to `name/` is ENOTDIR). The new tests found one more: old bytes past a file's size after a crash once it grew (growing zeroes the old last block and drops blocks past the size). **Mutation checks** (scratch copy): 32 D5 mutants, 31 caught, 1 equivalent (`c5-link-dir`: the writer refuses a directory with the same EISDIR); the 6 D4 mutants re-patterned for D5: 5 caught, 1 equivalent (`c4-next-chain-keys`: the leaf bound capped at the volume ends a loop with the same EIO). The script had skipped rebuilding the image for its new boot runner; fixed, and the four survivors it hid needed tests (`sync` alone, fsync after a failure). Open: test output shows commits and checkpoints of the last mount only.
-- **Disk lane D6: /data at boot, packs on the disk, mount/umount** (2026-12-09, branch `claude/amazing-kepler-8b5120` on top of D5 5daeb2d, not merged): the kernel mounts the first `c2o-data` partition (or `c2o.data=vdNpM`, or `none`) read-write at `/data` before init (`kernel/core/disk_boot.c`); `/packs` links to `/data/packs`; each installed pack is kept as `.store/<name>.c2pack` plus `.serials` (written `.new` + rename + sync) and installed again at boot in passes, checked again; stray trees removed, store files that will never load set aside as `.refused`; calls 74 `mount` and 75 `umount` (VFS `unmount` op for c2fs and empty ramfs; empty slots keep device numbers), `/dev/mounts`, `blk_claim` (one file system per device, no raw writers under it), `/bin/mount`, `umount`, `df`, `sync`. Tests: boot `disk-mnt-df`, `disk-mnt-busy`, `disk-mnt-cmds`, `disk-boot-data`, `disk-packs` (three boots); host `test_vfs_dev` checks `/dev/mounts`. Full suite on the Mac: `make test-host` green, `make test-k7` green, 255 boot cases green (`shell`, `k11a-stress-8cpu`, `k11b-timers-8cpu` timed out once while a second suite ran alongside, and passed alone). **Review** (Sonnet high), fixed: a mount became visible before its commit thread existed (an early umount freed it under them), an `EBUSY` from closing the volume would have kept a freed root in the table, `/data` could be unmounted from under the pack store (now pinned: `EBUSY`), unchecked trees under `/data/packs` survived, a stored pack that never loads was stuck, `/dev/mounts` took file system locks under the VFS lock, weak shell-output checks, user parsing of long paths. **Mutation checks** (scratch copy): 32 D6 mutants, 27 caught, 1 equivalent (`d6-ramfs-busy`: ramfs's node count already covers children), 4 not observable (`d6-root-refs`: a root reference only a concurrent sync holds; `d6-ebusy-map`: needs a leaked inode; `d6-passes`: the test packs come back in dependency order anyway; `d6-save-sync`: only a power cut right after an install shows it); `d6-slot-reuse` survived first and got a test (mounting 32 times). Open: no permission checks on mount/umount until users exist; 32 serial names at most, removed packs included; reloads rewrite every pack's files each boot.
+- **Disk lane D3: the buffer cache, the crash disk, request timeouts** (2026-12-03, branch `claude/amazing-kepler-8b5120`, on top of D2 = dev e99fa5d, since merged into dev): `kernel/blk/bcache.c` (pure: hash + LRU, dirty, pins, write lists, sync; held buffers are never written by sync or eviction; bc_get waits for a put when every buffer is held, `C2O_EAGAIN` only when every buffer is pinned; misuse reported), `kernel/blk/bcache_k.c` (the kernel's caches over block devices: 4 KiB pages, a rank-38 spinlock, a wait queue; 1/32 of RAM by default), `kernel/blk/crashdisk.c` (pure: what a power cut could leave, writes lost, kept, torn or reordered), `kernel/blk/crashdev.c` (the crash disk as a test block device), virtio-blk request timeouts (30 s without any answer, a last look at the used ring, a busy device moving the deadline). Tests: host `test_crashdisk` (20,079 checks) and `test_bcache` (1.37 million checks, with 8 real threads on shared blocks through 6 buffers and a deterministic put-wakes-a-waiter case); boot `disk-cache` (+ `-1cpu`), `disk-crash` (three power cuts, every sector at least as new as its writer's last sync), `disk-timeout`; HVF by hand. Full suite on the Mac: `make test-host` green, 241 boot cases green (then all 29 disk cases after test-only additions). Sonnet (high) review: fixed sync writing a buffer its holder was changing (and the flaky crash test it made), the crash model never reordering writes, a timeout racing a late answer and killing a busy device, double puts and unpins ignored, a failed eviction failing an unrelated get, closing a cache in use, block numbers wrapping when scaled; also EAGAIN when buffers were only held (found by the new thread test). **Mutation checks** (35 D3 mutants on a scratch copy): 33 caught (several only after the thread tests: `bc-hit-io`, `bc-put-wake`, `bc-victim-io`, and `bk-bounds` after a boot check of a huge block number); 2 survive, not observable in a test (`blk-progress`: needs a request waiting 30 s while others complete; `blk-last-look`: a race between the deadline and the interrupt).
+- **Disk lane D4: c2fs, read-only** (2026-12-03, branch `claude/amazing-kepler-8b5120`, on top of D3, since merged into dev): the on-disk format `docs/modules/c2fs-format.md` (version 1; 75e584e, seq rule 3fde981, then the review's layout procedure: a volume fills its partition, the smallest G that fits, a short last group only if its metadata and one data block fit, binary search allowed), written twice from it: the kernel's pure reader `kernel/fs/c2fs_read.c` (every structure checked before use; a per-block mark in the buffer cache so a cached block is checksummed once) with read-only VFS glue `kernel/fs/c2fs_vfs.c` (`statfs` kind 3, RDONLY, FOLD), and `tools/c2fs.py` (mkfs from a folder, ls, get, info, fsck). Tests: host `test_c2fs` (2.02 million checks: a 2 GiB fixture manifest, damage sealed again with good checksums, 5,000 mutated volumes with per-block allocations under ASan, 454 layouts matched against the tool's), `test_c2fs_tool` (the tool's reader and fsck, 22 checks), `test_bcache` mark test; fsck on every fixture and boot image; boot `disk-c2fs-ro`, `-fold`, `-4k`, `-backup` (+ a directory seek back). Full suite on the Mac: `make test-host` green, 245 boot cases green. Sonnet (high) review, fixed: a valid primary with unknown features fell back to the backup (internal SB codes; ENOSYS at once), a hostile leaf chain could loop (keys must increase leaf to leaf; guard capped at the volume), fuzz never got past the checksums, layout oscillation and the short last group, the dead descend fallback (leftmost walk, child 0 is EIO), the tool's reader and fsck gaps (layout, L == partition, journal, free and dir counts, bitmap padding, backup superblock, separators, leaf chains, WTF-8 pairs), atomic marks; also: C rejected volumes needing more than 2^20 descriptor blocks (2^44 needs 8.4 million; found by the layout cross-check), statfs clamps, /data removed if a mount fails, the label sanitised on the console. **Mutation checks** (47 D4 mutants on a scratch copy): 44 caught; 3 equivalent (`c4-sb-nosys-backup`: SB_BAD and ENOSYS already differ; `c4-leftmost-child0`: block 0 is never a data block; `c4-lookup-chain-keys`: the guard capped at the volume ends the loop with the same EIO).
+- **Disk lane D5: c2fs read-write** (2026-12-09, branch `claude/amazing-kepler-8b5120`, brought up to dev 96daef2, since merged into dev): the writer `kernel/fs/c2fs_write.c` and journal `c2fs_journal.c` (pure, `include/c2fs_rw.h`; whole metadata blocks logged, ordered data, commit block after a flush, checkpoint at half the log, freed blocks kept until the checkpoint, space reserved before any change), the orphan list and the `RECOVER` bit (format doc), a checker in C `c2fs_fsck.c` mirroring `tools/c2fs.py fsck` (which now replays a journal in memory), read-write VFS glue (one lock per volume, data through a 64 KiB buffer, a commit thread every 5 s, `c2fs_power_off` closes volumes cleanly before PSCI off), calls 72 `fsync`, 73 `sync`, 76 `link` (74, 75 kept for D6), `/bin/c2fsrw`. Tests: host `test_c2fs_rw` (2.33 million checks: three volumes against a model, 3,000 crash sequences with kept/lost/torn writes that must replay to a committed tree and check clean, recovered files grown and read as zeros, a hostile leaf, 3,000 damaged volumes changed by the writer, random allocation failures, a short write then grown), `test_c2fs_tool` runs the C fsck on planted problems (33 checks); boot `disk-c2fs-persist` (two boots), `-replay` (dirty power-off, then replay: fsync and sync survive), `-stress` (8 threads, 1,280 ops), `-full` (fill to ENOSPC and back), `-crash` (20 power cuts at boot, replayed and orphans finished, fsck each). Full suite on the Mac: `make test-host` green, 250 boot cases green. **Opus review**, fixed: overlapping leaf records overran the writer's table (format: records must not overlap; checked in C and the tool), half an operation could commit after an allocation failure (buffers made at mount; any failure after a change fails the volume), a truncate could commit its size without the orphan entry, fsync said yes after a failure (now EIO), a replay read error looked like the end of the log (now refuses the mount); nits (ENOMEM passed through rename, `link` to `name/` is ENOTDIR). The new tests found one more: old bytes past a file's size after a crash once it grew (growing zeroes the old last block and drops blocks past the size). **Mutation checks** (scratch copy): 32 D5 mutants, 31 caught, 1 equivalent (`c5-link-dir`: the writer refuses a directory with the same EISDIR); the 6 D4 mutants re-patterned for D5: 5 caught, 1 equivalent (`c4-next-chain-keys`: the leaf bound capped at the volume ends a loop with the same EIO). The script had skipped rebuilding the image for its new boot runner; fixed, and the four survivors it hid needed tests (`sync` alone, fsync after a failure). Open: test output shows commits and checkpoints of the last mount only.
+- **Disk lane D6: /data at boot, packs on the disk, mount/umount** (2026-12-09, branch `claude/amazing-kepler-8b5120` on top of D5 5daeb2d, since merged into dev): the kernel mounts the first `c2o-data` partition (or `c2o.data=vdNpM`, or `none`) read-write at `/data` before init (`kernel/core/disk_boot.c`); `/packs` links to `/data/packs`; each installed pack is kept as `.store/<name>.c2pack` plus `.serials` (written `.new` + rename + sync) and installed again at boot in passes, checked again; stray trees removed, store files that will never load set aside as `.refused`; calls 74 `mount` and 75 `umount` (VFS `unmount` op for c2fs and empty ramfs; empty slots keep device numbers), `/dev/mounts`, `blk_claim` (one file system per device, no raw writers under it), `/bin/mount`, `umount`, `df`, `sync`. Tests: boot `disk-mnt-df`, `disk-mnt-busy`, `disk-mnt-cmds`, `disk-boot-data`, `disk-packs` (three boots); host `test_vfs_dev` checks `/dev/mounts`. Full suite on the Mac: `make test-host` green, `make test-k7` green, 255 boot cases green (`shell`, `k11a-stress-8cpu`, `k11b-timers-8cpu` timed out once while a second suite ran alongside, and passed alone). **Review** (Sonnet high), fixed: a mount became visible before its commit thread existed (an early umount freed it under them), an `EBUSY` from closing the volume would have kept a freed root in the table, `/data` could be unmounted from under the pack store (now pinned: `EBUSY`), unchecked trees under `/data/packs` survived, a stored pack that never loads was stuck, `/dev/mounts` took file system locks under the VFS lock, weak shell-output checks, user parsing of long paths. **Mutation checks** (scratch copy): 32 D6 mutants, 27 caught, 1 equivalent (`d6-ramfs-busy`: ramfs's node count already covers children), 4 not observable (`d6-root-refs`: a root reference only a concurrent sync holds; `d6-ebusy-map`: needs a leaked inode; `d6-passes`: the test packs come back in dependency order anyway; `d6-save-sync`: only a power cut right after an install shows it); `d6-slot-reuse` survived first and got a test (mounting 32 times). Open: no permission checks on mount/umount until users exist; 32 serial names at most, removed packs included; reloads rewrite every pack's files each boot.
 
 - **U1, users and permissions in the kernel** (2026-12-23, decision 033, docs/modules/permissions.md): each process has an unchanging credential; owner/group/mode on every file operation, x to run a program, named privileges for packs, mounts, raw disks, the screen, urgent threads and other people's processes; the kernel says who sent each channel message; call 77 `getcred`, `spawnx` with `C2O_SPAWNX_CRED`, errors `EACCES`, `EPRIV`. Everything still starts as the system user until logins (U2). Security review (Sonnet, high): ten findings, none in the core rules, all fixed. Host `test_cred` (2,000,000 questions against a model), `test_vfs_perm` (300,000 random operations against a shadow tree); 82 mutants, 81 caught, 1 changes nothing; boot `permissions`, `permissions-1cpu`; all 302 boot cases pass (5 after correcting one outdated expectation, 3 that timed out on a busy Mac when run again).
 - **G8, the window protocol** (2026-12-23, decision 030, docs/modules/window-protocol.md): c2o-win version 1, the messages between programs and the window server, with an encoder and decoder that check everything one record can show (`user/lib/win`). Opus review: memory-safe; its protocol findings settled before anything uses it. Host `test_win_codec` 5,053,599 checks, with 600,000 fuzz packets. The window server (G9) uses it.
@@ -735,7 +755,7 @@
 - **N2a, TCP in the network core** (2026-12-24, decision 036, docs/modules/net.md "TCP (N2a)"): the whole protocol as pure code with host tests. Reviewed twice (2026-12-24), findings fixed; owners' limits are in the core.
 - **N2b, TCP for programs** (2026-12-24, decision 037, docs/modules/net.md "TCP sockets"): stream sockets on calls 78-85 and the new 86-88 (`listen`, `accept`, `shutdown`), errors -48 to -51, deadlines, `/bin/nc`, `/bin/tcptest`; TCP is always built in and gets 1/16 of the memory (28 MiB at most); the boot archive's pages go back file by file, so 10 MiB have room again. Host tests run the kernel's socket files with threads; 16 boot cases `net-tcp-*`. Reviewed 2026-12-25, seven findings fixed. **Next: N3** (`netd`, names).
 
-## In progress
+## Done, latest
 - **The one command `c2o`, first part** (2026-12-25, decision 038, docs/modules/commands.md): `/bin/c2o` with `net`, `net ping`, `net connect`, `net listen`, `disk`, `disk mount|unmount|sync`, `packs`, `packs install|remove`, `version`, `help`; `--json` for net, disk, packs, version. The eight programs `nc ping netinfo df hub mount umount sync` are gone: links to it, which take and print what they did. The library c2o-cmd (user/lib/cmd): table, parser, "did you mean", help, one form of error with the plan's exit codes, `[y/N]`, columns, JSON, cleaned text. The startup archive holds links (entry type 3, version 2). Host tests and a fuzzer (`make test-cmd`), boot cases `typed-*`. **Next:** the plan's spec files and completion; later parts with what they need (`update`, `set`, `programs`, `logs`, `power`); names for HOST with N3.
 - **A rare hang fixed** (2026-12-25): `kmutex_unlock` frees the lock and then looks who waits. Under QEMU's emulation the look could come first, so a sleeper was missed and everything that needed that lock stood still, all CPUs idle. Seen for weeks as timeouts of `k11b-channels`, `k9-all-8cpu` and `k11a-stress-8cpu` and put down to a busy Mac. A full barrier between the two; 60 runs of the 8-CPU channel test without a hang, 1 in 2 to 7 before.
 - **Kernel copies in words** (2026-12-24): `memcpy`, `memmove`, `memset` and `memcmp` in kernel/lib/string.c take 32 bytes a step instead of one; host `test_kstring` (every length to 200 at every alignment, overlaps, page edges; 20 mutants, those that change behaviour all caught). Programs' own copies in user/lib/lib.c are still by byte.
@@ -751,29 +771,40 @@
   publishing; main gets kernel commits by cherry-pick.
 
 ## Next
-- K11b (doing, branch `claude/kernel-k11b`, brief research/k11b-channels):
-  steps 1-4 built (deadlines between ticks, timer descriptors, `wait_many`, channels, urgent class, calls 65-71;
-  decision 026, docs/modules/waiting.md, channels.md). Review (Sonnet, high) fixed; 82 mutants, 76 caught;
-  ready for the coordinator to merge. Timing limits only with `c2o.timing=strict` (`K11B_HVF=1`).
-- Before the first real pack: a streaming install (packs over 4 MiB), the
-  release key (made offline by Lao), keeping the highest-serial table on
-  disk, the index `serial`/`expires` (website, schema 2).
-- W2 (Windows track): DLL loading in ntdll (imports, delay-loads,
-  exports, `LdrLoadDll`); moves import binding out of the kernel once K8
-  part b gives ntdll `vm_protect`.
-- W1 (Windows track): an ARM64 console `.exe` runs through our ntdll; needs
-  the exec/personality hooks from K8 part a (requested in STATUS.md).
+
+After the lanes above are reviewed, booted and merged:
+
+- Windows (popups and scale, G9.7 and G9.8) and restart (G9.9); then the toolkit.
+- Logins and the `admin` command (U2, U3); the network service; IPv6.
+- TLS in use, then the update system (`c2o update`, two system slots).
+- Windows threads (W4); Mac processes and signals (M4).
+- A settings store, kernel statistics and a shell language.
+- Before the first real support pack: a streaming install (packs over 4 MiB),
+  the release key (made offline by Lao) and the index `serial`/`expires`
+  (website, schema 2). The highest serials are already kept on `/data`.
 
 ## Open questions
-- No licence file yet: until one is added the public code is all rights
-  reserved. Lao to choose.
+
+For Lao (research/g9-window-server/RESEARCH.md, section 10):
+
+- May the two fonts (Inter, JetBrains Mono, with their licences) go into the
+  repository and every build? A normal build has none today.
+- Is Ctrl+Alt+Backspace, held for a second, the final way out of the desktop?
+- Should the desktop start by itself, or only when `desk` is typed?
 
 ## Repo
-- Public: https://github.com/LAOUUUUU/C2O (main + dev), commits as the
-  GitHub no-reply address. The build box is set in `tools/box.conf` (not
-  committed). The old code lives in the private `LAOUUUUU/MacxOS`.
+
+- Public: https://github.com/LAOUUUUU/C2O (`main` + `dev`), commits as the
+  GitHub no-reply address. The old code lives in the private `LAOUUUUU/MacxOS`.
+- Licence: PolyForm Noncommercial 1.0.0 (2026-12-02), so the code is
+  source-available.
+- Builds run on the Mac; the build box is set in `tools/box.conf` (not
+  committed).
 
 ## Tech debt
+
+Most items were written when that milestone finished.
+
 - `c2o`: a start takes 5 to 7 us longer than one of the small programs it replaced (33 us for 28): exec copies every page of the file first (accepted, decision 038; later: exec maps pages on first touch). `user/c2o/c2o.ld`'s layout would save about 8 KiB in the image for each of the other programs, too. HOST is an address only until N3.
 - N2b: the Internet checksum goes two bytes at a time (N5); QEMU's user network takes one frame at a time, which limits TCP to about 800 Mbit/s without segmentation offload (N5); no per-process limit for TCP sockets; every wake-up of a socket wakes all who wait on it.
 - N2a: urgent data not supported, no pacing, no undo of needless reductions, no path MTU cache or upward probing, `NET_TCP_IW` 10 is RFC 6928's (Experimental), kept on purpose.
@@ -790,12 +821,12 @@
 - Mac (M2): dyld maps `/usr/lib/<name>` only (no `@rpath`, frameworks,
   re-exports, `dlopen`, TLV, opcode tables: M3); the program's slide is
   fixed and dyld's cycles through 16 places, and `getentropy` needs RNDR
-  (EIO otherwise), until K10's CSPRNG; `pread` is seek-read-seek (needs a native positioned
+  (EIO otherwise), not yet switched to K10's CSPRNG; `pread` is seek-read-seek (needs a native positioned
   read before K9's threads share fds); no Darwin path overlay (K10);
   stdout is always line-buffered (no `isatty` yet); the Mac boot cases
   can't check that every page comes back (installed pack files stay in the
   RAM file system); the shell prints a BADSYS kill as `exited with -130`.
-- K10: no permission checks (owners and modes stored only, until U1); no
+- K10: no
   settable clock (needs privileges) and no EL0 counter reads (KP9: an arch
   Request); the wall clock is whole seconds at boot; virtio-rng is asked
   once at boot (no periodic refill yet; RNDR reseeds every 5 minutes);
@@ -809,17 +840,14 @@
   come in M2 on K8's hooks); the Mac boot cases can't check that every
   page comes back (installed pack files stay in the RAM file system); the
   shell prints a BADSYS kill as `exited with -130`.
-- Panic QR: no display driver yet (only the `struct panic_screen` hook;
-  QEMU's ramfb through fw_cfg is the likely first user); the CoreImage oracle
+- Panic QR: the CoreImage oracle
   exists only on macOS (elsewhere the boot cases check the printed URL, and
-  `test_qr` still runs the golden symbols); the website's `/panic` decoder
-  page is not built yet (the website session builds it from
-  docs/modules/panic.md).
+  `test_qr` still runs the golden symbols).
 - K11a: no copy-on-write mappings of an object, no resizing, no names in
   the kernel; no shared futexes (K9's waits are private to a process);
   `vm_stats` open to any pid until users exist; the page array is one
   `kmalloc` (a 256 MiB object needs a 1 MiB contiguous block).
-- K9: no permission checks on kill (no users); signals not queued, no
+- K9: signals not queued, no
   stop/continue, process groups or console Ctrl-C; interrupted calls
   don't restart; no close-on-exec; futexes private to a process (shared
   ones with K11a); user I/O copies through a kernel buffer; 64 KiB per
@@ -845,8 +873,7 @@
 - G6: no dashes, hairlines or mipmapped downscaling; bilinear sampling and
   the non-src-over blend modes are scalar (no NEON); one thread; coverage is
   exact only for outlines that don't overlap themselves inside one pixel;
-  paths are capped at 4M points; text (A8 masks) arrives in G7; not yet
-  linked into any program (no display until G1-G3 and the window server).
+  paths are capped at 4M points.
 - W0: `pe.c` doesn't read the load configuration, resources, debug data or
   certificates; only lld-link images were checked against the oracle (no
   Microsoft-linked image yet); raw data offsets must be file-aligned
@@ -880,22 +907,19 @@
   kernel-wide); module pages keep a RW alias in the linear map (W^X per
   address, as for user pages); format probes run under the registry
   spinlock; packs are read whole (4 MiB at most); the highest-serial table
-  is in RAM (anti-rollback for one boot) and keeps every name ever seen
-  (32 at most); no permission check on install/remove (no users yet);
+  keeps every name ever seen (32 at most; on `/data` since D6, else in RAM);
   `mkpack.py`'s Python Ed25519 is not constant-time (`--openssl` exists);
   the index needs `serial` and `expires` (schema 2) before the first
   release, for the website session. Not in K7 (Mac/Windows asks): path
   overlays, case-insensitive mounts, personality hooks, post-map fixups,
   mmap, threads, signals.
-- K6: no links, permissions, owners or times; no dup, pipes or general
-  redirection; no signals (Ctrl-C only clears the line, a console read
-  can't be interrupted, zombies handed to the shell while it waits for
+- K6: no general
+  redirection in the shell (zombies handed to the shell while it waits for
   typing are reaped at the next command); exec reads the whole program into
   one heap block (4 MiB max); the initfs archive stays in the kernel image;
   one global VFS lock; a failed copy after a console line is taken would
-  lose it (safe while processes have one thread). (K9 adds `dup2`, pipes,
-  signals and interruptible console reads; a console read now asks only
-  for what the user buffer can take.)
+  lose it. (Links, owners, permissions, `dup2`, pipes and signals came with
+  K9, K10 and U1.)
 - K5: no fork (K9 adds threads, signals and kill from outside). (PAN is
   on since the hardening work; the registries got their lock in K7.) An ELF
   without a C2O note is refused.

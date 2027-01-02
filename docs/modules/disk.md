@@ -26,6 +26,9 @@ exchange partition (D8) comes later.
   |---|---|---|
   | `C2O_DEVCTL_BLK_INFO` 0x0301 | out: `struct c2o_blk_info` (bytes, block size, max request, `C2O_BLK_RDONLY`/`WRITEBACK`, index, driver name) | 0 |
   | `C2O_DEVCTL_BLK_FLUSH` 0x0302 | none (len 0) | 0 once every completed write is durable |
+- Opening `/dev/vdN` needs `C2O_PRIV_RAW_DISK`, and mounting or unmounting
+  needs `C2O_PRIV_MOUNT` (U1, [permissions.md](permissions.md)); the shell
+  runs as the system user, which has both.
 - Opened with `C2O_O_APPEND`, every write goes to the end of the device,
   so it is `C2O_ENOSPC` (D7 made appends whole for every unlocked file).
 - One `read` call returns at most 28 KiB (whole blocks: loop for more);
@@ -118,9 +121,10 @@ exchange partition (D8) comes later.
   rest, each write kept, lost or torn at 512-byte sectors, landing in any
   order (`cd_crash_ordered`: of two kept writes to one block, the older
   may be the one left). The host tests
-  of the cache stand on it, and so will c2fs's journal tests (D5) and the
-  boot-control block's. In the kernel, `crashdev_new` makes one a block
-  device for the boot tests (never in `/dev`).
+  of the cache stand on it, and so do c2fs's journal tests (D5) and the
+  test of the boot-control block's write rule. In the kernel,
+  `crashdev_new` makes one a block device for the boot tests (never in
+  `/dev`).
 - **Request timeouts:** a virtio-blk request the device hasn't answered
   while it answered nothing else for 30 s gives the device up (reset,
   every request `C2O_EIO`, as for a device that breaks the protocol), so a
@@ -136,12 +140,13 @@ exchange partition (D8) comes later.
   `tools/c2fs.py` (`mkfs` from a folder, `ls`, `get`, `info`, `fsck`). The
   kernel mounts a volume read-only at a path (`c2fs_mount_ro`, through a
   buffer cache); the boot tests mount the `c2o-data` partition at
-  `/data`. Mounting at boot and writing come with D6 and D5.
+  `/data`. Mounting at boot (D6) and writing (D5) are below.
 - **Everything is checked before it is followed** (format section 9):
   the superblock (else the backup), every group descriptor, inode, tree
   node, record and extent. A bad one is `C2O_EIO` for the operation that
   needed it; the rest of the volume still reads. A volume whose journal
-  has records to replay is refused (`C2O_EBUSY`) until D5 can replay it.
+  has records to replay is refused (`C2O_EBUSY`) by a read-only mount; the
+  read-write mount replays it (D5).
   A valid superblock asking for features we lack is refused
   (`C2O_ENOSYS`), never passed over for an older backup. A volume fills
   its partition exactly. Directory keys must keep increasing from one
@@ -157,8 +162,8 @@ exchange partition (D8) comes later.
   `C2O_FS_FOLD` when the root folds.
 - Getting files in: `tools/mkdisk.py IMG --size 1G` then `tools/c2fs.py
   mkfs IMG --part 4 --from FOLDER`; out: `tools/c2fs.py get IMG --part 4
-  PATH OUT` (with C2O stopped). Writing into an existing volume (`put`)
-  comes with D5.
+  PATH OUT` (with C2O stopped). The tool has no `put`: it can't write into
+  an existing volume.
 
 ## What D5 gives
 - **c2fs, read-write** (`kernel/fs/c2fs_write.c`, `c2fs_journal.c`, API
@@ -464,9 +469,6 @@ exchange partition (D8) comes later.
 - c2fs: one writer per volume (no parallel writes to different files),
   `fsync` syncs the whole volume, no `atime` updates, no quotas, no
   online check, no growing a volume; `tools/c2fs.py` has no `put`.
-- `/dev/vdN` says mode 0600, but nothing checks modes until users exist
-  (sysplan U1): any program can write the raw disk (except under a
-  mount) and any program can mount and unmount today.
 - A process's working directory is a path, not a reference: it doesn't
   keep a mount busy (after `umount` it names the directory underneath).
 - The pack store and serials are as trustworthy as the disk: with C2O
@@ -485,6 +487,5 @@ exchange partition (D8) comes later.
 - Logical blocks over 4 KiB are refused (the device is skipped).
 - A host-side resize of the image isn't followed (the config interrupt
   only checks for a reset).
-- One request queue; no `DISCARD`/`WRITE_ZEROES`; no PCI transport (UTM's
-  default VM needs G-utm's virtio-pci). Whether UTM's QEMU arguments can
-  add `virtio-blk-device` on the mmio slots is not checked yet.
+- One request queue; no `DISCARD`/`WRITE_ZEROES`. (Over PCI, as in UTM's
+  default VM, the driver runs through virtio-pci: [pci.md](pci.md).)

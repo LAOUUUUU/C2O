@@ -40,26 +40,38 @@ x86-64 translator.
 
 ## Phases
 
+Where each one stands (2027-01-02; details in [state.md](state.md)):
+
+| Phase | Status |
+|---|---|
+| 0. Setup | Done |
+| 1. Brand | Done: the C·2·O mark ([brand/](../brand/README.md)) |
+| 2. Kernel foundation | Done through K11b; now grows with what the tracks ask for |
+| 3. Mac track | Command-line programs run (M1, M2) |
+| 4. Windows track | Console programs and DLLs run (W1, W2) |
+| 5. x86-64 translator | Planned |
+| 6. Linux personality | Planned |
+| 7. Formats everywhere | Planned |
+| 8. Graphics and games | Desktop under way: window server with input (G1-G9.4) |
+| 9. Bare-metal Apple Silicon | Planned |
+| 10. getc2o.com | Site is live; no images or packs to download yet |
+
+Beside these, three lines of work came out of the approved plans: a disk with
+its own file system (done), networking (UDP, ping and TCP done) and users,
+logins and updates (users and permissions done).
+
 ### 0. Setup (done 2026-11-30)
-- `~/C2O`:
-  - git (`dev`/`main`) and docs layout (`docs/TABLEOFCONTENTS.md`, `state.md`, `CLEANROOM.md`, `roadmap.md`, `decisions/`)
-  - `research/` holding the three research write-ups
-  - a `LESSONS-from-MacxOS.md` (HVF cache flush after code copy, MMIO via plain LDR/STR under HVF, `-mgeneral-regs-only`, `acpi=off` for the device tree under UTM, UTM uses USB/PCI devices, socket-path length, pkill-over-ssh trap)
-- **Ask first:** the GitHub name. `LAOUUUUU/C2O` holds the old code. Suggest renaming it back to `LAOUUUUU/MacxOS` and making a new `LAOUUUUU/C2O`.
-- Memory: a new `c2o-project` note. Update the `macxos-project` note to say it is the old codebase.
+Repository, docs layout, three research write-ups, the
+[clean-room rules](CLEANROOM.md) and the
+[lessons from the old codebase](LESSONS-from-MacxOS.md).
 
-### 1. Brand in Atelier
-- Read the `atelier-design` skill and check `taste`.
-- Build 4 directions on one contact sheet:
-  1. Hexagon badge: two interlocking hexagons, C and C++.
-  2. Molecule: C–C=O atoms with "C₂O".
-  3. Merged C with "++" cut into it.
-  4. A free direction.
-- Use our own drawing of the letters, not traced trademark logos. Plain look per Lao's taste: no gradients, glows or pills.
-- Lao picks one. Then: palette, wordmark, `make_sizes` (favicon 16/32, app icon, boot splash, GitHub/social), `legibility` at 16 px, export SVG and PNG into `~/C2O/brand/`.
+### 1. Brand (done 2026-12-01)
+The C·2·O mark: two hexagons in the C and C++ colours spelling C, 2 and O, with
+a smaller form for small sizes. Our own drawing, no traced logos; plain look
+with no gradients, glows or pills. Files and coordinates: [brand/](../brand/README.md).
 
-### 2. Kernel foundation (fresh)
-Run a research brief first (`/research-first`), then the build:
+### 2. Kernel foundation (done through K11b)
+Built from a research brief, in milestones:
 - boot on QEMU virt and HVF, exceptions, DTB, GICv3, timer, MMU (W^X), page allocator, SMP threads, processes at EL0, VFS + RAM disk, console
 - **personality table in the process struct from the first syscall:** the native C2O ABI is just personality 0
 - generic binary loader interface: ELF first, with Mach-O and PE plugged in later
@@ -93,10 +105,12 @@ virtio-gpu, then our own 2D/3D API. Later, D3D9/11 and Metal translated onto it.
 M1/M2 first: our own first-stage loader, ADT parsing, AIC, DART, NVMe (ANS), display, keyboard/trackpad. Asahi docs for facts only.
 
 ### 10. getc2o.com (Cloudflare Worker + R2)
-- Worker: the site, `/dl/...` downloads streamed from R2, and the Hub API (signed pack index, per-device image list).
-- R2 bucket: OS images per device, `.c2pack` packs, driver/firmware packs, signed indexes.
-Plain, hand-written static site:
-- home, download (tester builds), screenshots, compatibility list (what runs, per format/app type), docs (built from `~/C2O/docs`), changelog
-- logo from phase 1, SEO basics
-- hosting likely Cloudflare Pages. **Ask first** before any DNS change or publish.
-
+Live at [getc2o.com](https://getc2o.com) since 2026-12-01.
+- Worker: the site, `/dl/...` downloads streamed from R2, and the Hub API
+  (signed pack index, per-device image list). The code is in `website-c2o/`.
+- R2 bucket: OS images per device, `.c2pack` packs, driver and firmware packs,
+  signed indexes. **Still empty.**
+- A plain static site: home, roadmap, compatibility, the Hub, download, the
+  panic code reader and the docs (built from `docs/`). Screenshots and a
+  changelog are still to come.
+- Deploys are by hand, and only when Lao says so.

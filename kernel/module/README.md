@@ -1,8 +1,9 @@
 # kernel/module/
 
-Loadable modules and signed support packs (K7). Pure code: no allocation,
-every read bounds-checked, host-tested and fuzzed. Not linked into the
-kernel image (since K7 part 2). See
+Loadable modules and signed support packs (K7), linked into the kernel. The
+signature, pack and loader code (`c2sig.c`, `c2pack.c`, `modload.c`) is pure:
+no allocation, every read bounds-checked, host-tested and fuzzed. The rest is
+the kernel side: loaded modules, exports, installed packs and keys. See
 [docs/modules/modules-packs.md](../../docs/modules/modules-packs.md) and
 [decision 006](../../docs/decisions/006-modules-and-packs.md).
 

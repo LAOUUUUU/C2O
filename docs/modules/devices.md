@@ -33,6 +33,8 @@ read(in, events, 24 * k)                       whole struct c2o_input_event only
   `C2O_ENOSYS` (an op this device doesn't have), `C2O_EFAULT`,
   `C2O_ESTALE` (the mode changed), `C2O_EINTR` (WAIT, by a signal or a
   kill), `C2O_EAGAIN` (FLUSH: the device didn't take the frame).
+- **Privilege:** opening either needs `C2O_PRIV_DEVICES` (U1,
+  [permissions.md](permissions.md)); without it, `C2O_EPRIV`.
 - **Exclusive:** an open for reading and writing claims the device (a
   read-only open is `C2O_EINVAL`); every other open, from any process, is
   `C2O_EBUSY` while one open file on it exists (dups and fds passed to
@@ -203,5 +205,6 @@ deliberate panic.
 ## Not done yet
 Direct scanout from the program's buffer (a virtio-gpu resource backed by
 its pages), the hardware cursor through devctl, mode setting by the owner,
-waiting on input and pacing together (K11b), a permission model beyond
-"first opener" (users, G13), more than one display.
+a pacing wait that `wait_many` can watch (input fds already work there), a
+permission model beyond "first opener" and `C2O_PRIV_DEVICES` (G13), more
+than one display.

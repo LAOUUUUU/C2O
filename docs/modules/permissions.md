@@ -95,7 +95,9 @@ privileges at the time of sending. A server trusts those, never what the
 message says. `app` stays 0 until programs have identities.
 
 ## Limits today
-- Everything still starts as the system user: there is no login yet (U2).
+- There is no login yet (U2), so the shell and what it starts run as the
+  system user. `desk` starts the window server and its programs as other
+  users (uid 20 and 1000, [window-server.md](window-server.md)).
 - `/host` files carry the Mac's own user numbers.
 - No umask. The Mac personality takes 022 off by itself.
 - Mac programs see fixed modes in `fstat`, not the real ones.

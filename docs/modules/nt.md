@@ -37,7 +37,7 @@ files are then "not a program C2O can run" again.
    relocations to apply (not `IMAGE_FILE_RELOCS_STRIPPED`, a non-empty
    relocation directory); otherwise it runs at its own base or not at all.
    Stack size from `SizeOfStackReserve`, capped at 1 MiB (set before K8 part
-   b's demand paging landed; W2 can raise it). The module is built with the
+   b's demand paging landed; not raised yet). The module is built with the
    kernel's flags (`MODFLAGS`), so with `-mbranch-protection=pac-ret` like
    the kernel. A DLL with no entry point
    (ntdll) gets its first code section as a nominal entry for the kernel's
@@ -182,7 +182,7 @@ gate check.
 
 | # | Call | W1 behaviour |
 |---|---|---|
-| 0 | `C2oAbiVersion` | `NT_ABI_VERSION` (1) |
+| 0 | `C2oAbiVersion` | `NT_ABI_VERSION` (2) |
 | 1 | `NtTerminateProcess(h, status)` | `h` = -1 (the current process) ends it with the 32-bit status (native `wait` sees the low byte); any other handle: `STATUS_INVALID_HANDLE` |
 | 2 | `NtWriteFile(h, ..., iosb, buf, len, ...)` | console handles 0x10/0x14/0x18 = fd 0/1/2, through the native write, repeated until all `len` bytes are written (one native write moves at most 64 KiB); the I/O status block is checked before anything is written, then gets the status and the byte count; errors: a bad buffer or block `STATUS_ACCESS_VIOLATION`, a bad descriptor `STATUS_INVALID_HANDLE`, anything else `STATUS_UNSUCCESSFUL` |
 | 3 | `NtClose(h)` | console handles: success (nothing to close yet) |
@@ -292,7 +292,8 @@ gate check.
   `DLL_THREAD_ATTACH` or TLS blocks yet, guard pages aren't reported.
 - DLL search has no current folder and no `PATH`; Windows paths (`C:\`)
   arrive with W3; System32 is the pack's `lib` folder; case folding is
-  ASCII on the second try only (the VFS is case-sensitive, KP6).
+  ASCII on the second try only (the pack's folder is case-sensitive; K10's
+  case-insensitive mounts are not used for it yet).
 - A dependency cycle never unloads.
 - `NtProtectVirtualMemory` can't make pages guard pages (`PAGE_GUARD`):
   the service table has no call for it.

@@ -10,6 +10,9 @@ Built and run by [mk/text.mk](../../../mk/README.md), with the same
   which are not in the repository (`inter/InterVariable.ttf` and
   `jetbrains/JetBrainsMono[wght].ttf`). With `STATIC_DIR=<dir>`, the static
   JetBrains Mono files too, to compare instances with them.
+- `make -f mk/ucd.mk test-ucd`: the Unicode tests and the freestanding check;
+  with `UCD_DIR=<folder of Unicode 18.0.0 files>`, Unicode's conformance
+  tests too.
 
 ## Files
 | File | What |
@@ -28,3 +31,10 @@ Built and run by [mk/text.mk](../../../mk/README.md), with the same
 | [test_text_bounds.c](test_text_bounds.c) | The work and memory bounds on hostile paragraphs (`test_text_bounds 1048576` for the largest). |
 | [mutate_layout.py](mutate_layout.py) | T6 mutation checks: 125 mutants of `layout.c`, `hit.c`, `draw.c` and `font.c`'s count of what reading a glyph takes, one at a time on a scratch copy (`nice -n 15 python3 -I tests/host/text/mutate_layout.py <dir>`); about half an hour. 123 caught, 2 equivalent (a `>` for `>=` behind the 1 px slack, selection by overlap or containment on whole clusters). |
 | [test_text_fonts.c](test_text_fonts.c) | Real fonts: every glyph at several places, `HVAR` against the phantom points, instances against static fonts; shaping (kerning, figures, code ligatures, accents) with a printed table; layout: measured widths fit, caret round trips, cached drawing against outlines. |
+| [ucd_test.h](ucd_test.h) | Helpers shared by the Unicode tests. |
+| [test_ucd_utf8.c](test_ucd_utf8.c) | `utf8.c`: strict UTF-8 decoding. |
+| [test_ucd_grapheme.c](test_ucd_grapheme.c) | Grapheme clusters and the property tables, by hand. |
+| [test_ucd_linebreak.c](test_ucd_linebreak.c) | Line breaking, by hand. |
+| [test_ucd_bidi.c](test_ucd_bidi.c) | The bidirectional algorithm on cases worked out by hand. |
+| [fuzz_ucd.c](fuzz_ucd.c) | Random bytes and code points through the decoder, the cluster walker, the line breaker and the bidirectional algorithm. |
+| [conform_ucd.c](conform_ucd.c) | Unicode's conformance tests for line breaking, grapheme clusters and the bidirectional algorithm. |

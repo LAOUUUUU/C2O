@@ -19,7 +19,7 @@ modules (Mac, Windows) use to take part. Decision
 
 ## The build, step by step (`exec_build`)
 1. Check args/env (64 KiB, 4,096 strings each) and the start-up block (64 KiB).
-2. Read the file (part a: whole, up to `kmalloc_max`), find its format
+2. Read the file (whole, into the view window, up to 256 MiB), find its format
    (held for the load and fixup), load it, find its personality (held for
    the process's life).
 3. New `struct uvm`. Place the main image: slide 0 for a fixed image;

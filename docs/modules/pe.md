@@ -3,12 +3,12 @@
 The first piece of the Windows track
 ([research/windows-track/RESEARCH.md](../../research/windows-track/RESEARCH.md),
 milestone W0). See [decision 007](../decisions/007-pe-parser-and-test-kit.md)
-for the why. Nothing here runs Windows programs yet: W0 reads them. W1 maps
-and runs them through our own ntdll.
+for the why. W0 only reads them; W1 and W2 map and run
+them through our own ntdll ([nt.md](nt.md)).
 
 ## What W0 adds
 - **A pure PE32+ parser for ARM64** (`packs/windows/common/pe.c`, `pe.h`).
-  It will be compiled into both halves of the Windows Support pack: the
+  It is compiled into both halves of the Windows Support pack: the
   kernel module (which maps `.exe`/`.dll` files into a process, so it must
   survive hostile files) and our ntdll (which links them). No allocation, no
   library calls, explicit little-endian loads at checked offsets.
@@ -25,7 +25,7 @@ Two views of an image:
 - the **file** (bytes on disk): `pe_probe` and `pe_parse` read it;
 - the **image view**: the file laid out at its RVAs, exactly SizeOfImage
   bytes (headers at 0, each section's raw data at its VirtualAddress, zero
-  elsewhere). `pe_map` builds one; the kernel will build the same thing page
+  elsewhere). `pe_map` builds one; the kernel builds the same thing page
   by page. Everything after mapping works on a view.
 
 | Function | What it does |
@@ -166,5 +166,4 @@ relocations).
 ## Not yet
 The load configuration directory (security cookie, CFG tables, CHPE
 metadata, ARM64X dynamic relocations), resources (`.rsrc`), the debug
-directory and certificates are not read. `__chkstk` is assembled but runs
-only from W1 on.
+directory and certificates are not read.

@@ -124,9 +124,10 @@ alone).
   first need and freed by `fd_close_all`.
 - ramfs keeps a file's first 16 pages in its node: files up to 64 KiB
   need no tree page.
-- With M2/W2 the initfs is about 2 MiB and lives twice (in the image and
-  unpacked): the `small-ram` case moved from 8 to 9 MiB, and to 10 MiB with
-  G7 T6.
+- With M2/W2 the initfs is about 2 MiB; it lived twice (in the image and
+  unpacked), so the `small-ram` case moved from 8 to 9 MiB, and to 10 MiB
+  with G7 T6. Since 2026-12-24 the archive's pages are given back after
+  unpacking ([memory.md](memory.md)).
 
 ## Jitter on Apple's hypervisor
 HVF gives the guest a 24 MHz counter and the M3 has a 128 KiB L1 cache:

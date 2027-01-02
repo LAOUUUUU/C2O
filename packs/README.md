@@ -10,5 +10,5 @@ with the build's key.
 ## Folders
 | Folder | What |
 |---|---|
-| [mac/](mac/README.md) | Mac Support (`mac` pack): the Mach-O format and the Darwin personality (Mac track, M1). |
-| [windows/](windows/README.md) | Windows Support: the PE parser (W0), the `nt` kernel module and our ntdll (W1); runs ARM64 console `.exe` files. |
+| [mac/](mac/README.md) | Mac Support (`mac` pack): the Mach-O format and the Darwin personality (Mac track M1), and our dyld and libSystem for ordinary command-line programs (M2). |
+| [windows/](windows/README.md) | Windows Support: the PE parser (W0), the `nt` kernel module and our ntdll (W1), DLLs (W2); runs ARM64 console `.exe` files. |

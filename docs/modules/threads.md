@@ -52,8 +52,8 @@ New errors: `EAGAIN` -22, `ETIMEDOUT` -23, `EINTR` -24, `ESRCH` -25,
 
 `spawnx` with `C2O_SPAWNX_FDMAP` (0x100): the request is a `struct
 c2o_spawnx_fds` (the K8 request plus `map`, `map_len`); child fd i = the
-parent's fd `map[i]` (-1 closed), at most 32 entries, `EBADF` if one isn't
-open (nothing starts). Without it, fd 0-2 as before. `execx` refuses it.
+parent's fd `map[i]` (-1 closed), at most 256 entries (`C2O_FD_MAX`),
+`EBADF` if one isn't open (nothing starts). Without it, fd 0-2 as before. `execx` refuses it.
 
 ## Threads
 - A thread = a kernel thread (its own 16 KiB kernel stack, the EL0 frame
@@ -227,9 +227,10 @@ record). `proc_set_tpidrro` now sets the calling thread's value.
 - No close-on-exec flag: exec keeps every descriptor; children get fd 0-2
   or exactly the map.
 - User I/O goes through a kernel buffer (one extra copy of up to 64 KiB).
-- No permission checks on `kill`, `tkill` and the terminate services: any
-  process may end any other (no users yet; the checks come with the
-  system-services plan's credentials, U milestones).
-- Pipes hold 64 KiB each, so 32 descriptors can pin 1 MiB per process.
+- `kill`, `tkill` and the terminate services are checked since U1: a
+  process reaches only its own user's processes that hold no privilege it
+  lacks, or any with `C2O_PRIV_PROC_ANY` ([permissions.md](permissions.md)).
+- Pipes hold 64 KiB each, so a process's 256 descriptors can pin about
+  16 MiB.
 - Wait queues are FIFO lists without a tail pointer: joining one walks it
   (fine at today's queue lengths).

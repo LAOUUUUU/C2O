@@ -71,7 +71,7 @@ Pages read fully without JavaScript. `site.js` adds:
 
 ## The panic page
 When the kernel panics it draws a QR code of `https://getc2o.com/panic#1.<digits>`
-(format: `docs/modules/panic.md`, "The URL format"; decision 009). `/panic`
+(format: `docs/modules/panic.md`, "The URL format"; decision 011). `/panic`
 reads the report out of the fragment **in the browser**: browsers never send
 the fragment to a server, and `panic.mjs` sends nothing, stores nothing and
 writes text only, never HTML. It has its own inflate (RFC 1950/1951) so the
@@ -117,12 +117,16 @@ bomb, and 3,000 mangled links that must only ever give a `PanicError`.
   status changes, so update it with each milestone.
 - **When a part's status changes:** its node in `scripts/schematic.mjs` (done,
   now, planned). Tests keep nodes from overlapping and labels inside their boxes.
-- **At each kernel milestone:** the milestone rows, the numbers (milestones
-  done, boot cases, mutation checks) and Fig. 2 in `pages/index.html`; the K
-  table in `pages/roadmap.html`; `pages/compatibility.html`. The boot log in
-  Fig. 1 is real output (QEMU 11.1, `-cpu cortex-a76 -smp 4 -m 512M`,
-  virtualization on, 2026-12-01): replace it with a fresh capture, never edit
-  it by hand.
+- **At each kernel milestone:** the milestone tiles, the numbers (milestones
+  done, boot cases, host test programs) and Fig. 4 in `pages/index.html`; the K
+  table in `pages/roadmap.html`; `pages/compatibility.html`.
+- **Pictures on the home page:** Fig. 1 and 2 are C2O's own screen in QEMU
+  (`public/assets/shot-windows.png`: `desk "wintest try"`;
+  `shot-text.png`: `textdemo` in a build with `FONT_DIR`). Take new ones when
+  the desktop changes; never draw or retouch them (cropping is fine).
+- **The boot log** (Fig. 3) is real output (QEMU 11.1, `-cpu cortex-a76 -smp 4
+  -m 512M`, virtualization on, 2027-01-02): replace it with a fresh capture,
+  never edit it by hand.
 - **At the first release:** `pages/index.html` ("nothing to download"), the
   footer in `scripts/build.mjs`, and the compatibility and Hub pages state what
   exists today.

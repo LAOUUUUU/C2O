@@ -109,11 +109,11 @@ check on every image the parser accepts.
 | x16 (low 32 bits, signed) | What happens |
 |---|---|
 | 1 `exit`, 4 `write`, 20 `getpid` (low 16 bits) | Run on the native kernel. |
-| M2: 3 `read`, 5 `open`, 6 `close`, 199 `lseek`, 153 `pread` | Native file calls. Darwin open flags translated (accmode, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`; `O_CLOEXEC`/`O_NONBLOCK`/`O_NOFOLLOW` ignored until K9/K10); the path's length found in user memory (< 256 bytes). read/write loop over `C2O_IO_MAX` chunks; `pread` seeks there and back (one thread). |
+| M2: 3 `read`, 5 `open`, 6 `close`, 199 `lseek`, 153 `pread` | Native file calls. Darwin open flags translated (accmode, `O_CREAT`, `O_EXCL`, `O_TRUNC`, `O_APPEND`; `O_NOFOLLOW` kept; `O_CLOEXEC`/`O_NONBLOCK` ignored); the path's length found in user memory (< 256 bytes). read/write loop over `C2O_IO_MAX` chunks; `pread` seeks there and back (one thread). |
 | M2: 197 `mmap`, 73 `munmap`, 74 `mprotect` | K8b's `vm_map`/`vm_unmap`/`vm_protect`. 16 KiB pages for Darwin: lengths round up, fixed addresses and ranges must be 16 KiB aligned; `mmap` of length 0 maps nothing and returns 0 (as XNU, measured; libSystem's C function says EINVAL like macOS's). Anonymous (the fd's VM tag ignored) or private file mappings (4 KiB-aligned offset); `MAP_JIT` and shared writable file mappings are `ENOTSUP`. |
 | M2: 339 `fstat64` | The native stat, written as Darwin's 144-byte `struct stat` (mode, nlink, ino, size, blocks, blksize 4096). |
 | M2: 274 `sysctlbyname(name, namelen, old, oldlenp, new, newlen)` | Read-only; `hw.pagesize` (64-bit 16384) only. Unknown names `ENOENT`, setting `EROFS`; as XNU (measured): a 4-byte buffer takes a 64-bit value that fits, any other short buffer is `ENOMEM` with `*oldlenp` = 0. |
-| M2: 327 `issetugid`, 500 `getentropy` | 0; up to 256 bytes from the CPU's RNDR only. Without RNDR (most CPUs QEMU and Apple's hypervisor show) `EIO`, said once in the kernel log, until K10's CSPRNG: never guessable bytes. |
+| M2: 327 `issetugid`, 500 `getentropy` | 0; up to 256 bytes from the CPU's RNDR only. Without RNDR (most CPUs QEMU and Apple's hypervisor show) `EIO`, said once in the kernel log (the module does not use K10's CSPRNG yet): never guessable bytes. |
 | 0 | Indirect: the number is x0's low 16 bits, arguments from x1. |
 | any other BSD number | The process is killed: `c2o: darwin: process N killed: no Darwin system call ...`, status `C2O_STATUS_BADSYS` (-130). |
 | 0x80000000 (platform call) | M2: x3 = 2 sets TPIDRRO_EL0 to x0, x3 = 3 returns it in x0; no carry convention, other registers kept; any other x3 kills. |
@@ -191,12 +191,12 @@ they check (`errors.S`) was measured on macOS 27.2 with a dynamic probe.
 - Untested on a boot: the platform-call kill (host tests only), x29/x30/sp
   kept across a call, carry after a Mach trap.
 - The program's slide is fixed (64 MiB) and dyld's cycles through 16
-  places: both random once K10 has a CSPRNG; `getentropy` fails (EIO)
-  without RNDR until then.
+  places: neither is random, and `getentropy` fails (EIO) without RNDR,
+  because the module does not use K10's CSPRNG yet.
 - `pread` is seek, read, seek back: fine with one thread, not with K9's
   threads (needs a native positioned read).
-- No Darwin path overlay (K10); `O_CLOEXEC` ignored until fds are
-  inherited (K9).
+- No Darwin path overlay (the kernel has overlays since K10; the pack sets
+  none up yet); `O_CLOEXEC` is ignored.
 - The shell prints a BADSYS kill as `exited with -130`.
 - The boot cases can't check that every page comes back (installed pack
   files stay in the RAM file system, and the module window's tables stay).

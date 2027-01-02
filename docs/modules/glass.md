@@ -3,7 +3,7 @@
 Twinlight's translucent material for bars, sidebars, menus, popovers and
 floating controls, as algorithms in c2o-gfx
 (`user/lib/gfx/gfx_glass.{h,c}`), tested on the host. The window server
-(G9) will call it; nothing is on a screen yet. Design:
+(G9) does not call it yet, so it is not on a screen. Design:
 [research/desktop/RESEARCH.md](../../research/desktop/RESEARCH.md)
 section 1.2; choices: [decision 021](../decisions/021-glass-material.md).
 

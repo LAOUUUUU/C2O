@@ -30,8 +30,8 @@ const TRACKS = [
 	]],
 	["Network", [
 		node("udp", "UDP and ping", "virtio-net", "done", doc("modules/net")),
-		node("tcp", "TCP sockets", "being built", "now", doc("modules/net")),
-		node("dns", "DNS and TLS", "after TCP", "planned"),
+		node("tcp", "TCP sockets", "stream sockets", "done", doc("modules/net")),
+		node("dns", "DNS and TLS", "being built", "now"),
 	]],
 	["Users", [
 		node("perm", "Permissions", "users, privileges", "done", doc("modules/permissions")),
@@ -43,21 +43,21 @@ const TRACKS = [
 		node("draw", "2D drawing", "G6", "done", doc("modules/gfx")),
 		node("text", "Text", "G7", "done", doc("modules/text")),
 		node("glass", "Glass material", "G10, on screen later", "now", doc("modules/glass")),
-		node("winserver", "Window server", "G9, input next", "now", doc("modules/window-server")),
+		node("winserver", "Window server", "G9, windows, input", "now", doc("modules/window-server")),
 		node("twinlight", "Twinlight", "the desktop", "planned"),
 		node("games", "Games, 3D", "graphics", "planned", { phase: 8 }),
 	]],
 	["Mac", [
 		node("m1", "M1", "command line", "done", { phase: 3, ...doc("modules/mac-darwin") }),
 		node("m2", "M2", "dyld, libSystem", "done", doc("modules/mac-dyld")),
-		node("m3", "M3", "Objective-C", "planned"),
+		node("m3", "M3", "C++ programs", "now"),
 		node("app", "Mac apps", "frameworks, .app", "planned"),
 	]],
 	["Windows", [
 		node("w0", "W0", "program reader", "done", { phase: 4, ...doc("modules/pe") }),
 		node("w1", "W1", "console .exe", "done", doc("modules/nt")),
 		node("w2", "W2", "DLLs", "done", doc("modules/nt")),
-		node("w3", "W3", "core libraries", "planned"),
+		node("w3", "W3", "kernel32, CRT", "now"),
 		node("wgui", "Windows, .msi", "later", "planned"),
 	]],
 	["Linux", [

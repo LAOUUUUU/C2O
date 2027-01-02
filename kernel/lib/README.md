@@ -1,9 +1,9 @@
 # kernel/lib/
 
-Freestanding helper functions used by the kernel.
+Freestanding code the kernel shares: memory and string functions, the panic QR code, compression, name folding and CRCs.
 
 ## Subfolders
-- [crypto/](crypto/README.md): SHA-512 and Ed25519 signature checks (K7), not linked into the image until K7 part 2.
+- [crypto/](crypto/README.md): SHA-512 and Ed25519 signature checks (K7) and ChaCha20 (K10), linked into the kernel.
 
 ## Files
 | File | What |

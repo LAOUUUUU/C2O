@@ -19,8 +19,10 @@
    `c2o: harden: ...`. See [hardening.md](hardening.md).
 3. `kmain` checks the DTB pointer (non-NULL, 8-byte aligned, not inside the
    kernel, at most 2 MiB), runs C++ constructors (driver registration), opens the DTB,
-   starts drivers (PL011 becomes the console), prints the banner, reads
-   `/memory`, and powers off through PSCI (`/psci` method hvc or smc).
+   starts drivers (PL011 becomes the console), prints the banner, sets up
+   memory, interrupts, the other CPUs and the devices, and starts `/bin/sh`
+   as init ([files.md](files.md)). When that ends it powers off through PSCI
+   (`/psci` method hvc or smc).
 
 ## Files
 | File | What |
@@ -31,10 +33,10 @@
 | `kernel/core/console.c` | `kprintf`, `panic`, `early_panic` |
 | `kernel/core/kfmt.c` | printf formatter (host-tested) |
 | `kernel/core/fdt.c` | DTB reader (host-tested, fuzzed) |
-| `kernel/core/psci.c` | PSCI SYSTEM_OFF |
+| `kernel/core/psci.c` | PSCI calls: SYSTEM_OFF, and CPU_ON since K4 |
 | `kernel/drivers/driver.cpp` | driver registry + C++ runtime stubs |
 | `kernel/drivers/pl011.cpp` | PL011 console |
-| `kernel/arch/arm64/vectors.S` | EL1 vectors: report the fault and stop (K2 handles them) |
+| `kernel/arch/arm64/vectors.S` | Exception vectors (at K1 they only reported a fault and stopped; interrupts came with K2, system calls with K5) |
 | `kernel/core/exception.c` | `C2O EXCEPTION:` report with ESR/ELR/FAR/SPSR |
 | `kernel/lib/string.c` | mem*/str* (the build checks they never call themselves). Copying and filling go in words, 32 bytes a step, at any alignment: normal memory only, never a device's (`test_kstring`). |
 
