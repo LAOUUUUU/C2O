@@ -12,8 +12,8 @@ DNS or TLS yet); the `c2o` command; a window server in which the pointer and
 keyboard work (no title bars or moving by hand yet); Mac command-line
 programs (M1, M2) and Windows console programs with DLLs (W1, W2).
 
-The last full boot run had 364 cases, none failed (2026-12-31, at the `c2o`
-command). G9.4, merged after it, passed its host tests and 87 boot cases.
+The last full boot run had 372 cases, none failed (2027-01-02, on `dev` with
+G9.4 merged); the host tests and the K7 tests passed on the same code.
 
 ## In progress
 
